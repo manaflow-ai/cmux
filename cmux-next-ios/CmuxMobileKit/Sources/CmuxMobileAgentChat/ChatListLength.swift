@@ -166,7 +166,12 @@ extension ChatTranscriptList {
     /// Screens between the viewport and the rows the list holds toward `direction` (the paged
     /// lists' measure, less the room kept for turns not held): a reader in the room is at the
     /// rows' end, and the next page is asked for.
+    /// Rows not laid out yet (the open's first layout pass sets the insets before the list is
+    /// measured, content height 0) are no distance: infinite, so nothing is read ahead from a
+    /// reader who seems at the top of a list that is many screens tall. The list measures again
+    /// after the pass (`reload`'s read-ahead, the placement's scroll).
     func screensToRows(_ direction: PagedListDirection) -> CGFloat {
+        if collectionView.contentSize.height <= 0, holdsRows || !source.turns().isEmpty { return .infinity }
         let screens = collectionView.pagedScreensToEdge(direction)
         let screen = collectionView.bounds.height
         guard screens.isFinite, screen > 0 else { return screens }

@@ -761,6 +761,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     var context: ChatRowContext { lookup.context }
     private(set) var builder: ChatTranscriptBuilder
     private let dataSource: UICollectionViewDiffableDataSource<Int, String>
+    /// The list has rows to show (the collection view itself reports none until its first layout).
+    var holdsRows: Bool { dataSource.snapshot().numberOfItems > 0 }
     /// The rows by id and their environment, for the cells.
     private let lookup: ChatRowLookup
     private var rows: [String: ChatRow] {
@@ -1016,14 +1018,38 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         loaded = false
     }
 
+    private var topAskWaits = false
+
+    /// The oldest row came into view: the page before it is asked for after this layout pass, if
+    /// the row is still on screen then (`collectionView(_:willDisplay:forItemAt:)`).
+    private func askEarlierIfTopStays() {
+        guard !topAskWaits else { return }
+        topAskWaits = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.topAskWaits = false
+            // A reader following the newest row of a chat taller than the screen cannot see its top
+            // row: shown, it was a pass on the way there (the open's first layout, a jump's hold).
+            let view = self.collectionView
+            let taller = view.contentSize.height > view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
+            guard self.source.pagesHistory, self.store.hasEarlierHistory, self.steadyWaitingTurns == 0,
+                  !(self.surface.following && taller), !self.topJumpPending,
+                  let path = self.dataSource.indexPath(for: "session-start"),
+                  self.collectionView.indexPathsForVisibleItems.contains(path) else { return }
+            self.store.loadEarlier()
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         let shownID = dataSource.itemIdentifier(for: indexPath)
         // A cell made ahead (prefetched) before its row changed shows the row as it is now.
         if let id = shownID, lookup.stale.contains(id) { redraw(cell, id) }
         // The oldest turn shown came into view (the reader scrolled up, or the first page is
         // shorter than the screen): read the page before it. The list keeps the reader's rows
-        // in place as it lands (`reload`'s anchor).
-        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { store.loadEarlier() }
+        // in place as it lands (`reload`'s anchor). Asked once the pass is over and only if the row is
+        // still on screen: an open's first layout shows the list from its top for one pass before the
+        // open puts the reader on the newest row, and that pass asked for an older page nobody saw.
+        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { askEarlierIfTopStays() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
         // A sent message's row stays hidden while its copy flies to it (`ChatSendMotion`): from the
@@ -1086,9 +1112,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// page before once a frame (`readOlderForTop`); asked for here as well, at each offset it
     /// set, two pages (or more) went in within one frame.
     var placingAtTop = false
+    /// A jump to the top holds for the chat's first page or is landing on it (`ChatKeyboardDock`'s
+    /// `topWait`, `topLanding`): the offsets on the way are the jump's, not the reader's scroll, so they
+    /// ask for no older page. Asked then, the page being read kept the first page from being shown
+    /// (`AgentChatStore.showFirstPage` waits while one is read) and the jump went page by page.
+    var topJumpPending = false
 
     private func readAheadIfNear() {
-        if placingAtTop { return }
+        if placingAtTop || topJumpPending { return }
         // Far over the room kept for turns on disk: the page there, not the pages on the way.
         if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
@@ -1216,7 +1247,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // page on the way, and the jump goes on to the Mac's from there (`readOlderForTop`).
         // A chosen jump route (`devswitch.chat.jumpTop` not `pages`) waits for the chat's first
         // page instead (`showFirstPage`, `waitForFirstPage`), so it takes no seek here.
-        guard !ChatJumpTop.swaps, !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
+        guard !ChatJumpTop.swaps(for: store), !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
               store.turnsOnDisk > 2 * Self.seekPageTurns, store.seek(toHeld: 0) else { return false }
         seekLands = true
         placeSeeks = true
@@ -1269,7 +1300,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     private func readFirstPageAheadOnce() {
         guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
-        let swaps = swapsThisOpen ?? ChatJumpTop.swaps
+        let swaps = swapsThisOpen ?? ChatJumpTop.swaps(for: store)
         swapsThisOpen = swaps
         guard swaps else { return }
         #if DEBUG

@@ -17,8 +17,12 @@ enum ChatListEngine {
     /// Every build runs `steady` (with the first-show check) unless the switch says `classic`; only
     /// developer builds (Debug, Demo) have the switch. Unit tests construct the transcript directly
     /// and keep `classic`.
+    /// A test of what only the steady list does (Jump to top's `swap` route holds for the chat's first
+    /// page: `ChatTranscriptList.pagesToTop`, `showOldest`) builds its transcript on it.
+    nonisolated(unsafe) static var testsUseSteady = false
+
     static var isSteady: Bool {
-        if NSClassFromString("XCTestCase") != nil { return false }
+        if NSClassFromString("XCTestCase") != nil { return testsUseSteady }
         return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "classic"
     }
 
