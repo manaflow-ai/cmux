@@ -19,7 +19,7 @@ enum BrowserProfileHandlers {
                 }
             })
         }
-        bind("browserProfile.new") { try create(invocation: $0, profiles) }
+        bind("browserProfile.new") { try create(invocation: $0, context: context) }
         bind("browserProfile.rename") { invocation in
             let record = try context.browserProfile(invocation)
             let id = record.id
@@ -99,12 +99,59 @@ enum BrowserProfileHandlers {
         bind("browserProfile.clearProxy") { id, _ in try profiles.setProxy(id, nil) }
     }
 
-    /// A new profile: the given name, color and icon, else "Profile N" and
-    /// the color that looks the most unlike the other profiles'.
-    private static func create(invocation: ActionInvocation, _ profiles: BrowserProfileService) throws {
-        let (name, color) = profiles.newProfileDefaults(name: invocation["name"]?.stringValue, color: invocation["color"]?.stringValue)
-        let icon = invocation["icon"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        try profiles.createProfileNow(name: name, color: color, icon: icon)
+    /// Interactive runs without explicit args open the native creation dialog; scripted/explicit calls create immediately.
+    @MainActor
+    private static func create(invocation: ActionInvocation, context: AppActionContext) throws {
+        let profiles = context.services.browserProfiles
+        let explicitName = invocation["name"]?.stringValue, rawColor = invocation["color"]?.stringValue
+        let explicitIcon = invocation["icon"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        if explicitName == nil, rawColor == nil, explicitIcon == nil, invocation.allowsViewChange,
+           ActionRunScope.viewChangeAllowed(), context.services.windows.active?.window?.isVisible == true {
+            presentCreateDialog(invocation: invocation, context: context); return
+        }
+        let explicitNoneColor = rawColor == "" || rawColor?.lowercased() == "none"
+        let (name, defaultColor) = profiles.newProfileDefaults(name: explicitName, color: explicitNoneColor ? nil : rawColor)
+        try profiles.createProfileNow(name: name, color: explicitNoneColor ? nil : defaultColor, icon: explicitIcon)
+    }
+
+    @MainActor
+    private static func presentCreateDialog(invocation: ActionInvocation, context: AppActionContext) {
+        let services = context.services, profiles = services.browserProfiles
+        if let open = profiles.createDialog { open.window?.makeKeyAndOrderFront(nil); return } // one dialog at a time
+        let defaults = profiles.newProfileDefaults(name: nil, color: nil)
+        let host = services.windows.active?.window.map(WindowOverlayHost.host(for:)) ?? WindowOverlayHost.appHost()
+        profiles.createDialog = BrowserProfileCreateCard.present(
+            on: host, defaultName: defaults.name, initialColor: defaults.color.flatMap(GroupColor.init(rawValue:)),
+            assetImage: { [weak services] icon, side in services.flatMap { IconAssetImages.shared.menuImage(icon, owner: $0.machines.local, side: side) } },
+            onPickMoreIcons: { [weak services] card, anchorView, currentIcon in
+                guard let services else { return }
+                let anchor = IconPickerService.Anchor(view: anchorView, rect: anchorView.bounds)
+                services.iconPicker.pick(current: currentIcon, target: "browserProfile:new", at: anchor, assets: IconAssetStore.owner(services.machines.local)) { [weak card, weak services] res in
+                    guard let card, card.window != nil, services?.browserProfiles.createDialog === card else { return } // not a dismissed, fading dialog
+                    if case .set(let icon) = res { card.applyPickedIcon(icon) } else if case .clear = res { card.applyPickedIcon(nil) }
+                    card.window?.makeKey()
+                }
+            },
+            onCreate: { [weak services] result in
+                guard let services else { return }
+                // task-owner: one profile create (plus optional tab switch) from the user's dialog submission
+                Task {
+                    do {
+                        let id = try await profiles.createProfile(name: result.name, color: result.color, icon: result.icon)
+                        try await profiles.awaitReported(id, deadline: .seconds(5))
+                        services.palette.model.recordUse("browserProfile:\(id)")
+                        if invocation.target?.kind == .tab, let (tab, pane) = context.daemonTab(invocation), (try? profiles.requireMovable(tab, to: id, allowSame: false)) != nil {
+                            profiles.move(tab, in: pane, to: id, notice: BrowserProfileAppStrings.movedNotice(to: result.name, from: profiles.displayName(profiles.profileID(ofTab: tab))))
+                        }
+                    } catch let error as BrowserProfileBookError { services.registry.refuse(BrowserProfileAppStrings.message(error)) }
+                    catch { services.registry.refuse(error.localizedDescription) }
+                }
+            },
+            onDismiss: { [weak services] in
+                if services?.iconPicker.open?.target == "browserProfile:new" { services?.iconPicker.cancelOpen() }
+                services?.browserProfiles.createDialog = nil
+            }
+        )
     }
 }
 

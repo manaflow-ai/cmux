@@ -27,4 +27,36 @@ public nonisolated enum BrowserProfileStrings {
         String(localized: "browserProfile.reason.incognito", defaultValue: "Deleted when the last incognito window closes",
                table: "BrowserProfiles", bundle: .localizedModule)
     }
+
+    public static var createDialogTitle: String {
+        String(localized: "browserProfiles.createDialog.title", defaultValue: "New Profile", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogNameLabel: String {
+        String(localized: "browserProfiles.createDialog.name", defaultValue: "Name", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogColorLabel: String {
+        String(localized: "browserProfiles.createDialog.color", defaultValue: "Color", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogColorNone: String {
+        String(localized: "browserProfiles.createDialog.colorNone", defaultValue: "None", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogIconLabel: String {
+        String(localized: "browserProfiles.createDialog.icon", defaultValue: "Icon", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogIconInitial: String {
+        String(localized: "browserProfiles.createDialog.iconInitial", defaultValue: "Initial", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogMoreIcons: String {
+        String(localized: "browserProfiles.createDialog.moreIcons", defaultValue: "More…", table: "BrowserProfiles", bundle: .localizedModule)
+    }
+
+    public static var createDialogConfirm: String {
+        String(localized: "browserProfiles.createDialog.confirm", defaultValue: "Create Profile", table: "BrowserProfiles", bundle: .localizedModule)
+    }
 }

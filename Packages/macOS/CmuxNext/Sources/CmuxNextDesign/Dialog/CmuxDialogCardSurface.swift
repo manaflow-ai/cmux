@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 /// The material under a ``CmuxDialogView``: the sheet surface's glass with the popups' one shadow. Every cmux
 /// dialog draws on it: a browser tab's JavaScript alert, confirm, prompt and Leave site? dialog, an HTTP
@@ -9,26 +9,27 @@ import AppKit
 /// Liquid Glass, Lawrence 2026-11-09 "i need to be able to see liquid glass effect"); the blur (macOS 14
 /// and 15) samples what is behind the window; Reduce Transparency keeps the opaque surface.
 @MainActor
-final class CmuxDialogCardSurface: NSView {
+public final class CmuxDialogCardSurface: NSView {
     /// The card's material: the sheet's Liquid Glass, the blur before macOS 26, opaque under Reduce Transparency.
-    let glass: OverlaySurfaceView
+    public let glass: OverlaySurfaceView
     /// The layer that casts the card's shadow, behind the glass: shaped by the card's rounded rect and cut
     /// away under it, so it never darkens the translucent glass (``PopupHostView``'s shadow).
-    let shadowLayer = CALayer()
+    public let shadowLayer = CALayer()
     private let shadowCutout = CAShapeLayer()
 
     /// A card drawing `content` on its glass; `activeLook` keeps the key-window glass while the card fades out.
     /// `cornerRadius` is the card's corner: concentric with its buttons (``CmuxDialogMetrics/card``) by default.
     /// `overApps` is a prompt floating over every app (``CmuxFloatingDialogPanel``): the ``SurfaceRole/prompt``
     /// glass, the theme's tint at a veil dense enough for any app's pixels under it.
-    init(content: NSView, activeLook: ActiveLookScope?, usesTransientMaterial: Bool = false, overApps: Bool = false,
-         cornerRadius: CGFloat = CmuxDialogMetrics.card.outerRadius) {
+    public init(content: NSView, activeLook: ActiveLookScope?, usesTransientMaterial: Bool = false, overApps: Bool = false,
+         cornerRadius: CGFloat? = nil) {
+        let resolvedRadius = cornerRadius ?? CmuxDialogMetrics.card.outerRadius
         glass = overApps
             ? Glass.makeSurface(.prompt, content: content, activeLook: activeLook)
             : usesTransientMaterial
             ? Glass.makeOverlayPanel(content: content, tone: .neutralGlass(.transient), activeLook: activeLook)
             : Glass.makeSurface(.sheet, content: content, activeLook: activeLook)
-        glass.cornerRadius = cornerRadius
+        glass.cornerRadius = resolvedRadius
         glass.samplesBehindWindow = true
         super.init(frame: .zero)
         wantsLayer = true
@@ -55,7 +56,7 @@ final class CmuxDialogCardSurface: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         placeShadow()
     }

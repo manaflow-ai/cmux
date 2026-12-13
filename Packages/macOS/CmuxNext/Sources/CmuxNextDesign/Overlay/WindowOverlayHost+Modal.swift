@@ -29,7 +29,7 @@ extension WindowOverlayHost {
                     // The overlay taking the keyboard back cancels a move. The overlay's own window
                     // becoming key is the app coming back to the front (dogfood 2026-10-08, C3),
                     // not a move: a click into it shows as a first responder change instead.
-                    if window == ObjectIdentifier(self.panel) {
+                    if window == ObjectIdentifier(self.panel) || (self.usesWindowBackend && self.window.map(ObjectIdentifier.init) == window) {
                         self.otherWindowTookKey = false
                     } else if ![self.restoreWindow, self.window].contains(where: { $0.map(ObjectIdentifier.init) == window }) {
                         self.otherWindowTookKey = true

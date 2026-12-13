@@ -42,16 +42,44 @@ extension TabCell {
     }
 
     /// Places the dot at the end of the title area when the title keeps a
-    /// few characters; returns where the title must end.
-    func layoutProfileBadge(titleX: CGFloat, titleEnd: CGFloat, midY: CGFloat) -> CGFloat {
+    /// few characters; returns where the title must end. On hover transitions
+    /// (`animated`), glides the dot smoothly as the close button appears/hides
+    /// instead of snapping it.
+    func layoutProfileBadge(titleX: CGFloat, titleEnd: CGFloat, midY: CGFloat, animated: Bool = false) -> CGFloat {
         guard let profileLayer else { return titleEnd }
         let size = Self.profileDotSize
+        let wasPlaced = profileLayer.bounds.size.width > 0
+        let wasOpacity = (Motion.tabs.presentationValue(profileLayer, "opacity") as? NSNumber)?.floatValue ?? profileLayer.opacity
+        let wasPosition = (Motion.tabs.presentationValue(profileLayer, "position") as? NSValue)?.pointValue ?? profileLayer.position
+
         guard titleEnd - titleX - size - Metrics.space2 >= 48 else {
-            profileLayer.opacity = 0
+            if animated, wasOpacity > 0 {
+                Motion.tabs.set(profileLayer, "opacity", to: Float(0), fade: .hover, from: wasOpacity)
+            } else {
+                profileLayer.removeAnimation(forKey: "opacity")
+                profileLayer.removeAnimation(forKey: "position")
+                profileLayer.opacity = 0
+            }
             return titleEnd
         }
-        profileLayer.frame = CGRect(x: pixel(titleEnd - size), y: pixel(midY - size / 2), width: size, height: size)
-        profileLayer.opacity = 1
+
+        let targetFrame = CGRect(x: pixel(titleEnd - size), y: pixel(midY - size / 2), width: size, height: size)
+        let targetPosition = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+        profileLayer.bounds = CGRect(origin: .zero, size: targetFrame.size)
+
+        if animated, wasPlaced, wasOpacity > 0, wasPosition != targetPosition {
+            Motion.tabs.set(profileLayer, "position", to: NSValue(point: targetPosition), spring: .move, from: NSValue(point: wasPosition))
+        } else {
+            profileLayer.removeAnimation(forKey: "position")
+            profileLayer.position = targetPosition
+        }
+
+        if animated, wasPlaced, wasOpacity < 1 {
+            Motion.tabs.set(profileLayer, "opacity", to: Float(1), fade: .hover, from: wasOpacity)
+        } else {
+            profileLayer.removeAnimation(forKey: "opacity")
+            profileLayer.opacity = 1
+        }
         return titleEnd - size - Metrics.space2
     }
 }
