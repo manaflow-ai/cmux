@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49142550401",
+  "recorded_at": "2026-12-13T17:57:37Z",
+  "reason": "cmux-tui ce643ef62372 changes the image's cmux-tui (pinned c9a77e47a4d7)",
+  "dry_run": false,
+  "cmux_tui": "ce643ef6237298bd282a8dbd481df0f4933defb7",
+  "fixes": [
+    {
+      "sha": "ce643ef6237298bd282a8dbd481df0f4933defb7",
+      "mergedAt": "2026-12-13T09:29:38-08:00",
+      "subject": "acpmux send --status: say \"inbox (receiver idle, not woken)\" for a held delivery (#82423)"
+    },
+    {
+      "sha": "fe90a89eb40efe0c7dad81a78f8418ca907e6c39",
+      "mergedAt": "2026-12-13T17:29:35Z",
+      "subject": "cmux-holder: bind the socket again when something deletes it (#79166)"
+    },
+    {
+      "sha": "1b0285578aef5bb04045cb85e23729455d0c0d69",
+      "mergedAt": "2026-12-13T17:21:29Z",
+      "subject": "acpmux: a Codex wake during a busy turn resumes once, after turn/completed (#82250)"
+    },
+    {
+      "sha": "a0fa2abfa3adda0cf2c6f6a067ca30b5300127d7",
+      "mergedAt": "2026-12-13T09:10:19-08:00",
+      "subject": "acpmux: the mesh relay carries a result's class as [result] (#82415)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T17:57:37Z",
+    "snapshot_id": "sh-baa3daaa0dac49dda3baf1ea0b9e972c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49142550401): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "434fe8004b62909834b8f39ca24c527dff2f1cd4",
+    "image": "cloud-native-auto-ce643ef6-49142550401-1",
+    "revision": "ci-49142550401-1",
+    "at": "2026-12-13T17:57:37Z"
+  },
+  "rolled_back": false
+}
