@@ -5,7 +5,6 @@
       "theme": "light:Soft Blue Light,dark:Soft Blue"
     }
   },
-  "projectFixture": true,
   "steps": [
     {
       "title": "chat: a new agent chat",
@@ -25,8 +24,7 @@
         "method": "debug.agent_pane",
         "params": {
           "action": "new_chat",
-          "harness": "claude",
-          "cwd": "${project}"
+          "harness": "claude"
         }
       },
       "wait": 3,
