@@ -59,7 +59,7 @@
   height: 100%;
   border-radius: 999px;
   background: color-mix(in srgb, var(--polish-ink) 72%, transparent);
-  transition: width 200ms var(--cmux-ease-out);
+  transition: width 200ms ease-out;
 }
 
 :root[data-settings-look="refined"] .settings .cloud-meter-sub {
@@ -179,7 +179,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  transition: background-color 110ms var(--cmux-ease-out);
+  transition: background-color 110ms ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -212,7 +212,7 @@
   height: 14px;
   color: var(--polish-placeholder);
   flex: none;
-  transition: transform 150ms var(--cmux-ease-out);
+  transition: transform 150ms ease-out;
 }
 
 :root[data-settings-look="refined"] .settings .cloud-chev.is-open {
