@@ -3409,6 +3409,23 @@ class ControllerRouteTests(unittest.TestCase):
         self.assertEqual((plan["action"], plan["part"], plan["sha"]), ("result", "motion", self.SHA))
         self.assertEqual(plan["frame_pacing"], "false", "a result run starts nothing else")
 
+    def test_a_late_batch_result_for_a_no_host_part_is_stored(self):
+        # 2026-12-13: no_host_for_tip ended tip 01b3712c87df's Mac parts at 12:37Z while the controller still held
+        # their batch; cmux18-bench ran it, and at 18:14Z every result was dropped although the SHA matched.
+        state = self.state_with(["build", "motion", "web-ui-god"])
+        state["current"]["host_asked_since"] = cron.iso(T0 - datetime.timedelta(hours=5))
+        self.assertTrue(cron.no_host_for_tip(state, T0))
+        self.assertEqual(state["current"]["parts"]["motion"]["state"], "no_host")
+        plan = self.plan(state, self.result())
+        self.assertEqual((plan["action"], plan["result_parts"]), ("result", "motion"))
+        self.assertIn("motion", state["current"]["parts_todo"], "the report stores it as a result in time")
+        self.assertNotIn("motion", state["current"]["parts"])
+        self.assertEqual(state["current"]["parts"]["build"]["state"], "no_host", "a part without a result stays")
+        failed = self.state_with(["motion"])
+        failed["current"]["parts"]["motion"] = {"state": "failed"}
+        failed["current"]["parts_todo"] = []
+        self.assertEqual(self.plan(failed, self.result())["action"], "none", "a part that ran is not run again")
+
     def test_a_stale_or_bad_result_is_dropped(self):
         self.assertEqual(self.plan(self.state_with(["build"]), self.result())["action"], "none", "a part not to do")
         other = self.state_with(["motion"])

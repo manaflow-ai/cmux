@@ -7054,6 +7054,44 @@ def controller_results(raw):
     return [v for v in out if v is not None]
 
 
+# A Mac part no_host_for_tip ended while its batch still sat in the controller's queue: the batch runs when a host
+# frees up, and its result is real. 2026-12-13: tip 01b3712c87df asked the controller for its 30 Mac parts at 09:37Z;
+# cmux20-bench read "unavailable", so at 12:37Z no_host_for_tip ended them all as no_host. cmux18-bench ran the batch
+# anyway (infinite-tabs done at 16:12Z, 0.942x), and at 18:14Z result_refusal dropped every result as "not for the
+# measurement in flight (01b3712c87df)" although the SHA matched: the infinite-tabs row stayed 7 days stale.
+LATE_RESULT_STATES = ("no_host",)
+
+
+def revive_late_result(state, value):
+    """Put a part back into parts_todo when the controller's done result is for a part the measurement in flight
+    ended as no_host (LATE_RESULT_STATES), so the report stores it as any result in time. True when it did. A part
+    that ran (done, failed), a closed measurement or another SHA is left alone (result_refusal drops those)."""
+    cur = state.get("current") or {}
+    if not isinstance(value, dict) or value.get("state") != "done" or cur.get("closed_at"):
+        return False
+    part = value.get("part")
+    entry = (cur.get("parts") or {}).get(part)
+    if (value.get("sha") != cur.get("sha") or part in (cur.get("parts_todo") or [])
+            or not isinstance(entry, dict) or entry.get("state") not in LATE_RESULT_STATES):
+        return False
+    cur["parts"].pop(part)
+    cur.setdefault("parts_todo", []).append(part)
+    return True
+
+
+def late_result_refusal(state, value):
+    """result_refusal, after revive_late_result when only that lets the result in (mutates state then)."""
+    why = result_refusal(state, value)
+    if why:
+        trial = copy.deepcopy(state)
+        if revive_late_result(trial, value) and not result_refusal(trial, value):
+            revive_late_result(state, value)
+            print(f"perf-cron plan: the controller's late {value['part']} result for {value['sha'][:12]} is stored "
+                  f"over its no_host mark")
+            return None
+    return why
+
+
 def result_refusal(state, value):
     """Why the controller's result (controller_result) is not stored into state, or None (pure). A result for another
     measurement, or for a part not to do, is dropped (a late result after an abandon); so is a step stored already
@@ -7089,7 +7127,7 @@ def result_plan(o, state, t):
            "stale_hours": round(stale_hours(state, t), 1)}
     kept, refused = [], []
     for value in values:
-        why = result_refusal(state, value)
+        why = late_result_refusal(state, value)
         if not why and value["part"] in {v["part"] for v in kept}:
             why = f"the controller's batch has a second result of part {value['part']}; dropped"
         (refused.append(why) if why else kept.append(value))
