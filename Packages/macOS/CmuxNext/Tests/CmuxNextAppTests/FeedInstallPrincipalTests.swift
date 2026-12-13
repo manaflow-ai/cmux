@@ -30,7 +30,7 @@ struct FeedInstallPrincipalTests {
                                               configuration: configuration, machineIO: { machineIO })
 
         await #expect(throws: FeedServiceError.self) {
-            try await principal.call("v1/read", ["op": "feed.adopt"])
+            _ = try await principal.call("v1/read", ["op": "feed.adopt"])
         }
         let after = try await identity.installToken()
         #expect(after != before)
