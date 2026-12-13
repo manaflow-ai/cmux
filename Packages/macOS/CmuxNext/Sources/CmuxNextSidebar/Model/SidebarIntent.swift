@@ -123,7 +123,7 @@ extension SidebarIntent {
     var changesSidebarStructure: Bool {
         switch self {
         case .reorder, .move, .reorderGroup, .createGroup, .ungroup, .setGroupPinned,
-             .closeGroup, .openGroup, .toggleCollapse, .close, .setPinned, .newWorkspace,
+             .closeGroup, .toggleCollapse, .close, .setPinned, .newWorkspace,
              .layout, .dropOnLayoutSection, .toggleLayoutSection:
             true
         default:
