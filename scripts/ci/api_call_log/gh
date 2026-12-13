@@ -82,7 +82,11 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       -f | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
       -p) [ "$cmd" != api ] || skip=1; continue ;;
-      -H | --header | -q | --jq | -t | --template | --hostname | --cache | --preview | -i | --interval | --json | --color)
+      # `gh api -i` is --include (no value); `gh run watch -i N` is --interval. Taking -i's next word as its value
+      # logged base_red_fix_qualifier.py's `gh api -i -H 'If-None-Match: ..' PATH` reads as `GET /{x}` and
+      # `gh api -i PATH` as `GET /` (2026-12-12: 568 of the judge job's 572 calls in one run named no path).
+      -i) [ "$cmd" = api ] || skip=1; continue ;;
+      -H | --header | -q | --jq | -t | --template | --hostname | --cache | --preview | --interval | --json | --color)
         skip=1; continue ;;
       -[!-]?*) other=1; continue ;;
       -*) continue ;;

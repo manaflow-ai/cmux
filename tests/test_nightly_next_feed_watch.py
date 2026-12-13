@@ -1545,5 +1545,76 @@ class FeedAlarm1113Tests(unittest.TestCase):
         self.assertNotIn("Authorization", seen[1])
 
 
+class PromotionInFlightHoldTests(unittest.TestCase):
+    """cmux NEXT's starvation dispatch waits while a promotion on main may still start a build.
+
+    2026-11-29: tick 46249552481 promoted 98fdc253 at 09:53Z; this watch dispatched the tick at 09:54:11, 32 s before
+    that promotion's push run (46249701256) existed. The dispatched tick promoted 6e5f123e at 10:02, superseding it."""
+
+    TIP = "f" * 40
+
+    class Gh(watch.GitHub):
+        def __init__(self, promotions, fail=None):
+            super().__init__("o/r", "t", dry_run=False)
+            self.promotions, self.fail, self.dispatched, self.asked = promotions, fail, [], []
+
+        def ref_commit(self, branch):
+            return PromotionInFlightHoldTests.TIP, NOW - dt.timedelta(minutes=40)
+
+        def recent_runs(self, workflow, branch=None, now=None):
+            return []  # 98fdc253's push run was not listed yet
+
+        def runs_page(self, workflow, branch, created=None, per_page=100, page=1, **extra):
+            self.asked.append((workflow, branch, extra))
+            if self.fail:
+                raise self.fail
+            return {"workflow_runs": self.promotions}
+
+        def dispatch(self, workflow, ref, inputs=None):
+            self.dispatched.append((workflow, ref, inputs))
+
+    @staticmethod
+    def promotion(seconds_ago, status="in_progress", title="Promote nightly-next to " + "9" * 40):
+        stamp = (NOW - dt.timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"id": 46249552481, "status": status, "created_at": stamp, "display_title": title,
+                "html_url": "https://github.com/o/r/actions/runs/46249552481"}
+
+    def guard(self, gh, errors=None):
+        return watch.starvation_dispatch(
+            gh, NOW, feed=NOW - dt.timedelta(minutes=45), published_sha="", branch="feat-cmux-next",
+            workflow="nightly-next-tick.yml", ref="main", tip_input="sha", minutes=watch.NEXT_STARVATION_MINUTES,
+            by_tip_age=True, active_workflows=watch.next_delivery_workflows(""),
+            carries=lambda run, tip, landed: watch.next_holds_dispatch(gh, run, tip, landed),
+            started_check=watch.next_started, holding=lambda: watch.next_promotion_in_flight(gh, NOW, errors))
+
+    def test_the_2026_11_29_dispatch_waits_for_the_promotion(self):
+        for promo in (self.promotion(60), self.promotion(60, status="completed"), self.promotion(8 * 60)):
+            with self.subTest(status=promo["status"], created=promo["created_at"]):
+                gh = self.Gh([promo])
+                answer = self.guard(gh)
+                self.assertTrue(answer.startswith("held: promotion "), answer)
+                self.assertEqual(gh.dispatched, [])
+                self.assertEqual(gh.asked, [("nightly.yml", "main", {"event": "workflow_dispatch"})])
+
+    def test_a_finished_stuck_or_unrelated_run_does_not_hold(self):
+        for promo in (self.promotion(4 * 60, status="completed"), self.promotion(20 * 60),
+                      self.promotion(30, title="Nightly macOS build")):
+            with self.subTest(promo=promo):
+                gh = self.Gh([promo])
+                self.assertTrue(self.guard(gh).startswith("dispatched "))
+                self.assertEqual(gh.dispatched, [("nightly-next-tick.yml", "main", {"sha": self.TIP})])
+
+    def test_a_failed_read_holds_nothing_and_is_reported(self):
+        """The tick's rolling rule still holds the dispatch (--hold-only), so the backstop never waits on a read."""
+        errors: list[Exception] = []
+        gh = self.Gh([], fail=OSError("HTTP 502"))
+        self.assertTrue(self.guard(gh, errors).startswith("dispatched "))
+        self.assertEqual(len(errors), 1)
+
+    def test_main_wires_the_hold(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("holding=lambda: next_promotion_in_flight(gh, now, api_errors)", source)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

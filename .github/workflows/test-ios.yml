@@ -28,6 +28,8 @@ on:
       - "scripts/tests/test_lint_ios_theme_tokens.py"
       - "scripts/ci/ios_runner_pool.py"
       - "scripts/ci/select_ios_simulator.py"
+      - "scripts/ci/ios_simulator_test_product.py"
+      - "scripts/ci/parallel_artifact_download.py"
       - ".github/workflows/test-ios.yml"
   merge_group:
   workflow_dispatch:
@@ -416,6 +418,7 @@ jobs:
     if: ${{ needs.detect-ios-changes.outputs.should_lint == 'true' }}
     # A dispatch may name any commit, a fork's included (inputs.ref), and this job runs its scripts: off the persistent pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && inputs.ref != '' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     steps:
       - name: Checkout

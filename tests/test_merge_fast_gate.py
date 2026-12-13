@@ -51,10 +51,10 @@ class Clock:
         self.now += seconds
 
 
-def run(reader, timeout=600, covered=True):
+def run(reader, timeout=600, covered=True, fast_tier_push_only=False):
     clock = Clock()
     return gate.run("manaflow-ai/cmux", "42", HEAD, timeout, 30, covered, read=reader, clock=clock, sleep=clock.sleep,
-                    base="feat-cmux-next")
+                    base="feat-cmux-next", **({"fast_tier_push_only": True} if fast_tier_push_only else {}))
 
 
 NEXT_WORKFLOW = """name: cmux-next
@@ -337,6 +337,57 @@ class FastGate(unittest.TestCase):
         for path in gate.ROUTE_FILES:
             with self.subTest(path=path), self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
                 run(Reader(pr_run, files=(path,)))
+
+    def test_a_route_file_change_passes_a_fast_tier_that_runs_only_on_a_push(self):
+        """cmux#81798 (2026-12-12): a step-level edit of cmux-next.yml was refused 'skipped on the exact head: no
+        verdict to waive ... rerun it', but its fast tier's `if:` requires a feat-cmux-next push at the base and at
+        the head, so no rerun of a pull request run could give it one. That skip is the design, not the change's
+        own route; a change that makes the tier push-only (base not push-only) still cannot excuse itself."""
+        base = [c for c in GREEN if c["name"] != "cmux-next fast tier"] + [check("cmux-next fast tier", conclusion="SKIPPED")]
+        pr_run = base + [check("cmux-next fast tier (cargo)", conclusion="SKIPPED"),
+                         check("cmux-next push head preflight", conclusion="SKIPPED")]
+        changed = (".github/workflows/cmux-next.yml", "tests/test_ci_self_hosted_downloads_are_fresh.py")
+        _, seen, reds = run(Reader(pr_run, files=changed), fast_tier_push_only=True)
+        self.assertNotIn("cmux-next fast tier", seen)
+        self.assertEqual(reds, [])
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(pr_run, files=changed))
+        # The route's other guards still hold under a push-only tier.
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(pr_run + [check("cmux-next guards", conclusion="CANCELLED")], files=changed),
+                fast_tier_push_only=True)
+        no_route = [c for c in pr_run if c["name"] != "cmux-next path routing"]
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(no_route + [check("cmux-next path routing", conclusion="FAILURE")], files=changed),
+                fast_tier_push_only=True)
+
+    def test_push_only_reads_the_fast_tier_jobs_if(self):
+        def workflow(condition, name="cmux-next fast tier"):
+            return ("name: cmux-next\non:\n  pull_request:\njobs:\n  path_route:\n    name: cmux-next path routing\n"
+                    "    if: github.event_name == 'push'\n    runs-on: x\n"
+                    f"  fast-tier:\n    name: {name}\n    needs: [path_route]\n{condition}    runs-on: x\n"
+                    "  other:\n    if: github.event_name == 'push'\n    runs-on: x\n")
+        # The shape on feat-cmux-next at ceadd975: a push conjunct two parentheses deep.
+        live = ("    if: \"${{ !cancelled() && needs.pure-checks-coalesce.outputs.run != 'false' && (inputs.same_tree_sha == '' "
+                "&& (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && "
+                "((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'))) && "
+                "!(github.event_name == 'pull_request' && github.event.action == 'labeled') }}\"\n")
+        self.assertTrue(gate.push_only(workflow(live)))
+        folded = "    if: >-\n      !cancelled()\n      && github.event_name == 'push'\n"
+        self.assertTrue(gate.push_only(workflow(folded)))
+        for condition in (
+                "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n",  # a PR can run it
+                "    if: (github.event_name == 'push') || always()\n",
+                "    if: github.event_name == 'push' && x || github.event_name == 'pull_request'\n",
+                "    if: \"x || (github.event_name == 'push' && y)\"\n",
+                "    if: \"!(github.event_name == 'push' && x)\"\n",  # negated
+                "    if: github.event_name != 'push'\n",
+                "    if: \"github.event_name == 'pushed'\"\n",
+                ""):  # no `if:` of its own; the next job's must not count
+            with self.subTest(condition=condition):
+                self.assertFalse(gate.push_only(workflow(condition)))
+        self.assertFalse(gate.push_only(workflow(live, name="cmux-next fast tier (cargo)")))
+        self.assertFalse(gate.push_only(None))
 
     def test_a_change_to_the_cargo_route_cannot_excuse_its_own_skip(self):
         base = [c for c in GREEN if c["name"] != "cmux-next fast tier"] + [check("cmux-next fast tier", conclusion="SKIPPED")]

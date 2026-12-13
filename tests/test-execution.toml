@@ -832,6 +832,10 @@ path = "tests/test_ci_owned_pool_rescue.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rerun_bot_actors.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_tailscale_action_skips_fleet_hosts.py"
 lane = "linux-guard"
 
@@ -1091,6 +1095,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_asc_assign_internal_group_retry.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_asc_assign_internal_beta_ready.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2236,6 +2244,10 @@ path = "tests/test_install_gh_merge_green.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_gh_merge_green_bundle.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_workflow_concurrency.py"
 lane = "linux-guard"
 
@@ -2561,6 +2573,10 @@ path = "tests/test_ci_rust_cache_runner_cargo_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cargo_target_cache_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_saves_only_built_output.py"
 lane = "linux-guard"
 
@@ -2831,6 +2847,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_netem_route_owned.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_job_dependencies.py"
 lane = "linux-guard"
 
 [[test]]

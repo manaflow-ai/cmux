@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  editionLinkHref,
   classicEditionHref,
   nextEditionHref,
   nextEditionRoute,
@@ -116,7 +117,25 @@ describe("cmux NEXT copy of the site, after launch", () => {
     }
     expect(route("/next")).toEqual({ kind: "redirect", pathname: "/" });
     expect(route("/ja/next/")).toEqual({ kind: "redirect", pathname: "/ja" });
-    expect(route("/next/community")).toEqual({ kind: "redirect", pathname: "/community" });
+    expect(route("/next/dashboard")).toEqual({ kind: "redirect", pathname: "/dashboard" });
+    expect(route("/next/download")).toEqual({ kind: "redirect", pathname: "/download" });
+  });
+
+  test("shared pages answer under /next with cmux NEXT's links", () => {
+    expect(route("/next/community")).toEqual({ kind: "rewrite", pathname: "/en/community", locale: null, noindex: true });
+    expect(route("/ja/next/blog/zen-of-cmux/")).toEqual({
+      kind: "rewrite", pathname: "/ja/blog/zen-of-cmux", locale: "ja", noindex: true,
+    });
+  });
+
+  test("links on a /next page stay on cmux NEXT", () => {
+    expect(editionLinkHref("/next/blog", "/blog/zen-of-cmux", true)).toBe("/next/blog/zen-of-cmux");
+    expect(editionLinkHref("/next/blog", "/community?x=1", true)).toBe("/next/community?x=1");
+    expect(editionLinkHref("/next/blog", "/next/docs", true)).toBe("/next/docs");
+    expect(editionLinkHref("/next/blog", "/dashboard", true)).toBe("/dashboard");
+    expect(editionLinkHref("/next/blog", "/docs/changelog", true)).toBe("/docs/changelog");
+    expect(editionLinkHref("/blog", "/blog/zen-of-cmux", true)).toBe("/blog/zen-of-cmux");
+    expect(editionLinkHref("/next/blog", "/blog/zen-of-cmux", false)).toBe("/blog/zen-of-cmux");
   });
 
   test("/classic/<page> redirects to the classic page's unchanged URL", () => {

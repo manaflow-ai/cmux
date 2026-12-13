@@ -63,7 +63,9 @@ function httpError(status, message = `HTTP ${status}`) {
 
 // The proof run is created by the dispatch, takes `minutes` to finish, and ends in `conclusion`.
 // `faults` maps a call name to the errors its next calls throw, in order.
-function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, faults = {}, dispatchStartsRun = true } = {}) {
+// `rescue` cancels attempt 1 at `cancelAt` minutes and, when `rerunAfter` is set, re-runs it that many
+// minutes later as attempt 2, which then takes `minutes` (owned_pool_rescue.py's cancel and re-run).
+function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, faults = {}, dispatchStartsRun = true, rescue = null } = {}) {
   const calls = { dispatch: 0, created: [], comments: [], closed: [] };
   let run = null;
   const fault = (name) => {
@@ -71,6 +73,15 @@ function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, fa
     if (queue && queue.length) throw queue.shift();
   };
   const runView = () => {
+    if (rescue) {
+      const cancelAt = run.startedAt + rescue.cancelAt * 60_000;
+      if (clock < cancelAt) return { ...run, run_attempt: 1, status: 'in_progress', conclusion: null };
+      if (rescue.rerunAfter === undefined || clock < cancelAt + rescue.rerunAfter * 60_000) {
+        return { ...run, run_attempt: 1, status: 'completed', conclusion: 'cancelled' };
+      }
+      const done = clock >= cancelAt + (rescue.rerunAfter + minutes) * 60_000;
+      return { ...run, run_attempt: 2, status: done ? 'completed' : 'in_progress', conclusion: done ? conclusion : null };
+    }
     const done = clock >= run.startedAt + minutes * 60_000;
     return { ...run, status: done ? 'completed' : 'in_progress', conclusion: done ? conclusion : null };
   };
@@ -134,6 +145,31 @@ test('a proof still running past its own worst case is red', async () => {
   const core = await runStep(github);
   assert.match(core.failed, /still running past/);
   assert.equal(calls.created.length, 1);
+});
+
+test('a run cancelled and re-run by the pool rescue is judged by its re-run', async () => {
+  // Run 48863134479: attempt 1 cancelled by cmux-bot at minute 4, attempt 2 started 11 s later.
+  const { github, calls } = fakeGitHub({ minutes: 40, rescue: { cancelAt: 4, rerunAfter: 0.2 } });
+  const core = await runStep(github);
+  assert.equal(core.failed, null, core.notices.join('\n'));
+  assert.deepEqual(calls.created, []);
+});
+
+test('a re-run that ends red is red with its own conclusion', async () => {
+  const { github, calls } = fakeGitHub({ minutes: 10, conclusion: 'failure', rescue: { cancelAt: 4, rerunAfter: 1 } });
+  const core = await runStep(github);
+  assert.match(core.failed, /\) failure$/);
+  assert.equal(calls.created.length, 1);
+});
+
+test('a cancel nobody re-runs is still red once the grace has passed', async () => {
+  const proof = await import('../scripts/ci/cloud_chat_proof_dispatch.mjs');
+  const { github, calls } = fakeGitHub({ rescue: { cancelAt: 4 } });
+  const start = clock;
+  const core = await runStep(github);
+  assert.match(core.failed, /cancelled$/);
+  assert.equal(calls.created.length, 1);
+  assert.ok(clock - start < (4 + proof.RERUN_GRACE_MINUTES + 15) * 60_000, 'it does not wait out the whole proof window');
 });
 
 test('one server error while reading the run does not file a red issue', async () => {

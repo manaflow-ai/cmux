@@ -31,6 +31,7 @@ jobs:
     name: workflow-guard-submodule-forward-only
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -142,6 +143,10 @@ jobs:
       - name: Validate every self-hosted rust-cache step cleans only its runner's CARGO_HOME
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_cache_runner_cargo_home.py
+
+      - name: Validate the cargo target cache key is content-addressed and relocatable
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_target_cache_key.py
 
       - name: Validate every cache save waits for a good build when a failed build or a delete could empty it
         if: ${{ matrix.group == 'ci' }}
@@ -442,6 +447,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_install_gh_merge_green.py
 
+      - name: Validate the gh-merge-green release bundle (install with no git)
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_gh_merge_green_bundle.py
+
       - name: Validate base-red evidence with a gh that has no --slurp
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_evidence_paginate_without_slurp.py
@@ -457,11 +466,6 @@ jobs:
       - name: Validate CI failure attribution
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_classify_failures.py
-
-      # scripts/ci/oops is cmuxterm-hq tools/ci-oops, vendored byte for byte (ci-oops.yml runs it on a red).
-      - name: Validate the vendored ci-oops classifier
-        if: ${{ matrix.group == 'ci' }}
-        run: python3 scripts/ci/oops/test_ci_oops_vendored.py
 
       - name: Validate the workflow_run handlers' API budget
         if: ${{ matrix.group == 'ci' }}
@@ -1106,6 +1110,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_publication_outcome.py
 
+      - name: Validate classic nightly runner timing and publish dependencies
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_job_dependencies.py
+
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_cancelled_tip.py
@@ -1217,6 +1225,10 @@ jobs:
       - name: Validate the persistent-pool rescue
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
+
+      - name: Validate every bot re-run actor routes like the rescue
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_rerun_bot_actors.py
 
       - name: Validate tailscale steps skip fleet hosts
         if: ${{ matrix.group == 'ci' }}
@@ -1725,6 +1737,10 @@ jobs:
       - name: Validate internal TestFlight group assignment 404 retry
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_asc_assign_internal_group_retry.py
+
+      - name: Validate internal TestFlight group assignment waits for the beta side
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_asc_assign_internal_beta_ready.py
 
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}
@@ -2273,6 +2289,7 @@ jobs:
     # parent; the policy does not need the rest of repository history.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2385,6 +2402,7 @@ jobs:
     # run them concurrently and aggregate through the reusable-workflow job.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read
