@@ -75,14 +75,16 @@ pub const BODY_PORT: u16 = 7431;
 pub const LIST_PORT: u16 = 7432;
 
 /// The tunnel's ranks between this link's TCP streams when more than one has a backlog
-/// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the Workspaces
-/// list's pages (a full read of the list), what is on screen (the open chats), the main
-/// stream (everything else, the list's deltas among it, [`cmux_wg::UNRANKED`]), then large
-/// bodies. The first three are strict; while the list's pages hold what is on screen, that
-/// still sends one byte in five. A stream with a few packets queued is not held by any rank,
-/// so a key or a word never waits; a held stream still sends one packet each 250 ms, so none
-/// is starved. Both ends set the same ranks; each ranks what it sends.
-pub const STREAM_RANKS: [(u16, u8); 3] = [(LIST_PORT, 40), (CHAT_PORT, 50), (BODY_PORT, 200)];
+/// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the tab on screen
+/// (the open chats' stream), the Workspaces list's pages (a full read of the list), the main
+/// stream (everything else: the other chats, the list's deltas, [`cmux_wg::UNRANKED`]), then
+/// large bodies. The first three are strict. With no tab on screen nothing but input is ahead
+/// of the list; under a tab that keeps sending the list still gets
+/// `cmux_wg::GUARD_SHARE_PERCENT` of the bytes, so it is slowed and never stopped. A stream
+/// with a few packets queued is not held by any rank, so a key or a word never waits; a held
+/// stream still sends one packet each 250 ms, so none is starved. Both ends set the same
+/// ranks; each ranks what it sends.
+pub const STREAM_RANKS: [(u16, u8); 3] = [(CHAT_PORT, 40), (LIST_PORT, 50), (BODY_PORT, 200)];
 /// The input stream's rank. It shares [`LINK_PORT`] with the main stream, so each end ranks
 /// it by the phone's port of that connection once it is open.
 pub const INPUT_RANK: u8 = 25;

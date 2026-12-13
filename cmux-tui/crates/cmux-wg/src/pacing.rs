@@ -57,8 +57,8 @@ mod outage;
 #[path = "pacing_ranks.rs"]
 mod ranks;
 pub(crate) use ranks::STARVE_AFTER;
-pub use ranks::{ABSOLUTE_RANKS, STRICT_RANKS, UNRANKED};
-use ranks::{GUARD_MAX, GUARD_PART, Holders, VTIME_SCALE, rank_of, weight_of};
+pub use ranks::{ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, STRICT_RANKS, UNRANKED};
+use ranks::{GUARD_MAX, GuardShare, Holders, VTIME_SCALE, rank_of, weight_of};
 
 /// Pacing gain over the measured rate (the usual slow-start pacing ratio).
 const GAIN: f64 = 2.0;
@@ -623,6 +623,8 @@ pub(crate) struct Pacer {
     vclock: u64,
     /// Bytes banked for the strict ranks a strict rank past [`ABSOLUTE_RANKS`] holds.
     guard: u64,
+    /// The share those bytes are banked at ([`GUARD_SHARE_PERCENT`]).
+    guard_share: GuardShare,
 }
 
 impl Pacer {
@@ -1107,7 +1109,7 @@ impl Pacer {
             // What the holder sends banks the held strict ranks their part; with none
             // waiting nothing is banked.
             self.guard = if holders.strict_waits {
-                (self.guard + packet.len() as u64 / (GUARD_PART - 1)).min(GUARD_MAX)
+                (self.guard + self.guard_share.banked(packet.len() as u64)).min(GUARD_MAX)
             } else {
                 0
             };

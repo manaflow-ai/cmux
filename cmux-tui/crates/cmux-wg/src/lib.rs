@@ -80,7 +80,9 @@ pub use mesh_paths::{MeshPathView, PeerCandidate};
 pub use mesh_route::PeerRoute;
 pub use multipath::{Multipath, MultipathControl, PathEvent, PathStats, silence_window};
 pub use net::{Datagram, DatagramDrops, WgDatagramSocket, WgError, WgListener, WgNet};
-pub use pacing::{ABSOLUTE_RANKS, Priority, STRICT_RANKS, UNRANKED};
+pub use pacing::{
+    ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, Priority, STRICT_RANKS, UNRANKED,
+};
 pub use probe_schedule::{PathWatch, ProbeConfig, WatchStep};
 pub use single_path::MIN_SEND_BUFFER;
 pub use stream::WgStream;
