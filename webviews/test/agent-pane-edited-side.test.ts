@@ -173,6 +173,8 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     const chevron = card.locator("button.acpmux-edited-chevron");
     expect(await chevron.getAttribute("aria-expanded")).toBe("false");
     expect(await card.locator(".acpmux-edited-stack").count()).toBe(0);
+    const cardHeight = () => card.evaluate((node) => node.getBoundingClientRect().height);
+    const closedHeight = await cardHeight();
     await card.locator(".acpmux-edited-head").click();
     await card.locator(".acpmux-edited-stack .cv-edit-diff").first().waitFor();
     expect(await chevron.getAttribute("aria-expanded")).toBe("true");
@@ -181,20 +183,28 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     expect(
       await card.locator(".acpmux-edited-stack").getByRole("button", { name: "Open in Changes", exact: true }).count(),
     ).toBe(diffs);
-    const closeAndCheckClip = async () => {
+    const fold = card.locator(".cv-fold.cv-anchored-collapse").filter({ has: page.locator(".acpmux-edited-stack") });
+    const containment = await fold.evaluate((node) => {
+      const open = getComputedStyle(node).contain;
+      node.setAttribute("data-fold-clip", "");
+      const clipped = getComputedStyle(node).contain;
+      node.removeAttribute("data-fold-clip");
+      return { open, clipped };
+    });
+    expect(containment.open).not.toContain("paint");
+    expect(containment.clipped).toContain("paint");
+    const closeAndCheckCard = async () => {
+      expect(await cardHeight()).toBeGreaterThan(closedHeight);
       await card.locator(".acpmux-edited-head").click();
       expect(await chevron.getAttribute("aria-expanded")).toBe("false");
-      const fold = card.locator(".cv-anchored-collapse[data-fold-clip]");
-      await fold.waitFor();
-      expect(await fold.getAttribute("class")).toContain("cv-fold");
-      expect(await fold.evaluate((node) => getComputedStyle(node).contain.includes("paint"))).toBe(true);
-      expect(await fold.evaluate((node) => node.getBoundingClientRect().height)).toBe(0);
       await card.locator(".acpmux-edited-stack").waitFor({ state: "detached" });
+      expect(await cardHeight()).toBe(closedHeight);
     };
-    await closeAndCheckClip();
+    await closeAndCheckCard();
     await card.locator(".acpmux-edited-head").click();
     await card.locator(".acpmux-edited-stack .cv-edit-diff").first().waitFor();
-    await closeAndCheckClip();
+    expect(await chevron.getAttribute("aria-expanded")).toBe("true");
+    await closeAndCheckCard();
     await page.close();
   });
 });
