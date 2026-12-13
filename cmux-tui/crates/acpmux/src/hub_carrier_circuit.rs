@@ -51,22 +51,45 @@ impl HubCarrier {
         // host left answers `slot-offline` at once, so following a moved host is one fast refusal
         // per relay passed (`hub_carrier_rehome.rs`). A failure past the circuit (the handshake)
         // is the far machine's answer and is the same on every relay.
-        // The nearest placed relay goes before them, never waiting on its measurement
-        // (`hub_carrier_placed.rs`); an answer with none placed leaves the order as it was.
+        // The nearest placed relay goes before them. A dial waits on its measurement only while
+        // none was ever taken (a daemon that just started reopens its kept circuits at once, and
+        // one opened the platform's way stayed there: `Nearest::for_dial`); an answer with none
+        // placed leaves the order as it was.
         let order = placed::dial_order(
-            self.nearest.now(&answer.placed),
+            self.nearest.for_dial(&answer.placed).await,
             self.homes.order(daemon, rehome::candidates(&answer)),
         );
         let mut last = String::from("the hub named no relay");
         let mut found = None;
-        for relay in order {
-            match self.circuit_on(daemon, &relay, &answer, early, &mut stages).await {
+        let mut first: Option<(String, String)> = None;
+        let relays = order.len();
+        for (at, relay) in order.into_iter().enumerate() {
+            // Every relay but the last gets [`FALLBACK_RELAY_CONNECT`] to take the socket; the
+            // last keeps the provider's own bound.
+            let bound = (at + 1 < relays).then_some(FALLBACK_RELAY_CONNECT);
+            match self.circuit_on(daemon, &relay, &answer, early, bound, &mut stages).await {
                 Ok(circuit) => {
                     self.homes.carried(daemon, &relay);
+                    // Which relay a circuit rides, when it is not the first in its order, and
+                    // why the first did not carry: the path a slow circuit took, in the log.
+                    if let Some((skipped, why)) = &first {
+                        stages.fell_back = true;
+                        tracing::info!(
+                            daemon,
+                            relay = %relay,
+                            first = %skipped,
+                            "hub carrier: a circuit rides a fallback relay; the first did not carry: {why}"
+                        );
+                    }
                     found = Some(circuit);
                     break;
                 }
-                Err(e) => last = e,
+                Err(e) => {
+                    if first.is_none() {
+                        first = Some((relay.clone(), e.clone()));
+                    }
+                    last = e;
+                }
             }
         }
         let (link, session) = found.ok_or(last)?;
@@ -89,6 +112,7 @@ impl HubCarrier {
         relay: &str,
         answer: &CarrierAnswer,
         early: bool,
+        connect_bound: Option<Duration>,
         stages: &mut DialStages,
     ) -> Result<(Box<dyn FrameLink>, SessionId), String> {
         let endpoint = relay_url(relay)?;
@@ -121,15 +145,22 @@ impl HubCarrier {
         let provider = if early { provider } else { provider.with_early_connect(false) };
         let session = SessionId(random_16()?);
         let step = Instant::now();
-        let group = provider
-            .connect(ConnectRequest {
-                endpoint,
-                session,
-                lane_policy: LanePolicy::Single,
-                routing: BTreeMap::new(),
-            })
-            .await
-            .map_err(|e| relay_refusal(e.to_string(), self.timings.peer_join))?;
+        let connect = provider.connect(ConnectRequest {
+            endpoint,
+            session,
+            lane_policy: LanePolicy::Single,
+            routing: BTreeMap::new(),
+        });
+        let connected = match connect_bound {
+            Some(bound) => tokio::time::timeout(bound, connect).await.map_err(|_| {
+                format!(
+                    "the relay took no socket within {} ms; the next relay is tried",
+                    bound.as_millis()
+                )
+            })?,
+            None => connect.await,
+        };
+        let group = connected.map_err(|e| relay_refusal(e.to_string(), self.timings.peer_join))?;
         stages.relay = step.elapsed();
         let step = Instant::now();
         let opened = tokio::time::timeout(
@@ -199,6 +230,29 @@ pub(crate) struct CircuitTicket {
     peer: String,
     relay: String,
     state: Mutex<(Option<Zeroizing<String>>, u8)>,
+}
+
+/// How long a relay with another after it in the dial order gets to take a circuit's socket
+/// (WebSocket, TLS and the relay's allocation answer) before the dial moves on. The provider's own
+/// bound is 10 s, and a dial walked the order one relay at a time: when the nearest placed relay
+/// stopped answering its WebSocket, every fresh circuit spent 10 s on it before the fallback
+/// carried. `acpmux machine broker-forward` gives an owner 5 s to answer a ping, so every owner
+/// behind that relay read "down: no ping answer within 5 s" and the forwarded socket answered
+/// nothing (2026-12-11), though the fallback relay carried at once. A healthy relay takes the
+/// socket in 60-100 ms.
+/// Detector: `fallback_relay_connect_bound_is_under_the_broker_ping`.
+pub(crate) const FALLBACK_RELAY_CONNECT: Duration = Duration::from_millis(2_000);
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod fallback_relay_connect_tests {
+    use super::*;
+
+    /// A dial that falls back leaves the broker-forward ping (5 s) time for the next relay.
+    #[test]
+    fn fallback_relay_connect_bound_is_under_the_broker_ping() {
+        assert!(FALLBACK_RELAY_CONNECT * 2 < Duration::from_secs(5));
+        assert!(FALLBACK_RELAY_CONNECT >= Duration::from_millis(1_000));
+    }
 }
 
 /// Relay authentications one Connect ticket serves within one circuit's attempt.

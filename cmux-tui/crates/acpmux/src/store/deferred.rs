@@ -23,7 +23,13 @@
 //! [`MAX_AGE_MS`] after it (or after the call's first record), so a log read while the command
 //! runs is at most that far behind. So every call folds, at the end of the log and at every
 //! record that is not the agent's stream, to what it did before. The live stream is not touched:
-//! clients hear every record as the agent sent it. Every increment stays in the log.
+//! clients hear every record as the agent sent it.
+//!
+//! A command's increments (`_meta.terminal_output_delta`) stay in the log up to [`DELTA_BUDGET`]
+//! bytes per call; past it each update is stored without its increment, noted as
+//! `_meta.acpmux.droppedOutputDelta` (bytes) ([`Deferral::trim_delta`]). Nothing reads them (the
+//! call's content holds the same output), and in two Codex chats on one host (2026-12-09) they were
+//! 77 and 88% of every byte: one log of 344 MiB, one command's increments 86 MiB.
 //!
 //! A held body is written beside the log before its stub is (`Store::keep_held`, one file per call
 //! or turn, in a numbered slot: [`Deferral::slot`]), and removed once the log holds it or something
@@ -60,6 +66,14 @@ const HELD_VERSION: u32 = 1;
 /// The bodies one chat has written beside its log at most; past it a snapshot is stored whole. So
 /// a chat's `held/` never names more files than this, however many calls it runs.
 pub const MAX_HELD_FILES: usize = 64;
+/// The increment bytes (`_meta.terminal_output_delta.data`) one call keeps in the log; past them an
+/// update is stored without its increment. So a command's log grows with its updates, never with
+/// its output.
+pub const DELTA_BUDGET: usize = 64 << 10;
+/// Codex's output increment in an update's `_meta`.
+const DELTA_KEY: &str = "terminal_output_delta";
+/// The note an update stored without its increment carries in `_meta.acpmux`: the increment's bytes.
+const DELTA_NOTE: &str = "droppedOutputDelta";
 
 /// One chat's snapshots held back from its log while newer ones may replace them.
 #[derive(Default)]
@@ -73,6 +87,9 @@ pub struct Deferral {
     /// each with what it is the body of. At most [`MAX_HELD_FILES`] but for those an earlier run
     /// left ([`Deferral::adopt`]).
     written: Vec<(u32, Owner)>,
+    /// Each running call's increment bytes stored so far ([`Deferral::trim_delta`]); a call's entry
+    /// goes at its end, its id's next start, and a prompt's start.
+    deltas: HashMap<String, usize>,
 }
 
 /// What a held body is the body of: a call ([`call_of_msg`]'s key), or a turn's diff (as
@@ -127,6 +144,7 @@ impl Deferral {
             if starts_prompt(dir.as_bytes(), kind.as_bytes()) {
                 // A call id names a call within one prompt (cx-jzhka).
                 self.calls.clear();
+                self.deltas.clear();
             }
             return keep;
         }
@@ -135,6 +153,7 @@ impl Deferral {
         }
         let Some((key, plain)) = call_of_msg(msg) else { return keep };
         if kind == "tool_call" {
+            self.deltas.remove(&key);
             if let Some((held, _)) = self.calls.remove(&key).and_then(|call| call.held) {
                 keep.before.push((UPDATE_KIND, late(held)));
             }
@@ -190,6 +209,46 @@ impl Deferral {
             self.calls.remove(&key);
         }
         keep
+    }
+
+    /// What the log stores for an agent record (`kind`, `msg` as sent) in place of `stored` (the
+    /// message [`Deferral::keep`] gave, None: the record as sent), once its call's increments are
+    /// past [`DELTA_BUDGET`]: the same without `_meta.terminal_output_delta`, noted. Called once per
+    /// record the chat appends live (`Hub::append_at_locked`), never for a copy, so each increment
+    /// counts once.
+    pub fn trim_delta(&mut self, kind: &str, msg: &Value, stored: Option<Value>) -> Option<Value> {
+        if kind != UPDATE_KIND {
+            return stored;
+        }
+        let pointer = "/params/update/_meta/terminal_output_delta/data";
+        let base = stored.as_ref().unwrap_or(msg);
+        let Some(bytes) = base.pointer(pointer).and_then(Value::as_str).map(str::len) else {
+            return stored;
+        };
+        let Some((key, _)) = call_of_msg(msg) else { return stored };
+        let ends = matches!(
+            msg.pointer("/params/update/status").and_then(Value::as_str),
+            Some("completed" | "failed")
+        );
+        let used = if ends {
+            self.deltas.remove(&key).unwrap_or_default().saturating_add(bytes)
+        } else {
+            let used = self.deltas.entry(key).or_default();
+            *used = used.saturating_add(bytes);
+            *used
+        };
+        if used <= DELTA_BUDGET {
+            return stored;
+        }
+        let mut out = stored.unwrap_or_else(|| msg.clone());
+        if let Some(meta) = out.pointer_mut("/params/update/_meta").and_then(Value::as_object_mut) {
+            meta.remove(DELTA_KEY);
+            let acpmux = meta.entry("acpmux").or_insert_with(|| Value::Object(Map::new()));
+            if let Some(acpmux) = acpmux.as_object_mut() {
+                acpmux.insert(DELTA_NOTE.into(), Value::from(bytes));
+            }
+        }
+        Some(out)
     }
 
     /// Every held snapshot and turn diff, to be stored now.

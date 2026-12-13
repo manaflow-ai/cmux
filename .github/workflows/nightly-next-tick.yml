@@ -35,6 +35,11 @@ env:
 jobs:
   request:
     if: github.repository == 'manaflow-ai/cmux'
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # RFD 0021 route by need: attempt 1 takes the nightly's reserved label (no PR job may ask for it), a rerun cmux-linux.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-xl' || github.event_name != 'pull_request' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Thirty minutes (it waits for nightly-next's ref to move after the promote dispatch), and its gh calls wait at most four of them for a rate limit (env below).
@@ -80,15 +85,8 @@ jobs:
             scripts/ci/nightly_next_train_dispatch.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      # A tick refused "API rate limit exceeded for installation" lost its promotion
-      # (2026-10-26, run 40325957281, while /rate_limit showed thousands of calls left).
-      # scripts/ci/gh_budget_wait.sh puts a gh first on PATH that waits instead: until the
-      # reset when a budget reads exhausted, else 60, 120, 240, then 300 s, at most
-      # GH_BUDGET_WAIT_MAX_SECONDS (the job's env) in all, each wait logged. The first refusal also logs GitHub's message and the
-      # token's /rate_limit headers then, to name the limiter.
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 10
+        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 30
 
       # The tick's GitHub calls (tip read, run reads, the promote dispatch, the ref checks) go on the cmux-bot
       # App's own rate budget, not github.token's: the repository's installation budget is shared by every
@@ -166,8 +164,8 @@ jobs:
               exit 0
             fi
           fi
-          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="$sha"
-          echo "asked main's nightly.yml to move nightly-next to $sha"
+          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="tick:$sha"
+          echo "asked main's nightly.yml to move nightly-next to $sha (tick request)"
           # The promote run's result is observable without spending the shared REST budget: it writes
           # nightly-next, so read that ref over authenticated git until it reaches the requested commit.
           # A failed or refused promotion leaves the ref unchanged and fails this tick at the bound.

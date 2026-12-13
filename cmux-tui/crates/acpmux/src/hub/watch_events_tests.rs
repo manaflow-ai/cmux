@@ -257,3 +257,39 @@ fn a_new_watch_looks_back_a_bounded_window_on_a_chat_with_no_result() {
     assert!(start >= last - LAST_TURN_SCAN, "start {start} last {last}");
     assert!(seed(&hub, &session.id, None).seq >= last - LAST_TURN_SCAN);
 }
+
+/// A watch armed on a long chat read it from its first record, in pages, before it reached the
+/// chat's end, and kept the daemon busy while deliveries stalled. The first read starts at the
+/// newest turn; a short chat is read whole as before.
+#[tokio::test]
+async fn a_watch_on_a_long_chat_starts_its_first_read_at_the_newest_turn() {
+    let (hub, session, mut watch) = final_watch();
+    watch.match_text = None;
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "t0"}));
+    for n in 0..(WATCH_JUMP_MIN + 50) {
+        said(&hub, &session, &format!("old {n}"));
+    }
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "t0", "status": "completed"}));
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
+    let newest = hub.events(&session.id, 0, usize::MAX).unwrap().last().unwrap().seq;
+    said(&hub, &session, "new");
+    let cursor = seed(&hub, &session.id, None);
+    watch.cursors.insert(session.id.clone(), cursor);
+    collect(&hub, &mut watch, &session.id).await.unwrap();
+    let c = &watch.cursors[&session.id];
+    assert!(c.jumped, "the first read did not look for the newest turn");
+    assert!(c.seq >= newest, "the cursor is at {} and never passed the old turn ({newest})", c.seq);
+}
+
+#[tokio::test]
+async fn a_watch_on_a_short_chat_reads_it_whole() {
+    let (hub, session, mut watch) = final_watch();
+    watch.match_text = None;
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "t0"}));
+    said(&hub, &session, "old");
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "t0", "status": "completed"}));
+    let cursor = seed(&hub, &session.id, None);
+    watch.cursors.insert(session.id.clone(), cursor);
+    collect(&hub, &mut watch, &session.id).await.unwrap();
+    assert!(!watch.cursors[&session.id].jumped);
+}

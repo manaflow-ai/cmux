@@ -42,6 +42,7 @@ MIX_THREADS = 6
 # A host allows `kern.tty.ptmx_max` terminals (511 by default): the mix starts none when fewer than this many are free.
 PTY_RESERVE = 150
 MIX_ORDER = ("browser", "markdown", "diff", "split", "pinned", "archived", "grouped")
+ON_SCREEN = ("markdown", "diff", "split")  # sent one at a time: the app may want their workspace shown first
 
 NOT_RUN = {
     "cloud and remote machine tabs": "need a signed-in account and a machine to reach: this run has neither",
@@ -111,7 +112,7 @@ def workspace_view(topology: dict, ref: str) -> dict:
     if ws is None:
         return {}
     screens = ws.get("screens") or []
-    return {"id": ws.get("id"), "key": ws.get("key"), "group": ws.get("group"),
+    return {"id": ws.get("id"), "key": ws.get("key"), "handle": ws.get("handle"), "group": ws.get("group"),
             "screens": [s.get("id") for s in screens], "zoomed": [s.get("zoomed_pane") for s in screens if s.get("zoomed_pane")],
             "panes": [{"id": p.get("id"), "selected_tab": p.get("selected_tab"), "dock": p.get("dock"),
                        "tab_groups": [g.get("id") for g in p.get("tab_groups") or []],
@@ -158,6 +159,23 @@ def census(topology: dict) -> dict:
             "workspaces_with_more_tabs": many_tabs, "workspaces_with_more_panes": many_panes,
             "workspaces_in_a_group": grouped, "sidebar_groups": len(topology.get("workspace_groups") or []),
             "pinned_tabs": pinned_tabs, "windows": len(topology.get("windows") or [])}
+
+
+def names_of(workspace: dict) -> list:
+    """Every id a workspace answers to in the topology: the sidebar's row key holds one of them (pure)."""
+    return [str(workspace[k]) for k in ("key", "id", "handle") if len(str(workspace.get(k) or "")) >= 8]
+
+
+def row_of(rows: list, names: list):
+    """The sidebar row (`debug.sidebar_rows`) of the workspace with `names`: its key is the list's own description of
+    the row, which holds the workspace's key, so a name inside the key is the match (pure)."""
+    for fits in (lambda key, name: key == name, lambda key, name: key.endswith((name, name + ")", name + '")')),
+                 lambda key, name: name in key):
+        for name in names:
+            found = [r for r in rows if fits(str(r.get("key") or ""), name)]
+            if len(found) == 1:
+                return found[0]
+    return None
 
 
 def clamp(value, low, high):
@@ -300,13 +318,32 @@ class Session:
             self.arm.act("nextSurface")
         return {"error": f"closeTab took no tab:{tab} ({first['error']}) and the tab could not be selected"}, "none"
 
-    def sidebar_row(self, key):
-        """The sidebar's own row of a workspace (`debug.sidebar_rows`), and the layout items that name it."""
+    def sidebar(self):
+        """(rows, layout items, error) of the sidebar's own report (`debug.sidebar_rows`), every window's."""
         report = self.arm.call("debug.sidebar_rows", timeout=120)
-        rows = [r for w in report.get("windows") or [] if isinstance(w, dict) for r in w.get("rows") or [] if isinstance(r, dict)]
-        items = [i for w in report.get("windows") or [] if isinstance(w, dict) for i in w.get("items") or [] if isinstance(i, dict)]
-        row = next((r for r in rows if r.get("key") == key), None)
-        return row, [i for i in items if i.get("ref") == key or (row or {}).get("item") in (i.get("id"), i.get("ref"))], {"rows": len(rows), "items": len(items), "error": why(report) or None}
+        windows = [w for w in report.get("windows") or [] if isinstance(w, dict)]
+        rows = [r for w in windows for r in w.get("rows") or [] if isinstance(r, dict)]
+        items = [i for w in windows for i in w.get("items") or [] if isinstance(i, dict)]
+        return rows, items, why(report) or None
+
+    def sidebar_row(self, names: list):
+        """The sidebar's own row of a workspace, and the layout items that name it."""
+        rows, items, error = self.sidebar()
+        row = row_of(rows, names)
+        item = (row or {}).get("item")
+        named = [i for i in items if any(n in str(i.get("ref") or "") for n in names) or (item and item in (i.get("id"), i.get("ref")))]
+        return row, named, {"rows": len(rows), "items": len(items), "error": error}
+
+    def names(self, ref: str) -> list:
+        return names_of(next((w for w in self.topo().get("workspaces") or [] if w.get("id") == ref), {})) or [ref]
+
+    def group_of(self, ref: str):
+        """The sidebar group a workspace sits in: the topology's when it says one, else its sidebar row's."""
+        ws = next((w for w in self.topo().get("workspaces") or [] if w.get("id") == ref), {})
+        if ws.get("group"):
+            return ws["group"]
+        row = row_of(self.sidebar()[0], names_of(ws) or [ref])
+        return (row or {}).get("group")
 
 
 # ---------------------------------------------------------------- the kinds
@@ -408,6 +445,7 @@ def toggle_kind(session: Session, out: dict, kind: str, on, off, read, rounds: i
     row["read_back"] = {"before": before, "made": made, "undone": undone, "after": read()}
     row["read_back_ok"] = None if made is None or made == before else (undone == before and row["read_back"]["after"] == before)
     out["rows"][kind] = row
+    session.learned[kind] = {"read_back_ok": row["read_back_ok"]}
     return row
 
 
@@ -546,13 +584,12 @@ def sidebar_kinds(session: Session, out: dict, rounds: int):
             out["not_created"][name] = "the two workspaces to act on were not made (workspace.newAtBottom)"
     else:
         one, two = scratch
-        key = lambda ref: workspace_view(session.topo(), ref).get("key")  # noqa: E731
         group_rows(session, out, one, two, rounds)
-        one_key = key(one)
+        one_names = session.names(one)
         pin = lambda flag: session.run("palette.toggleWorkspacePin", ids={"workspace": one}, focus=False, pinned=flag)  # noqa: E731
 
         def pinned():
-            row, items, seen = session.sidebar_row(one_key)
+            row, items, seen = session.sidebar_row(one_names)
             if seen["error"] or not seen["rows"]:
                 return None
             row = row or {}
@@ -560,7 +597,7 @@ def sidebar_kinds(session: Session, out: dict, rounds: int):
                     "row_y": (row.get("frame") or {}).get("y"), "listed": bool(row)}
         toggle_kind(session, out, "pinned workspace", lambda: pin(True), lambda: pin(False), pinned, rounds,
                     extra={"action": "palette.toggleWorkspacePin"}, sure=False)
-        archive_rows(session, out, two, key(two), rounds)
+        archive_rows(session, out, two, session.names(two), rounds)
     topology1 = session.topo()
     for ref in [w.get("id") for w in topology1.get("workspaces") or [] if w.get("id") not in spaces0]:
         session.run("closeWorkspace", ids={"workspace": ref}, focus=False, confirm=True)
@@ -575,6 +612,7 @@ def group_rows(session: Session, out: dict, one: str, two: str, rounds: int):
     groups_now = lambda: {g.get("id"): g for g in session.topo().get("workspace_groups") or []}  # noqa: E731
     before = groups_now()
     made: list = []
+    was = {ref: session.group_of(ref) for ref in (one, two)}
 
     def create(_i):
         reply = session.run("newWorkspaceGroup", ids={"workspace": one}, focus=False, name="bench kinds")
@@ -586,16 +624,19 @@ def group_rows(session: Session, out: dict, one: str, two: str, rounds: int):
         out["not_created"][kind] = row["create"].get("error") or "newWorkspaceGroup ran and the app lists no more groups"
     else:
         group = made[0]
-        member = lambda ref: workspace_view(session.topo(), ref).get("group")  # noqa: E731
-        row["member_read_back"] = member(one) == group
+        member = session.group_of
+        # The sidebar names a group its own way, so membership is "the row's group is the first member's".
+        home = member(one)
+        row["group"] = {"topology": group, "sidebar_row_of_first_member": home, "rows_before": was}
+        row["member_read_back"] = bool(home) and home != was[one]
         move = lambda: session.run("moveWorkspaceToGroup", ids={"workspace": two}, focus=False, need=("group",), group=group)  # noqa: E731
         leave = lambda: session.run("removeWorkspaceFromGroup", ids={"workspace": two}, focus=False)  # noqa: E731
         row["move_in"] = arm.one_action(f"kind {kind} move in", lambda _i: move(), 1)
         settle()
-        row["moved_read_back"] = member(two) == group
+        row["moved_read_back"] = bool(home) and home != was[two] and member(two) == home
         row["move_out"] = arm.one_action(f"kind {kind} move out", lambda _i: leave(), 1)
         settle()
-        row["removed_read_back"] = member(two) != group
+        row["removed_read_back"] = member(two) != home
         row["switch"] = arm.one_action(f"kind {kind} in and out", lambda i: move() if i % 2 == 0 else leave(), rounds * 2)
         row["close"] = arm.one_action(f"kind {kind} ungroup", lambda _i: session.run("workspaceGroup.ungroup", ids={"workspace-group": group},
                                                                                       focus=False), 1)
@@ -615,23 +656,57 @@ def group_rows(session: Session, out: dict, one: str, two: str, rounds: int):
         "made a group of one workspace by target (ungrouped again); a selection of several needs a person's clicks"
 
 
-def archive_rows(session: Session, out: dict, ref: str, key, rounds: int):
+def daemon_archive_marks(session: Session) -> dict:
+    """How many archived marks the daemon's own sidebar document holds now (`sidebar.get`, read through the bundle's
+    cmux-tui, not through the app's rows): {"archived_marks", "bytes"} or {"error"}."""
+    arm = session.arm
+    tui = os.path.join(os.path.dirname(arm.bench.cli), "cmux-tui")
+    try:
+        done = subprocess.run([tui, "--app-socket", arm.bench.socket, "--json", "raw", "operation", "sidebar.get",
+                               "--params-json", '{"machine":"current","session":"current"}'],
+                              capture_output=True, text=True, timeout=60, env=arm.cli_env(), check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"error": str(error)[:200]}
+    if done.returncode != 0:
+        return {"error": (done.stdout + done.stderr).strip()[-300:]}
+    text = done.stdout
+    import re
+    return {"archived_marks": len(re.findall(r'"archived"\s*:\s*true', text)) + len(re.findall(r'"(?:kind|section|state)"\s*:\s*"archived?"', text)),
+            "mentions_archive": text.count("archiv"), "bytes": len(text)}
+
+
+def archive_rows(session: Session, out: dict, ref: str, names: list, rounds: int):
     kind = "archived workspace"
     toggle = lambda: session.run("workspace.toggleArchive", ids={"workspace": ref}, focus=False)  # noqa: E731
 
     def archived():
-        row, _items, seen = session.sidebar_row(key)
+        row, _items, seen = session.sidebar_row(names)
         if seen["error"] or not seen["rows"]:
             return None
         return "not listed" if row is None else bool(row.get("archived"))
-    item = (session.sidebar_row(key)[0] or {}).get("item")  # read now: an archived row may leave the list
+    item = (session.sidebar_row(names)[0] or {}).get("item")  # read now: an archived row may leave the list
+    # One toggle read at both ends, before the measured rows: the app's own row (`debug.sidebar_rows`) and the
+    # daemon's sidebar document (`sidebar.get` through the bundle's cmux-tui), so a report can tell an archive that
+    # did not happen from one that happened and is not shown.
+    doc0, row0 = daemon_archive_marks(session), archived()
+    refused = why(toggle())
+    settle(1.0)
+    doc1, row1 = daemon_archive_marks(session), archived()
+    out["archive_probe"] = {"refusal": refused or None, "row_archived": {"before": row0, "after": row1},
+                            "daemon_document": {"before": doc0, "after": doc1},
+                            "reading": ("refused" if refused else "archived in the daemon and shown" if row1 is True
+                                        else "archived in the daemon, not shown by the app's row" if (doc1.get("archived_marks") or 0) > (doc0.get("archived_marks") or 0)
+                                        else "not archived in the daemon either")}
+    if not refused and (row1 is True or (doc1.get("archived_marks") or 0) > (doc0.get("archived_marks") or 0)):
+        toggle()  # back as it was
+        settle(1.0)
     row = toggle_kind(session, out, kind, toggle, toggle, archived, rounds, extra={"action": "workspace.toggleArchive", "item_before": item})
     if row is None:
         return
     # Restore Archived Workspace, by the archived row's own item id (never "all": the seed's archived ones stay).
     if archived() is False and not why(toggle()):
         settle()
-        item = (session.sidebar_row(key)[0] or {}).get("item") or row.get("item_before")
+        item = (session.sidebar_row(names)[0] or {}).get("item") or row.get("item_before")
         reply = session.run("workspace.restoreArchived", focus=False, need=("item",), item=item) if item else {"error": "the archived row names no item"}
         settle()
         row["restore"] = {"action": "workspace.restoreArchived", "item": item, "refusal": why(reply) or None, "restored": archived() is False}
@@ -676,6 +751,12 @@ def run(arm, entries, out: dict, rounds: int):
     """Every kind of this file, in the bench workspace: rows in `out["rows"]`, the rest in `out["not_created"]`."""
     session = Session(arm, entries)
     arm.kinds_session = session
+    if not workspace_view(session.topo(), arm.bench_ws):
+        for name in KINDS:
+            out["not_created"][name] = f"the bench workspace {arm.bench_ws} is no longer in the session: nothing to make it in"
+        out["not_created"].update(NOT_RUN)
+        arm.say(f"kinds: NOT RUN: the bench workspace {arm.bench_ws} is no longer in the session")
+        return
     files = session.files()
     steps = [
         ("settings page", lambda: page_kind(session, out, "settings page", [("openSettings", {}, (), True), ("openSettings", {}, (), False)], rounds)),
@@ -706,6 +787,9 @@ def run(arm, entries, out: dict, rounds: int):
         ("extension pane", lambda: extension_kind(session, out, rounds)),
     ]
     for name, step in steps:
+        if not workspace_view(session.topo(), arm.bench_ws):
+            out["not_created"][name] = f"the bench workspace {arm.bench_ws} is no longer in the session (an earlier kind took it)"
+            continue
         try:
             step()
         except Exception as error:  # noqa: BLE001  one kind's failure must not lose the others' rows
@@ -736,11 +820,11 @@ def combos(arm) -> dict:
     session = getattr(arm, "kinds_session", None) or Session(arm)
     out: dict = {}
     skipped: dict = {}
-    if "palette.toggleTabPin" in session.cat:
+    if "palette.toggleTabPin" in session.cat and (session.learned.get("pinned tab") or {}).get("read_back_ok") is not False:
         pin = lambda: session.run("palette.toggleTabPin", focus=True)  # noqa: E731  the focused tab, on and off
         out["kind_pin_tab"] = [("pin_tab", pin), ("unpin_tab", pin)]
     else:
-        skipped["kind_pin_tab"] = "palette.toggleTabPin is not in action.list"
+        skipped["kind_pin_tab"] = "palette.toggleTabPin is not in action.list, or the kinds phase could not unpin a tab again"
 
     def pane_combo(name, make, steps):
         """A pane made for the combo, the steps aimed at it, then closed: by its id, never the focused pane's."""
@@ -770,8 +854,13 @@ def combos(arm) -> dict:
             pane = made.pop()
             return session.run("closePane", ids={"pane": pane}, focus=pane is None)
         out[name] = [("kind_new_pane", create)] + [(step, aimed(action)) for step, action in steps] + [("kind_close_pane", close)]
-    pane_combo("kind_zoom", ("splitRight", "new.terminal.right"), [("zoom", "toggleSplitZoom"), ("unzoom", "toggleSplitZoom")])
-    pane_combo("kind_dock", ("newColumn", "new.terminal.columnRight"), [("dock", "column.dock"), ("undock", "column.undock")])
+    for name, kind, make, steps in (
+            ("kind_zoom", "zoomed pane", ("splitRight", "new.terminal.right"), [("zoom", "toggleSplitZoom"), ("unzoom", "toggleSplitZoom")]),
+            ("kind_dock", "docked column", ("newColumn", "new.terminal.columnRight"), [("dock", "column.dock"), ("undock", "column.undock")])):
+        if (session.learned.get(kind) or {}).get("read_back_ok") is True:
+            pane_combo(name, make, steps)
+        else:
+            skipped[name] = "this arm's kinds phase did not put it on and take it off again, read back, so a burst is not sent it"
 
     for kind, name in (("settings page", "settings"), ("markdown page", "markdown"), ("diff page", "diff")):
         how = session.learned.get(kind)
@@ -883,7 +972,12 @@ def mix(arm, began: float) -> dict:
         known = {x.get("id") for x in session.topo().get("workspace_groups") or []}
         reply = session.run("newWorkspaceGroup", ids={"workspace": chunk[0]}, focus=False, name=f"mix {g + 1}")
         note("grouped", reply)
-        group = next((x.get("id") for x in session.topo().get("workspace_groups") or [] if x.get("id") not in known), None)
+        group = None
+        for _ in range(8):  # the group shows in the topology a moment after the action answers
+            group = next((x.get("id") for x in session.topo().get("workspace_groups") or [] if x.get("id") not in known), None)
+            if group or reply.get("error"):
+                break
+            time.sleep(0.3)
         if not group:
             continue
         groups.append({"id": group, "leader": chunk[0], "asked": len(chunk)})
@@ -897,6 +991,8 @@ def mix(arm, began: float) -> dict:
     for name, send in senders.items():
         if name == "diff" and not files.get("repo"):
             counts[name]["errors"].append(files.get("repo_error") or "no repository")
+            continue
+        if name in ON_SCREEN:
             continue
         tasks[name] += [lambda ref=refs[index], send=send: send(ref) for index in picks[name]]
     queue = iter(interleave([[(name, task) for task in tasks[name]] for name in MIX_ORDER]))
@@ -919,15 +1015,34 @@ def mix(arm, began: float) -> dict:
         thread.start()
     for thread in pool:
         thread.join(MIX_SECONDS + 150)
+    # A file page or a split is refused for a pane no window shows ("is not shown in any window"): for those the
+    # workspace is shown first, one at a time, and the workspace that was in front is shown again after.
+    front = (session.topo().get("focus") or {}).get("workspace")
+    shown: dict = {}
+    for name, ref in interleave([[(name, refs[i]) for i in picks[name]] for name in ON_SCREEN]):
+        if time.monotonic() > deadline or (name == "diff" and not files.get("repo")):
+            continue
+        reply = senders[name](ref)
+        if "not shown" in str(reply.get("error") or ""):
+            shown[name] = shown.get(name, 0) + 1
+            arm.act("goToWorkspace", workspace=ref)
+            for _ in range(3):
+                reply = senders[name](ref)
+                if "not shown" not in str(reply.get("error") or ""):
+                    break
+                time.sleep(0.3)
+        note(name, reply)
+    if shown and front:
+        arm.act("goToWorkspace", workspace=front)
+    out["shown_first"] = shown
     out["calls_seconds"] = round(time.monotonic() - began, 1)
     time.sleep(8)  # the last opens land before the read
 
     # What the app says is there now.
     topology = session.topo()
     after = {w.get("id"): w for w in topology.get("workspaces") or []}
-    report = arm.call("debug.sidebar_rows", timeout=120)
-    rows = {r.get("key"): r for w in report.get("windows") or [] if isinstance(w, dict) for r in w.get("rows") or [] if isinstance(r, dict)}
-    items = {i.get("ref") for w in report.get("windows") or [] if isinstance(w, dict) for i in w.get("items") or [] if isinstance(i, dict)}
+    rows, items, sidebar_error = session.sidebar()
+    row = lambda ref: row_of(rows, names_of(after.get(ref) or before.get(ref) or {}) or [ref])  # noqa: E731
 
     def grew(ref, what):
         a, b = before.get(ref) or {}, after.get(ref) or {}
@@ -937,21 +1052,40 @@ def mix(arm, began: float) -> dict:
 
     def local_page(ref):
         return any(str(t.get("url") or "").startswith("http://127.0.0.1") for p in panes_of(after.get(ref) or {}) for t in p.get("tabs") or [])
+
+    def in_group(ref, g):
+        """In the group by the topology, or by the sidebar: the row lists in the same group as the group's first member."""
+        home = (row(g["leader"]) or {}).get("group")
+        return (after.get(ref) or {}).get("group") == g["id"] or bool(home) and (row(ref) or {}).get("group") == home
+    for g in groups:
+        g["sidebar_group"] = (row(g["leader"]) or {}).get("group")
+        g["members"] = sum(1 for ref in members if in_group(ref, g))
     read: dict = {
         "browser": sum(1 for i in picks["browser"] if local_page(refs[i])),
         "markdown": sum(1 for i in picks["markdown"] if grew(refs[i], "tabs")),
         "diff": sum(1 for i in picks["diff"] if grew(refs[i], "tabs")),
         "split": sum(1 for i in picks["split"] if grew(refs[i], "panes")),
-        "grouped": sum(1 for g in groups for ref in members if (after.get(ref) or {}).get("group") == g["id"]),
+        "grouped": sum(g["members"] for g in groups),
     }
     if rows:
-        key = lambda ref: (after.get(ref) or before.get(ref) or {}).get("key")  # noqa: E731
-        read["archived"] = sum(1 for i in picks["archived"] if (rows.get(key(refs[i])) or {}).get("archived") is True)
-        read["pinned"] = sum(1 for i in picks["pinned"] if key(refs[i]) in items or refs[i] in items)
-        read["sidebar_rows_listed"] = len(rows)
+        item_refs = " ".join(str(i.get("ref") or "") + " " + str(i.get("id") or "") for i in items)
+        named = lambda ref: any(n in item_refs for n in names_of(after.get(ref) or {}) or [ref]) or bool(  # noqa: E731
+            (row(ref) or {}).get("item") and str((row(ref) or {}).get("item")) in item_refs)
+        read["archived"] = sum(1 for i in picks["archived"] if (row(refs[i]) or {}).get("archived") is True)
+        read["archived_rows_not_listed"] = sum(1 for i in picks["archived"] if row(refs[i]) is None)
+        read["pinned"] = sum(1 for i in picks["pinned"] if named(refs[i]))
+        read["sidebar_rows_listed"], read["sidebar_layout_items"] = len(rows), len(items)
+        read["sidebar_rows_archived"] = sum(1 for r in rows if r.get("archived") is True)
     else:
         read["archived"] = read["pinned"] = None
-        read["sidebar_note"] = f"debug.sidebar_rows listed no row: {why(report) or 'an empty report'}"
+        read["sidebar_note"] = f"debug.sidebar_rows listed no row: {sidebar_error or 'an empty report'}"
+    # What the sidebar's report looks like, so a read that found nothing can be told from a state that is not there.
+    keep = ("key", "title", "group", "item", "kind", "archived", "in_list", "row_state")
+    sample = [refs[i] for name in ("pinned", "archived", "grouped") for i in picks[name][:1]]
+    out["sidebar_sample"] = {"rows": [{k: r.get(k) for k in keep} for r in rows[:2]],
+                             "asked": {ref: {"names": names_of(after.get(ref) or before.get(ref) or {}),
+                                             "row": {k: (row(ref) or {}).get(k) for k in keep} if row(ref) else None} for ref in sample},
+                             "items": [{k: i.get(k) for k in ("id", "ref_kind", "ref", "region", "section")} for i in items[:6]]}
     gained: dict = {}
     for name in ("browser", "markdown", "diff", "split"):
         for index in picks[name]:
@@ -964,7 +1098,7 @@ def mix(arm, began: float) -> dict:
                 "not_sent": {name: counts[name]["asked"] - counts[name]["sent"] for name in MIX_ORDER
                              if counts[name]["asked"] > counts[name]["sent"]},
                 "refusals": {name: counts[name]["errors"] for name in MIX_ORDER if counts[name]["errors"]},
-                "read_back": read, "groups": [dict(g, members=sum(1 for w in after.values() if w.get("group") == g["id"])) for g in groups],
+                "read_back": read, "groups": groups,
                 "tabs_gained_by_kind": dict(sorted(gained.items())), "census_after": census(topology),
                 "pty_after": dict(zip(("free", "limit", "in_use"), pty_room()))})
     time.sleep(7)  # the mix's own writes land before the idle window
@@ -1007,6 +1141,10 @@ def self_test() -> int:
     assert count["tabs_by_kind"] == {"agent": 1, "browser": 1, "page:cmux.settings": 1, "terminal": 1}, count
     assert (count["workspaces_with_more_tabs"], count["workspaces_with_more_panes"], count["workspaces_in_a_group"]) == (1, 1, 1)
     assert sig({"kind": "page", "page": "p", "title": "t" * 90})["title"] == "t" * 60
+    rows = [{"key": "workspace(k1)", "group": "g"}, {"key": "workspace(k2)"}, {"key": "group(g)"}, {"key": "tab(k1/t9)"}]
+    assert names_of({"key": "0123456789", "id": "ws_1", "handle": "7"}) == ["0123456789"] and names_of({}) == []
+    assert row_of(rows, ["k1", "ws_1"]) is rows[0]  # the row that ends with the key, not the tab row that holds it
+    assert row_of(rows, ["ws_2", "k2"]) is rows[1] and row_of(rows, ["k9"]) is None and row_of(rows, ["k"]) is None  # several rows hold "k"
 
     big = mix_plan(1500, 400)
     assert big == {"browser": 30, "markdown": 15, "diff": 15, "split": 12, "pinned": 5, "archived": 5, "grouped": 120, "groups": 6}, big

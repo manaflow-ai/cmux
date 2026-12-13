@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
+import type { ModelSwitch } from "../model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -19,7 +20,7 @@ afterAll(async () => {
   dom.window.close();
 });
 
-type Row = { id: string; kind: string; text?: string };
+type Row = { id: string; kind: string; text?: string; modelSwitch?: ModelSwitch };
 type Shown = { rows: Row[]; forkPending?: { since: number } };
 
 /// A client whose fork waits for `answer`, and every request it sent besides.

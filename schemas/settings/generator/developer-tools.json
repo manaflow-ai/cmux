@@ -4,6 +4,7 @@
   "type": "DeveloperToolsSettingsSchema",
   "lists": {
     "developerTools": ["descriptors", null],
+    "pointAtElement": ["pointAtElement", null],
     "internalDeveloperMode": ["internalDeveloperMode", null]
   }
 }

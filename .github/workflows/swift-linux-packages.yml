@@ -37,6 +37,7 @@ on:
       # Files outside the kit its listed test targets read (scripts/ci/swift_linux_reach.py EXTRA_INPUTS).
       - cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
       - cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+      - cmux-next-ios/contract/telemetry/connection_window.json
       - cmux-next-ios/verify/agent-cli-hybrid/**
       - schemas/deeplinks/agent-link.json
       - schemas/notice-timing/notice-timing.json
@@ -77,6 +78,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: swift-linux-packages
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # Which groups a pull request's change can fail (scripts/ci/swift_linux_reach.py): a group runs when the
   # diff touches one of its packages or a package one of them reaches through `.package(path:)`, and the
   # listed group sends only the reached rows of the list to the fleet. Before, every pull request the router
@@ -90,6 +98,7 @@ jobs:
     outputs:
       groups: ${{ steps.reach.outputs.groups || '*' }}
       listed: ${{ steps.reach.outputs.listed || '*' }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the merge commit and its base
         if: github.event_name == 'pull_request'
@@ -98,6 +107,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Reach
         id: reach
         if: github.event_name == 'pull_request'
@@ -113,6 +129,12 @@ jobs:
     needs: plan
     # A failed or skipped plan never skips a group: REACHED is then 1 for every group.
     if: ${{ !cancelled() }}
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
+    # the client sends it again by the public route with the run's OIDC token
+    # (tests/test_ci_linux_controller_jobs_oidc.py).
+    permissions:
+      contents: read
+      id-token: write
     # Runs on every pull request the router starts it for: these suites run here instead of on a Mac, so a
     # red here is the only place a pull request learns it broke one.
     # 32 vCPU: swift build compiles a package's modules in parallel (tests/test_ci_linux_compile_runners.py);
@@ -126,6 +148,21 @@ jobs:
     timeout-minutes: ${{ matrix.group == 'listed' && 45 || 30 }}
     # A group the change cannot fail starts no container and skips every step (REACHED below).
     env:
+      # Shared tests one self-contained package. Keep every manifest the existing cache key reads.
+      SHARED_SPARSE_CHECKOUT: |
+        /Packages/Shared/CmuxSentryTelemetry/
+        /Packages/**/Package.swift
+        /Packages/**/Package.resolved
+        /vendor/stack-auth-swift-sdk-prerelease/**/Package.swift
+        /vendor/stack-auth-swift-sdk-prerelease/**/Package.resolved
+        /cmux-next-ios/**/Package.swift
+        /cmux-next-ios/**/Package.resolved
+        /scripts/ci/apt-retry.sh
+        /scripts/ci/ensure-swift.sh
+        /scripts/ci/timeout.sh
+        /scripts/ci/swift-linux-packages.txt
+        /scripts/ci/swift-test-debug-info.sh
+        /scripts/ci/api_call_log/
       REACHED: ${{ (needs.plan.result != 'success' || needs.plan.outputs.groups == '*' || contains(needs.plan.outputs.groups, format('"{0}"', matrix.group))) && '1' || '' }}
       # The list's rows the listed group runs: `*` for every row, else their package directories.
       LISTED_ROWS: ${{ needs.plan.result == 'success' && needs.plan.outputs.listed || '*' }}
@@ -187,6 +224,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
+          sparse-checkout: ${{ matrix.group == 'shared' && env.SHARED_SPARSE_CHECKOUT || '' }}
+          sparse-checkout-cone-mode: ${{ matrix.group != 'shared' }}
 
       - name: Discard the workspace repository after a failed checkout
         if: steps.checkout.outcome == 'failure'
@@ -199,6 +238,12 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # python3 for the lane's watchdog; CmuxMobilePairedMac links the system SQLite and CmuxVNC the system
       # zlib, and the image ships only their runtimes. CmuxNext's ChromiumRuntime tests pack and unpack
       # .tar.xz with the system tar: macOS's bsdtar reads xz itself, GNU tar here needs xz-utils. CmuxNext's
@@ -433,10 +478,17 @@ jobs:
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
       - name: Install python3
@@ -450,7 +502,7 @@ jobs:
     name: Mac fallback plan
     needs: swift-linux-packages
     if: always() && !cancelled() && github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
@@ -488,9 +540,24 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
+    # the client sends it again by the public route with the run's OIDC token
+    # (tests/test_ci_linux_controller_jobs_oidc.py).
+    permissions:
+      contents: read
+      id-token: write
+    # No overflow switch: its whole work is the tailnet-only controller, and an overflow VM is no tailnet peer (run
+    # 48241880444 took an overflow VM and failed "has no route to the controller"). The owned cmux-linux
+    # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }} # owned-only: the tailnet-only controller
     timeout-minutes: 40
+    # The permissions above (id-token: write) give the run's own OIDC token, this job's credential to the controller
+    # (RFD 0253, /github/ci): the controller verifies it against GitHub's keys and admits only this run's own steps of
+    # this repository's commit, a fork's run never.
     env:
+      # The fleet client reaches the controller's /github/ci route on the tailnet API with the run's OIDC token.
+      CMUX_CI_REACH: public
+      CMUX_CI_PUBLIC_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}/github/ci
       # Restates runs-on's fleet branch for the steps.
       VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '0' }}
     defaults:
@@ -513,6 +580,13 @@ jobs:
         if: env.VIA_STEP != '1'
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.VIA_STEP == '1'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # CmuxMobileKit's binary target, Frameworks/CmuxMobileLinkFFI.xcframework, is gitignored; Linux strips it
       # (CMUX_SWIFTPM_TARGET_LINUX), the Mac manifest needs it, so without it the rerun stopped at "does not contain
       # a binary artifact" (run 45819272661). It comes from cmux-next-ios-kit.yml's caches (same keys), else is built.
@@ -521,6 +595,11 @@ jobs:
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          # The controller refuses this owned cmux-linux container's submit by host identity (403 "admitted by
+          # tag:macbuilder alone", macbuilder_scope.go, 2026-12-06), and the client's auto reach falls to the public
+          # route only on no route, not on that 403 (cmuxterm-hq #53200 adds it), so every row failed before it was
+          # sent (run 48502269885). The run's OIDC token on the public route (RFD 0253) carries all of .
+          CMUX_CI_REACH: public
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # This job's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
           JOB_MINUTES: "40"
@@ -528,7 +607,14 @@ jobs:
           set -uo pipefail
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
-          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 || exit 1
+          # A runner the tailnet controller does not answer (a cmux-runner-pool-* VM is off the tailnet: job
+          # 150593756417 on w1c-0014-2, 2026-12-12, "has no route to the controller" 5 times in a row) fetches the
+          # client through the controller's public route with the run's OIDC token (cmux-infra#6233), and every later
+          # call goes there too: the job's CMUX_CI_PUBLIC_URL above is the tailnet address.
+          public=()
+          if grep -q 'PUBLIC_MARK' scripts/ci/fleet_client_fetch.py; then public=(--public https://gh-events.cmux.com/github/ci); fi
+          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 ${public[@]+"${public[@]}"} || exit 1
+          if [[ -s "$client/public-route" ]]; then export CMUX_CI_PUBLIC_URL="$(<"$client/public-route")"; fi
           # A 30 min queue plus a 35 min run outlived the 40 min job, which lost every row's verdict and
           # log; each row's wait gets what is left of the job, 300 s kept for the summary.
           deadline=$(( ${JOB_STARTED_AT:-$(date +%s)} + JOB_MINUTES * 60 - 300 ))
@@ -544,8 +630,11 @@ jobs:
               # --arg (HTTP 400 "arg \"\" is not allowed"), so every such row failed before it was sent (run
               # 47550391938, CmuxConnectivityTelemetry and CmuxMobileKit). The rerun script reads a missing
               # third argument as no filter.
+              # Mac fallback rows are pull-request recovery work. Rank them with PR jobs and give each row the
+              # same deadline as its timeout budget, so a busy Mac queue cannot consume the whole job before the
+              # row gets a chance to run.
               bash scripts/ci/timeout.sh --kill-after=30 "$left" \
-                python3 "$client/ci-client.py" run --class light --kinds mac \
+                python3 "$client/ci-client.py" run --class light --kinds mac --priority pr --deadline "${budget}s" \
                 --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?

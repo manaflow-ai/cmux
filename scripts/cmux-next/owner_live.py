@@ -607,9 +607,11 @@ def tag_hint(area: str, cell: str) -> str:
     return _slug(re.split(r"[,(;]", area or "", maxsplit=1)[0]) or _slug(area) or "AREA"
 
 
-def is_fallback(how: str) -> bool:
-    """A holder() answer that is the Performance Lead or the coordinator standing in, not the area's own holder."""
-    return "; the " in how
+def is_fallback(how: str, who: str = "") -> bool:
+    """A holder() answer that is the Performance Lead or the coordinator standing in, not the area's own holder. A
+    coordinator session (its name says so) that carries an area's `owns=` tag among its many is a stand-in too: the
+    notice asks for no action, and it reached the coordinator on every push to that area."""
+    return "; the " in how or bool(re.search(r"coord", _short(who or ""), re.I))
 
 
 def unheld_notice(area: str, cell: str, files: list[str], head: str, branch: str | None, doc: str) -> str:

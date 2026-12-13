@@ -37,7 +37,9 @@ What stays, and why:
   connections, and a phone never claiming the Mac app's install identity or another device's.
 - **The approval step.** Settings > Mobile > Allow iPhone Connections
   (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
-  prompt, `mobile.autoApprovePhones` off, and removing a phone. A phone never approves a pairing:
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. The phone's copy that sends the
+  person to that prompt ("Pair again, then click Allow on the Mac" for a Mac that hasn't approved
+  it, `MacWorkspacesRefusal`) is part of this step. A phone never approves a pairing:
   hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
   approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
   phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
@@ -45,7 +47,9 @@ What stays, and why:
   Mac's approver key) and the folders other remote clients start chats in stay settings the
   person changes on the Mac.
 - **The person's own choices on the Mac.** The per-phone Full access switch (Settings > Devices; on
-  by default; a phone whose Full access the person turned off gets acpmux's Web rules), the per-chat
+  by default; a phone whose Full access the person turned off gets acpmux's Web rules, on its
+  `daemon` and `chief` lanes too, and says so with copy it has: a refused folder trust answer reads
+  as Not Now, a start outside the Web roots as a folder a chat can't start in), the per-chat
   Remote Control switch (every chat exposed by default), the organization's
   `sessions.allowFullAccess = false` (MDM), and incognito workspaces, which no remote device lists.
   Other switches that let a phone act (`mobile.siteDataHandoff`, `mobile.startFromPhone`,
@@ -88,7 +92,11 @@ where a section below says otherwise, this section wins.
   or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
-  (`via: cloud-mobile`) is held to the same rules as the Mac's own.
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from the phone
+  (Full access on) follows the Mac pane's folder rule: never `/` or a folder above home, and home
+  only with `homeConfirmed`, once the person chose it as the chat's folder
+  (`remote_guard/home_rule.rs`); a Web client is refused every trust answer, and home and above stay
+  outside its roots, so its refusal does not say which folder is home.
 - **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
   refuses nothing on its own").
 - **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
@@ -97,10 +105,54 @@ where a section below says otherwise, this section wins.
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
   credential, as before. Turning its Full access off ends its open connections, and it connects
-  again under acpmux's Web rules. What it sent as the app and that has not run yet (a queued
-  prompt, a steer its agent reads only after the turn it went into ended) is refused then with
-  `remote.full_access_ended` (`Hub::phone_as_app_ended`); the phone sends it again under the
-  rules it has now.
+  again under acpmux's Web rules. Its own turn that runs then ends, in any mode. What it sent as
+  the app and that has not run yet is refused then with `remote.full_access_ended`
+  (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
+  before its turn showed, a steer its agent has not read (taken back), a message a bridged
+  chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
+  the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
+  hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
+  carries the continuation's words, also after a restart). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
+  checked again as it runs, also when it runs later: a carried turn at every carry, a first send
+  or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
+  editor's or sender's device).
+- **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
+  pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
+  phone's own request names no sender. Read back, it is the live phone record of that name,
+  unless a phone of that name was removed since the record that named it: then it is refused. That
+  record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
+  queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
+  carried turn. A phone removed and paired again under its name before that record is the phone
+  that sent it. A carried turn or a continuation of a Web turn names no machine, also one a
+  restart adopted (`hub/hosts.rs`).
+- **Records from before the update (a migration):** a record written before records named their
+  sender (no `phoneAsApp`) restores exactly as the daemon before did, at every restart until it
+  runs: a queued prompt, an unread steer and its copy put back in the queue, a carried turn and a
+  continuation run for no machine (the Mac app's); a Retry that waited runs for the credential it
+  recorded, so the phone's Retry runs only while that credential is still live with Full access on
+  (or the credential that replaced it since this daemon started). The Mac app issues the phone a
+  new credential at each launch and reconnect, and this daemon does not know one replaced before
+  it started: such a Retry is refused, as before, with "this Retry was from before the update; send
+  it again". So a phone's prompt queued before the update, whose phone is turned off or removed
+  before that prompt runs, still runs once, as it would have before. Only records written before
+  the update; every record the new daemon writes names its sender and takes every check above.
+- **Sent on to the owner's other Mac:** a prompt the phone sends as the app into a chat that runs
+  on another of the owner's daemons goes there as this daemon's (`via: app`,
+  `server/remote_guard/owner_phone_app.rs`) and carries the phone's claim
+  (`_meta.acpmux.appPhone`): an opaque key (the SHA-256 of this daemon's own pairing origin, a
+  random id kept in `pairing.json`, and the phone's record name) and this daemon's clock. The
+  other daemon keeps the claim with that run, in memory (`pairing/app_claims.rs`), and ends the run
+  once this daemon says the phone's Full access went off or the phone was removed
+  (`_acpmux/owner_phone_changed` naming the same key), also when this daemon no longer waits on
+  it: the phone hung up, or this daemon restarted. A new credential the Mac app issues the phone
+  (each launch, each reconnect) ends nothing, here or there. A claim only ever ends a run and is
+  read only from a link that presented that daemon's peer token, which controls every chat there
+  already: a Web client, another phone or a forged claim gains nothing. An older daemon ignores
+  the claim and still gets this daemon's cancel at the switch-off or removal. Not covered: a run
+  the other daemon restores after its own restart carries no claim; a switch-off or removal made
+  while this daemon has no link to the other one (the notice goes only to connected peers); and a
+  run claimed before an older acpmux rewrote `pairing.json` without the origin (the key changes).
 
 ## Who the peer is
 
@@ -154,6 +206,95 @@ every resource operation, on any of the person's machines and sessions.
   own device id; a phone cannot name another device, and it writes
   frontend projections only as its own subject
   (`ios-device:<phone deviceId>`).
+- **Agent chats follow the phone's own Full access.** Before any line of the
+  phone's, hostd marks the connection a phone's lane (`set-client-info`
+  with `remote: true`, the link's device id and `phone-lane-v1`; a machine
+  peer's lane gets no `phone-lane-v1`, and hostd strips it from a machine's
+  own `set-client-info`). The daemon keeps the device id it had at that mark
+  for the connection's life, and says it back in its answer
+  (`data.phone_lane`). Each link the daemon opens to acpmux
+  for that connection's agent verbs (`agent-session-*`, `mobile-chat-*`)
+  names the phone first (`_acpmux/phone_lane {device}`), and acpmux serves
+  the link by that phone's own pairing record, as it serves the phone's own
+  credential on the `acpmux` service: Full access on, as its unix socket
+  (the Mac app's rules); off, under the Web rules (asking modes, Web folder
+  roots, no folder trust answer), so `agent-session-start` runs under the
+  asking policy; removed, refused, and the daemon's start or trust answers
+  `agent_session.not_trusted` without opening its own link instead. With Full
+  access off, a folder trust answer is refused at once with acpmux's reason
+  (`agent_session.refused`, `data.reason` `trust.remote`; the phone says the
+  Mac didn't record Trust Folder and to trust the folder on the Mac), a start in an untrusted folder gets the trust
+  question (`agent_session.untrusted_folder`), and a start outside the Web
+  roots is refused with `remote.cwd_outside_roots` (the phone says a chat
+  can't start in that folder). A change
+  of how the record serves the link (the switch, a removal) ends the link
+  and refuses requests and Stops read before it ended
+  (`device.full_access_changed`): the daemon hands a queued message over
+  again on a new link, under the new setting, and a start or attach in
+  flight tries once more on a new link; a new credential
+  alone (the Mac app issues one at each launch and reconnect, with the same
+  setting) leaves it open, and its prompts and Stop run as before: acpmux
+  reads the lane's phone from its record's name on each request, so a turn's
+  device and a request forwarded to a peer name the phone's live credential.
+  A phone with no record yet (the seconds between pairing and the Mac app
+  issuing it one) gets no lane: `_acpmux/phone_lane` is refused with
+  `device.pending` (`retryable`; the daemon answers `*.unavailable` with that
+  reason and never uses its own link instead), and the phone tries again
+  quietly, so a
+  chat it starts then runs under its record's setting, not the dashboard
+  token's rules. The Cloud mobile marker (`via: cloud-mobile`)
+  gives such a link nothing. An agent message (`agent.message.send`) or a
+  review (`diff.comments.send`) the phone sends on this lane is queued with
+  the phone's device id (from the mark, never the request), and the daemon
+  hands it to the chat on a link that names that phone, under the same three
+  answers; a removed phone's message fails and never runs on the daemon's
+  own link. Daemon work that is not the phone's chat stays on the daemon's
+  own link: the agent inventory, chat marks, the Feed mailbox, taking back a
+  queued message, and projection notices. An agent update
+  (`agent-update-*`), an agent move (`agent-transfer-*`) and a chat's added
+  folder (`chat-folder-add`) also run on the daemon's own link, so this lane
+  gets them only while acpmux serves it with Full access; otherwise they are
+  refused (`*.not_trusted`) as for any client acpmux does not serve as the
+  Mac. When acpmux cannot say (older, still setting up the phone, or not
+  answering) they are `*.unavailable` with that reason instead; an agent
+  update still runs past an older acpmux while the pairing store says the
+  phone's Full access is on, since the update is what replaces that acpmux.
+  A transfer and an update ask again before their long steps.
+  A review's threads keep the phone that sent them (`sentBy`): the chase that
+  sends an unanswered thread again goes on that phone's link, drops a removed
+  phone's threads, and skips a thread edited since it was sent. A turn the
+  lane started ends when the phone's Full access goes off or the phone is
+  removed, as a turn on its own `acpmux` service does. acpmux takes the lane
+  only for a canonical device id (ASCII letters, digits and `-`, at most 74
+  bytes; else `invalid_params` with `device.invalid`). Replies keep acpmux's
+  reason in `data.reason`, on `agent-session-*` and `mobile-chat-*` alike: a
+  removed phone's `device.revoked`, and with Full access off acpmux's own
+  (`trust.remote`, `remote.*`). An acpmux older than the daemon serves no
+  phone lane: the phone's agent verbs are refused at once
+  (`data.reason` `acpmux.outdated`, `retryable`), never run on the daemon's
+  own link, until the app replaces that acpmux at launch; the phone retries
+  quietly, then says the Mac is finishing an update. A daemon older than the
+  lane drops `phone-lane-v1` and does not say the phone back; hostd then
+  refuses the lane's agent verbs itself (`agent-session-*`, `mobile-chat-*`,
+  `agent-transfer-*`, `agent-update-*`, `chat-folder-add`,
+  `agent.message.send`, `diff.comments.send`; `data.reason`
+  `daemon.updating`, `retryable`: hostd ships in the app, so a daemon older
+  than it is the app's update still handing over, and the phone retries
+  quietly, then says the Mac is finishing an update, never to update it),
+  and the rest of the lane goes on. A link share's Drive role, whose guests
+  prompt with no owner approval on the daemon's own link, is granted from
+  this lane only while acpmux serves it with Full access (otherwise
+  `share.not_trusted`), and the invite records the phone that granted it:
+  while that phone's Full access is off or the phone is removed, its Drive
+  guests are held to Talk, and a bound guest binds again as Talk. An acpmux
+  older than the lane cannot say how it serves the phone, so the daemon
+  reads this Mac's pairing store on its own link (`_acpmux/pair_list`), as
+  for the phone's agent update: Full access on holds the role; off, removed,
+  or a record without the setting holds the guest to Talk. Only an acpmux
+  that does not answer, or a phone record still pending, leaves a bound
+  guest as it bound. The person's own invites are unchanged. View and Talk grants are unchanged,
+  since a Talk guest's prompt waits for an approval acpmux judges on the
+  approver's link.
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
   gets the unknown-object answer; replies leave them out (session snapshot,
@@ -188,7 +329,53 @@ every resource operation, on any of the person's machines and sessions.
 - **Rule 6 (tests):** hostd `policy::tests` cover the identity refusals and
   that commands and fields the old allowlist refused now pass;
   `tests/test_no_phone_only_refusals.py` fails when a phone-only allowlist
-  or refusal comes back.
+  or refusal comes back. The phone's agent chats on this lane: acpmux
+  `tests/phone_lane.rs` (on, off, removed, switched, no record, marker, a
+  link that names no phone), cmux-tui-core `agent_session_phone_lane_tests.rs`
+  (start, trust, attach and prompt on the phone's link; with Full access off,
+  the trust question, a refused trust answer, a start in a trusted folder and
+  one outside the Web roots, each answered within seconds; removed refused; an
+  unmarked or machine connection unchanged; the first mark's phone kept),
+  CmuxMobileKit `StartOnSendAgentSourceTests` (what the phone says for
+  `trust.remote` and `remote.cwd_outside_roots`) and
+  `AgentChatsRefusedForThisIPhoneTests` and `MacFinishingAnUpdateTests`
+  (`device.revoked`, `acpmux.outdated`, `daemon.updating` and an older
+  Mac's `daemon.outdated` in the phone's own words),
+  cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
+  removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review;
+  a removed phone's says so in the phone's words),
+  `agent_session_phone_lane_tests.rs` (a phone's Drive guest on an acpmux
+  older than the lane follows the pairing store), acpmux
+  `initialize_tests.rs` (every connection is told `_meta.acpmux.reasons`),
+  hostd `lane_mark.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
+  included: marked on the app's acpmux for every build; on another acpmux,
+  none, no app's acpmux or an older owner, each agent verb judged by the
+  phone's record in the pairing store (no record, `device.pending`; off,
+  `chief.separate_agent_service` or `chief.owner_outdated`; a record
+  without the setting, no app's acpmux or a store silent for 3 s,
+  `chief.access_unconfirmed`, not retryable:
+  `a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs`), a
+  switch reaching the next verb; `lane_guard.rs`; a daemon older than the lane gets none of its agent
+  verbs, `daemon.updating`), cmux-tui-core
+  `the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on`, Mac
+  `IPhoneHostChiefTests` and `ChiefOwnerSettingsFileTests` (hostd gets the
+  app's acpmux socket; no acpmux of the app's environment reaches the
+  Chief's owner),
+  `machine_policy` (a machine never declares the lane), and `host.rs` (a
+  removal closes the phone's link). Also: acpmux
+  `a_new_credential_for_the_phone_leaves_its_open_lane_open`,
+  `turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_turn`
+  and `a_lane_naming_a_phone_id_that_is_not_canonical_is_refused`;
+  cmux-tui-core `a_phones_chief_lane_start_and_mobile_chat_send_go_on_its_link`,
+  `a_removed_phones_mobile_chat_send_says_it_was_removed`,
+  `an_off_phones_mode_switch_keeps_acpmuxs_reason`,
+  `a_phones_drive_invite_needs_its_full_access`,
+  `a_phones_agent_transfer_update_and_added_folder_need_its_full_access`,
+  `the_daemon_says_back_the_phone_its_lane_serves`,
+  `an_outdated_acpmux_refuses_a_phones_lane_with_its_reason`, and the chase's
+  `a_phones_thread_is_chased_on_the_phones_link`,
+  `a_removed_phones_threads_are_dropped_from_the_chase` and
+  `an_edited_thread_is_not_chased_until_it_is_sent_again`.
 
 ## `acpmux`: a splice to the app's acpmux WebSocket
 
@@ -201,7 +388,17 @@ every resource operation, on any of the person's machines and sessions.
     it. hostd waits up to 5 s for a late one, and a channel that opened
     without it ends when it arrives, so the phone's hub reopens it on the
     credential. hostd forwards every request as is; acpmux judges it by the
-    credential.
+    credential. A credential the Mac app replaced with a newer one (it issues
+    one at each launch and reconnect, with the same setting) ends its
+    connections, and a request or Stop read on it before the end is refused
+    with `device.replaced`; the phone connects again on the new one and shows
+    no message. `device.revoked` means a removed phone only. acpmux names
+    the phone refusal reasons it sends beyond `device.revoked` in every
+    connection's `initialize` (`_meta.acpmux.reasons`: `device.replaced`,
+    `device.pending`, `device.full_access_changed`); a phone told none of
+    them is on an older acpmux, whose `device.revoked` may also be a
+    credential the Mac app replaced, so it tries a fresh channel once before
+    it says the phone was removed.
   - **Full access on** (Settings > Devices on the Mac; on by default for a
     phone, off at once when the person turns it off or removes the phone, and
     an off stays off): acpmux serves the phone as the Mac app's own
@@ -375,6 +572,52 @@ checks only identity:
 - A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
   `chief_policy/machine.rs`): default deny, exact command and parameter
   lists, and only conversations between the owner and agents.
+- Agent verbs on this lane follow the phone's own Full access, as on
+  `daemon`. The Chief's owner (the cmux-tui daemon the app starts for the
+  Chief home) runs a phone's agent verbs on the acpmux it dials itself, its
+  build's home, whatever acpmux the Chief's brain uses. Before the phone's
+  first line hostd asks the owner which acpmux that is (a bare
+  `set-client-info`; the owner says `data.acpmux_socket` only to a local
+  connection that is no remote device's and no phone's lane, and hostd
+  drops it from every reply to the phone's own lines, a bare
+  `set-client-info` on a lane it left unmarked included, so the phone never
+  learns the path). When it is the app's acpmux, which holds the
+  phone records (the app names it at hostd's launch,
+  `CMUX_MOBILE_APP_ACPMUX_SOCKET`), hostd marks the connection the phone's
+  lane (`set-client-info` with the link's device id and `phone-lane-v1`,
+  without `remote`), and the owner opens the acpmux links for the phone's
+  `agent-session-*` and `mobile-chat-*` verbs naming the phone.
+- When hostd cannot mark the lane on the app's acpmux, it judges each of
+  those agent verbs itself, as it comes, by the phone's record in the app's
+  pairing store: `_acpmux/pair_list` on the app's acpmux socket, the
+  daemon's `phone_on_in_the_store` read, judged as acpmux judges a lane it
+  serves (`Pairing::phone_lane`; `lane_guard.rs`). That covers an owner on
+  another acpmux than the app's or none (`null`), an app that names no
+  acpmux, and an owner older than the lane (no `acpmux_socket`, or it does
+  not say the phone back). Full access on: the verb goes to the owner, as
+  the person. Removed (only revoked records): `device.revoked`. No record
+  yet: `device.pending`, retryable, as acpmux answers the daemon lane of a
+  phone still being paired; it is a refusal and grants nothing. Full access
+  off, as the store says: refused, not retryable,
+  `chief.separate_agent_service` (the owner is not on the app's acpmux) or
+  `chief.owner_outdated` (an older owner, which may never be handed over:
+  one another install started, sharing the Chief home); the phone says
+  Chief takes its chats only while Full access is on. Nothing the Mac can
+  confirm (a record without the setting, no app's acpmux, or a store that
+  does not answer within 3 s): refused, not retryable,
+  `chief.access_unconfirmed`, Full access on included; the phone says cmux
+  on the Mac couldn't confirm its access, never to turn Full access on. A
+  read is kept 1 s, so a switch reaches
+  the next verb within a second. `daemon.updating` is the daemon lane's
+  only. A Drive grant (`agent-session-share-*` with `role: "drive"`) is
+  refused there whatever the store says (`share.not_trusted`): the owner
+  sees the person's own connection and records no granting phone, so
+  nothing would hold that guest to Talk once the phone's Full access goes
+  off; Talk and View invites are judged as above. Only each new verb is
+  judged: an agent message queued or a turn started while Full access was
+  on is not ended when it goes off, as it is on a marked lane. Other lines
+  on the lane are unchanged. A machine peer's Chief lane is neither marked
+  nor judged.
 
 | Rule 2 question | Answer |
 | --- | --- |
@@ -1136,9 +1379,11 @@ every folder above it are dropped, and paths are canonicalized (symlinks,
   a folder that exists starts there, the home folder only after the person answers
   the Mac's "Start in your home folder?" in the chat, `/` and the folders above home
   never, and the folder's trust question still comes first, as on the Mac. No acpmux Web root is
-  widened: the start runs on the daemon's own connection, as the Mac's does. This
-  gives the phone nothing new: it can already open a terminal workspace in any folder
-  (Browse Folders…) and run the agent's CLI there.
+  widened: the start runs on the daemon's link that names the phone (the `daemon` section above),
+  so acpmux applies the phone's own Full access to it: on, as the Mac's own start; off, under the
+  asking policy and the Web folder roots; removed, refused. This gives the phone nothing new: it
+  can already open a terminal workspace in any folder (Browse Folders…) and run the agent's CLI
+  there.
 
 ### A workspace with no folder: its own private folder (I17, 2026-12-03)
 

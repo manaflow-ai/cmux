@@ -428,8 +428,11 @@ async fn pane_reconnect_bench() {
                     "harness": "claude", "cwd": "/work",
                     "status": if n.is_multiple_of(2) { "running" } else { "idle" },
                     "updatedAt": i as u64 + 10, "preview": "x".repeat(LARGE_TEXT_BYTES)});
-                let notice =
-                    PeerNotice::SessionChanged { session: row, kind: "status".into(), seq: n };
+                let notice = PeerNotice::SessionChanged {
+                    session: std::sync::Arc::new(row),
+                    kind: "status".into(),
+                    seq: n,
+                };
                 let _ = hub.peer_notices.send((PEERS[0].to_owned(), generation, notice)).await;
                 n += 1;
                 tokio::time::sleep(every).await;

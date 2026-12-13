@@ -8,6 +8,8 @@ final class RecordingPageProvider: PageProvider {
     var ops: [String] = []
     var streams: [String] = []
     var onRecord: (() -> Void)?
+    /// What the page listens with for `cmux.settings.changed` (``announce(revision:)``).
+    private var changed: [@MainActor (JSONValue) -> Void] = []
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         ops.append(op)
@@ -24,8 +26,15 @@ final class RecordingPageProvider: PageProvider {
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         streams.append(stream)
+        if stream == "cmux.settings.changed" { changed.append(onEvent) }
         onRecord?()
         return PageSubscription {}
+    }
+
+    /// Tells the page that another writer changed `test.row`, as the settings owner does: the page reads again.
+    func announce(revision: Int) {
+        let event: JSONValue = ["revision": JSONValue(revision), "keys": ["test.row"]]
+        changed.forEach { $0(event) }
     }
 
     var readAndListened: Bool {

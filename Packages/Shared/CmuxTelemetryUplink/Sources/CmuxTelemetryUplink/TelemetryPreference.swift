@@ -10,11 +10,12 @@ public struct TelemetryPreference {
     /// The `UserDefaults` key the Settings switch and the uplink share.
     public static let key = "diagnostics.share"
 
-    /// Whether an App Store build shares diagnostics until the person chooses. Off until the
-    /// privacy-policy decision lands (PrivacyInfo.xcprivacy, the App Store Connect privacy label and
-    /// the review note); flipping it is that PR's one-line change. The uplink, Sentry and the
-    /// Settings switch all read this, never their own copy.
-    public static let appStoreDefaultOn = false
+    /// Whether an App Store build shares diagnostics until the person chooses. On (Aziz, 2026-12-08):
+    /// a new install shares, and Share diagnostics in Settings turns it off. The privacy policy,
+    /// `docs/privacy.md`, PrivacyInfo.xcprivacy and the App Store Connect privacy label say the same;
+    /// change them with this value. The uplink, Sentry and the Settings switch all read this, never
+    /// their own copy.
+    public static let appStoreDefaultOn = true
 
     /// What an App Store build does now: the person's choice, else ``appStoreDefaultOn``.
     public static func appStoreShares(_ defaults: UserDefaults = .standard) -> Bool {

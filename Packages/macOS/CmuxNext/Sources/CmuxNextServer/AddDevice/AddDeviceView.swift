@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 
@@ -89,14 +90,17 @@ public final class AddDeviceView: NSView {
         }
     }
 
+    /// The armed tracking of ``build()``: one at a time, cancelled when the view is released.
+    private var buildTracking: CancellableTracking.Held?
+
     /// Draws the model and re-draws when an observed property read here changes.
     private func render() {
         let previousScreen = lastScreen
         let hadCodeFocus = pairingCodeField?.currentEditor() != nil
             || (pairingCodeField != nil && window?.firstResponder === pairingCodeField)
-        withObservationTracking { build() } onChange: { [weak self] in
+        buildTracking = CancellableTracking.track { build() } onChange: { [weak self] in
             Task { @MainActor in self?.render() }
-        }
+        }.registration.held
         let screenChanged = previousScreen != model.screen
         lastScreen = model.screen
         layoutSubtreeIfNeeded()

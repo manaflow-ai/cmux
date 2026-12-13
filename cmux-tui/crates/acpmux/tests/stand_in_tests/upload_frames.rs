@@ -5,7 +5,6 @@
 //! the peer. The 2 GB file: `prompt_uploads_large.rs`.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 #[path = "../support/app_ws.rs"]
