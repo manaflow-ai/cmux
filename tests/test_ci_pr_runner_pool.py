@@ -875,7 +875,7 @@ class OwnedPools(unittest.TestCase):
         snap = fleet(busy=11)
         snap["pools"][LIGHT] = {"queued": 0, "running": 0}
         slots = json.dumps({MINI: 11, LIGHT: 3})
-        bot = pool.RESCUE_ACTOR
+        bot = "github-actions[bot]"
         for actor in (bot, "", "teamleaderleo", "github-actions"):
             choice = owned_choice(snap, owned_slots=slots, attempt=2, actor=actor)
             self.assertEqual(choice.runner, LIGHT, actor)
@@ -1062,7 +1062,7 @@ class OwnedPools(unittest.TestCase):
                 {"id": 7, "run_attempt": 1, "status": "in_progress",
                  "head_repository": {"id": 8}, "repository": {"id": 5}, "event": "pull_request"},
                 {"id": 8, "run_attempt": 2, "status": "in_progress", **same,
-                 "triggering_actor": {"login": pool.RESCUE_ACTOR}},
+                 "triggering_actor": {"login": "github-actions[bot]"}},
                 {"id": 9, "run_attempt": 1, "status": "in_progress", **same},
                 # Main's full-suite dispatch is routed and looked up like a pull request.
                 {"id": 10, "run_attempt": 1, "status": "in_progress", **dispatch},
@@ -1255,8 +1255,8 @@ class OwnedPools(unittest.TestCase):
     def test_a_host_fault_retry_past_attempt_two_skips_the_owned_pool(self):
         # github-actions[bot]'s attempt 3 is the rescue moving a job stuck or refused on attempt 2
         # (pool.host_fault_retry()); its attempt 2 picks like attempt 1.
-        self.assertEqual(owned_choice(fleet(), attempt=2, actor=pool.RESCUE_ACTOR).runner, MINI)
-        choice = owned_choice(fleet(), attempt=3, actor=pool.RESCUE_ACTOR)
+        self.assertEqual(owned_choice(fleet(), attempt=2, actor="github-actions[bot]").runner, MINI)
+        choice = owned_choice(fleet(), attempt=3, actor="github-actions[bot]")
         self.assertEqual(choice.runner, LARGE)
         self.assertTrue(choice.reason.startswith("retry attempt 3; "), choice.reason)
 
@@ -1271,7 +1271,7 @@ class OwnedPools(unittest.TestCase):
                          LARGE)
 
     def test_retry_with_only_owned_pools_keeps_todays_route(self):
-        choice = owned_choice(fleet(), order=MINI, attempt=3, actor=pool.RESCUE_ACTOR)
+        choice = owned_choice(fleet(), order=MINI, attempt=3, actor="github-actions[bot]")
         self.assertEqual((choice.runner, choice.xcode_app), ("", ""))
         self.assertIn("no ephemeral pool", choice.reason)
 
@@ -1300,8 +1300,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual((first["runner"], first["persistent"], first["retry_runner"]), (MINI, "true", LARGE))
         self.assertEqual(first["jobs"], "1")
         # The bot's attempt 2 is placed like attempt 1; its attempt 3 is the rescue's move to Blacksmith.
-        self.assertEqual(self.output(2, actor=pool.RESCUE_ACTOR)["persistent"], "true")
-        retried = self.output(3, actor=pool.RESCUE_ACTOR)
+        self.assertEqual(self.output(2, actor="github-actions[bot]")["persistent"], "true")
+        retried = self.output(3, actor="github-actions[bot]")
         self.assertEqual((retried["runner"], retried["persistent"], retried["retry_runner"]), (LARGE, "false", ""))
         # A person's full re-run (after a code failure) picks the fleet again.
         self.assertEqual(self.output(2, actor="teamleaderleo")["persistent"], "true")
