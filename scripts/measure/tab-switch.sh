@@ -24,6 +24,8 @@
 #                   Downloads with installed cmux-ci, verifies the job and archive, then applies app= validation.
 #                   For a host-bound display: cmux-ci run --class light --display --target-worker WORKER
 #                   --pin-strict --script scripts/measure/tab-switch.sh --ref SHA --arg=artifact-job=ID --arg=build=SHA.
+#    CMUX_CI_TAB_SWITCH_APP a worker-staged tagged app, used before artifact-job= so one pinned --ref harness can
+#                   measure an app built at a different build=SHA. Its CMUXCommit must still match build=SHA.
 #    dmg=https://   one DMG instead of the feed
 #    rounds=N       switches per scenario and load (1 to 20, default 5)
 #    load=LIST      idle,cpu,agents (default), or the instant-at-any-load modes L0 (idle), L1 (the focused chat
@@ -387,7 +389,7 @@ PY_ARTIFACT
 
 frames_main() {
   local build=nightly rounds=5 load=idle,cpu,agents scenarios="" gate=1 turns=200 agents=4 dmg="" config=release arg
-  local record="" rows="" scale=none launch_record="" chat_perf=0 app="" artifact_job=""
+  local record="" rows="" scale=none launch_record="" chat_perf=0 app="" artifact_job="" staged_app="${CMUX_CI_TAB_SWITCH_APP:-}"
   for arg in "$@"; do
     case "$arg" in
       build=*) build="${arg#build=}" ;;
@@ -417,7 +419,16 @@ frames_main() {
   [[ -z "$launch_record" || "$launch_record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: launch_record= takes seconds" >&2; exit 2; }
   [[ "$load" =~ ^[A-Za-z0-9+,-]+$ && "$scenarios" =~ ^[a-z0-9,-]*$ ]] || { echo "tab-switch: load= and scenarios= take names" >&2; exit 2; }
   [[ "$build" == nightly || "$build" == head || "$build" =~ ^[0-9a-f]{40}$ ]] || { echo "tab-switch: build= is nightly, head or a 40-hex commit" >&2; exit 2; }
-  if [[ -n "$artifact_job" ]]; then
+  if [[ -n "$staged_app" ]]; then
+    [[ "$build" =~ ^[0-9a-f]{40}$ ]] || {
+      echo "tab-switch: CMUX_CI_TAB_SWITCH_APP requires build=<full SHA>" >&2
+      exit 2
+    }
+    [[ -z "$app" && -z "$dmg" ]] || {
+      echo "tab-switch: CMUX_CI_TAB_SWITCH_APP excludes app=/dmg=" >&2
+      exit 2
+    }
+  elif [[ -n "$artifact_job" ]]; then
     [[ "$build" =~ ^[0-9a-f]{40}$ && -z "$app" && -z "$dmg" ]] || {
       echo "tab-switch: artifact-job= requires build=<full SHA> and excludes app=/dmg=" >&2; exit 2;
     }
@@ -435,7 +446,10 @@ frames_main() {
   trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; measure_remove_scratch "$TSW_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if [[ -n "$artifact_job" ]]; then
+  if [[ -n "$staged_app" ]]; then
+    app="$staged_app"
+    app_under_test "$build" "$config" "" "$tmp" "$root" tabswitch TSW "$app" || exit 3
+  elif [[ -n "$artifact_job" ]]; then
     tsw_artifact_app "$artifact_job" "$build" "$tmp" || exit 3
     app="$ARTIFACT_APP"
     app_under_test "$build" "$config" "" "$tmp" "$root" tabswitch TSW "$app" || exit 3

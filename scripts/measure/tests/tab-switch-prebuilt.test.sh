@@ -8,6 +8,7 @@ git_fixture_trap_exit 'rm -rf -- "$tmp"'
 repo="$tmp/repo"
 app="$tmp/cmux DEV tab rerender.app"
 sha=0123456789abcdef0123456789abcdef01234567
+job=0123456789abcdef01234567
 mkdir -p "$repo/scripts/measure" "$repo/scripts/cmux-next" "$tmp/bin" "$tmp/home" "$app/Contents/MacOS"
 cp "$here/../tab-switch.sh" "$repo/scripts/measure/tab-switch.sh"
 cp "$here/../sidebar-stress.sh" "$repo/scripts/measure/sidebar-stress.sh"
@@ -62,6 +63,49 @@ check() { # NAME EXIT TEXT ARGS...
   fi
   echo "ok   $name"
 }
+staged_check() {
+  local name="$1" want="$2" text="$3" out rc
+  shift 3
+  set +e
+  out="$(
+    exec 2>&1
+    cd "$repo"
+    env -i PATH="$tmp/bin:$PATH" HOME="$tmp/home" TSW_ACCOUNT_HOME="$tmp/home" TMPDIR="$tmp/staged-scratch" \
+      CMUX_CI_TAB_SWITCH_APP="$app" bash -s -- "$@" <<'SH'
+set -euo pipefail
+source scripts/measure/tab-switch.sh
+mktemp() { command /usr/bin/mktemp -d "$TMPDIR/owned.XXXXXX"; }
+chmod() {
+  if [[ "$1" == 0755 ]]; then
+    echo PAST_STAGED_SELECTION
+    exit 97
+  fi
+  command chmod "$@"
+}
+frames_main "$@"
+SH
+  )"
+  rc=$?
+  set -e
+  [[ "$rc" == "$want" && "$out" == *"$text"* && "$out" != *CMUX_CI_MUST_NOT_RUN* ]] || {
+    echo "FAIL staged $name: exit $rc, expected $want; $out" >&2
+    exit 1
+  }
+  echo "ok   $name"
+}
+mkdir -p "$tmp/staged-scratch"
+cat > "$tmp/bin/cmux-ci" <<'SH'
+#!/usr/bin/env bash
+echo CMUX_CI_MUST_NOT_RUN >&2
+exit 96
+SH
+chmod +x "$tmp/bin/cmux-ci"
+staged_check 'worker app is selected before local build' 97 PAST_STAGED_SELECTION "build=$sha"
+staged_check 'worker app wins over artifact CLI fallback' 97 PAST_STAGED_SELECTION "artifact-job=$job" "build=$sha"
+staged_check 'worker app keeps exact build identity validation' 3 'does not match build=' build=ffffffffffffffffffffffffffffffffffffffff
+staged_check 'worker app requires an explicit full build SHA' 2 'requires build=<full SHA>'
+staged_check 'worker app rejects conflicting explicit app' 2 'excludes app=/dmg=' "build=$sha" "app=$app"
+
 check 'app= first enters frame mode without credentials' 97 PAST_PREBUILT_SELECTION "app=$app" "build=$sha"
 check 'app= defaults report bundle commit without feed download' 97 "TSW prebuilt $sha" "app=$app"
 check 'wrong exact build cannot fall back to native build' 3 'does not match build=' "app=$app" build=ffffffffffffffffffffffffffffffffffffffff
@@ -81,7 +125,6 @@ with open(sys.argv[1], 'wb') as handle:
 PY
 check 'person bundle is not accepted as a dedicated test tag' 3 'dedicated tagged DEV bundle' "app=$app"
 # Managed jobs never select a feed or compile path, including malformed and failed receipts.
-job=0123456789abcdef01234567
 check 'artifact job needs full ID' 2 'full job ID' artifact-job=short "build=$sha"
 check 'artifact job needs explicit exact head' 2 'requires build=<full SHA>' "artifact-job=$job"
 check 'artifact and local app are exclusive' 2 'excludes app=/dmg=' "artifact-job=$job" "build=$sha" "app=$app"
