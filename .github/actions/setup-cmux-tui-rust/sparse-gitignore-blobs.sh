@@ -21,18 +21,20 @@ if [[ -z "$remote" ]]; then
   remote="$(git -C "$repo" config --get-regexp '^remote\..*\.promisor$' 2>/dev/null | awk '$2=="true"{sub(/^remote\./,"",$1); sub(/\.promisor$/,"",$1); print $1; exit}')"
 fi
 [[ -n "$remote" ]] || exit 0
-# `ls-files -s -t`: "S <mode> <oid> <stage>\t<path>" for skip-worktree entries.
-mapfile -t oids < <(git -C "$repo" ls-files -s -t 2>/dev/null \
-  | awk -F'\t' '$2 ~ /(^|\/)\.gitignore$/ { split($1, f, " "); if (f[1] == "S") print f[3] }' | sort -u)
-((${#oids[@]})) || exit 0
-mapfile -t missing < <(printf '%s\n' "${oids[@]}" \
+# `ls-files -s -t`: "S <mode> <oid> <stage>\t<path>" for skip-worktree entries. No mapfile: Macs run bash 3.2.
+oids="$(git -C "$repo" ls-files -s -t 2>/dev/null \
+  | awk -F'\t' '$2 ~ /(^|\/)\.gitignore$/ { split($1, f, " "); if (f[1] == "S") print f[3] }' | sort -u)"
+[[ -n "$oids" ]] || exit 0
+n_oids="$(printf '%s\n' "$oids" | wc -l | tr -d ' ')"
+missing="$(printf '%s\n' "$oids" \
   | GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null \
-  | awk '$2 == "missing" { print $1 }')
-((${#missing[@]})) || { echo "sparse checkout: all ${#oids[@]} skipped .gitignore blobs present"; exit 0; }
-if printf '%s\n' "${missing[@]}" | git -C "$repo" -c protocol.version=2 fetch --quiet --no-tags \
+  | awk '$2 == "missing" { print $1 }')"
+[[ -n "$missing" ]] || { echo "sparse checkout: all $n_oids skipped .gitignore blobs present"; exit 0; }
+n_missing="$(printf '%s\n' "$missing" | wc -l | tr -d ' ')"
+if printf '%s\n' "$missing" | git -C "$repo" -c protocol.version=2 fetch --quiet --no-tags \
      --no-write-fetch-head --recurse-submodules=no --filter=blob:none --stdin "$remote" 2>/dev/null; then
-  echo "sparse checkout: fetched ${#missing[@]} skipped .gitignore blob(s) so Cargo can walk packages"
+  echo "sparse checkout: fetched $n_missing skipped .gitignore blob(s) so Cargo can walk packages"
 else
-  echo "::warning::sparse checkout: could not fetch ${#missing[@]} skipped .gitignore blob(s); Cargo may fail with 'Failed to update the excludes stack'"
+  echo "::warning::sparse checkout: could not fetch $n_missing skipped .gitignore blob(s); Cargo may fail with 'Failed to update the excludes stack'"
 fi
 exit 0
