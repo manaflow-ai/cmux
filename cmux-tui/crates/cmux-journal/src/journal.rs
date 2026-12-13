@@ -385,7 +385,10 @@ impl Journal {
         }
         // The payload's checksum is computed before the lock; the lock covers the LSN and copy.
         let crc = format::payload_crc(payload);
+        let exp_t = std::time::Instant::now();
         let mut state = self.shared.lock();
+        exp_add(0, exp_t);
+        let exp_t = std::time::Instant::now();
         let size = format::record_len(payload.len());
         if state.closed {
             if let Admit::Reserved { size: room, .. } = admit {
@@ -412,9 +415,13 @@ impl Journal {
         state.pending_ack |= class == Class::Ack;
         state.pending_kept |= matches!(admit, Admit::Kept | Admit::Reserved { kept: true, .. });
         drop(state);
+        exp_add(1, exp_t);
+        let exp_t = std::time::Instant::now();
         if was_empty {
+            exp_add(3, exp_t - std::time::Duration::from_nanos(1));
             self.shared.wake.notify_one();
         }
+        exp_add(2, exp_t);
         Ok(lsn)
     }
 
@@ -815,4 +822,15 @@ impl Drop for Reserved<'_> {
     fn drop(&mut self) {
         self.journal.shared.give_room(self.size);
     }
+}
+
+thread_local! { static EXP: std::cell::RefCell<[u64; 4]> = const { std::cell::RefCell::new([0; 4]) }; }
+fn exp_add(i: usize, t: std::time::Instant) {
+    let ns = u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    EXP.with(|p| p.borrow_mut()[i] += if i == 3 { 1000 } else { ns });
+}
+/// Experiment: this thread's append lock wait, lock body, notify ns and notify count, reset.
+#[doc(hidden)]
+pub fn exp_take() -> [u64; 4] {
+    EXP.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }

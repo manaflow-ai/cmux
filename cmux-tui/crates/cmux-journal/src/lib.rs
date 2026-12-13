@@ -82,6 +82,7 @@ mod writer;
 mod sim;
 
 pub use format::{MAX_PAYLOAD_LEN, RECORD_HEADER_LEN};
+pub use journal::exp_take;
 pub use journal::{AppendError, Journal, JournalStats, OpenError, Reserved, SealError, WaitError};
 pub use recovery::{Damage, OpenReport};
 #[cfg(any(test, feature = "sim"))]
