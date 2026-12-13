@@ -177,6 +177,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "created_by_tests.rs"]
 mod tests;
