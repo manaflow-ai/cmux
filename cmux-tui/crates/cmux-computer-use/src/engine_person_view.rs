@@ -31,12 +31,7 @@ impl Engine {
 
     /// Pins the agent cursor to the resolved numeric window id and emits a Look
     /// cursor event (or clears the target window for display-level captures).
-    pub(super) fn show_look(
-        &self,
-        ctx: &CallContext,
-        window_id: Option<&str>,
-        rect: Option<Rect>,
-    ) {
+    pub(super) fn show_look(&self, ctx: &CallContext, window_id: Option<&str>, rect: Option<Rect>) {
         self.cursor.set_target_window(&ctx.session, window_id);
         self.cursor.show(CursorEvent::Look {
             session: ctx.session.clone(),
@@ -49,21 +44,10 @@ impl Engine {
     /// Pins the agent cursor to the resolved numeric window id and refreshes the
     /// session's preview window frame before pointer events emit, after policy
     /// authorization has succeeded.
-    pub(super) fn sync_preview_window(
-        &self,
-        ctx: &CallContext,
-        window: &Window,
-        app: &TargetApp,
-    ) {
+    pub(super) fn sync_preview_window(&self, ctx: &CallContext, window: &Window, app: &TargetApp) {
         self.cursor.set_target_window(&ctx.session, Some(&window.id));
         if self.preview.enabled() {
-            self.preview.sync_window(
-                &ctx.session,
-                &ctx.label,
-                &window.id,
-                window.frame,
-                &app.name,
-            );
+            self.preview.sync_window(&ctx.session, &ctx.label, &window.id, window.frame, &app.name);
         }
     }
 

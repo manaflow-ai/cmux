@@ -17,6 +17,7 @@ import {
   withDependency,
   withFolder,
   type FolderEnvAnswer,
+  folderSendable,
 } from "./envVars";
 import type { CloudOptionsSectionProps } from "./types";
 import "./envVarsSection.css";
@@ -92,8 +93,8 @@ export function EnvVarsSection({
   const own = environment === AUTO_ENVIRONMENT ? undefined : environment;
   const dependencies = dependencyEnvironments(listed ?? [], own);
   const variables = folder?.state === "ready" ? folder.answer.variables : [];
-  const plainVariables = variables.filter((v) => !isFolderSecret(v));
-  const allFolder = plainVariables.length > 0 && plainVariables.every((v) => folderPicked(value.envVars, v.name));
+  const sendable = variables.filter(folderSendable);
+  const allFolder = sendable.length > 0 && sendable.every((v) => folderPicked(value.envVars, v.name));
   const openEditor = (section: "variables" | "secrets") => {
     onOpenEditor?.();
     const target = own ?? autoEditEnvironment(listed ?? []);
@@ -136,13 +137,13 @@ export function EnvVarsSection({
         <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-folder`}>
           <div className="acpmux-cloud-env-group-head">
             <span id={`${id}-folder`}>{t("cloudOptions.env.folder")}</span>
-            {plainVariables.length > 1 && (
+            {sendable.length > 1 && (
               <label className="acpmux-cloud-env-all">
                 <Switch
                   size="sm"
                   checked={allFolder}
                   disabled={disabled}
-                  onCheckedChange={(on) => onChange({ envVars: withAllFolder(value.envVars, plainVariables, on) })}
+                  onCheckedChange={(on) => onChange({ envVars: withAllFolder(value.envVars, sendable, on) })}
                 />
                 {t("cloudOptions.env.includeAll")}
               </label>
@@ -158,7 +159,7 @@ export function EnvVarsSection({
             <>
               <ul className="acpmux-cloud-env-list">
                 {variables.map((variable) =>
-                  isFolderSecret(variable) ? (
+                  !folderSendable(variable) ? (
                     <li key={variable.name} className="acpmux-cloud-env-secret-row" data-folder-secret={variable.name}>
                       <span className="acpmux-cloud-env-secret-lock" aria-hidden="true">
                         <LockIcon />
@@ -172,7 +173,7 @@ export function EnvVarsSection({
                       </Button>
                     </li>
                   ) : (
-                    <li key={variable.name}>
+                    <li key={variable.name} data-folder-routed={isFolderSecret(variable) ? variable.name : undefined}>
                       <label>
                         <Switch
                           size="sm"
@@ -181,13 +182,17 @@ export function EnvVarsSection({
                           onCheckedChange={(on) => onChange({ envVars: withFolder(value.envVars, variable, on) })}
                         />
                         <code>{variable.name}</code>
-                        <span className="acpmux-cloud-env-meta">{variable.file}</span>
+                        <span className="acpmux-cloud-env-meta">
+                          {variable.file}
+                          {isFolderSecret(variable) &&
+                            ` · ${t("cloudOptions.env.secretRouted", { host: variable.hosts?.[0] ?? "" })}`}
+                        </span>
                       </label>
                     </li>
                   ),
                 )}
               </ul>
-              <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHint")}</p>
+              <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHintVault")}</p>
             </>
           )}
         </fieldset>

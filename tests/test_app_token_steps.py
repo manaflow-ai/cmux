@@ -42,7 +42,6 @@ WHOLE_INSTALLATION = {
     ("nightly.yml", "Mint release App token", "writer-token"): "reads NIGHTLY_NEXT_WRITER live before publishing",
     ("nightly.yml", "Mint the release App token that reads the Dev ring switch", "ring-token"):
         "reads the Dev ring switch variable",
-    ("ci-cloud-overflow-probe.yml", "Mint the switch token", "switch-token"): "writes RUNNER_POOLS",
 }
 
 
@@ -104,6 +103,61 @@ class EveryStep(unittest.TestCase):
         self.assertTrue(any("`permission-actions-variables` is not an input" in p for p in got))
         self.assertTrue(any("w.yml: none: names no permission" in p for p in got))
         self.assertTrue(any("w.yml: typo: pinned to bcd2ba49218906704ec6b1aa" in p for p in got))
+
+
+_LEVEL = {"read": 1, "write": 2, "admin": 3}
+# What an App's installation is granted (GET /apps/SLUG, 2026-12-04), keyed by the vars.* that names its id. A mint
+# that asks for more is refused with HTTP 422 "The level of access for permissions requested are not granted to
+# this installation" (cmux#44292's ui proof status: the routing App asked statuses: write, granted read). A grant that
+# changes in the App's settings changes here too.
+GRANTED = {
+    "GLAEDA_ROUTE_APP_ID": {
+        "actions": "write", "actions-variables": "write", "administration": "write", "checks": "read",
+        "contents": "write", "issues": "write", "metadata": "read", "organization-hooks": "write",
+        "pull-requests": "write", "repository-hooks": "write", "statuses": "read", "workflows": "write",
+        "organization-self-hosted-runners": "write"},
+}
+
+
+def over_grant(name: str, doc) -> list[str]:
+    """Steps whose app-id names exactly one App in GRANTED (no `||` fallback to another) and ask a permission
+    above that App's grant."""
+    out = []
+    for step in app_token_steps(doc):
+        app = str((step.get("with") or {}).get("app-id") or "")
+        for var, granted in GRANTED.items():
+            if app.replace(" ", "") != "${{vars.%s}}" % var:
+                continue
+            for key, level in (step.get("with") or {}).items():
+                if not key.startswith("permission-"):
+                    continue
+                perm = key[len("permission-"):]
+                if _LEVEL.get(str(level), 9) > _LEVEL.get(granted.get(perm, ""), 0):
+                    out.append(f"{name}: {step.get('name') or step.get('id')}: asks {perm}: {level}, but {var}'s "
+                               f"App is granted {granted.get(perm, 'nothing')}; the mint answers 422")
+    return out
+
+
+class GrantedOnly(unittest.TestCase):
+    def test_no_mint_asks_an_app_for_more_than_it_is_granted(self):
+        found = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            found += over_grant(path.name, yaml.safe_load(path.read_text(encoding="utf-8")))
+        self.assertEqual(found, [])
+
+    def test_the_detector_catches_the_ui_proof_status_shape(self):
+        sha = next(iter(DECLARED))
+        doc = {"jobs": {"a": {"steps": [
+            {"name": "route", "uses": f"{ACTION}@{sha}",
+             "with": {"app-id": "${{ vars.GLAEDA_ROUTE_APP_ID }}", "permission-statuses": "write"}},
+            {"name": "read", "uses": f"{ACTION}@{sha}",
+             "with": {"app-id": "${{ vars.GLAEDA_ROUTE_APP_ID }}", "permission-statuses": "read"}},
+            {"name": "bot first", "uses": f"{ACTION}@{sha}",
+             "with": {"app-id": "${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}",
+                      "permission-statuses": "write"}}]}}}
+        got = over_grant("w.yml", doc)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("w.yml: route: asks statuses: write", got[0])
 
 
 if __name__ == "__main__":

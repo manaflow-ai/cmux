@@ -4,6 +4,27 @@ use super::Example;
 
 pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
+        "mac",
+        &[
+            ("List the folders other machines may read here", "acpmux mac grants"),
+            ("Stop one read grant at once", "acpmux mac revoke g-3f9a2c1d"),
+        ],
+    ),
+    (
+        "mac grants",
+        &[
+            ("List read grants and the asks waiting in the app", "acpmux mac grants"),
+            ("List them as JSON for a script", "acpmux mac grants --json"),
+        ],
+    ),
+    (
+        "mac revoke",
+        &[
+            ("Stop a read grant at once", "acpmux mac revoke g-3f9a2c1d"),
+            ("Drop a pending ask", "acpmux mac revoke ask-7b21e0c4"),
+        ],
+    ),
+    (
         "machine",
         &[
             ("Check every machine's health before remote work", "acpmux machine status"),
@@ -339,6 +360,25 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ),
         ],
     ),
+    (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            ("Empty mini-3 between its chats' turns", "acpmux machine drain mini-3"),
+            (
+                "Empty it onto one machine within two hours, running turns moved live",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h",
+            ),
+            (
+                "Keep it empty: move what arrives until the hold ends",
+                "acpmux machine drain mini-3 --sweep",
+            ),
+        ],
+    ),
+    ("machine undrain", &[("Let work be placed on mini-3 again", "acpmux machine undrain mini-3")]),
     (
         "machine hold",
         &[

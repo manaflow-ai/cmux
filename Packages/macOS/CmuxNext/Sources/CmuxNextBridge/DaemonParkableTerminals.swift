@@ -38,17 +38,21 @@ public final class DaemonParkableTerminals {
             let facts = WorkspaceActivityFacts(workspace, tabs: tabs)
             let working = StatusMapping.shared.isWorking(tabs: tabs)
             return tabs.filter { $0.kind == .pty }.map { tab in
-                DaemonTerminalFacts(
+                // An ended agent with a command after it (claude, /exit, vim) is not the program: resuming the agent
+                // would replace that command.
+                let runsAgent = tab.agent != nil && (tab.runsLiveAgent || tab.runningCommandSinceMs == nil)
+                return DaemonTerminalFacts(
                     surface: tab.surface.description, workspace: workspace.id, workspaceLastActive: facts.lastActivity,
                     // A running command is the planner's per-terminal fact (workspaces.freeing.runningCommands);
                     // agent work and a question for the person keep the workspace.
                     workspaceKept: facts.pinned || working || facts.needsAttention,
                     // A running command clears the prompt: only a shell at its prompt has one.
-                    promptSince: tab.commandSinceMs == nil ? date(tab.promptSinceMs) : nil,
+                    promptSince: tab.runningCommandSinceMs == nil ? date(tab.promptSinceMs) : nil,
                     lastOutput: date(tab.lastOutputMs),
                     programReported: !tab.programStatus.isEmpty || tab.agent != nil,
-                    local: tab.remote == nil, ended: tab.dead, runsAgent: tab.agent != nil,
-                    agentResumable: resumable(tab), commandSince: date(tab.commandSinceMs))
+                    local: tab.remote == nil, ended: tab.dead, runsAgent: runsAgent,
+                    agentResumable: runsAgent && resumable(tab), commandSince: date(tab.runningCommandSinceMs),
+                    interactive: tab.runsInteractiveCommand)
             }
         }
     }

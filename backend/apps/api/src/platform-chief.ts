@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import type { RawEnv } from "./env.ts"
 import { BASE_SPACE, spacedEnv } from "./build-space.ts"
 import { isOwnSlackMessage, slackEnabled, slackMayAct, validSlackInbound, type SlackInbound } from "./chief-slack.ts"
-import { brainName } from "./chief-brain/brain-do.ts"
+import { brainName } from "./chief-brain/brain-name.ts"
 import { declared } from "./do-stub.ts"
 
 /** Trusted service-binding RPC only. Slack's signature and install ownership are checked by cmux-platform. */

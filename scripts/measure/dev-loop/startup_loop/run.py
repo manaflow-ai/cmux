@@ -36,7 +36,7 @@ def now_ms():
 
 
 def log(*parts):
-    print("[startup_loop %s]" % datetime.datetime.utcnow().strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
+    print("[startup_loop %s]" % datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------- process table (macOS libproc)
@@ -495,7 +495,13 @@ WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload'
 # `- error:` annotation under the source excerpt Swift 6's diagnostic style prints. Not a line that merely contains the
 # word: step f6cc915354acb0e912b044bf's r4 ("exited 65") reported "3 error line(s)" that were source excerpts
 # (`35 |     static func newWorkspaceFailed(_ name: String, _ error: Error)`) and hid the real failure.
-DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error):\s|^\|?\s*`-\s*error:\s")
+# rustc's own header carries its code, `error[E0425]: cannot find value`, and names its place on the next line
+# (`  --> crates/x/src/y.rs:12:5`); cargo's `error: could not compile `crate`` is only the summary of those. Step
+# c6f0b91d (startup_loop, 2026-12-01) kept the summary for cmux-tui-core and acpmux and lost the cause.
+DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error(?:\[[A-Z]\d{4}\])?):\s|^\|?\s*`-\s*error:\s")
+DIAGNOSTIC_AT = re.compile(r"^-->\s*\S")
+DIAGNOSTIC_SUMMARY = re.compile(r"^error: (?:could not compile `|aborting due to )")
+RUSTC_DIED = re.compile(r"process didn't exit successfully|\(signal: \d+")
 FAILED_COMMAND = re.compile(r"^(?:Command \S+ failed|\*\* BUILD FAILED \*\*)")
 
 
@@ -507,7 +513,7 @@ def failure_lines(text, limit=1500):
     build_log = ""
     if logs and os.path.exists(logs[-1]):
         build_log = open(logs[-1], errors="replace").read()
-    seen, errors, failed = set(), [], []
+    seen, errors, summaries, failed = set(), [], [], []
     lines = (build_log + "\n" + text).splitlines()
     for i, raw in enumerate(lines):
         line = raw.strip()
@@ -515,12 +521,20 @@ def failure_lines(text, limit=1500):
             continue
         if DIAGNOSTIC.search(line):
             seen.add(line)
-            errors.append(line)
+            if DIAGNOSTIC_SUMMARY.match(line):
+                # A rustc that never printed a diagnostic (killed for memory, `signal: 9, SIGKILL`) leaves only cargo's
+                # `Caused by:` line under the summary: keep it, it is the cause.
+                died = [l.strip() for l in lines[i + 1:i + 4] if RUSTC_DIED.search(l)]
+                summaries.append(line + (" " + died[0][-240:] if died else ""))
+                continue
+            at = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            errors.append(line + (" " + at if DIAGNOSTIC_AT.match(at) else ""))
         elif FAILED_COMMAND.search(line) or line == "The following build commands failed:":
             seen.add(line)
             failed.append(line)
             if line == "The following build commands failed:":
                 failed += [l.strip() for l in lines[i + 1:i + 6] if l.strip()]
+    errors += summaries  # causes first; cargo's summaries only after them, so the 12 kept are never all summaries
     tail = text.strip()[-400:]
     parts = []
     if errors:
@@ -1094,7 +1108,7 @@ def main():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=args.repo, capture_output=True, text=True).stdout.strip()
     doc = {"schema": "dev-loop-ceiling/loop/v1", "loop": "startup_loop", "commit": commit or None,
            "host": socket.gethostname().split(".")[0],
-           "measured_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "measured_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "target": "cmux NEXT tagged Debug app: scripts/reload.sh --tag %s --no-global-cli-links, one-line edit of %s, "
                      "relaunch through scripts/measure/launch-ready.swift type" % (TAG, args.edit),
            "error": None, "rounds": [], "floors_ms": {}, "graph": GRAPH, "notes": []}

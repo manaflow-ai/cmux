@@ -3,6 +3,7 @@
  * Redacted immediately; they are never logged or returned.
  */
 import { Effect, Layer, Redacted } from "effect";
+import { setCloudCreatorRule } from "./domain/principal.ts";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
@@ -39,7 +40,7 @@ import { addressCensus, censusLogLines, parseDefaultNetworkAddresses } from "./u
 import { parseAddressReserve } from "./limits/address-reserve.ts";
 import { sweepIdleVms } from "./upstream/idle-sweep.ts";
 import { parseAddressRelease, releasePausedAddresses } from "./upstream/address-release.ts";
-import { memberNetworks } from "./db/address-release.ts";
+import { clearNetworkHeld, memberNetworks } from "./db/address-release.ts";
 import { cronPlan } from "./cron-plan.ts";
 import type { DeferringHandler } from "./after-response.ts";
 
@@ -63,6 +64,8 @@ export interface Env {
   readonly PAUSED_REPLICAS: DurableObjectNamespace<PausedReplicaObject>;
   /** local, preview, staging or production; anything else counts as production. */
   readonly ENVIRONMENT?: string;
+  /** "off" restores the team-wide rule for Cloud machines (domain/principal.ts reachesCloudResource); unset keeps the creator rule. */
+  readonly CMUX_VM_CLOUD_CREATOR_RULE?: string;
   /** Production tenants (Stack team ids) treated as dev/test: comma or space separated. */
   readonly DEV_TEST_TENANT_IDS?: string;
   /** The manaflow-team flag (cx-b4h.16): Stack team ids entitled without billing; comma or space separated. */
@@ -122,6 +125,7 @@ export interface Env {
 }
 
 const liveServices = (env: Env) => {
+  setCloudCreatorRule(env.CMUX_VM_CLOUD_CREATOR_RULE !== "off");
   const sql = withDbFault(
     hyperdriveSqlLayer(env.HYPERDRIVE.connectionString),
     parseDbFault(env.CMUX_VM_DB_FAULT, parseEnvironment(env.ENVIRONMENT)),
@@ -270,7 +274,8 @@ const runOrphanSweep = async (env: Env) => {
   const addresses = !plan.addressRelease || !addressMode.reattach
     ? Promise.resolve()
     : Effect.runPromise(
-      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks, dryRun: false })).pipe(
+      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks,
+        beforeRelease: (vm) => clearNetworkHeld(vm.tenant, vm.cmuxId), dryRun: false })).pipe(
         Effect.provide(hyperdriveSqlLayer(env.HYPERDRIVE.connectionString)),
       ),
     ).then(

@@ -269,6 +269,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       idleTimeoutSeconds: spec.idleTimeoutSeconds,
       ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
       ...(autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds }),
+      ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
       ...initialNetworkBody(network),
       ...((sourceId ?? imageId ?? baseImageFor(spec.size)) === null ? {} : { snapshotId: sourceId ?? imageId ?? baseImageFor(spec.size) }),
     };
@@ -287,7 +288,10 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // the field existed still matches, and a recovered VM is this creation's whatever network it is on. The handler's
     // idempotency fingerprint carries the mesh (a key cannot be replayed with another), and whether the VM is on the
     // network is read from the provider's answer (`joined` below), never assumed from what was sent.
-    const sent = networkId === null ? tagged : { ...tagged, networks: [{ vpc: networkId }] };
+    // A VM with an idle timeout is made with no automatic restart: one paused or stopped stays so until someone starts it.
+    // Outside the digests and the receipt check too, so a create journaled before it still matches.
+    const restart = spec.idleTimeoutSeconds > 0 ? { ...tagged, automaticRestart: false } : tagged;
+    const sent = networkId === null ? restart : { ...restart, networks: [{ vpc: networkId }] };
     // A resumed image creation whose journaled source is neither snapshot the entry lists now: the entry lost or
     // replaced its large snapshot after the first attempt booted it (an operator must not, README; this is the net
     // under that rule). The journal holds only that snapshot's digest, so what is sent today can never match the

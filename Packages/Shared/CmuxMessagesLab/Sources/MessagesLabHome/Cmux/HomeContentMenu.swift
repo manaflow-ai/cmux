@@ -22,7 +22,7 @@ struct HomeContentMenu {
     @MainActor func textItems(_ text: String, selection: String?) -> [NSMenuItem] {
         let words = selection.flatMap { $0.isEmpty ? nil : $0 } ?? text
         let write = writeString
-        return [MenuAction(title: Strings.menuCopy) { write(words) }]
+        return [MenuAction(title: Strings.menuCopy, symbol: "doc.on.doc") { write(words) }]
     }
 
     /// Open Link and Copy Link Address for `url`.

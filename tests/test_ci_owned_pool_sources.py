@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The owned-pool rescue watches every workflow that can take an owned pool, on main and on feat-cmux-next.
 
-ci-owned-pool-rescue.yml and scripts/ci/owned_pool_rescue.py run from main for
+ci-owned-pool-rescue.yml and owned_pool_rescue.py run from cmux main's own copy for
 both branches, and the rescue acts only on the workflow files it lists
 (owned_pool_rescue.WATCHED_WORKFLOW_PATHS). Run 39638669325
 (cmux-next-base-autofix.yml, a feat-cmux-next push, 2026-10-21) had its Mac job
@@ -55,6 +55,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -182,14 +184,36 @@ def fetch_tip(name: str) -> str | None:
     private = PRIVATE_REFS + name
     git("update-ref", "-d", private)
     if ON_CI and already_shallow_and_partial():
-        git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
+        args = ("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
         # A shallow full checkout (the PR pipeline's fetch-depth 2): a plain fetch walks the other branch's whole
         # history into it (45 s, then refused, in the 11-28 probe) and --depth=1 keeps it as shallow as it was.
-        git("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
+        args = ("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
     else:
-        git("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
-    return private if has_ref(private) else None
+        args = ("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
+    # Three tries: the checkout's .git is shared with the steps running beside this one (and new_red_only.sh's base
+    # worktree), so a fetch can lose to another's shallow or ref lock. The base re-run in post-merge batch
+    # 49068474539 (12-13) fetched neither branch, so the head's long-standing twin drift read as a new red.
+    for pause in (2, 5, 0):
+        done = git(*args)
+        if has_ref(private):
+            return private
+        if pause:
+            time.sleep(pause)
+    # Why it failed, for the "is not available" failures: the base re-run of new_red_only.sh (12-13, run 49068474539)
+    # could fetch neither branch and said nothing more.
+    FETCH_ERRORS[name] = " ".join((done.stderr or done.stdout or f"git fetch exit {done.returncode}").split())[-400:]
+    print(f"owned pool sources: fetching {name} failed: {FETCH_ERRORS[name]}", file=sys.stderr)
+    return None
+
+
+# {branch: the failed fetch's last words}, filled by fetch_tip().
+FETCH_ERRORS: dict[str, str] = {}
+
+
+def fetch_error(ref: str) -> str:
+    name = next((name for name, known in BRANCHES.items() if known == ref), ref)
+    return f" (git fetch: {FETCH_ERRORS[name]})" if name in FETCH_ERRORS else ""
 
 
 @functools.cache
@@ -249,7 +273,7 @@ class OwnedPoolSources(unittest.TestCase):
         if self.other is None:
             message = f"{self.ref} is not available, so its workflows were not checked"
             if ON_CI:
-                self.fail(f"{message}; the guard job must be able to fetch it")
+                self.fail(f"{message}; the guard job must be able to fetch it{fetch_error(self.ref)}")
             self.skipTest(message)
 
     def test_every_owned_workflow_is_watched(self) -> None:
@@ -461,7 +485,7 @@ def _sweep(runs_on: str, floor: bool, floor_dir: str = "floor/", jobs: tuple[str
     return "\n".join(text) + "\n"
 
 
-JIT = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"
+JIT = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
 
 
 class WorkflowTwins(unittest.TestCase):
@@ -484,7 +508,7 @@ class WorkflowTwins(unittest.TestCase):
         self.assertIn("ui-proof-stale-sweep.yml job sweep", lines[0])
         self.assertIn("runs-on", lines[0])
         self.assertIn("floor", lines[0])
-        self.assertIn("cmux-gcp-secret-jit-x64", lines[0])
+        self.assertIn("cmux-need-secret", lines[0])
 
     def test_matching_copies_pass_wherever_each_checks_out_the_floor(self) -> None:
         main = self.tree({"ui-proof-stale-sweep.yml": _sweep(JIT, True, floor_dir="floor/")})
@@ -532,8 +556,10 @@ class WorkflowTwins(unittest.TestCase):
     def test_the_known_drift_file_reads_back(self) -> None:
         rows = workflow_twins.known_drift()
         self.assertTrue(all(path.startswith(f"{sources.WORKFLOWS_DIR}/") for path, _ in rows), rows)
-        self.assertNotIn((f"{sources.WORKFLOWS_DIR}/ui-proof-stale-sweep.yml", "sweep"), rows,
-                         "cmux#63743's twin is fixed here; it is no known drift")
+        # A row may come back for a new reason: #77322 recorded ui-proof-stale-sweep/sweep again for #76467's
+        # cmux-need-* labels, after cmux#63743's JIT/floor drift had left. Each row names a workflow this tree has.
+        for path, _ in rows:
+            self.assertTrue((ROOT / path).is_file(), path)
 
 
 # A main twin is a workflow both branches carry because main's copy is the one that runs (a schedule fires the
@@ -598,7 +624,8 @@ class MainTwinsAgree(unittest.TestCase):
         fresh = fetch(cls.ref)
         if fresh is None:
             if ON_CI:
-                raise AssertionError(f"{cls.ref} is not available, so the main twins were not compared")
+                raise AssertionError(f"{cls.ref} is not available, so the main twins were not compared"
+                                     f"{fetch_error(cls.ref)}")
             raise unittest.SkipTest(f"{cls.ref} is not available")
         cls.here, cls.other = sources.Tree(ROOT), sources.Tree(ROOT, fresh)
 
@@ -625,7 +652,7 @@ class MainTwinsAgree(unittest.TestCase):
                  "{floor}      - run: python3 sweep.py\n")
         floor = "      - run: python3 scripts/ci/job_token_floor.py ui-proof-stale-sweep/sweep\n"
         main = sweep.format(runs_on="${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                                    "'cmux-gcp-secret-jit-x64' }}", floor=floor)
+                                    "'cmux-need-secret' }}", floor=floor)
         feat = sweep.format(runs_on="cmux-linux", floor="")
         self.assertEqual(twin_drift(main, main), [])
         drift = twin_drift(main, feat)
@@ -686,6 +713,18 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.checkout("--depth=1")
         self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
         self.assertEqual(git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_a_fetch_that_loses_a_lock_to_a_neighbour_tries_again(self) -> None:
+        # Post-merge batch 49068474539 (12-13): new_red_only.sh's base re-run, in a worktree of the job's shared
+        # checkout while other steps ran beside it, fetched neither branch, so the head's twin drift (red on the
+        # base as well) read as this change's new red. A neighbour's lock held for a moment must not lose the tip.
+        checkout = self.checkout("--depth=1")
+        lock = checkout / ".git" / "shallow.lock"
+        lock.write_text("")
+        released = threading.Timer(1.0, lock.unlink)
+        released.start()
+        self.addCleanup(released.cancel)
+        self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
 
 
 if __name__ == "__main__":

@@ -450,12 +450,23 @@ impl RowTable {
             (Some(segment), Some((open, _))) => {
                 self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| at == open)
             }
-            (Some(_), None) => None,
+            // A record that draws no row came between (a hook run, a background task's note, a
+            // running call's update): acpmux kept the segment (`hub/stream.rs` `cuts_reply`), and
+            // the pane keeps the text in its row, so the reply's row takes it while it is still the
+            // last row and streams the same message. A segment id seen again after a row came
+            // between is another reply (a restart's count).
+            (Some(segment), None) => {
+                self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| {
+                    at + 1 == self.rows.len()
+                        && self.rows.get(*at).is_some_and(|row| row.head.message_id == message_id)
+                })
+            }
             // Counted as `hub/stream.rs` does: the same message, nothing between.
             (None, Some((at, open))) if *open == message_id => Some(*at),
             (None, _) => None,
         };
         if let Some(at) = goes_on {
+            self.change(at, out, |h| !std::mem::replace(&mut h.streaming, true));
             self.open_reply = Some((at, message_id));
             self.append(at, &text, out);
             return;

@@ -478,6 +478,42 @@ test("a resumed Cloud chat the owner's Mac has not signed in again names the Mac
   expect(copy.toLowerCase()).not.toContain("not logged in");
 });
 
+// acpmux in a macOS login that ended (a log out or a WindowServer crash) cannot read the keychain, so
+// its agents say "Not logged in". The card says to reopen cmux, never Sign in, Retry or Switch model.
+const LOGIN_ENDED_TEXT =
+  "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon shutdown` in a terminal and send your message again: acpmux then starts in the login you are in now. Your chats are kept.";
+
+test("an ended macOS login reads as login-ended from its typed code or its words, never as a sign-in", () => {
+  const claude = { name: "Claude Code", harness: "claude" };
+  // The typed code alone, with the agent's own words: no sign-in kind takes it.
+  expect(failureKind("Not logged in · Please run /login", claude, "daemon.login_session_ended")).toBe("login-ended");
+  expect(failureKind(undefined, claude, "daemon.login_session_ended")).toBe("login-ended");
+  expect(
+    failureKind("Failed to synchronize managed preferences", { harness: "codex" }, "daemon.login_session_ended"),
+  ).toBe("login-ended");
+  // The code matches exactly: a longer code is not it.
+  expect(failureKind(undefined, claude, "daemon.login_session_ended_soon")).not.toBe("login-ended");
+  // The words alone, from an older path with no code, even with "Not logged in" after them.
+  expect(failureKind(LOGIN_ENDED_TEXT, claude)).toBe("login-ended");
+  expect(failureKind(`${LOGIN_ENDED_TEXT} (Claude said: Not logged in · Please run /login)`, claude)).toBe(
+    "login-ended",
+  );
+  // On a Cloud route too, where a sign-in failure would offer the machine's login.
+  const cloud = { ...claude, hostKind: "cloud" as const };
+  expect(failureKind(`${LOGIN_ENDED_TEXT} Not logged in`, cloud, "daemon.login_session_ended")).toBe("login-ended");
+  expect(isAuthenticationFailure(`${LOGIN_ENDED_TEXT} Not logged in`)).toBe(false);
+  expect(isTeamMachineSignIn("login-ended", { ...cloud, teamMachine: true })).toBe(false);
+  // No button helps: no Retry, no Switch model, no Sign in.
+  expect(failureRecovery("login-ended")).toBeUndefined();
+  expect(isAccountLimit("login-ended")).toBe(false);
+  // The card's line says the fix.
+  const copy = failureCopy(translatorFor("en"), LOGIN_ENDED_TEXT, claude, "daemon.login_session_ended");
+  expect(copy).toBe(
+    "Claude Code can’t read your Mac’s sign-ins after a log out or display crash. Quit and reopen cmux, then resend.",
+  );
+  expect(failureCopy(translatorFor("en"), LOGIN_ENDED_TEXT, cloud, "daemon.login_session_ended")).toBe(copy);
+});
+
 // cmux#55066: a Cloud Claude chat whose account used up its weekly limit failed with Claude's bare
 // "You've hit your weekly limit · resets Nov 27, 7am (UTC)", which no rule read: the card said only
 // that the turn failed. It names the agent's account, the reset, and the two ways on; Retry, which
@@ -533,4 +569,16 @@ test("an account out of usage or turned off says so, with its reset and the ways
   expect(failureKind("API Error: 429 rate_limit_error: This request would exceed your account's rate limit.")).toBe(
     "rate-limited",
   );
+});
+
+/// acpmux's words for a daemon whose macOS login ended (`recovery.rs` `login_session_ended`,
+/// errorKind `daemon.login_session_ended`): signing in cannot help, so the card offers no Sign in.
+test("a daemon cut off from an ended macOS login is not a sign-in", () => {
+  const message =
+    "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon shutdown --end-agents` in a terminal and send your message again: acpmux then starts in the login you are in now. Your chats are kept.";
+  // No sign-in kind takes it, by its words or by the turn's `errorCode` (finish.rs). The card's own
+  // kind for it lands separately, so this checks only what it must never be.
+  const signIn = ["auth", "subscription-login", "invalid-key", "cloud-auth-expired", "proxy-auth"];
+  expect(signIn).not.toContain(failureKind(message));
+  expect(signIn).not.toContain(failureKind(message, undefined, "daemon.login_session_ended"));
 });

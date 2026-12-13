@@ -165,6 +165,11 @@
       "class": "read",
       "digest": "26233692f33bc45e"
     },
+    "cloud.machine.chat_secrets": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "8f07da4ef8804275"
+    },
     "cloud.machine.chief_resize": {
       "source": "local",
       "class": "mutation",
@@ -269,13 +274,6 @@
       "risk": "mutate-shared",
       "digest": "86f0a6736b97ebcc"
     },
-    "cloud.machine.place": {
-      "source": "cloud",
-      "owner": "cloud:CloudDO",
-      "class": "mutation",
-      "risk": "money",
-      "digest": "4f235e93d9b15507"
-    },
     "cloud.machine.rename": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
@@ -334,6 +332,11 @@
       "class": "read",
       "risk": "read",
       "digest": "cd20633181c7f61b"
+    },
+    "cloud.owner.account": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "7dccbe57bdae2078"
     },
     "cloud.owner.acpmux_keyed_start": {
       "source": "local",

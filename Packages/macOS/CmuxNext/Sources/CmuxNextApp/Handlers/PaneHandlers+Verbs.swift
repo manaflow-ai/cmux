@@ -73,7 +73,8 @@ extension PaneHandlers {
             // The pane's own daemon closes it (`DaemonService.closePane`): a stand-in still opening leaves the records in
             // this turn, never refused ("This pane is still opening", Leo 2026-11-03: "i should be able to just close
             // immedeiately"), and its close waits for the daemon's pane that takes it over.
-            ctx.services.daemon(for: pane).closePane(handle) { failed in controller?.finishPaneClose(shown, failed: failed) }
+            let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: ctx.services.daemon(for: pane), layoutModel: ctx.services.paneController(for: pane)?.workspace?.layoutModel)
+            ctx.services.daemon(for: pane).closePane(handle, closeSizing: closeSizing) { failed in controller?.finishPaneClose(shown, failed: failed) }
         })
         // Every other pane of the right-clicked pane's screen closes with its
         // tabs, as a user's tab close does: no question, the closed history
@@ -94,7 +95,7 @@ extension PaneHandlers {
             ctx.services.keyRouter.creationInputCoordinator.drop(closing: unshown)
             // One gesture: one question, one toast decision and one closed group over every closing tab (cx-lb4al).
             CloseUndoToasts.close(shown.map { (pane: $0, ids: $0.stripModel.orderedTabs.map(\.id)) })
-            for other in unshown { ctx.services.daemon(for: other).closePane(other.handle) { _ in } } // its own daemon, never the active one
+            for other in unshown { let d = ctx.services.daemon(for: other); d.closePane(other.handle, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: d, layoutModel: ctx.services.paneController(for: other)?.workspace?.layoutModel)) { _ in } } // its own daemon, never the active one
         })
         // The name shows in the input's turn (a store intent); a refusal puts the old one back.
         registry.bindEffect("renamePane", effect: { invocation in

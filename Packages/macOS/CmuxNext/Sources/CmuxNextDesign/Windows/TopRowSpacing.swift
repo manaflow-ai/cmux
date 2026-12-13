@@ -44,7 +44,7 @@ public struct TopRowSpacing {
     }
 
     /// Where one glyph's ink sits in its image (``GlyphInkMeasure``).
-    public nonisolated struct Glyph: Equatable, Sendable, Encodable {
+    public nonisolated struct Glyph: Hashable, Sendable, Encodable {
         /// The image's width.
         public var imageWidth: CGFloat
         /// The ink's leading and trailing x in the image.
@@ -81,7 +81,7 @@ public struct TopRowSpacing {
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
         Metrics.memo.core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
-    private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
+    private nonisolated struct SlotsRequest: Encodable, Hashable, Sendable { let side, gap: CGFloat; let glyphs: [Glyph] }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button

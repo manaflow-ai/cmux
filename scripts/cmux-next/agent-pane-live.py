@@ -26,6 +26,8 @@ import glob, json, os, plistlib, re, signal, socket, subprocess, sys, time
 import tempfile
 
 import argparse
+from live_build import fetch_build
+
 _parser = argparse.ArgumentParser()
 _parser.add_argument("stage", nargs="?", default="run")
 _parser.add_argument("--job", required=True)
@@ -34,7 +36,9 @@ _parser.add_argument("--quick", type=int, default=3, help="run stage: switches r
 _opts = _parser.parse_args()
 STAGE = _opts.stage
 JOB = _opts.job
-OUT = os.environ.get("NX_ARTIFACTS") or "/tmp/hqnt-live"
+OUT = os.environ.get("NX_ARTIFACTS") or (
+    os.path.join(os.path.expanduser("~"), "agent-pane-live") if os.environ.get("CMUX_CI_STEP_KEY") else "/tmp/hqnt-live"
+)
 os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "live.log"), "a")
 def say(*parts):
@@ -45,9 +49,7 @@ def say(*parts):
 # 1. The fleet build.
 zip_path = os.path.join(OUT, "app.zip")
 if not os.path.exists(zip_path):
-    # This host's client config names an old controller address; the current one is set here only.
-    subprocess.run([os.path.expanduser("~/.local/bin/cmux-ci"), "artifact", JOB, zip_path], check=True,
-                   env=dict(os.environ, CMUX_CI_CONTROLLER="http://100.89.225.106:18765"))
+    fetch_build(JOB, zip_path)
 app_dir = os.path.join(OUT, "app")
 if not os.path.isdir(app_dir):
     subprocess.run(["ditto", "-x", "-k", zip_path, app_dir], check=True)
@@ -152,7 +154,9 @@ def descendants(pid):
 for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.environ.get("HQNT_KEEP_STATE") != "1" and os.path.isdir(TAG_STATE) and not os.path.islink(TAG_STATE):
-        os.rename(TAG_STATE, TAG_STATE + ".old-" + str(int(time.time())))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(TAG_STATE)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 os.makedirs(HOME_ACP, exist_ok=True)

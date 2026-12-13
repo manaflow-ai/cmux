@@ -12,10 +12,19 @@ name: screen stream eval
 # naming its last stage (scripts/measure/budget_gate/, the shared runner; screen-share is its probe). It also publishes probe.json
 # (schema cmux.screen-share-fast/1) for the screen-share-fast goal board. It goes through the build-fleet
 # gateway runner, which only hands the step to the controller with `cmux-ci run`.
-# The daily targets are rd, webrtc and iphone-sim (the iPhone app's own viewer in a simulator: its key
-# and click to presented frame). iphone-sim runs last and builds the app, so the step's timeout is
-# 7200 s; a target that fails or is cut short leaves the earlier targets' results in results.json.
-# The gate judges rd alone and probe.json reads rd and the Apple targets, so iphone-sim only reports.
+# A plain dispatch measures rd and webrtc, as the daily run does: iphone-sim also needs a Mac with both the
+# simulator and screen-eval-granted labels, which no worker carried on 2026-12-12/13, so runs 49023778614 and
+# 49057010969 (rd,webrtc,iphone-sim) waited about 2.5 h and failed "no worker" with no gate verdict.
+# iphone-sim targets (the iPhone app's own viewer in a simulator: its key
+# The default targets are rd and webrtc, the dispatcher's daily run. iphone-sim (the iPhone app's own
+# viewer in a simulator: its key and click to presented frame) is its own daily run (targets=iphone-sim).
+# It was a default target too, so a bare dispatch (no targets) asked for the simulator label on top of
+# cores-12 and screen-eval-granted, which one Mac carried: runs 48890907182, 49023778614 and 49057010969
+# (2026-12-11 to 13) waited for it until the controller failed the step ("no live worker has advertised
+# labels ... simulator"), and the rd gate never ran. A run naming iphone-sim with rd runs it last: it
+# builds the app, so the step's timeout is 7200 s; a target that fails or is cut short leaves the
+# earlier targets' results in results.json. The gate judges rd alone and probe.json reads rd and the
+# Apple targets, so iphone-sim only reports.
 
 # Daily: main's screen-stream-eval-dispatch.yml starts it (a schedule here would never fire, since
 # scheduled workflows run only from the default branch): the default targets, and an iPhone viewer run
@@ -32,7 +41,7 @@ on:
     inputs:
       targets:
         description: "targets (scripts/measure/screen-stream-eval/targets/NAME.sh)"
-        default: "rd,webrtc,iphone-sim"
+        default: "rd,webrtc"
       samples:
         description: "inputs per latency row"
         default: "200"
@@ -61,7 +70,12 @@ env:
 jobs:
   eval:
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The job's clock is the fleet queue wait, then the step. The queue wait is bounded by the step's
     # own --queue-timeout (QUEUE_TIMEOUT below): finished steps waited 23 to 144 min for their
     # exclusive host, the pinned worker's lease ran 2.5 h on 2026-11-22 and past 300 min on 2026-11-23
@@ -73,7 +87,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: refs/heads/feat-cmux-next
+          # The dispatched commit: the daily run is dispatched on feat-cmux-next, so this is its tip; a
+          # run dispatched on a lane branch measures that branch. Pinned to feat-cmux-next, run
+          # 47182594794 (dispatched on #73813's head fd489ccd) measured feat-cmux-next's cff3b798 instead.
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           # A thin client on the gateway runner (glaeda GATEWAY_JOBS): only the summary script it runs
@@ -84,7 +101,17 @@ jobs:
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
             /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      # A packed slot's container has no ~/.local/bin/cmux-ci (the mac-gateway runner it left in #78954 did), so it
+      # fetches the fleet client like every other gateway job. Without this every run failed "cmux-ci is not
+      # installed on runner cmux-ctl-..." (runs 48964791762, 49023778614, 2026-12-12).
+      - name: Fetch the fleet client
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: the last daily run with results
         id: previous
         env:
@@ -134,7 +161,7 @@ jobs:
       - name: eval on a fleet Mac
         id: eval
         env:
-          TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
+          TARGETS: ${{ inputs.targets || 'rd,webrtc' }}
           SAMPLES: ${{ inputs.samples || '200' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           WORKER: ${{ inputs.worker || vars.SCREEN_STREAM_EVAL_WORKER || '' }}
@@ -186,7 +213,7 @@ jobs:
           if (w and w.get("state", "online") == "online" and not w.get("pool")
                   and not w.get("claim_paused")):
               labels = w.get("labels", [])
-              if ("measure" in labels and "screen-eval-granted" in labels
+              if ("measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels)):
                   print(sys.argv[1])
           ' "$named" "$TARGETS" || true)
@@ -203,7 +230,7 @@ jobs:
           def ok(w):
               labels = w.get("labels", [])
               return (w.get("state", "online") == "online" and not w.get("pool")
-                      and "measure" in labels and "screen-eval-granted" in labels
+                      and "measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels))
           def load(w):
               t = w.get("telemetry") or {}
@@ -236,6 +263,11 @@ jobs:
           # screen-eval-granted. After the controller's pin_fallback_after (10 min) the step moves to
           # another worker with these labels.
           target+=(--label screen-eval-granted)
+          # The encode budget was set on 12 or more cores: the one 10-core granted Mac read encode p50
+          # 8.11 ms (46369404573) and, reached by two pin fallbacks, 8.086 ms over its 8 ms budget (run
+          # 48535175239), where 12-core Macs read 6.7 to 7.3 ms (46351114530, 48214408405). So the step
+          # and both resolvers ask for cores-12, and a moved pin stays in the class the budget was set on
+          # (--label cores-12 below; tests/test_screen_stream_eval_host_class.py).
           [[ ",${TARGETS// /}," == *",iphone-sim,"* ]] && target+=(--label simulator)
           # A queue wait past its bound ends the client with 75 and leaves the step queued; the step is
           # then cancelled below, so a paused or drained worker never holds this runner without end.
@@ -256,7 +288,7 @@ jobs:
             python3 "$gate_py" follow "$log" --out "$out/gate.json" --stop-file "$RUNNER_TEMP/gate.stop" &
             follower=$!
           fi
-          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${target[@]+"${target[@]}"} \
+          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 --label cores-12 ${target[@]+"${target[@]}"} \
             --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
             --artifact artifacts/screen-stream-eval/results.json \
             --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
@@ -306,7 +338,7 @@ jobs:
         id: gatefile
         if: always()
         env:
-          TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
+          TARGETS: ${{ inputs.targets || 'rd,webrtc' }}
           BUDGET: ${{ inputs.budget || '' }}
           EVAL_OUTCOME: ${{ steps.eval.outcome }}
         run: |
@@ -351,8 +383,8 @@ jobs:
   # a cancelled eval job still runs its own always() upload, which keeps gate.json.
   gate-fallback:
     needs: eval
-    if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc,iphone-sim'), ',rd,') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc'), ',rd,') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - name: the eval job's artifact
@@ -369,7 +401,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.kept.outputs.artifacts == '0'
         with:
-          ref: refs/heads/feat-cmux-next
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           filter: blob:none

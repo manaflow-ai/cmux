@@ -136,7 +136,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
 
     /// Lets every pending hop run, for checks that nothing comes back.
     func drain() async {
-        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) } // test: a window for a hop that must not come back; load only shortens it
     }
 
     @Test func removingTheLinkedMacDisconnectsCleanlyAndPurgesIt() async throws {
@@ -206,9 +206,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         defer { live.stop() }
         // Discovery asks, and its reply is held until after the removal.
         let discovery = Task { await live.discoverOnce() }
-        for _ in 0..<200 where !ServiceStub.requests(host: host).contains("GET /v1/me/macs") {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("discovery's ask") { ServiceStub.requests(host: host).contains("GET /v1/me/macs") }
         try await live.removeDevice(id: "m2")
         ServiceStub.release(host: host)
         await discovery.value
@@ -216,6 +214,39 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         // Asked after the removal, the same answer is the truth (it signed in again).
         await live.discoverOnce()
         #expect(store.teams.flatMap(\.macs).map(\.id).sorted() == ["m1", "m2"])
+    }
+
+    /// The service cannot list the account's Macs (502 `membership_unavailable`): the Macs this
+    /// phone knows stay listed, and the focused one, last heard of as offline, is dialed once
+    /// anyway. A second failure in the same run of failures dials nothing more.
+    @Test func aFailedDiscoveryKeepsTheKnownMacsAndDialsTheFocusedOne() async throws {
+        ServiceStub.install(host: host) { request in
+            guard request.url?.path() == "/v1/me/macs" else { return nil }
+            return .init(status: 502, body: #"{"error":{"code":"membership_unavailable","message":"could not check team membership"}}"#)
+        }
+        let store = emptyStore()
+        let live = try coordinator(store: store)
+        defer { live.stop() }
+        await settle { live.sessions["m1"]?.link.phase.isConnected == true }
+        // The last word on the focused Mac is "offline", and its link is gone.
+        live.sessions["m1"]?.link.send(.target(LinkMachine.Target(macID: "m1", name: "Studio", isOnline: false)))
+        live.sessions["m1"]?.link.send(.linkDropped(generation: live.sessions["m1"]?.link.dialGeneration ?? 0, reason: "closed"))
+        await settle { live.sessions["m1"]?.link.phase == .macOffline }
+        let dialsBefore = live.sessions["m1"]?.link.dialStarts ?? 0
+
+        await live.discoverOnce()
+        #expect(store.teams.flatMap(\.macs).map(\.id).sorted() == ["m1", "m2"])
+        await settle { (live.sessions["m1"]?.link.dialStarts ?? 0) == dialsBefore + 1 }
+
+        // Offline again, discovery still failing: no second dial from this run of failures.
+        await settle { live.sessions["m1"]?.link.phase.isConnected == true }
+        live.sessions["m1"]?.link.send(.target(LinkMachine.Target(macID: "m1", name: "Studio", isOnline: false)))
+        live.sessions["m1"]?.link.send(.linkDropped(generation: live.sessions["m1"]?.link.dialGeneration ?? 0, reason: "closed"))
+        await settle { live.sessions["m1"]?.link.phase == .macOffline }
+        await live.discoverOnce()
+        await drain()
+        #expect(live.sessions["m1"]?.link.dialStarts == dialsBefore + 1)
+        #expect(ServiceStub.requests(host: host).filter { $0 == "GET /v1/me/macs" }.count >= 2)
     }
 
     @Test func aMacRemovedElsewhereLeavesWithTheNextDiscovery() async throws {
@@ -273,7 +304,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         #expect(notOwner.text.contains("another account"))
         #expect(notOwner.display.hasSuffix("Request ID: r1"))
         let server = LiveAPI.removalMessage(for: LiveAPI.Failure(status: 503, code: "http_503", message: "", requestID: nil))
-        #expect(server.text == "The Cloud service couldn't remove it. Try again in a moment.")
+        #expect(server.text == "The cmux service couldn't remove it. Try again in a moment.")
         #expect(server.requestID == nil)
     }
 

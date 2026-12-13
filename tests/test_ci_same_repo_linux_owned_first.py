@@ -49,10 +49,15 @@ RUNNER_KEY = re.compile(r"^\s*(?:- )?(runs-on|runner|runs_on|linux_runner):\s*(.
 # (scripts/ci/check_runs_on_pools.py EPHEMERAL_MARK reads the same marks).
 EPHEMERAL_ROUTE = re.compile(r"RUNNER_POOLS\)\.linux_(?:4|arm64)\b|ephemeral-required|frozen-label:|vars\.CI_TRUSTED_RUNNER")
 SAME_REPOSITORY_EVENTS = ("push", "pull_request")
-VARIABLES = {"LINUX_RUNNER": ["blacksmith-4vcpu-ubuntu-2404"], "CI_CLOUD_OVERFLOW_SAVED": ["1"]}
+# CI_OVERFLOW_LINUX is the operator switch: off (unset), every job takes cmux-linux; on, overflow is the point, so
+# `vars.CI_OVERFLOW_LINUX && 'blacksmith-16vcpu-ubuntu-2404' || 'cmux-linux'` is read here with the switch off.
+VARIABLES = {"LINUX_RUNNER": ["blacksmith-4vcpu-ubuntu-2404"], "CI_CLOUD_OVERFLOW_SAVED": ["1"], "CI_OVERFLOW_LINUX": [""]}
 
 # (workflow, job) -> why its attempt-1 route may still reach Blacksmith Linux for a same-repository run.
 ALLOWED: dict[tuple[str, str], str] = {
+    ("ci-infra-overlay.yml", "fetch-public"): (
+        "reads the 2 vCPU pool only while the gate switch (vars.CI_GATE_LINUX) already points at Blacksmith: a "
+        "secret-free git fetch and upload every pull request waits on, at the smallest size"),
     ("cloudflare-relay.yml", "cloudflare-relay"): (
         "`cargo install worker-build` builds openssl-sys, and the owned Linux image has no OpenSSL headers and no "
         "sudo to add them (docs: root-step-on-a-no-sudo-runner); it moves once the image carries them"),

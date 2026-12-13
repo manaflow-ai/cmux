@@ -42,7 +42,7 @@ if [[ "${1:-}" == --seed ]]; then seed=true; shift; fi
 path="${1:?usage: init-submodule.sh [--seed] PATH}"
 attempts="${INIT_SUBMODULE_ATTEMPTS:-3}"
 attempt_timeout="${INIT_SUBMODULE_ATTEMPT_TIMEOUT:-120}"
-read -r -a backoff <<< "${INIT_SUBMODULE_BACKOFF:-5 15}"
+read -r -a backoff < <(printf '%s\n' "${INIT_SUBMODULE_BACKOFF:-5 15}")
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -52,7 +52,28 @@ name="$(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
   echo "init-submodule: $path is not a submodule path in .gitmodules" >&2
   exit 2
 }
-modules_dir="$(git rev-parse --absolute-git-dir)/modules/$name"
+git_dir="$(git rev-parse --absolute-git-dir)"
+modules_dir="$git_dir/modules/$name"
+
+# Guard steps in one worktree can initialize the same submodule in parallel.
+# Hold the lock through checkout, cache restore and retries. Keep its file
+# outside modules_dir so retry cleanup cannot replace the locked inode.
+lock_command=()
+if [[ "$OSTYPE" == darwin* ]]; then
+  lock_command=(lockf -t 480 9)
+elif [[ "$OSTYPE" == linux* ]] && command -v flock >/dev/null 2>&1; then
+  lock_command=(flock -w 480 9)
+fi
+if [[ -n "${lock_command[0]:-}" ]]; then
+  lock_dir="$git_dir/cmux-submodule-locks/$name"
+  mkdir -p "$lock_dir"
+  exec 9>>"$lock_dir/init.lock"
+  if ! "${lock_command[@]}"; then
+    echo "::error::timed out waiting to initialize submodule $path" >&2
+    exit 1
+  fi
+fi
+
 pin="$(git ls-files -s -- "$path" | awk '$1 == "160000" { print $2; exit }')"
 url="$(git config -f .gitmodules --get "submodule.$name.url" || true)"
 r2_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/r2-cache.sh"
@@ -100,10 +121,10 @@ restore_gitdir() {
     # The origin is the one .gitmodules names, whatever the saving run had.
     [[ -z "$url" ]] || git --git-dir="$modules_dir" config remote.origin.url "$url"
     has_pin && cache_hit=true
-    echo "init-submodule: $path git directory from the cache in $(( $(date +%s) - t0 )) s ($(tail -1 <<<"$out"); pin present: $cache_hit)"
+    echo "init-submodule: $path git directory from the cache in $(( $(date +%s) - t0 )) s ($(tail -1 < <(printf '%s\n' "$out")); pin present: $cache_hit)"
   else
     rm -rf "$modules_dir"
-    echo "init-submodule: no cached $path git directory ($(tail -1 <<<"$out")); fetching from $url"
+    echo "init-submodule: no cached $path git directory ($(tail -1 < <(printf '%s\n' "$out"))); fetching from $url"
   fi
 }
 

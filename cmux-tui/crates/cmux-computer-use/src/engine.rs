@@ -47,99 +47,9 @@ use crate::stop::{self, Stops};
 use crate::tools;
 
 pub use crate::policy::OriginKind as Origin;
-
-/// Who is calling.
-#[derive(Clone, Debug)]
-pub struct CallContext {
-    /// The agent session key (stable across reconnects and worker restarts).
-    pub session: String,
-    /// Shown to the person: "Claude in cmux-tui", "Codex".
-    pub label: String,
-    /// Set by the bridge per MCP request; a retry reuses it.
-    pub call_id: Option<String>,
-    pub origin: OriginKind,
-    /// The agent cursor's tag: the agent's `cursor_tag`, else its cmux workspace name; None
-    /// shows none (`computerUse.cursorTag` decides when it shows).
-    pub tag: Option<String>,
-}
-
-/// The `_meta` key of an MCP text block that holds a look's outline, and
-/// where in the result's JSON it was (`tree` or `state.tree`).
-pub const OUTLINE_META: &str = "cmux/outline";
-
-/// A tool's result.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ToolOutput {
-    pub is_error: bool,
-    /// A refusal or failure code (`app_denied`, `person_in_control`, ...).
-    pub code: Option<String>,
-    pub body: Value,
-    pub png_base64: Option<String>,
-}
-
-impl ToolOutput {
-    pub fn ok(body: Value) -> Self {
-        Self { is_error: false, code: None, body, png_base64: None }
-    }
-    pub fn error(code: &str, message: impl Into<String>) -> Self {
-        let message = message.into();
-        Self {
-            is_error: true,
-            code: Some(code.to_string()),
-            body: json!({"error": message, "code": code}),
-            png_base64: None,
-        }
-    }
-    fn refused(refusal: &Refusal, app: Option<&TargetApp>) -> Self {
-        Self::error(refusal.code(), refusal.message(app))
-    }
-    fn desktop(e: &DesktopError) -> Self {
-        Self::error(e.code(), e.to_string())
-    }
-
-    /// The MCP `tools/call` result. An outline (`tree`, or the state's
-    /// `tree`) goes as its own text block after the JSON, as plain lines:
-    /// quoted inside JSON every line break and quote would be escaped.
-    pub fn to_mcp(&self) -> Value {
-        let mut body = self.body.clone();
-        let mut texts: Vec<(&str, String)> = Vec::new();
-        // The outline replaces the JSON tree (kept for direct callers) in what
-        // the model reads.
-        let mut take = |o: Option<&mut serde_json::Map<String, Value>>, place: &'static str| {
-            if let Some(o) = o
-                && let Some(Value::String(t)) = o.remove("tree")
-            {
-                o.remove("root");
-                o.remove("frames_in");
-                texts.push((place, t));
-            }
-        };
-        take(body.as_object_mut(), "tree");
-        take(body.get_mut("state").and_then(Value::as_object_mut), "state.tree");
-        let mut content = vec![json!({"type": "text", "text": body.to_string()})];
-        // `_meta` says where the text came from, so a script gets it back in place.
-        for (from, t) in texts {
-            content.push(json!({"type": "text", "text": t, "_meta": {OUTLINE_META: from}}));
-        }
-        if let Some(png) = &self.png_base64 {
-            content.push(json!({"type": "image", "data": png, "mimeType": "image/png"}));
-        }
-        json!({"content": content, "isError": self.is_error})
-    }
-
-    pub fn to_json(&self) -> Value {
-        json!({"is_error": self.is_error, "code": self.code, "body": self.body, "png": self.png_base64})
-    }
-
-    pub fn from_json(v: &Value) -> Option<Self> {
-        Some(Self {
-            is_error: v.get("is_error")?.as_bool()?,
-            code: v.get("code").and_then(Value::as_str).map(str::to_string),
-            body: v.get("body")?.clone(),
-            png_base64: v.get("png").and_then(Value::as_str).map(str::to_string),
-        })
-    }
-}
+#[path = "engine_types.rs"]
+mod engine_types;
+pub use engine_types::{CallContext, OUTLINE_META, ToolOutput};
 
 /// The deny list and protected apps, for menu items that open other apps.
 struct PolicyMenuGuard(Arc<RwLock<PolicyConfig>>);
@@ -270,6 +180,8 @@ pub struct Engine {
     /// The display recordings ([`crate::record`], the `record` tool).
     recorder: Arc<crate::record::Recorder>,
     targets: Option<TargetObserver>,
+    /// Which session drives which window ([`crate::leases`]).
+    leases: Arc<crate::leases::Leases>,
 }
 
 /// What a capture checks before it reads a window.
@@ -348,6 +260,7 @@ impl Engine {
             clock: parts.clock,
             stops: parts.stops,
             targets: parts.targets,
+            leases: crate::leases::Leases::new(),
         }
     }
 
@@ -391,6 +304,11 @@ impl Engine {
         &self.sessions
     }
 
+    /// Which session drives which window ([`crate::leases`]).
+    pub fn leases(&self) -> &Arc<crate::leases::Leases> {
+        &self.leases
+    }
+
     /// The agent session ended: hide its cursor and forget what it saw.
     pub fn end_session(&self, session: &str) {
         self.cursor.show(CursorEvent::Hide { session: session.to_string() });
@@ -398,6 +316,7 @@ impl Engine {
         lock(&self.last_display).remove(session);
         lock(&self.agent_front).remove(session);
         self.forget_session_seen(session);
+        self.leases.release_session(session);
     }
 
     pub fn call(&self, ctx: &CallContext, name: &str, args: &Value) -> ToolOutput {
@@ -417,6 +336,9 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
+        if let Err(out) = self.enforce_scope(ctx, name, args) {
+            return out;
+        }
         // A window named by its title or app instead of its id: the id, so
         // the agent needs no list_windows turn first (engine_window_name.rs).
         let named;
@@ -428,6 +350,24 @@ impl Engine {
             Ok(None) => args,
             Err(refused) => return refused,
         };
+        // The platform reads the calling session's leases on this thread.
+        let _current = crate::leases::enter(&self.leases, &ctx.session, &ctx.label);
+        // An acting call on a window another agent session drives is refused
+        // before it does anything (it would click and type into that agent's
+        // page); the new-window chord is let through ([`crate::leases`]).
+        if tool.acts()
+            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
+            && !crate::leases::opens_new_window(name, args)
+            && let crate::leases::Claim::Held { label, idle } =
+                self.leases.claim_at(window_id, &ctx.session, &ctx.label, std::time::Instant::now())
+        {
+            let out = ToolOutput::error(
+                crate::leases::LEASED_CODE,
+                crate::leases::refusal(window_id, &label, idle),
+            );
+            self.write_audit(ctx, name, None, &out);
+            return out;
+        }
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
         // never acts twice.
@@ -713,6 +653,11 @@ impl Engine {
                 let apps = self.desktop.list_apps().map_err(|e| ToolOutput::desktop(&e))?;
                 let apps: Vec<Value> = apps
                     .into_iter()
+                    .filter(|a| {
+                        ctx.scope
+                            .as_ref()
+                            .is_none_or(|scope| a.id.eq_ignore_ascii_case(&scope.app_id))
+                    })
                     .map(|a| {
                         let t = TargetApp { id: a.id.clone(), name: a.name.clone() };
                         let mut v = serde_json::to_value(&a).unwrap_or(Value::Null);
@@ -730,6 +675,7 @@ impl Engine {
                 let filter = args_str(args, "app_id");
                 let list = self.window_list(&config, |w| {
                     filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
+                        && ctx.scope.as_ref().is_none_or(|scope| w.id == scope.window_id)
                 })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
@@ -1011,6 +957,57 @@ impl Engine {
         }))
     }
 
+    fn enforce_scope(&self, ctx: &CallContext, name: &str, args: &Value) -> Result<(), ToolOutput> {
+        let Some(scope) = ctx.scope.as_ref() else { return Ok(()) };
+        let window = self
+            .desktop
+            .window(&scope.window_id)
+            .map_err(|e| ToolOutput::desktop(&e))?
+            .ok_or_else(|| {
+                ToolOutput::error(
+                    "target_not_found",
+                    format!("scoped window {:?} is not available", scope.window_id),
+                )
+            })?;
+        if !window.app_id.eq_ignore_ascii_case(&scope.app_id) {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                format!("scoped window {:?} now belongs to another app", scope.window_id),
+            ));
+        }
+        if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
+            if name == "list_windows"
+                && args_str(args, "app_id")
+                    .is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
+            {
+                return Err(ToolOutput::error(
+                    "target_not_found",
+                    "the requested app is outside the remote Computer Use scope",
+                ));
+            }
+            return Ok(());
+        }
+        if matches!(name, "list_displays" | "record" | "request_permission") {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call is scoped to one window",
+            ));
+        }
+        let Some(window_id) = args_str(args, "window_id") else {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call must name its scoped window",
+            ));
+        };
+        if window_id != scope.window_id {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                "the requested window is outside the remote Computer Use scope",
+            ));
+        }
+        Ok(())
+    }
+
     /// Protected, denied, or answered Never: hidden from listings and painted
     /// out of screenshots.
     fn blocked(
@@ -1052,6 +1049,10 @@ impl Engine {
                     o.remove("id");
                 }
                 set_key(&mut v, "app_name", json!(t.name));
+                // Another agent session drives it: acting on it is refused.
+                if let Some(label) = crate::leases::held_by_other(&w.id) {
+                    set_key(&mut v, "leased_by", json!(label));
+                }
                 if let Some(r) = blocked {
                     set_key(&mut v, "title", json!(""));
                     set_key(&mut v, "denied", json!(true));
