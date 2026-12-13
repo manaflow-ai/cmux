@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import importlib.util
@@ -705,6 +706,15 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         out = subprocess.run(["git", "-C", str(self.tmp / "source"), "config", "--get", "maintenance.auto"],
                              capture_output=True, text=True).stdout.strip()
         self.assertEqual(out, "false")
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self):
+        # The fleet's Linux pool (cmux-ci job 8a125209dd8160074c3ac9e0) sets no GITHUB_OUTPUT, and the step's
+        # `set -u` died on it ("GITHUB_OUTPUT: unbound variable") in nine tests of this file. The test gives its
+        # own output file, so it neither depends on nor writes into the runner's.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GITHUB_OUTPUT", None)
+            result = self.run_step()
+        self.assertNotIn("GITHUB_OUTPUT: unbound variable", result.stderr)
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="tick-reach-"))
