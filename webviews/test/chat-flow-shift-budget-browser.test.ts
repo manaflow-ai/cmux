@@ -483,13 +483,11 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       // streams in above it must not push it down the pane.
       const live = window as unknown as { cmuxLiveTops: number[] };
       live.cmuxLiveTops = [];
-      const sample = () => {
+      window.cmuxAfterPaint(() => {
         const row = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
         const box = row?.getBoundingClientRect();
         if (box && box.height > 0) live.cmuxLiveTops.push(Math.round(box.top * 10) / 10);
-        requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
+      });
     });
   /** The layout-shift sources since the last read, largest first (empty in WebKit). */
   const takeClsBy = (page: Page) =>
