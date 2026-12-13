@@ -1,10 +1,12 @@
+import CmuxMobileModel
 import Foundation
 import Testing
-@testable import CmuxMobileModel
 
 /// The Chats list shows what the phone has learned (verifier, 2026-12-13, V7.2; Aziz: never show
 /// incorrect data). The rows a list starts from (the ones an earlier open kept) are brought to the
 /// list the phone already follows before they are shown.
+///
+/// Here, not in CmuxMobileModelTests: the kit's macOS step does not run that bundle.
 struct AgentChatsHeldTests {
     static func chat(_ id: String, _ title: String? = nil) -> AgentChatListing {
         AgentChatListing(id: id, title: title ?? id, harness: "claude", cwd: "/p", status: "idle", updatedAt: nil, archived: false)
