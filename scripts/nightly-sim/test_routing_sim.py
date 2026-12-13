@@ -73,6 +73,46 @@ def census(path: Path, broad: int = 200, few: int = 4) -> Path:
     return path
 
 
+class PublicationOracleInterleavings(unittest.TestCase):
+    def test_unlocked_publishers_race_in_workflow_replay(self):
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        scenario = {"name": "unlocked-publishers", "commits": ["a" * 40, "b" * 40],
+                    "runs": [
+                        {"id": "first", "event": "push", "sha": "a" * 40, "at": 0},
+                        {"id": "second", "event": "push", "sha": "b" * 40, "at": 1}],
+                    "jobs": {"nightly-next-one": {"result": "success", "duration": 3,
+                                                   "outputs": {"feed_written": "true"}}}}
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        report = replay.report()
+        self.assertEqual(len(report["publishes"]), 2, report)
+        self.assertEqual([p["group"] for p in report["publishes"]], ["", ""])
+        self.assertEqual([v["rule"] for v in report["violations"]], ["racing-publish"])
+
+    def test_publication_protection_and_overlap_matrix(self):
+        from itertools import product
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+        groups = ("", "signer-a", "signer-b")
+        protected = {("signer-a", "signer-a"), ("signer-b", "signer-b")}
+        for a, b, la, lb, offset in product(groups, groups, (False, True),
+                                               (False, True), (1, 3, 4)):
+            with self.subTest(group=(a, b), lease=(la, lb), offset=offset):
+                publishes = [
+                    {"run": "first", "sha": "a" * 40, "start": 0, "end": 3,
+                     "group": a, "lease": la, "feed_before": ""},
+                    {"run": "second", "sha": "b" * 40, "start": offset, "end": offset + 3,
+                     "group": b, "lease": lb, "feed_before": ""}]
+                expected = (["racing-publish"]
+                            if offset == 1 and (a, b) not in protected
+                            and (la, lb) != (True, True) else [])
+                result = sim.invariants({"runs": [], "publishes": publishes}, replay)
+                self.assertEqual([v["rule"] for v in result], expected)
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
