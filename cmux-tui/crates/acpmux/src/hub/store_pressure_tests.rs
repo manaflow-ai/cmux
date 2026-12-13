@@ -282,11 +282,19 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
         clock.wait(later, true),
         super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
     );
-    // The open chat is left whole; both closed chats still read back their messages.
-    assert_eq!(
-        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),
-        open_bytes_before
+    // The open chat stays open and warm, its records all there: still over the cap after the
+    // closed chats, the pass compacts the raw harness lines of the open chat nothing is using
+    // (#78794), and only those; both closed chats still read back their messages.
+    assert!(report["liveCompacted"]["chats"].as_u64() >= Some(1), "{report}");
+    assert!(
+        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap())
+            < open_bytes_before,
+        "{report}"
     );
+    assert_eq!(hub.resolve("open").unwrap().meta().status, SessionStatus::Idle);
+    assert!(!hub.store.is_cold("open"));
+    let open_records: Vec<u64> = hub.events("open", 0, 10).unwrap().iter().map(|r| r.seq).collect();
+    assert_eq!(open_records, [1, 2, 3]);
     for id in ["closed-a", "closed-b"] {
         let session = hub.resolve(id).unwrap();
         assert_eq!(session.meta().status, SessionStatus::Closed);
