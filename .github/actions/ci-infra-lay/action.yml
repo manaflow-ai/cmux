@@ -65,6 +65,18 @@ runs:
         [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
         else sha=$(timeout 20 git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
+        # ls-remote can go 20 s without an answer from a fleet Mac (cmux run 49137621415, aarch64 leg): the job then ran
+        # the checkout's stale build_result.py, its pack refused the dSYM link and the leg stored no result. The
+        # host's git mirror carries ci-infra/stable too, so a silent ls-remote lays the mirror's copy instead.
+        if [[ ! "$LAY_PIN" =~ ^[0-9a-f]{40}$ && ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+          for m in "${mirrors[@]}"; do
+            for ref in refs/heads/ci-infra/stable refs/remotes/origin/ci-infra/stable; do
+              sha=$(git --git-dir="$m" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break 2
+            done
+          done
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "::notice::ci-infra lay: ls-remote did not answer; laying $m's ci-infra/stable ${sha:0:12}"
+        fi
         [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || soft "ci-infra/stable did not resolve"
         cache="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$sha"
         if [ ! -f "$cache/.done" ]; then
