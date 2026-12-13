@@ -946,11 +946,22 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
                 shown.append([redact(f) for f in dict.fromkeys(fields)])
         return shown[:6]
 
+    def outline_row(item):
+        # The row as read, minus descriptions (an account's words sit there) and with the run's paths replaced.
+        fields = [str(item[k]).strip() for k in ("label", "title", "value", "name", "help", "placeholder")
+                  if isinstance(item.get(k), (str, int, float)) and str(item[k]).strip()]
+        text = " | ".join(dict.fromkeys(fields))
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", text)
+        text = re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)
+        return f"{item.get('role')} | {text}"[:200] if fields else ""
+
     def wait_for_folder(timeout, *, before_send):
         failure = RigFailure("no accessibility read for the Cloud folder")
+        last_seen: list = []
 
         def picked():
-            nonlocal failure
+            nonlocal failure, last_seen
             seen = nodes(pid, wid)
             if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
                 failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
@@ -962,12 +973,20 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
                 return seen
             phase = "before send" if before_send else "after reply"
             proof["folder_shown"] = folder_controls(seen)
+            last_seen = seen
             failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
                                      f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
 
         selected = lkr.wait_for(picked, timeout, step=0.5)
         if not selected:
+            if isinstance(failure, ProductFailure) and last_seen:
+                # Runs 49061035355 and 49076594830 showed no Folder button after the pick; folder_shown alone could
+                # not say what the composer drew instead. The whole outline goes in the report beside result.json.
+                rows = [row for row in map(outline_row, last_seen) if row]
+                Path(args.out).mkdir(parents=True, exist_ok=True)
+                (Path(args.out) / "outline-folder-miss.txt").write_text("\n".join(rows) + "\n")
+                proof["outline"] = "outline-folder-miss.txt"
             raise failure
         return selected
 
