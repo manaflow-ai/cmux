@@ -332,6 +332,11 @@ path = "tests/test_device_glyph_generator.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dhat_top.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dhat_top.py"
+
+[[test]]
 path = "tests/test_dict_literals_no_repeated_keys.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
