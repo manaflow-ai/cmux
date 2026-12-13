@@ -912,10 +912,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         natural += sendLaterHeight
         let height = min(natural, maximumFieldHeight)
         textOverflows = natural > maximumFieldHeight
-        guard height != fieldHeight else {
-            textView.followCaret(overflows: textOverflows)
-            return
-        }
+        guard height != fieldHeight else { return }
         fieldHeight = height
         guard !animated else {
             ComposerAttachmentShelf.animate {
@@ -1240,7 +1237,8 @@ final class ComposerTextView: UITextView {
 
     @objc private func hardwareLineBreak() {
         insertText("\n")
-        followCaret(overflows: textOverflows)
+        // The edit already measured the draft (`updateHeight`); only a draft past the field scrolls.
+        if textOverflows { scrollRangeToVisible(selectedRange) }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -1299,9 +1297,11 @@ final class ComposerTextView: UITextView {
         super.layoutSubviews()
         let overflows = textOverflows
         if !overflows { pinToTop() }
-        // A drag scrolls the draft only when there is more of it: otherwise it goes on to the views
-        // under the field (the transcript's keyboard drag), as with scrolling off.
+        // A drag scrolls the draft, and its indicator shows, only when there is more of it: otherwise
+        // the drag goes on to the views under the field (the transcript's keyboard drag), as with
+        // scrolling off.
         if panGestureRecognizer.isEnabled != overflows { panGestureRecognizer.isEnabled = overflows }
+        if showsVerticalScrollIndicator != overflows { showsVerticalScrollIndicator = overflows }
         refreshEffects()
     }
 
