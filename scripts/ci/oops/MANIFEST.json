@@ -1,12 +1,14 @@
 {
   "_doc": "written by cmuxterm-hq tools/ci-oops/vendor.py: never edit these files here",
   "files": {
-    "act_retry.py": "76237f0b2b0296e855eab85e3888710ecfe13c9877442664d0df97bd09c13df0",
-    "oops.py": "f65a3d2d62200a19d9559f9e716571276714e74e1b461e2330cb678079bd92c5",
-    "oops_core.py": "e9e8190ce8457cc525542caa5b2435610a312555cf3e5bd83f12405483bcbcc4",
-    "rules/infra.json": "ae1fdd0a02c5c10f4182bb3cd8f7df2cd6bbbaf0739e671bfab3ce8131472441"
+    "act_retry.py": "487342c7c53451db7764ba430e291cf2f8810f3f2d41f7139c688db4137bf5da",
+    "oops.py": "4ceeaab74afbcbfd794a5f2e0419b0c0390d5caa08ab51657978dc4193475e36",
+    "oops_core.py": "165537af4eb12ff98cdc7d706c2cbb79036624aca20dd926e04391f48f2315aa",
+    "rules/infra.json": "cb6bf0db9c419a790ddadf714334f500c9fd21d2526cbb269dd63a1ab530a356",
+    "rules/mechanical.json": "7197d058dc67f6283eb83de98866c471bfc4ac10a16397d3708e1ef72ac4fdf4",
+    "rules/panic.json": "803d6c4e5343ff43ada4f4307b714a316748051e8992d816b58d46d2c4d9360c"
   },
-  "fingerprint": "aa3143b4f8bd4ee96a49fa442b9feee704bb851d019a6bbdc8cf6fe2e3632b65",
+  "fingerprint": "529aae36f710b6cf1a718a5ecc4ea25eb7cfcb2a50fc0b18215f649ab4342ce8",
   "source": "manaflow-ai/cmuxterm-hq tools/ci-oops",
-  "source_rev": "482b7886ec2432f0002987b96ecdb043f69795c8"
+  "source_rev": "4670aff3ff4af12b1c5d5bec65d5a8f380a84a9b"
 }
