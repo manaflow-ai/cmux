@@ -987,6 +987,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     var context: ChatRowContext { lookup.context }
     private(set) var builder: ChatTranscriptBuilder
     private let dataSource: UICollectionViewDiffableDataSource<Int, String>
+    /// The list has rows to show (the collection view itself reports none until its first layout).
+    var holdsRows: Bool { dataSource.snapshot().numberOfItems > 0 }
     /// The rows by id and their environment, for the cells.
     private let lookup: ChatRowLookup
     private var rows: [String: ChatRow] {

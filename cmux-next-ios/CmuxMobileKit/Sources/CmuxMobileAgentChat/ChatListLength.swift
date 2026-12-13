@@ -181,8 +181,7 @@ extension ChatTranscriptList {
     /// reader who seems at the top of a list that is many screens tall. The list measures again
     /// after the pass (`reload`'s read-ahead, the placement's scroll).
     func screensToRows(_ direction: PagedListDirection) -> CGFloat {
-        if collectionView.contentSize.height <= 0, collectionView.numberOfSections > 0,
-           collectionView.numberOfItems(inSection: 0) > 0 { return .infinity }
+        if collectionView.contentSize.height <= 0, holdsRows { return .infinity }
         let screens = collectionView.pagedScreensToEdge(direction)
         let screen = collectionView.bounds.height
         guard screens.isFinite, screen > 0 else { return screens }
