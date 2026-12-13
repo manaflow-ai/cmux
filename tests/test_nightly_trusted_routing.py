@@ -1128,7 +1128,9 @@ class ManualSourceAdmission(unittest.TestCase):
         self.assertEqual(step['env']['ADMITTED_ATTEMPT'], '${{ needs.admit-manual-nightly-next-source.outputs.attempt }}')
         self.assertEqual(sign['outputs']['already_published'], '${{ steps.manual-source-fence.outputs.published }}')
         fence_script = Path(__file__).resolve().parents[1] / 'scripts/ci/nightly-steps/sign-manual-source-fence.sh'
-        self.assertEqual(step['run'].strip(), 'bash .nightly-signing-control/scripts/ci/nightly-steps/sign-manual-source-fence.sh')
+        raw_sign = workflow_jobs.document(WORKFLOW_FILE.read_text())['jobs']['build-sign-notarize-nightly']
+        raw_step = next(s for s in raw_sign['steps'] if s.get('id') == 'manual-source-fence')
+        self.assertEqual(raw_step['run'].strip(), 'bash .nightly-signing-control/scripts/ci/nightly-steps/sign-manual-source-fence.sh')
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             helper = work / 'python3'
