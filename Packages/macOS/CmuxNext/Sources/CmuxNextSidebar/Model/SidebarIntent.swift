@@ -120,6 +120,11 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
 
 extension SidebarIntent {
     /// Whether the intent can change the sidebar's row structure or layout.
+    ///
+    /// `SidebarModel.send(_:)` uses this shared classification for direct sidebar
+    /// controls, so every successfully forwarded structural reply keeps the
+    /// user's animation eligibility. Selection, no-op commands, and presentation
+    /// or card actions intentionally remain calm/background intents.
     var changesSidebarStructure: Bool {
         switch self {
         case .reorder, .move, .reorderGroup, .createGroup, .ungroup, .setGroupPinned,

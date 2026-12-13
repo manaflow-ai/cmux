@@ -489,6 +489,7 @@ public final class SidebarModel {
         }
         // A remote group (`SidebarSection.wrappedAsHostGroup`) is no document group: its daemon takes the machine's.
         let end = { [sections] (machine: MachineID) in sections.first { $0.id == .machine(machine) }?.documentNodeCount ?? 0 }
+        // Resolve first so rejected remote edits and no-op intents never open a user-intent window.
         guard let resolved = intent.resolvingHostGroup(end: end) else { return }
         if resolved.changesSidebarStructure { noteUserIntent() }
         onIntent(resolved)
