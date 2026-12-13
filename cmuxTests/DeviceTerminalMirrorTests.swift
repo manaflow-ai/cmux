@@ -513,6 +513,23 @@ struct DeviceTerminalMirrorTests {
         try #require(await cancellations.next() != nil)
     }
 
+    @Test("Input router flushes a standalone Escape")
+    func inputRouterFlushesStandaloneEscape() async throws {
+        let sent = AsyncStream<Data>.makeStream()
+        let router = DeviceTerminalInputRouter(send: { data in
+            sent.continuation.yield(data)
+        }, onFailure: { error in
+            Issue.record("Standalone Escape failed to send: \(error)")
+        })
+        defer {
+            router.invalidate()
+            sent.continuation.finish()
+        }
+        router.enqueue(.bytes(Data([0x1B])))
+        var received = sent.stream.makeAsyncIterator()
+        #expect(try await received.next() == Data([0x1B]))
+    }
+
     @Test("Host diagnostics never appear in a device error's user-facing description")
     func hostDiagnosticsStayPrivate() {
         let diagnostic = "mobile.terminal.create secret-account@internal.invalid"

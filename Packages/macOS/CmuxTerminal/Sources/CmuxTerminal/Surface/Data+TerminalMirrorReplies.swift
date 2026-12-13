@@ -29,6 +29,10 @@ public struct TerminalMirrorReplyFilter: Sendable {
 
     public init() {}
 
+    public var hasPendingInput: Bool {
+        !pending.isEmpty
+    }
+
     /// Removes recognized emulator replies while retaining a partial sequence
     /// for the next Ghostty I/O callback.
     public mutating func append(_ input: Data) -> Data {

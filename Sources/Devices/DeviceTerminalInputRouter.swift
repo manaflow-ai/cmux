@@ -32,7 +32,9 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
     private var invalidated = false
     private var enabled = true
     private var replyFilter = TerminalMirrorReplyFilter()
+    private var replyFlushTask: Task<Void, Never>?
     private let pendingByteLimit = 256 * 1024
+    private static let replyFlushDelay: Duration = .milliseconds(25)
     private let send: @Sendable (Data) async throws -> Void
     private let onFailure: @Sendable (any Error) -> Void
 
@@ -53,15 +55,8 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
         queue.async { [self] in
             guard !invalidated, enabled else { return }
             let data = replyFilter.append(written)
-            guard !data.isEmpty else { return }
-            guard pending.count + data.count <= pendingByteLimit else {
-                onFailure(InputError.queueFull)
-                return
-            }
-            pending.append(data)
-            guard !draining else { return }
-            draining = true
-            drainTask = Task { await self.drain() }
+            scheduleReplyFilterFlush()
+            enqueuePending(data)
         }
     }
 
@@ -72,6 +67,8 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
             if !enabled {
                 pending.removeAll()
                 replyFilter.discard()
+                replyFlushTask?.cancel()
+                replyFlushTask = nil
                 drainTask?.cancel()
             }
         }
@@ -82,8 +79,42 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
             invalidated = true
             pending.removeAll()
             replyFilter.discard()
+            replyFlushTask?.cancel()
+            replyFlushTask = nil
             drainTask?.cancel()
             drainTask = nil
+        }
+    }
+
+    private func enqueuePending(_ data: Data) {
+        guard !data.isEmpty else { return }
+        guard pending.count + data.count <= pendingByteLimit else {
+            onFailure(InputError.queueFull)
+            return
+        }
+        pending.append(data)
+        guard !draining else { return }
+        draining = true
+        drainTask = Task { await self.drain() }
+    }
+
+    private func scheduleReplyFilterFlush() {
+        replyFlushTask?.cancel()
+        guard replyFilter.hasPendingInput else {
+            replyFlushTask = nil
+            return
+        }
+        replyFlushTask = Task { [self] in
+            do {
+                try await Task.sleep(for: Self.replyFlushDelay)
+            } catch {
+                return
+            }
+            queue.async { [self] in
+                guard !invalidated, enabled else { return }
+                replyFlushTask = nil
+                enqueuePending(replyFilter.flush())
+            }
         }
     }
 
