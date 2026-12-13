@@ -330,6 +330,46 @@ export function watchDockMotion(
     const box = view.getBoundingClientRect();
     return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
   };
+  const growthFrames = deferFieldGrowth(({ target, detail }) => {
+    const rows = thread();
+    if (!rows || growth?.field !== target) return;
+    // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
+    release(false);
+    const top = drawnAt(rows);
+    const before = top();
+    // perf-hot: no render in the key's frame composer-field-growth. The room under the rows takes the
+    // field's end height once, as the field lands, not in the frame the key draws: the rows ride the
+    // field's curve up to where that room puts them on the compositor meanwhile, so every frame of
+    // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
+    // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
+    // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
+    const start = deferred?.from ?? detail.from;
+    const whole = detail.to - start;
+    // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+    if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
+      const drawn = rise ? before - (rise.cancel(), top()) : 0;
+      rise = undefined;
+      deferred = { detail, from: start };
+      playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+      return;
+    }
+    // Else as it always played: the room takes the end height now and the rows go home from where
+    // they are drawn.
+    const start = deferred?.from ?? detail.from;
+    takeRoom();
+    const from = top();
+    const span = detail.to - start;
+    const now = target.getBoundingClientRect().height;
+    const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / span));
+    rise?.cancel();
+    rise = undefined;
+    measure(toGrow());
+    const delta = from - top();
+    if (Math.abs(delta) < 0.5 || done >= 1 || typeof rows.animate !== "function") return;
+    // The field's animation has already advanced while transcript work waited past paint. Scale the
+    // remaining row move so it keeps the field's original clock instead of replaying from its start.
+    playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+  }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
     if (!(target instanceof HTMLElement)) return;
