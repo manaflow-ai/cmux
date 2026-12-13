@@ -15,8 +15,8 @@ import Testing
 /// cx-x15rz: each agent chat tab's page is a web view with its own web content process (about
 /// 75 MB). A hidden chat that is idle (or archived) lets its page go and keeps its tab: showing the
 /// tab again builds a new page on the same session, which acpmux replays, with what the page held.
-/// A chat that works (acpmux's turn state, its subagents and commands) and a New Tab page keep
-/// their page (Leo, 2026-11-14: "if it's working then you can try to optimize but thats it").
+/// A chat with a foreground turn or a prompt waiting for the person and a New Tab page keep their
+/// page. Background commands and subagents remain owned by acpmux while their page freezes or goes.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct AgentPageHibernationTests {
     static let thisMac = "install:agent-page-hibernation-test"
@@ -223,16 +223,15 @@ struct AgentPageHibernationTests {
         #expect(rig.tabs.existingView("tab_other") === other, "a chat that is not archived went before its idle wait")
     }
 
-    /// A hidden chat that works keeps its page: its turn runs, it waits on a permission or question, or a
-    /// subagent or background command of it runs. Once nothing of it runs, it goes with no other call.
-    @Test(arguments: ["turn", "permission", "subagent", "command"])
-    func aHiddenWorkingChatKeepsItsPage(_ work: String) async throws {
+    /// A hidden chat whose foreground turn runs or waits on a permission/question keeps its page.
+    @Test(arguments: ["turn", "permission"])
+    func aHiddenForegroundChatKeepsItsPage(_ work: String) async throws {
         let rig = Rig()
         defer { rig.window.closeAfterTest() }
         rig.hibernation.update(setting: .fallback, pressure: .critical)
         let session = "s-\(work)"
         let state: AgentTurnState? = work == "turn" ? .working : work == "permission" ? .needsInput : nil
-        let detail = AgentChatDetail(subagentsRunning: work == "subagent" ? 1 : 0, commandsRunning: work == "command" ? 1 : 0)
+        let detail = AgentChatDetail(turnStartedAtMs: work == "turn" ? 1 : nil)
         rig.turns.apply(session: session, state: state, lastMessage: nil, muted: false, title: nil, detail: detail)
         let page = try rig.hiddenChat("tab_\(work)", session: session)
         rig.advance(minutes: 120)
@@ -243,6 +242,26 @@ struct AgentPageHibernationTests {
         rig.turns.apply(session: session, state: .done, lastMessage: nil, muted: false, title: nil, detail: AgentChatDetail(model: "m"))
         await rig.settle { rig.tabs.existingView("tab_\(work)") == nil }
         #expect(rig.tabs.existingView("tab_\(work)") == nil, "a chat whose work ended kept its page")
+    }
+
+    /// A hidden chat whose foreground turn ended but whose child work still runs may release its page;
+    /// the session and acpmux's background work remain present for the next page.
+    @Test(arguments: ["subagent", "command"])
+    func aHiddenBackgroundTaskReleasesItsPageWithoutStoppingTheTask(_ work: String) async throws {
+        let rig = Rig()
+        defer { rig.window.closeAfterTest() }
+        rig.hibernation.update(setting: .fallback, pressure: .critical)
+        let session = "s-\(work)"
+        let detail = AgentChatDetail(subagentsRunning: work == "subagent" ? 1 : 0, commandsRunning: work == "command" ? 1 : 0)
+        rig.turns.apply(session: session, state: nil, lastMessage: nil, muted: false, title: nil, detail: detail)
+        let page = try rig.hiddenChat("tab_\(work)", session: session)
+        rig.advance(minutes: 120)
+        await rig.settle { rig.tabs.existingView("tab_\(work)") == nil }
+        #expect(rig.tabs.existingView("tab_\(work)") == nil, "background work kept the page renderer")
+        #expect(rig.tabs.existingView("tab_\(work)") !== page, "the old page was retained")
+        #expect(rig.tabs.session(of: "tab_\(work)") == session, "releasing the page lost the running session")
+        let ref = AgentSessionRef(host: Self.thisMac, hostName: "This Mac", session: session, harness: "claude")
+        #expect(rig.turns.detail(for: ref) == detail, "releasing the page stopped the background work")
     }
 
     /// An idle release loses nothing typed: the draft's chips, the shell command and the scroll place

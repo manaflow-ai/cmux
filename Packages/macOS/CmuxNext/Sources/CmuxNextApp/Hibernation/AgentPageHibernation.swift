@@ -23,6 +23,8 @@ import os
 /// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use
 /// the warm-page cap and keep their native context; edited New Tabs stay loaded. New Tabs,
 /// Chief chats and crashed pages do not freeze.
+/// Background commands and subagents remain owned by acpmux when this Mac lets a hidden chat page
+/// go or freezes it; only a foreground turn or a prompt waiting for the person needs the renderer.
 @MainActor
 final class AgentPageHibernation: HiddenChatPagesHost {
     static var minimumHidden: Double { HiddenChatPages<AgentPageHibernation>.minimumHidden }
@@ -164,7 +166,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     func pageClock() -> ContinuousClock.Instant { now() }
     func pagePinned(_ key: String) -> Bool { isPinned(key) }
     func pageTurnsKnown() -> Bool { turnsWatched() }
-    func pageTurnBusy(_ key: String) -> Bool { chat(key).map { AgentTurnState.isWorking(turns.state(for: $0), detail: turns.detail(for: $0)) } ?? false }
+    func pageTurnBusy(_ key: String) -> Bool { chat(key).map { AgentTurnState.needsPage(turns.state(for: $0), detail: turns.detail(for: $0)) } ?? false }
     func pageArchived(_ key: String) -> Bool { chat(key).flatMap(turns.detail(for:))?.archived == true }
     func freezeControl(of page: AgentPaneView) -> (any BrowserFreezing)? { freezer(page) }
     func setFrozen(_ control: any BrowserFreezing, _ frozen: Bool) -> Bool { control.setFrozen(frozen) }

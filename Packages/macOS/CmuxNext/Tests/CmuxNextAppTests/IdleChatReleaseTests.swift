@@ -157,13 +157,17 @@ import Testing
         #expect(host.released == ["tab_working"], "a chat whose work ended kept its page")
     }
 
-    /// What acpmux says decides whether a chat works: its turn, a permission or question, or a subagent
-    /// or background command it started. Only a chat doing none of these is idle.
+    /// General work indicators include child work, but page hibernation only needs a foreground turn or
+    /// a prompt waiting for the person. Child work continues in acpmux after the page is released.
     @Test func aChatIsIdleOnlyWhenNothingOfItRuns() {
         #expect(AgentTurnState.isWorking(.working, detail: nil))
         #expect(AgentTurnState.isWorking(.needsInput, detail: nil), "a pending permission or tool question is work")
         #expect(AgentTurnState.isWorking(nil, detail: AgentChatDetail(subagentsRunning: 1)), "a running subagent is work")
         #expect(AgentTurnState.isWorking(.done, detail: AgentChatDetail(commandsRunning: 2)), "a running background command is work")
+        #expect(AgentTurnState.needsPage(.working, detail: nil))
+        #expect(AgentTurnState.needsPage(.needsInput, detail: nil), "a pending permission or tool question needs the page")
+        #expect(!AgentTurnState.needsPage(nil, detail: AgentChatDetail(subagentsRunning: 1)), "a subagent does not need the page")
+        #expect(!AgentTurnState.needsPage(.done, detail: AgentChatDetail(commandsRunning: 2)), "a background command does not need the page")
         #expect(!AgentTurnState.isWorking(nil, detail: nil))
         #expect(!AgentTurnState.isWorking(.done, detail: AgentChatDetail(model: "m")))
         #expect(!AgentTurnState.isWorking(.failed, detail: AgentChatDetail()))

@@ -9,4 +9,11 @@ extension AgentTurnState {
         guard let detail, detail.turnStartedAtMs == nil else { return true }
         return detail.commandsRunning == 0 && detail.subagentsRunning == 0
     }
+
+    /// Whether a chat still needs its page live: a foreground turn, or a permission or question
+    /// waiting for the person. Background commands and subagents remain owned by acpmux and do not
+    /// need the page's renderer.
+    nonisolated public static func needsPage(_ state: AgentTurnState?, detail: AgentChatDetail?) -> Bool {
+        state == .needsInput || thinks(state, detail: detail)
+    }
 }
