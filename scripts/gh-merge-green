@@ -1369,6 +1369,13 @@ check_paths_gate() {
   # A run was dispatched earlier in this merge: no further run gets a timeout past --wait.
   [ "$check_paths_dispatched" -eq 0 ] || rerun=(--rerun)
   [ "${1:-}" != final ] || label='final '
+  # The list is read from this cmux checkout's git (gh-quota refuses source reads through the API: #82136
+  # was refused twice on 2026-12-13 as "not green"); with no checkout, or no local git here, the API is asked.
+  local check_paths_repo_dir='' repo_dir_args=()
+  if ! no_local_git_reason >/dev/null; then
+    check_paths_repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
+  fi
+  [ -z "$check_paths_repo_dir" ] || repo_dir_args=(--repo-dir "$check_paths_repo_dir")
   check_paths_ran=0
   err=$(mktemp)
   tmp_files+=("$err")
@@ -1379,7 +1386,7 @@ check_paths_gate() {
   gate_waiting_since=$(( $(date +%s) - waited_seconds ))
   out=$(python3 "$script_dir/ci/merge_check_paths.py" "$repo" "$num" "$sha" --base "$base" --budget "$budget" \
       --interval "${GH_MERGE_GREEN_CHECK_PATHS_INTERVAL:-20}" "${check_only[@]+"${check_only[@]}"}" \
-      "${rerun[@]+"${rerun[@]}"}" 2>"$err") || status=$?
+      "${rerun[@]+"${rerun[@]}"}" "${repo_dir_args[@]+"${repo_dir_args[@]}"}" 2>"$err") || status=$?
   waited_seconds=$(( $(date +%s) - gate_waiting_since ))
   gate_waiting_since=''
   sed -n '/^note: /p' "$err" >&2
@@ -1391,6 +1398,10 @@ check_paths_gate() {
     why=$(sed '/^note: /d' "$err")
     rm -f "$err"
     [ "$status" -eq 3 ] && refuse_rate_limited "the check-path gate: ${why#rate-limited: }"
+    # Exit 4: the list could not be read, so nothing was judged; it is not a red and no override waives it.
+    [ "$status" -eq 4 ] && refuse \
+      "not merged: couldn't read the check paths for the ${label}check-path gate on $sha: $why" \
+      'nothing failed on the pull request: retry once local git (GH_MERGE_GREEN_REPO_DIR, a cmux clone) or the GitHub API can read scripts/ci/check-paths.txt'
     if [ -n "$override_reason" ]; then
       printf 'note: --override waives the %scheck-path gate on %s: %s\n' "$label" "$sha" "${why:-merge_check_paths.py failed}" >&2
       return 0

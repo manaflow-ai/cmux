@@ -39,8 +39,13 @@ real conflict.
 is on the base (its read answers 404) the gate passes with a note. Each poll is one REST read of
 the head's combined status and one of the dispatched run (a dispatch whose answer names no workflow_run_id
 refuses).
+The list is read from local git when gh-merge-green names its cmux checkout (--repo-dir): a fetch of the base
+into refs/gh-merge-green/check-paths/BRANCH, then git show. gh-quota refuses source reads through the API, and on
+2026-12-13 that read refused #82136 twice as "not green". Without a checkout, or when its fetch fails, it falls
+back to the contents API. A list neither can read is "couldn't read" (exit 4), never a failed check.
+
 Prints `checked=<what>` and `waited=<seconds>`. Exit 0: pass; 1: refused (the reason on stderr); 3: GitHub
-rate-limited a read (the reset time on stderr).
+rate-limited a read (the reset time on stderr); 4: the check-path list could not be read (nothing was judged).
 """
 from __future__ import annotations
 
@@ -79,6 +84,8 @@ NO_VERDICT = "no verdict"  # a pending fast-gates status whose gates job was can
 # again; only GH_ATTEMPTS timeouts in a row refuse.
 GH_TIMEOUT = 150
 GH_ATTEMPTS = 3
+# The local fetch of the base for the check-path list; past it the contents API is asked instead.
+GIT_TIMEOUT = 60
 GH_RETRY_PAUSE = 5
 
 
@@ -88,6 +95,10 @@ class Refused(Exception):
 
 class RateLimited(Refused):
     pass
+
+
+class Unreadable(Refused):
+    """The check-path list could not be read: nothing was judged, so it is never reported as a red."""
 
 
 def _load_rate_limit():
@@ -104,8 +115,9 @@ _rate = _load_rate_limit()
 class Api:
     """The GitHub reads and the one dispatch, through gh."""
 
-    def __init__(self, repo: str):
+    def __init__(self, repo: str, repo_dir: str | None = None):
         self.repo = repo
+        self.repo_dir = repo_dir
 
     def gh(self, *args: str) -> str:
         # The dispatch (-X POST) is asked again too: a timed-out dispatch may have started a run, so a second ask can
@@ -129,8 +141,49 @@ class Api:
             raise Refused(f"gh api {args[0]} failed: {(out.stderr or out.stdout).strip()[:200]}")
         return out.stdout
 
+    def _git(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.repo_dir), *args], capture_output=True, text=True,
+                              timeout=GIT_TIMEOUT)
+
+    def _remote(self) -> str:
+        """The local checkout's remote for this repository (origin when none names it)."""
+        try:
+            out = self._git("remote", "-v").stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return "origin"
+        pattern = re.compile(r"github\.com[/:]" + re.escape(self.repo) + r"(\.git)?$", re.IGNORECASE)
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and pattern.search(parts[1]):
+                return parts[0]
+        return "origin"
+
+    def _local_check_paths(self, branch: str) -> tuple[bool, str | None]:
+        """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
+        if not self.repo_dir:
+            return False, "no local cmux checkout named"
+        ref = f"refs/gh-merge-green/check-paths/{branch}"
+        try:
+            fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
+            if fetch.returncode != 0:
+                return False, f"git fetch of {branch} failed: {(fetch.stderr or fetch.stdout).strip()[:200]}"
+            if self._git("cat-file", "-e", f"{ref}:{CHECK_PATHS}").returncode != 0:
+                return True, None
+            show = self._git("show", f"{ref}:{CHECK_PATHS}")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return False, f"local git failed: {error}"
+        if show.returncode != 0:
+            return False, f"git show {CHECK_PATHS} failed: {show.stderr.strip()[:200]}"
+        return True, show.stdout
+
     def check_paths(self, branch: str) -> str | None:
-        """The base's check-paths.txt, or None when it is not there (a real 404)."""
+        """The base's check-paths.txt, or None when it is not there, from local git first, then the contents API.
+
+        Raises Unreadable when neither can read it, RateLimited when the API fallback is rate-limited.
+        """
+        ok, local = self._local_check_paths(branch)
+        if ok:
+            return local
         try:
             return self.gh(f"repos/{self.repo}/contents/{CHECK_PATHS}?ref={branch}",
                            "-H", "Accept: application/vnd.github.raw")
@@ -139,7 +192,8 @@ class Api:
         except Refused as error:
             if re.search(r"HTTP 404|Not Found", str(error)):
                 return None
-            raise
+            raise Unreadable(f"couldn't read {CHECK_PATHS} on {branch}: local git: {local}; "
+                             f"the contents API: {error}") from None
 
     def status(self, sha: str) -> dict | None:
         data = self.json(f"repos/{self.repo}/commits/{sha}/status?per_page=100")
@@ -405,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="a run was dispatched earlier in this merge: no run gets a timeout past the budget")
     parser.add_argument("--interval", type=float, default=20)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--repo-dir", default=None,
+                        help="a cmux checkout: the check-path list is read from its git (a fetch of the base) first")
     args = parser.parse_args(argv)
     if args.base != BRANCH:
         print(f"checked=check paths (not {BRANCH})")
@@ -413,12 +469,15 @@ def main(argv: list[str] | None = None) -> int:
         print("merge_check_paths: SHA must be a full commit sha and NUMBER digits", file=sys.stderr)
         return 1
     try:
-        checked, waited = gate(Api(args.repo), args.number, args.sha, args.base, args.timeout, args.interval,
+        checked, waited = gate(Api(args.repo, repo_dir=args.repo_dir), args.number, args.sha, args.base, args.timeout, args.interval,
                                check_only=args.check_only, budget=args.budget, rerun=args.rerun,
                                run_cap=args.run_cap)
     except RateLimited as error:
         print(f"rate-limited: {error}", file=sys.stderr)
         return 3
+    except Unreadable as error:
+        print(str(error), file=sys.stderr)
+        return 4
     except Refused as error:
         print(str(error), file=sys.stderr)
         return 1
