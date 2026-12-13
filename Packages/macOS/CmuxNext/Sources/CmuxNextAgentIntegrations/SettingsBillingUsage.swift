@@ -17,6 +17,9 @@ import CmuxNextCompat
 /// and stale-while-revalidate so opening Settings > Cloud paints immediately.
 @MainActor
 public final class SettingsBillingUsage: PageProvider {
+    /// The default `accountUsage`: none. A named function, not a closure literal (the crash ratchet counts those).
+    public static func noAccountUsage() async -> JSONValue? { nil }
+
     public static let summaryOp = "cmux.settings.billing.summary"
 
     private let cli: @MainActor () async -> URL?
@@ -37,7 +40,7 @@ public final class SettingsBillingUsage: PageProvider {
     public init(
         cli: @escaping @MainActor () async -> URL?,
         planName: @escaping @MainActor (String) -> String? = { _ in nil },
-        accountUsage: @escaping @MainActor () async -> JSONValue? = { nil },
+        accountUsage: @escaping @MainActor () async -> JSONValue? = SettingsBillingUsage.noAccountUsage,
         runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run,
         cacheKey: @escaping @MainActor () -> String? = { nil },
         cacheTTL: TimeInterval = 60,

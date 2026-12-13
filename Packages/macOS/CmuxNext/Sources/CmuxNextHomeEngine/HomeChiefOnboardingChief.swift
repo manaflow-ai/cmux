@@ -20,6 +20,9 @@ public import Observation
 @MainActor
 @Observable
 public final class HomeChiefOnboardingChief {
+    /// The default `catalog`: none. A named function, not a closure literal (the crash ratchet counts those).
+    public static func noCatalog() async -> JSONValue? { nil }
+
     /// The harness step's engine; nil until the brain first answers.
     public private(set) var engine: HomeChiefOnboardingEngine?
     /// The last rename did not take.
@@ -59,7 +62,7 @@ public final class HomeChiefOnboardingChief {
     ///   - catalog: This Mac's model catalog (`_acpmux/models`), nil when it could not be read.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
     ///   - setup: This Mac's harness setup (install, sign-in); nil offers picks only.
-    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
+    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = HomeChiefOnboardingChief.noCatalog,
                 rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?, setup: (any ChiefOnboardingSetup)? = nil) {
         self.source = source
         catalogs = catalog
