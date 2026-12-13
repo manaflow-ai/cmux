@@ -27,8 +27,8 @@ pub(super) fn save_in_chat_folder(dir: &Path, id: &str, name: &str, bytes: &[u8]
 
 /// Whether `path` is a file holding exactly `bytes`.
 fn holds_bytes(path: &Path, bytes: &[u8]) -> bool {
-    let same_len =
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
+    let same_len = crate::home_fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
     same_len && std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes)
 }
 

@@ -39,18 +39,17 @@ pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_sto
 
 pub(super) fn tools() -> Vec<Value> {
     let id = json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
-    let description =
-        json!({"type": "string", "description": "A few words on this call; titles it."});
+    let description = json!({"type": "string", "description": "A few words titling this call."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent; bg_list and bg_output read both back.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use a bounded wait (wait_for if installed, otherwise cmux-gh wait). Use run_wait for task completion or GitHub checks."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). Wait for a file, PID or time with wait_for or cmux-gh wait; for a task or checks, run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
                 "description": {"type": "string", "description": "Short task title for listings, output and completion."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
                 "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how many more and how to page. Others' tasks are counted, not listed, unless all.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how to page. Others' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
@@ -66,11 +65,11 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task, answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads immediately)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds (default 600, max 1800, 0 reads now)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},

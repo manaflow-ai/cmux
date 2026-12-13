@@ -111,7 +111,7 @@ fn a_peer_never_reached_is_offline_and_a_saved_one_is_reconnecting() {
 fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
     let mut link = Link::default();
     let mut backoff = Backoff::default();
-    let day = 86_400_000;
+    let day = COLD_AFTER_MS;
     link.seed(Some(1_000));
     assert!(link.retry_delay(&mut backoff, 1_000 + day, 0.0) <= Backoff::CAP);
     link.seed_outage(Some(1_000));
@@ -125,6 +125,33 @@ fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
     link.ready(day + 3_001);
     link.down(day + 3_002, STABLE);
     assert!(link.retry_delay(&mut backoff, day + 3_002, 0.0) <= Backoff::CAP);
+}
+
+/// A wake from sleep starts the ladder over (`BackoffWait::Woke`), and the hour asleep does not
+/// count toward the hourly park: the quick redials after the wake run, and the park comes
+/// [`COLD_AFTER_MS`] after the wake. A list still counts the whole outage, and a handshake
+/// forgets the wake.
+#[test]
+fn a_wake_starts_the_count_to_the_hourly_park_over() {
+    let mut link = Link::default();
+    let mut backoff = Backoff::default();
+    link.down(0, STABLE);
+    let wake = (10 + 60) * 60_000;
+    assert_eq!(link.retry_delay(&mut backoff, wake, 0.0), Duration::from_secs(3_600));
+    link.woke(wake);
+    assert!(link.retry_delay(&mut backoff, wake + 1, 0.0) <= Backoff::CAP);
+    assert!(link.retry_delay(&mut backoff, wake + COLD_AFTER_MS - 1, 0.0) <= Backoff::CAP);
+    let parked = link.retry_delay(&mut backoff, wake + COLD_AFTER_MS, 0.0);
+    assert_eq!(parked, Duration::from_secs(3_600));
+    assert!(link.cold(wake + 1), "the outage still began before the sleep");
+    link.opened(wake + 2);
+    link.ready(wake + 3);
+    link.down(wake + 4, STABLE);
+    let later = wake + 4 + COLD_AFTER_MS;
+    assert_eq!(link.retry_delay(&mut backoff, later, 0.0), Duration::from_secs(3_600));
+    let mut fresh = Link::default();
+    fresh.woke(1);
+    assert_eq!(fresh, Link::default(), "a link that is not down has no wake to count from");
 }
 
 #[test]

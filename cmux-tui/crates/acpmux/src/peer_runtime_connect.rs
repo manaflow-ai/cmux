@@ -82,11 +82,14 @@ impl Peer {
                         delay = delay.max(least);
                     }
                     if host_key_refusals > 0 {
+                        // A host that refuses our host key answers: it is never parked hourly,
+                        // and its wait stays under its own cap (2026-11-26, a link held down 2 h).
                         let least = Backoff::host_key_refused(
                             host_key_refusals,
                             crate::peer_link::jitter(),
                         );
-                        delay = delay.max(least);
+                        delay = delay.min(Backoff::CAP).max(least);
+                        l.next_retry_at = None;
                     }
                     // Reported only (`nextRetryAt`): the wait below keeps its own delay.
                     let waits = if redial_now { Duration::ZERO } else { delay };
@@ -112,7 +115,10 @@ impl Peer {
                 BackoffWait::Done => {}
                 // The network that failed before the sleep may take a moment to come back: the
                 // next attempts are quick ones again.
-                BackoffWait::Woke => backoff.reset(),
+                BackoffWait::Woke => {
+                    backoff.reset();
+                    self.with_link(|l| l.woke(crate::store::now_ms()));
+                }
                 BackoffWait::Stopped => break,
             }
         }

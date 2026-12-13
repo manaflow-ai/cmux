@@ -1177,6 +1177,7 @@ async fn bg_tools_refuse_arguments_that_are_not_an_object() {
 #[tokio::test]
 async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
     let (_hub, client, _dir) = daemon().await;
+    let me = session(&client, "bg-wait-me").await;
     // The census of 2026-11-23 (cmuxterm-hq docs/findings/2026-11-23-mcp-tool-error-census.md):
     // the shapes refused "give run or pr" and "repo must be OWNER/REPO" gave a repo beside the id.
     for args in [
@@ -1185,7 +1186,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         json!({"repo": "manaflow-ai/cmux", "id": "bg-581e5d78d9cd", "description": "step A"}),
         json!({"repo": "-", "id": "bg-581e5d78d9cd", "description": "hq main fetch"}),
     ] {
-        let r = bg::call(&client, "any", "run_wait", &args).await;
+        let r = bg::call(&client, &me, "run_wait", &args).await;
         let t = text(&r);
         assert!(!t.contains("repo is required"), "{args}: {r}");
         assert!(!t.contains("give run"), "{args}: {r}");
@@ -1194,7 +1195,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         assert!(t.contains("bg_output"), "{args}: {r}");
     }
     // A run id with no repo is still the repo refusal: only a bg- value is a task.
-    let r = bg::call(&client, "any", "run_wait", &json!({"run": 5})).await;
+    let r = bg::call(&client, &me, "run_wait", &json!({"run": 5})).await;
     assert!(text(&r).contains("repo is required"), "{r}");
 }
 

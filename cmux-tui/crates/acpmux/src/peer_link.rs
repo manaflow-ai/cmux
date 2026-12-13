@@ -840,6 +840,9 @@ pub struct Link {
     ready_at: Option<u64>,
     /// When the WebSocket last opened, while it is open.
     opened_at: Option<u64>,
+    /// When a wake from sleep last started the ladder over while the link was down
+    /// (`Link::woke`): the count to [`COLD_AFTER_MS`] runs from here.
+    woke_at: Option<u64>,
 }
 
 impl Link {
@@ -903,9 +906,11 @@ impl Link {
 
     /// [`COLD_AFTER_MS`] without a successful handshake parks automatic retries hourly. The
     /// first attempt still runs immediately; an explicit reconnect replaces the instance and
-    /// also runs immediately, as does a use (`peer_demand.rs`) or a network change.
+    /// also runs immediately, as does a use (`peer_demand.rs`) or a network change. A wake from
+    /// sleep (`Link::woke`) starts the count over: the time asleep was no retrying.
     pub fn retry_delay(&self, backoff: &mut Backoff, now: u64, jitter: f64) -> Duration {
-        if self.down_since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
+        let since = self.down_since.map(|at| self.woke_at.map_or(at, |woke| woke.max(at)));
+        if since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
             // Small positive jitter keeps many retired hosts from retrying in lockstep.
             Duration::from_secs(3_600) + Duration::from_secs(60).mul_f64(jitter.clamp(0.0, 1.0))
         } else {
@@ -949,6 +954,14 @@ impl Link {
         })
     }
 
+    /// The computer woke from sleep while this link was down (`BackoffWait::Woke`): its ladder
+    /// starts over, and the hourly park counts from the wake, not from before the sleep.
+    pub fn woke(&mut self, now: u64) {
+        if self.down_since.is_some() {
+            self.woke_at = Some(now);
+        }
+    }
+
     /// The WebSocket opened; the handshake runs.
     pub fn opened(&mut self, now: u64) {
         self.idle = false;
@@ -967,6 +980,7 @@ impl Link {
         self.overdue = false;
         self.last_seen = Some(now);
         self.down_since = None;
+        self.woke_at = None;
         self.next_retry_at = None;
         self.attempts = 0;
         self.ready_at = Some(now);

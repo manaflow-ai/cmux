@@ -33,9 +33,11 @@ fn harness_profile_gets_no_claude_model_suggestion() {
 
 #[test]
 fn a_missing_harness_names_its_next_step() {
-    let codex = hint_text("unknown harness \"codex\"".into(), "codex", &[], None);
-    assert!(codex.contains("`cmux harness install codex`"), "{codex}");
-    for agent in ["gemini", "cursor", "antigravity"] {
+    for agent in ["codex", "antigravity"] {
+        let out = hint_text(format!("unknown harness {agent:?}"), agent, &[], None);
+        assert!(out.contains(&format!("`cmux harness install {agent}`")), "{out}");
+    }
+    for agent in ["gemini", "cursor"] {
         let out = hint_text(format!("unknown harness {agent:?}"), agent, &[], None);
         assert!(out.contains(&format!("`cmux harness add {agent} --example {agent}`")), "{out}");
     }
