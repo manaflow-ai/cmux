@@ -21,7 +21,8 @@ The sets:
   (git decides what the list holds: `git sparse-checkout check-rules`);
 - every set in .github/standalone-files.json: consumers outside this repository (cmuxterm-hq
   probes, fleet tools) that fetch single files by contents API, raw URL, `git show REF:path` or a
-  sparse checkout of manaflow-ai/cmux at the branch tip. A consumer pinned to an older commit is
+  sparse checkout of manaflow-ai/cmux at the branch tip. A set's `overlay_files` come from the
+  public ci-infra/stable overlay laid by CI. A consumer pinned to an older commit is
   left out until its pin moves (the pin's files are fixed). On the hq side,
   tools/fleet-reconcilers/test_sparse_checkout_imports.py checks hq's own sparse sets.
 
@@ -295,10 +296,13 @@ def manifest_sets(root: Path = ROOT):
     doc = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
     for item in doc["sets"]:
         entries = item["files"]
+        overlay_entries = item.get("overlay_files", [])
         files = materialized(tuple(entries), bool(item.get("cone", False)), root)
+        if overlay_entries:
+            files |= overlay_supplied(root).intersection(overlay_entries)
         run = item.get("run")
         if run is None:
-            run = [e for e in entries if e.endswith(RUN_SUFFIXES) and e in files]
+            run = [e for e in entries + overlay_entries if e.endswith(RUN_SUFFIXES) and e in files]
         yield item["consumer"], files, list(run)
 
 
@@ -544,8 +548,16 @@ class StandaloneFilesTests(unittest.TestCase):
             return bare in tracked or any(t.startswith(bare + "/") for t in tracked)
         stale = [f"{item['consumer']}: {path}" for item in doc["sets"]
                  for path in item["files"] + item.get("run", [])
-                 if not item.get("cone") and not path.startswith("!") and not present(path)]
+                 if not item.get("cone") and not path.startswith("!") and not present(path)
+                 and (path in item["files"] or path not in item.get("overlay_files", []))]
         self.assertEqual(stale, [], "a set names a file this tree no longer has: drop it here and in the consumer")
+
+    def test_manifest_overlay_files_are_present(self) -> None:
+        doc = json.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))
+        supplied = overlay_supplied(ROOT)
+        missing = [f"{item['consumer']}: {path}" for item in doc["sets"]
+                   for path in item.get("overlay_files", []) if path not in supplied]
+        self.assertEqual(missing, [], "a set names a file missing from the ci-infra/stable overlay")
 
     def test_set_names_are_unique_and_list_exact_files(self) -> None:
         """cmuxterm-hq's cmux-files fetches a named set by reading this file at the ref; it fetches exact paths
@@ -557,6 +569,8 @@ class StandaloneFilesTests(unittest.TestCase):
         bad = [f"{item['name']}: {path}" for item in doc["sets"] if "name" in item for path in item["files"]
                if item.get("cone") or path.startswith(("!", "/")) or path.endswith("/") or any(c in path for c in "*?[")]
         self.assertEqual(bad, [], "a named set lists a pattern; cmux-files fetches exact files only")
+        self.assertEqual([item["name"] for item in doc["sets"] if "name" in item and item.get("overlay_files")],
+                         [], "cmux-files fetches named sets from the selected cmux ref")
 
 
 class DetectorSelfTests(unittest.TestCase):
@@ -600,6 +614,22 @@ class DetectorSelfTests(unittest.TestCase):
         files = materialized(("s/run.py",), False, root)
         misses = find_misses([("job", files, ["s/run.py"])], root)
         self.assertEqual(misses, ["job: s/run.py imports s/helper.py, not in its set"])
+
+    def test_external_overlay_set_carries_only_its_declared_paths(self) -> None:
+        root = self._repo({MANIFEST: "{}"})
+        overlay = root / OVERLAY_DIR
+        overlay.mkdir(parents=True)
+        (overlay / "run.py").write_text("import helper\n", encoding="utf-8")
+        (overlay / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+        manifest = root / MANIFEST
+        item = {"consumer": "probe", "files": [], "overlay_files": [f"{OVERLAY_DIR}/run.py"]}
+        manifest.write_text(json.dumps({"sets": [item]}), encoding="utf-8")
+
+        self.assertEqual(find_misses(manifest_sets(root), root),
+                         ["probe: scripts/ci/run.py imports scripts/ci/helper.py, not in its set"])
+        item["overlay_files"].append(f"{OVERLAY_DIR}/helper.py")
+        manifest.write_text(json.dumps({"sets": [item]}), encoding="utf-8")
+        self.assertEqual(find_misses(manifest_sets(root), root), [])
 
     def test_a_literal_sibling_loader_is_a_miss(self) -> None:
         root = self._repo({"s/run.py":
