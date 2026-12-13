@@ -91,7 +91,7 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         # A reused nightly product skips the shared web-bundle setup, but the one-job
         # webview check still starts immediately afterward and needs Bun on PATH.
         steps = self.jobs["nightly-next-one"]["steps"]
-        for name in ("Restore pinned Bun 1.4.4 from the CI cache bucket",
+        for name in ("Restore pinned Bun 1.4.4 for the one-job webview check",
                      "Set up Bun (cmux-next web bundles)"):
             matches = [step for step in steps if step.get("name") == name]
             self.assertEqual(len(matches), 1, f"nightly-next-one has one {name} step")
