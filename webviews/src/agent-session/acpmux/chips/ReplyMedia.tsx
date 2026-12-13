@@ -203,6 +203,7 @@ export function MediaPlayer({
   const inlineVideo = useRef<HTMLVideoElement | null>(null);
   const expandedVideo = useRef<HTMLVideoElement | null>(null);
   const expandedPlayed = useRef(false);
+  const fullscreenResume = useRef<FullscreenResume | undefined>(undefined);
   // Where the inline copy's own Play continues from after the expanded player closed.
   const inlineResume = useRef<number | undefined>(undefined);
   // Closing the expanded player hands its position back, so the inline copy (paused at the
@@ -218,6 +219,7 @@ export function MediaPlayer({
       }
     }
     expandedPlayed.current = false;
+    fullscreenResume.current = undefined;
     setExpanded(false);
   };
   const [short, setShort] = useState(false);
@@ -256,7 +258,10 @@ export function MediaPlayer({
         name={name}
         autoPlay={autoPlay}
         onError={onError}
-        onFullscreen={() => setExpanded(true)}
+        onFullscreen={(resume) => {
+          fullscreenResume.current = resume;
+          setExpanded(true);
+        }}
         videoRef={(element) => {
           inlineVideo.current = element;
         }}
@@ -296,17 +301,20 @@ export function MediaPlayer({
         <VideoViewer
           src={src}
           name={name}
+          autoPlay={fullscreenResume.current?.playing ?? false}
           onError={onError}
           onClose={closeExpanded}
           videoRef={(element) => {
             expandedVideo.current = element;
           }}
           onPlay={(element) => {
+            const resume = fullscreenResume.current;
+            fullscreenResume.current = undefined;
             expandedPlayed.current = true;
             inlineResume.current = undefined;
             const current = inlineVideo.current;
             if (!current || current === element) return undefined;
-            const time = current.currentTime;
+            const time = resume?.time ?? current.currentTime;
             // The expanded copy is the active player after an explicit Play. Keep the
             // inline copy's position, but stop it before the new copy gains sound.
             current.pause();
@@ -317,6 +325,8 @@ export function MediaPlayer({
     </span>
   );
 }
+
+type FullscreenResume = { playing: boolean; time: number };
 
 /// A video large over the pane (Expand, or an attachment's ▶ in the composer, whose tile is too small
 /// for a player's controls): its name, Close (Escape) and the player. It opens paused, like the
@@ -461,7 +471,7 @@ export function VideoThumbnail({
   /// Starts playing on mount with sound and controls, as a click on its Play would.
   autoPlay?: boolean;
   /** Called after an unexpected native fullscreen transition has fully exited. */
-  onFullscreen?(): void;
+  onFullscreen?(resume: FullscreenResume): void;
   onError(): void;
   /** Called before explicit playback starts; return a position to continue from. */
   onPlay?(element: HTMLVideoElement): number | undefined;
@@ -496,14 +506,17 @@ export function VideoThumbnail({
     if (!interceptFullscreen) return;
     let disposed = false;
     let exitPending = false;
+    let pendingResume: FullscreenResume | undefined;
     const fullscreenElement = () =>
       document.fullscreenElement ?? (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
     const finishExit = () => {
       if (disposed || !exitPending || fullscreenElement()) return;
       const reveal = () => {
         if (disposed || !exitPending || fullscreenElement()) return;
+        const resume = pendingResume;
+        pendingResume = undefined;
         exitPending = false;
-        fullscreenCallback.current?.();
+        fullscreenCallback.current?.(resume ?? { playing: false, time: 0 });
       };
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
       else reveal();
@@ -519,6 +532,10 @@ export function VideoThumbnail({
         return;
       }
       if (exitPending) return;
+      pendingResume = {
+        playing: !video.current.paused,
+        time: Number.isFinite(video.current.currentTime) ? video.current.currentTime : 0,
+      };
       exitPending = true;
       video.current.pause();
       try {

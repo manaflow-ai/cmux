@@ -245,6 +245,30 @@ describe("the inline player", () => {
     }
   });
 
+  test("native fullscreen takeover keeps the playing position", async () => {
+    const { container, video } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
+    video.currentTime = 18;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    const doc = dom!.window.document as unknown as {
+      fullscreenElement: Element | null;
+      exitFullscreen: () => Promise<void>;
+    };
+    doc.exitFullscreen = () => {
+      doc.fullscreenElement = null;
+      return Promise.resolve();
+    };
+    doc.fullscreenElement = video;
+    await act(async () => {
+      document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const large = document.querySelector<HTMLVideoElement>(".cv-media-stage video")!;
+    expect(large.dataset.played).toBe("sound");
+    expect(large.currentTime).toBe(18);
+  });
+
   test("retries fullscreen takeover after a rejected exit", async () => {
     const { container, video } = await mount();
     await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
