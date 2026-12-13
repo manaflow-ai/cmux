@@ -1023,7 +1023,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         restoredPending = hub.pendingPrompts.load(pendingKey)
         keptPending = restoredPending
         restoreKept()
-        if hub.isReady { linkUp() }
+        if hub.isReady { linkUp() } else { sayNoLinkAtOpen() }
+    }
+
+    /// A chat opened with no link (a relaunch offline, the Mac asleep) that shows the turns this
+    /// phone kept says so, as ``linkDown()`` does for a chat whose link drops while it is open:
+    /// the chat's one line is then "Connecting to {Mac}…" with Retry. It said nothing, and the
+    /// chat read its wait for history as a read in flight: "Updating…" for as long as the link
+    /// stayed down (verdict V2b, 2026-12-13). The attach that lands says the session's own status.
+    private func sayNoLinkAtOpen() {
+        guard lastSeq > 0, !attached, !attaching else { return }
+        emit(.status(.disconnected))
     }
 
     /// Reads the chat's history before its records come (``AgentSessionSource/loadsHistory``):
@@ -1085,7 +1095,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let self else { return }
             self.restoring = false
             if let entry { self.restore(entry) }
-            if self.hub?.isReady == true { self.linkUp() }
+            if self.hub?.isReady == true { self.linkUp() } else { self.sayNoLinkAtOpen() }
         }
     }
 
