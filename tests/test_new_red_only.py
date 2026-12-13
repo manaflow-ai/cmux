@@ -131,6 +131,18 @@ class WrapperTest(unittest.TestCase):
         # The same findings with new sizes, timings and temp paths are the base's red.
         self.assertEqual(self.run_pair(base, block.replace("0.040s", "0.029s") % (540, 640, cmux_next.replace("483,086", "483,500")))[0], 0)
 
+    def test_a_python_warning_inside_a_fail_block_is_not_a_finding_81947(self):
+        """cmux#81947 (2026-12-13): another test's ResourceWarning, printed alongside, landed inside a FAIL block the
+        base shared and read as three new findings."""
+        block = "FAIL: test_x (m.C)\nTraceback (most recent call last):\nAssertionError: boom\n%s"
+        warn = ("......scripts/ci/base_red_excuse.py:1167: ResourceWarning: unclosed file <_io.BufferedReader name=6>\n"
+                "/usr/lib/python3.12/traceback.py:241: ResourceWarning: unclosed file <_io.BufferedReader name=6>\n")
+        self.assertEqual(self.run_pair(block % "", block % warn)[0], 0)
+        # A real finding beside the warning is still new.
+        rc, out = self.run_pair(block % "", block % (warn + ".github/workflows/a.yml: too big\n"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("a.yml", out)
+
     def test_pytest_ids_ignore_the_message(self):
         base = "FAILED tests/t.py::test_a - assert 1 == 2\n"
         self.assertEqual(self.run_pair(base, "FAILED tests/t.py::test_a - assert 3 == 4\n")[0], 0)

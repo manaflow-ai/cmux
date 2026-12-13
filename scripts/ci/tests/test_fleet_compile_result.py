@@ -312,6 +312,36 @@ class ReadTest(unittest.TestCase):
                          now=clock.now, sleep=clock.sleep, phase="test-compile", packages="A")
         self.assertEqual(word, "none")
 
+    def test_test_compile_read_outlasts_an_unreachable_service(self):
+        # cmux#80302 at c77f6946 (2026-12-13 00:07Z): the push run's test-target read got the tunnel's 530 for 60 s,
+        # said "none (results service down (HTTP 530))" and ended green with a warning. Nothing reached the
+        # controller, so nothing submitted the compile or posted cmux-next/test-compile, and land-judge held the PR
+        # on compile_missing. No caller compiles test targets itself on "none", so an unreachable service is retried
+        # for the whole --wait: the first read that gets through submits the compile.
+        clock, urls = Clock(), []
+
+        def fetch(url, timeout):
+            urls.append(url)
+            clock.t += 1
+            if clock.t < 600:
+                return 530, None, None
+            return 200, rec("running", configuration="test-compile", status_poster="controller"), None
+
+        word, why = f.read(SHA, REPO, "12", 1500, 600, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                           phase="test-compile", packages="CmuxNext", handoff=True)
+        self.assertEqual(word, "handed_off", why)
+        self.assertGreaterEqual(clock.t, 600)
+        # Unreachable for all of --wait is still no verdict, never a pass, and it ends by the deadline.
+        clock = Clock()
+        word, why = f.read(SHA, REPO, "12", 1500, 600, fetch=lambda u, t: (530, None, None), now=clock.now,
+                           sleep=clock.sleep, phase="test-compile", packages="CmuxNext", handoff=True)
+        self.assertEqual(word, "none")
+        self.assertIn("530", why)
+        self.assertLessEqual(clock.t, 1500 + 60)
+        # The app compile's read still hands back at once: its callers compile themselves on "none".
+        self.assertEqual(run([(530, None, None, 1)])[0], "none")
+        self.assertLess(run([(530, None, None, 1)])[3], 100)
+
     def test_test_compile_without_packages_is_no_verdict(self):
         import contextlib
         import io

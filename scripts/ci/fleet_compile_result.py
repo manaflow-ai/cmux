@@ -22,7 +22,9 @@ Prints one word on stdout and exits 0:
          failed. A compile submits to that same process, so the caller gives no verdict at once instead of
          submitting; a caller that does not know the word compiles as before. A service that cannot be
          reached at all (no connection, the tunnel's 502 or 530) is still "none" after DOWN_AFTER: the
-         controller may answer its own address.
+         controller may answer its own address. Phase test-compile is the exception: no caller compiles test
+         targets itself on "none", and only a read that reaches the controller submits the compile, so an
+         unreachable service is retried for all of --wait (cmux#80302).
   awaiting_land  (--tier only) a pull request head with no `ready-to-land` or `full-ci` label: the controller
          runs no check for it now, and the Release compile at land compiles it. The caller ends neutral at once.
   handed_off  (--handoff only) a pull request head's test-target compile is still running and the controller
@@ -254,7 +256,15 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             if now() - down_since >= down_after:
                 if down_unanswered:
                     return "down", f"the controller did not answer ({last}) for {now() - down_since:.0f} s"
-                return "none", f"results service down ({last})"
+                # cmux#80302 at c77f6946 (2026-12-13 00:07Z): the push run's test-target read got the tunnel's 530
+                # for 60 s and said none; nothing reached the controller, so nothing submitted the compile or posted
+                # cmux-next/test-compile, and land-judge held the PR on compile_missing. The app compile's callers
+                # compile themselves on "none"; no test-compile caller does, so its read keeps trying until --wait
+                # (the deadline above still answers none: unreachable all along is no verdict, never a pass).
+                if phase != "test-compile":
+                    return "none", f"results service down ({last})"
+                last = f"results service down ({last})"
+                wait_next = min(gap * 2 ** min(int((now() - down_since) // max(gap, 1)), 2), 120)
         sleep(min(wait_next, max(min(deadline, busy_deadline) - now(), 0)))
 
 

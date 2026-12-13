@@ -56,7 +56,10 @@ red_lines() {
       # colon (".github/workflows/nightly.yml: 480,969 bytes ..."), digits masked. A guard that reads the whole tree
       # fails in one test whatever it finds, so the id alone let a base red hide every finding a change added:
       # cmux#78248 pushed nightly.yml over the size limit while cmux-next.yml held the same test red on the base.
-      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" | masknum
+      # A Python warning ("path:N: ResourceWarning: unclosed file ...") is no finding: another test's stderr, run
+      # alongside (jobs=2), lands inside the block at random, so head and base differ on noise alone. cmux#81947
+      # (2026-12-13, run 49061575836) was refused on three ResourceWarning lines inside a FAIL block the base shared.
+      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" | masknum
     }
   else
     mask=masknum
