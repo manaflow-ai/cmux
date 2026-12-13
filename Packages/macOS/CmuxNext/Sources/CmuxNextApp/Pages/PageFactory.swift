@@ -232,7 +232,7 @@ struct PageFactory {
         devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
-        var devicesJSONCache: (revision: Int, value: JSONValue)?
+        var devicesJSONCache: (revision: Int, value: CmuxNextSettings.JSONValue)?
         provider.devicesState = {
             let revision = devices.stateRevision
             if let devicesJSONCache, devicesJSONCache.revision == revision { return devicesJSONCache.value }
