@@ -96,6 +96,14 @@ struct DensityPlaygroundTests {
         DensityTokenCatalog.entries(fallbacks: [SidebarRowTuning.densityFallbacks, VerticalTabListMetrics.densityFallbacks, OmnibarMetrics.densityFallbacks])
     }
 
+    /// The omnibar values the tab decides now, in both address bar layouts (Lucas 2026-12-04): the bar takes the tab's
+    /// height (`browserRowHeight`), title size (`tabTitleSize`), icon side (`tabIconSize`) and icon gap
+    /// (`tabIconTitleGap`), so these four values of the playground change nothing chrome draws
+    /// (`OmnibarMetrics.derived`, `OmnibarStyle.tabColumn`). Remove a key here when the catalog drops it or the bar
+    /// reads it again.
+    static let decidedByTheTab: [String: String] = ["omnibarHeight": "browserRowHeight", "omnibarFontSize": "tabTitleSize",
+                                                    "omnibarIconSize": "tabIconSize", "omnibarTextGap": "tabIconTitleGap"]
+
     @Test func everyEntryHasAProbe() {
         let missing = Self.entries.map(\.key).filter { Self.probes[$0] == nil }
         #expect(missing.isEmpty, "no probe for \(missing)")
@@ -106,8 +114,10 @@ struct DensityPlaygroundTests {
     func everyEntryReachesWhatChromeDraws(preset: DensityPreset) {
         let base = CustomDensitiesSetting.duplicate(preset.tokens, name: "Probe", existing: [])
         var dead: [String] = []
-        for entry in Self.entries {
-            guard let probe = Self.probes[entry.key] else { continue }
+        for shown in Self.entries {
+            guard let probe = Self.probes[shown.key] else { continue }
+            // An omnibar value the tab decides: the tab's own value must reach the bar in its place.
+            let entry = Self.decidedByTheTab[shown.key].flatMap { DensityTokenCatalog.entry($0) } ?? shown
             let current = DensityPlaygroundModel.value(entry, in: base) ?? entry.range.lowerBound
             let delta = entry.unit == .factor ? 0.2 : max(4, entry.step * 8)
             let moved = current + delta <= entry.range.upperBound ? current + delta : current - delta
@@ -117,7 +127,7 @@ struct DensityPlaygroundTests {
             let reaches = [moved, entry.range.upperBound, entry.range.lowerBound].contains { value in
                 DensityTokens.$scoped.withValue(DensityTokenCatalog.setting(entry, to: value, in: base)) { probe() } != before
             }
-            if !reaches { dead.append("\(entry.key) (\(current) → \(moved): \(before))") }
+            if !reaches { dead.append("\(shown.key) (\(entry.key) \(current) → \(moved): \(before))") }
         }
         #expect(dead.isEmpty, "\(preset): values that change nothing on screen: \(dead)")
     }
@@ -195,7 +205,10 @@ struct DensityPlaygroundTests {
         #expect(f.model.isChanged(gap) && f.model.changedCount == 1)
         f.model.reset(gap)
         #expect(!f.model.isChanged(gap) && f.model.changedCount == 0)
-        try await Task.sleep(for: .milliseconds(50))
+        let drawn = ContinuousClock.now + .seconds(5)
+        while f.design.densityTokens != f.model.draft, ContinuousClock.now < drawn {
+            await Task.yield()
+        }
         #expect(f.design.densityTokens == f.model.draft, "edits draw live")
     }
 
@@ -253,6 +266,22 @@ struct DensityPlaygroundTests {
         #expect(!f.model.hasUnsavedChanges, "no Saving… that never ends")
         #expect(f.model.statusNotice == DensityPlaygroundStrings.managedNotice)
         #expect(Self.fixture(active: DensityPreset.cozy.tokens).model.statusNotice == nil)
+    }
+
+    /// A theme file's own density: a change shows, but nothing is written (no dangling `appearance.customDensity`
+    /// naming the theme's density), and the window says the theme file sets it.
+    @Test func aThemeFilesDensitySaysItWillNotSave() throws {
+        var theirs = DensityPreset.compact.tokens
+        theirs.id = "theme-arcade"
+        theirs.name = "Arcade"
+        let f = Self.fixture(active: theirs)
+        f.design.densityFromThemeFile = true
+        #expect(f.model.savesBlocked)
+        f.model.set(try #require(DensityTokenCatalog.entry("tabCornerRadius")), to: 4)
+        #expect(f.design.densityTokens.tokens["tabCornerRadius"] == 4, "it still applies live")
+        f.model.flush()
+        #expect(f.saves.isEmpty)
+        #expect(f.model.statusNotice == DensityPlaygroundStrings.themeFileNotice)
     }
 
     /// Export writes what Import (and the Settings density card) reads; importing again adds a copy, never a replacement.

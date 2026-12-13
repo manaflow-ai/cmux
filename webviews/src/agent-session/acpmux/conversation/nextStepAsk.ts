@@ -8,21 +8,31 @@
 // so the reading is strict: a card only where the agent really asked one tagged question with
 // answers to click, and never for ordinary prose.
 
+import type { CustomizeRun } from "./customizeRun";
 import { quoteMarkdown } from "./selectionReplyModel";
 
 /// One answer button: what it sends as the person's reply, and the pane's own words for it when the
 /// card made the answer up (Yes and Not now for a yes-or-no question), which it draws instead.
-export type NextStepOption = { label: string; key?: "recap.yes" | "recap.notNow" };
+/// An answer the agent's wrap-up gave as `{label, run}` carries its `run`: a click runs
+/// `cmux customize` (customizeRun.ts) instead of sending the label.
+export type NextStepOption = {
+  label: string;
+  key?: "recap.yes" | "recap.notNow";
+  run?: CustomizeRun;
+  /// The target the button shares instead of answering (Share, after Try it on: customizeRun.ts `shareTarget`).
+  share?: string;
+};
 
 export type NextStepAsk = {
   /// The tag the line carried, lowercased ("outward"), or `wrap_up` for the agent's own wrap-up
   /// call (wrapUp.ts).
   tag: string;
-  /// What changed and where things stand, two or three sentences, muted above the question: only a
-  /// wrap-up call carries one.
-  recap?: string;
+  /// A wrap-up question's own leading bracket word, lowercased ("trust" from "[trust] Trust ~/fun?"),
+  /// which the card draws as a quiet chip before the question instead of as raw text (wrapUp.ts).
+  /// A tagged ask's tag is `tag` itself.
+  label?: string;
   /// The question, through its last question mark, without the tag or a "For Leo:" lead. Empty
-  /// for a wrap-up with nothing to decide, which draws the recap alone.
+  /// for a wrap-up with nothing to decide, which draws nothing (NextStepCard.tsx).
   question: string;
   /// What the line said after the question ("My pick: yes."), muted under it; absent when nothing.
   detail?: string;
@@ -129,11 +139,53 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
   return { tag, question, ...(detail && { detail }), options, rest };
 }
 
-/// The option a prompt picked (case and outer space aside, and its quote of the ask, `answerOf`):
-/// what a click on the card sends, or the same words typed. Undefined for any other prompt, which leaves the card answerable.
+/// The decision id an answer carries at its end, as Leo's decision list writes its buttons
+/// ("Approve the grant · d-7ba2b722d3", leo-workspace tools/tbd_leo.py `wrap_up`).
+const DECISION_SUFFIX = /\s+·\s+(d-[0-9a-f]{6,})\s*$/i;
+/// Every decision id a prompt names.
+const DECISION_IDS = /\bd-[0-9a-f]{6,}\b/gi;
+
+/// The decision an ask's answers name (`DECISION_SUFFIX`), lowercased; undefined when none does.
+export function decisionOf(ask: NextStepAsk): string | undefined {
+  for (const option of ask.options) {
+    const id = DECISION_SUFFIX.exec(option.label)?.[1];
+    if (id) return id.toLowerCase();
+  }
+  return undefined;
+}
+
+/// The decision ids `text` names, lowercased.
+export const decisionIds = (text: string): string[] => [...text.matchAll(DECISION_IDS)].map((m) => m[0].toLowerCase());
+
+/// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
+/// quotes another asking of the same question (the agent reworded it, or asked it again in a later
+/// turn) is still an answer.
+function unquoted(reply: string): string {
+  if (!/^\s{0,3}>/.test(reply)) return reply;
+  const lines = reply.split("\n");
+  let end = 0;
+  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  return lines.slice(end).join("\n").trim();
+}
+
+/// A reply's words for `question`: without its quote of the ask (`answerOf`), else without any
+/// quote it opens with (`unquoted`).
+function replyTo(question: string, reply: string): string {
+  const said = answerOf(question, reply);
+  return said === reply ? unquoted(reply) || reply : said;
+}
+
+/// The option a prompt picked (case and outer space aside, its quote of the ask or of another
+/// asking, and the answer's decision id): what a click on the card sends, or the same words typed.
+/// Undefined for any other prompt, which leaves the card answerable.
 export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefined {
-  const said = answerOf(ask.question, reply).trim().toLowerCase();
-  return ask.options.find((option) => option.label.toLowerCase() === said)?.label;
+  const said = replyTo(ask.question, reply).trim().toLowerCase();
+  if (!said) return undefined;
+  const bare = said.replace(DECISION_SUFFIX, "").trim();
+  return ask.options.find((option) => {
+    const label = option.label.toLowerCase();
+    return label === said || label.replace(DECISION_SUFFIX, "").trim() === bare;
+  })?.label;
 }
 
 /// The answer the person gave: the option their prompt chose, else that prompt's first line, so a
@@ -141,7 +193,7 @@ export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefine
 export function chosenAnswer(ask: NextStepAsk, reply: string): string {
   const picked = pickedAnswer(ask, reply);
   if (picked) return picked;
-  const first = answerOf(ask.question, reply).trim().split("\n")[0]!.trim();
+  const first = replyTo(ask.question, reply).trim().split("\n")[0]!.trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 
@@ -176,4 +228,31 @@ export function answerOf(question: string, reply: string): string {
   const asked = question.trim();
   if (quoted !== asked && !quoted.endsWith(`: ${asked}`)) return reply;
   return lines.slice(end).join("\n").trim();
+}
+
+/// What a one-line preview of a prompt shows when the prompt answers an ask (`answerPrompt`: the
+/// ask quoted, "> Claude Code: <question>", then the answer): the answer, and the question it
+/// answers for a muted second line where the preview has room. Leo, 2026-11-19, on a queued row that
+/// read "> Claude Code: [trust] Let our pool's results count for …" ("odd looking"): a preview
+/// never draws the raw quote, and never the question in the answer's place. Undefined for a prompt
+/// that does not open with a quote, or quotes with no answer under it: that previews as itself.
+/// The full bubble keeps the whole text (it renders the quote as a blockquote, PromptText.tsx).
+export function answerPreview(text: string): { answer: string; question: string } | undefined {
+  if (!/^\s{0,3}>/.test(text)) return undefined;
+  const lines = text.split("\n");
+  let end = 0;
+  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  const answer = lines.slice(end).join("\n").trim();
+  const question = lines
+    .slice(0, end)
+    .map((line) => line.replace(/^\s{0,3}> ?/, "").trim())
+    .filter(Boolean)
+    .join(" ");
+  return answer && question ? { answer, question } : undefined;
+}
+
+/// A prompt's text as a one-line preview reads it: the answer of a quoted answer (`answerPreview`),
+/// else the prompt itself.
+export function promptPreview(text: string): string {
+  return answerPreview(text)?.answer ?? text;
 }

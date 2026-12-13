@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextTerminalFind
 import Observation
@@ -26,7 +27,6 @@ public final class TerminalHostView: NSView {
     lazy var statusLabel = TerminalStatusLabel(clock: statusClock, install: { [weak self] banner in
         self?.addChrome(banner, .statusLabel)
     }, didReveal: { [weak self] in
-        self?.syncRetryButton()
         self?.needsLayout = true
     })
     private let statusClock: any Clock<Duration>
@@ -36,25 +36,22 @@ public final class TerminalHostView: NSView {
     /// workspace switch, STATUS 8158).
     private var scroller: TerminalScroller?
     /// The surface's last scrollbar state (Ghostty's scrollbar action), kept while no scroller is built.
-    private var scrollbar: TerminalScrollbar?
-    /// Builds the scroller when the pointer reaches the trailing edge of a terminal with scrollback
-    /// (``pointerMoved(to:)``); none while there is nothing to scroll back through or once it is built.
-    private var edgeTracker: TerminalScrollerEdgeTracker?
+    private var scrollbar: TerminalScrollbar?, scrollbarTracking: CancellableTracking.Held?
     private var shownStatus: TerminalConnectionStatus = .connected
     private var hostLoss: TerminalHostLoss?
     private var hostLossCause: TerminalHostLossCause?
     private var shellStall: TerminalShellStall?
     /// "Restart Shell Here" above the banner while the shell has ended.
-    /// It, Retry and the "Sized for" chip are built the first time they show, not with the
+    /// It and the "Sized for" chip are built the first time they show, not with the
     /// terminal: each is a rounded NSButton, whose bezel is sized and laid out through SwiftUI,
     /// and a hidden chip's constraints conflict at its zero frame, all in a split's first frame.
     private var restartButton: TerminalRestartButton?
-    /// "Retry" above the banner once the view's attach kept failing.
-    private var retryButton: TerminalRetryButton?
-    /// "Sized for <device>" with Take over, bottom-trailing, while another view sets the grid.
-    private var sizedForChip: TerminalSizedForChip?
+    /// The dimensions chip ("54×44" after the device's glyph), top-trailing, while another view sets the grid.
+    var sizedForChip: TerminalSizedForChip?
+    /// The App's Connected Devices for this tab (`terminal.connectedDevices`): the chip's click runs it.
+    public var onOpenConnectedDevices: (@MainActor () -> Void)?
     /// Classic's hatch over the pane space the grid does not use while the chip shows.
-    private var sizeHatch: TerminalSizeHatchView?
+    var sizeHatch: TerminalSizeHatchView?
     private var restartAction: (@MainActor () -> Void)?
     /// The App's `tab.restart` for this tab; nil hides the button (a daemon
     /// without `tab-restart-v1`, a tab that cannot restart).
@@ -74,7 +71,7 @@ public final class TerminalHostView: NSView {
         guard padding.balanced, let model = current?.session?.model, let grid = model.grid, grid.columns > 0, grid.rows > 0 else {
             return CGPoint(x: padding.leading, y: padding.top)
         }
-        let scale = window?.backingScaleFactor ?? 2
+        let scale = resolvedBackingScale
         let gridWidth = CGFloat(grid.columns) * model.cellPixelSize.width / scale
         let gridHeight = CGFloat(grid.rows) * model.cellPixelSize.height / scale
         let width = bounds.width - scrollerWidth
@@ -110,6 +107,21 @@ public final class TerminalHostView: NSView {
         }
     }
 
+    /// Computer Use's live preview card (``TerminalComputerUsePreview``) for the agent running in
+    /// this terminal, where the person dragged it (at first the top-trailing corner), under the find
+    /// bar while that shows.
+    public var computerUsePreview: TerminalComputerUsePreview? {
+        didSet {
+            guard oldValue !== computerUsePreview else { return }
+            oldValue?.removeFromSuperview()
+            if let computerUsePreview {
+                computerUsePreview.translatesAutoresizingMaskIntoConstraints = true
+                addChrome(computerUsePreview, .overlay)
+            }
+            needsLayout = true
+        }
+    }
+
     /// The accessory's height, 0 while there is none or it is hidden.
     private var accessoryHeight: CGFloat { accessoryHeight(forHostHeight: bounds.height) }
 
@@ -121,38 +133,31 @@ public final class TerminalHostView: NSView {
     }
 
     /// The part of the host the terminal shows in: all of it, less the accessory's strip.
-    private var terminalBounds: CGRect {
+    var terminalBounds: CGRect {
         let accessory = accessoryHeight
         return CGRect(x: bounds.minX, y: bounds.minY + accessory, width: bounds.width, height: max(0, bounds.height - accessory))
     }
 
-    private var configObserver: (any NSObjectProtocol)?
-    private var transparencyObserver: (any NSObjectProtocol)?
+    var explicitBackingScale: CGFloat?
+    var pendingRevealTarget: CGSize?
+    private var configObserver: MainActorObservation?
+    private var transparencyObserver: MainActorObservation?
     /// Held here: scopes keep their responders weakly.
     private let aroundListener = TerminalHostThemeListener()
 
     /// - Parameter clock: The clock of the status label's reveal delays; tests pass a manual clock.
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: any Clock<Duration> = ContinuousClock(), initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         statusClock = clock
-        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        explicitBackingScale = initialScale
+        super.init(frame: initialFrame ?? .zero)
         wantsLayer = true
         // A surface frame of another size (the host-sized drawable before its
         // next draw) never draws past the host.
         layer?.masksToBounds = true
         paintBackground()
-        // Frame layout (`layout()`), not Auto Layout: a pane resized every
-        // frame of a drag solves no constraints here.
-        // A config reload can change window-padding-x.
-        configObserver = NotificationCenter.default.addObserver(forName: GhosttyRuntime.configDidChange, object: nil, queue: .main) { [weak self] _ in
-            // main-proof: observer registered with queue: .main (OperationQueue.main runs on the main thread)
-            MainActor.assumeIsolated { self?.needsLayout = true }
-        }
-        // Reduce Transparency turns the window opaque or see-through without a theme change.
-        transparencyObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            // main-proof: observer registered with queue: .main (OperationQueue.main runs on the main thread)
-            MainActor.assumeIsolated { self?.paintBackground() }
-        }
+        configObserver = MainActorObservation(GhosttyRuntime.configDidChange) { [weak self] in self?.needsLayout = true }
+        transparencyObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                    center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.paintBackground() }
     }
 
     /// Shows the session's find bar in the top-trailing corner, above the
@@ -181,7 +186,7 @@ public final class TerminalHostView: NSView {
 
     /// The layers of what the host shows over its surface, back to front. The surface and a held
     /// frame over it (``TerminalFrameHold``, directly above the surface) are below all of them.
-    private enum ChromeLayer: Int, Comparable {
+    enum ChromeLayer: Int, Comparable {
         case hatch, scroller, accessory, statusLabel, overlay
         static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
@@ -192,7 +197,7 @@ public final class TerminalHostView: NSView {
         if view === scroller { return .scroller }
         if view === bottomAccessory { return .accessory }
         if view === statusLabel.banner { return .statusLabel }
-        if view === topOverlay || view === restartButton || view === retryButton || view === sizedForChip
+        if view === topOverlay || view === computerUsePreview || view === restartButton || view === sizedForChip
             || view is TerminalFindBarView { return .overlay }
         return nil
     }
@@ -201,7 +206,7 @@ public final class TerminalHostView: NSView {
     /// overlay goes under the older ones, as each went directly above the label before), else on
     /// top. Chrome built on first use (the label, the scroller, the buttons) so never goes under a
     /// held frame, which sits directly above the surface.
-    private func addChrome(_ view: NSView, _ layer: ChromeLayer) {
+    func addChrome(_ view: NSView, _ layer: ChromeLayer) {
         let above = subviews.first { $0 !== view && (chromeLayer(of: $0).map { $0 >= layer } ?? false) }
         if let above {
             addSubview(view, positioned: .below, relativeTo: above)
@@ -214,27 +219,11 @@ public final class TerminalHostView: NSView {
         shownStatus = status
         var changed = statusLabel.show(status, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
         changed = syncRestartButton() || changed
-        if retryButton == nil, TerminalRetryButton.shows(status) {
-            let button = TerminalRetryButton()
-            // The same re-attach a click in the disconnected terminal starts.
-            button.onRetry = { [weak self] in self?.current?.session?.surfaceClicked() }
-            statusLabel.prepareView()
-            retryButton = button
-            addChrome(button, .overlay)
-        }
-        changed = syncRetryButton() || changed
+        // No Retry button over a failed attach (Leo, 2026-11-22: "vacuous decisions like that should be just
+        // done"): a visible view already re-attaches by itself at the capped backoff for as long as it shows
+        // (TerminalAttachMachine, cx-wwtam), and a click or a key re-attaches at once anyway.
         // A new terminal's "connected" (or a label still waiting) changes nothing on screen: no layout.
         if changed { needsLayout = true }
-    }
-
-    /// Shows Retry for the shown status with the label it sits over: not while that label still waits
-    /// out its reveal delay (a drop that heals within it shows neither). Returns whether it changed.
-    @discardableResult
-    private func syncRetryButton() -> Bool {
-        guard let retryButton else { return false }
-        let hidden = retryButton.isHidden
-        retryButton.show(shownStatus, waiting: statusLabel.isWaiting)
-        return hidden != retryButton.isHidden
     }
 
     /// Builds the restart button once the shell has ended, or cmux lost its
@@ -265,56 +254,6 @@ public final class TerminalHostView: NSView {
         return restartButton.shownTitle
     }
 
-    /// The "Sized for" chip's text, nil while hidden (diagnostics and tests).
-    var sizedForText: String? {
-        sizedForChip?.shown.map { TerminalSizedForChip.text(for: $0) }
-    }
-
-    /// The grid's rect in this view while another view sets it smaller than the terminal's area
-    /// (y up), nil otherwise: where the hatch stops.
-    var sizedForGridRect: CGRect? {
-        guard let shown = sizedForChip?.shown, let model = current?.session?.model,
-              model.cellPixelSize.width > 0, model.cellPixelSize.height > 0 else { return nil }
-        let scale = window?.backingScaleFactor ?? 2
-        let size = CGSize(width: CGFloat(shown.grid.columns) * model.cellPixelSize.width / scale,
-                          height: CGFloat(shown.grid.rows) * model.cellPixelSize.height / scale)
-        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
-                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
-        let origin = firstCellOrigin
-        let grid = CGRect(x: area.minX + origin.x, y: area.maxY - origin.y - size.height, width: size.width, height: size.height)
-        // Hatch only where the grid leaves room: a cropped grid fills the area.
-        guard grid.maxX < area.maxX - 1 || grid.minY > area.minY + 1 else { return nil }
-        return grid.intersection(area)
-    }
-
-    private func layoutSizeHatch() {
-        let grid = sizedForGridRect
-        if grid == nil, sizeHatch == nil { return }
-        if sizeHatch == nil {
-            let hatch = TerminalSizeHatchView()
-            sizeHatch = hatch
-            addChrome(hatch, .hatch)
-        }
-        guard let sizeHatch else { return }
-        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
-                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
-        if sizeHatch.frame != area { sizeHatch.frame = area }
-        sizeHatch.ground = hatchGround
-        sizeHatch.show(grid: grid.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) })
-    }
-
-    func showSizedFor(_ sizedFor: TerminalSizedFor?) {
-        guard sizedFor != sizedForChip?.shown else { return }
-        if sizedForChip == nil {
-            let chip = TerminalSizedForChip()
-            chip.onTakeOver = { [weak self] setLatest in self?.current?.session?.takeOverSize(setLatest: setLatest) }
-            sizedForChip = chip
-            addChrome(chip, .overlay)
-        }
-        sizedForChip?.show(sizedFor)
-        needsLayout = true
-    }
-
     func showHostLoss(_ loss: TerminalHostLoss?, cause: TerminalHostLossCause?) {
         hostLoss = loss
         hostLossCause = cause
@@ -326,15 +265,6 @@ public final class TerminalHostView: NSView {
         shellStall = stall
         let changed = statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: stall)
         if syncRestartButton() || changed { needsLayout = true }
-    }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-            if let transparencyObserver { NSWorkspace.shared.notificationCenter.removeObserver(transparencyObserver) }
-        }
     }
 
     @available(*, unavailable)
@@ -367,13 +297,13 @@ public final class TerminalHostView: NSView {
     /// every change, while the surface is the current one.
     private func followScrollbar(of surfaceView: TerminalSurfaceView) {
         guard current === surfaceView, let model = surfaceView.session?.model else { return }
-        let bar = withObservationTracking { model.scrollbar } onChange: { [weak self, weak surfaceView] in
+        scrollbarTracking = CancellableTracking.track { model.scrollbar } onChange: { [weak self, weak surfaceView] in
             Task { @MainActor in
                 guard let self, let surfaceView else { return }
                 self.followScrollbar(of: surfaceView)
             }
-        }
-        showScrollbar(bar)
+        }.registration.held // one armed at a time: each show of a surface armed one beside the last
+        showScrollbar(model.scrollbar)
     }
 
     /// Shows `bar` on the scroller. With none built yet, it is built on the first move through the
@@ -383,35 +313,10 @@ public final class TerminalHostView: NSView {
         let previous = scrollbar
         scrollbar = bar
         if let scroller { return scroller.update(bar) }
-        guard TerminalScrollerGeometry.isUserMove(from: previous, to: bar) else { return trackEdge(for: bar) }
+        guard TerminalScrollerGeometry.isUserMove(from: previous, to: bar) else { return }
         let scroller = makeScroller()
         scroller.update(previous)
         scroller.update(bar)
-    }
-
-    /// The pointer moved over the terminal to `point` (this view's coordinates), or left it (nil),
-    /// while no scroller is built (``TerminalScrollerEdgeTracker``). Over the scroller's strip with
-    /// scrollback to show, it builds the scroller and hands it the pointer, which shows it; a built
-    /// scroller follows the pointer itself.
-    func pointerMoved(to point: CGPoint?) {
-        guard scroller == nil, let point, let bar = scrollbar, bar.totalRows > bar.visibleRows else { return }
-        let area = terminalBounds
-        guard area.contains(point), point.x >= TerminalScroller.strip(in: area, style: SystemScrollers.nativeStyle).minX else { return }
-        let scroller = makeScroller()
-        scroller.update(bar)
-        (scroller.verticalScroller as? ThinScroller)?.pointerMoved(to: scroller.convert(point, from: self))
-    }
-
-    /// Tracks the pointer for ``pointerMoved(to:)`` only while there is scrollback and no scroller:
-    /// a terminal with nothing to scroll back through gets no tracking area.
-    private func trackEdge(for bar: TerminalScrollbar?) {
-        let wanted = scroller == nil && (bar.map { $0.totalRows > $0.visibleRows } ?? false)
-        if wanted, edgeTracker == nil {
-            edgeTracker = TerminalScrollerEdgeTracker(host: self)
-        } else if !wanted, let edgeTracker {
-            edgeTracker.detach()
-            self.edgeTracker = nil
-        }
     }
 
     /// Whether the scroller is built (tests).
@@ -423,7 +328,6 @@ public final class TerminalHostView: NSView {
         scroller.onScrollToRow = { [weak self] row in _ = self?.current?.performBindingAction("scroll_to_row:\(row)") }
         scroller.onWheel = { [weak self] event in self?.current?.scrollWheel(with: event) }
         self.scroller = scroller
-        trackEdge(for: nil) // the scroller's own tracking area follows the pointer from here
         // Above the surface and a held frame, below the accessory, the status label and the overlays.
         addChrome(scroller, .scroller)
         scroller.frame = scroller.strip(in: terminalBounds)
@@ -437,14 +341,6 @@ public final class TerminalHostView: NSView {
     /// overlay style (``SystemScrollers/nativeStyle``), built or not.
     var scrollerWidth: CGFloat {
         scroller?.reservedWidth ?? TerminalScroller.reservedWidth(for: SystemScrollers.nativeStyle)
-    }
-
-    /// The width a surface gets in a host `hostWidth` points wide (less the scroller's strip), for working out a
-    /// terminal's grid before its host exists. The strip is the host's own (``TerminalScroller/reservedWidth``): the
-    /// terminal's scroller is pinned to ``SystemScrollers/nativeStyle`` whatever the system's "Show scroll bars"
-    /// setting, so a Mac set to legacy scrollers (a mini with no trackpad) reserves nothing either.
-    public static func surfaceWidth(hostWidth: CGFloat) -> CGFloat {
-        max(0, hostWidth - TerminalScroller.reservedWidth(for: SystemScrollers.nativeStyle))
     }
 
     /// The surface's frame: the host, less a legacy scroller's strip (none: the scroller is overlay). While a split's,
@@ -480,22 +376,18 @@ public final class TerminalHostView: NSView {
     /// snapped split's, close's or zoom's: its grid goes to the program with it (``TerminalSurfaceView``
     /// `followsKeyResize`, RESIZE P0 11). Cleared with ``dropsAheadAtRest``.
     var aheadOfKeyResize = false
-    /// The host's size when its size was drawn ahead of a follow or a snap (``drawAheadOfFollow(nextHostSize:keyPress:)``):
-    /// a layout at this size is not the placement the size waits for, so it does not drop it (RESIZE P0 14: a layout in
-    /// a Reduce Motion key press's own turn dropped the size drawn ahead and sent the old grid back). The placement at a
-    /// new size takes it or drops it; a snap that showed at this size drops it (``aheadOfFollowShown()``). Nil: the
-    /// next layout is the placement at rest (a followed hold ended).
+    /// Host size when a size was drawn ahead (RESIZE P0 14); nil means the next layout is at rest.
     var aheadRestBasis: CGSize?
-    /// A key press's held snap shows in this turn (``aheadOfFollowWillShow()``, RESIZE P0 21): the surface's placement
-    /// does not hold for its program's redraw again (``TerminalSurfaceView/programHoldTicks``). Cleared at the placement
-    /// and when the snap showed.
-    var showsKeySnap = false
-    /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
+    /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``).
     var followsResizeGesture = false
+    /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
+    var commitMotionRides = 0
+    /// The commit motion that moves this host's pane is a zoom (``paneCommitMotionWillZoom()``), until its end.
+    var commitMotionZooms = false
+    /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
+    var commitWait = TerminalCommitWait()
 
-    /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a
-    /// close, Lawrence 2026-10-23): the terminal draws its final grid on every frame of the spring and reflows
-    /// once, not once per frame. `anchor`: the edge it rides (the bottom keeps a prompt on the last row in view).
+    /// Keeps the surface at `size` pinned to `anchor` while its pane's layout spring runs (reflows once).
     func holdSurface(size: CGSize, anchor: PaneMotionAnchor) {
         surfaceHold = (size, anchor)
         placeSurface()
@@ -512,11 +404,14 @@ public final class TerminalHostView: NSView {
     private func placeSurface() { // perf-hot: 4ms motion-frame
         guard let current else { return }
         let placement = surfacePlacement
-        current.place(placement.frame, anchor: placement.anchor)
-        showsKeySnap = false
-        // B1 (diag bf2b674a): a size drawn ahead goes only when its hold ended, never on a timer (a spring's next refresh
-        // can come 2 display ticks later, and dropping it then made that refresh wait for its frame again). The final
-        // placement took it if it is the final size; else Ghostty goes back to the view's size.
+        var anchor = placement.anchor
+        if surfaceHold == nil, !surfaceFollowsArea, !followsResizeGesture, !aheadOfKeyResize,
+           !ridesCommitMotion, placement.frame.size != current.bounds.size {
+            anchor = current.frameOwnership.inFlight == placement.frame.size
+                ? current.frameOwnership.anchor : current.motionAnchor(for: placement.frame.size)
+        }
+        current.place(placement.frame, anchor: anchor)
+        // B1 (diag bf2b674a): drop a size drawn ahead only once its hold ends, never on a timer.
         if dropsAheadAtRest, !surfaceFollowsArea, aheadRestBasis != bounds.size {
             (dropsAheadAtRest, aheadOfKeyResize, aheadRestBasis) = (false, false, nil)
             current.dropAhead()
@@ -537,23 +432,16 @@ public final class TerminalHostView: NSView {
         layoutOverlays()
     }
 
-    /// The status banner centered 12 pt above the bottom (at most the width
-    /// less 24), the restart and retry buttons centered 8 pt above it, and
-    /// the find bar in the top-trailing corner. Hidden ones are skipped.
+    /// The status banner centered 12 pt above the bottom (or centered in the pane
+    /// when showing only the in-between loading mark), the restart button centered
+    /// 8 pt above it, and the find bar in the top-trailing corner. Hidden ones are skipped.
     private func layoutOverlays() {
-        let buttons: [NSView] = ([restartButton, retryButton] as [NSButton?]).compactMap { $0 }.filter { !$0.isHidden }
+        let buttons: [NSView] = ([restartButton] as [NSButton?]).compactMap { $0 }.filter { !$0.isHidden }
         if statusLabel.banner?.isHidden == false || !buttons.isEmpty {
             layoutStatus(buttons: buttons)
         }
         let inset = Metrics.panelInset
         layoutSizeHatch()
-        if let sizedForChip, !sizedForChip.isHidden {
-            // Bottom-trailing, clear of the scroller: where a padded grid leaves room.
-            let trailing = bounds.width - scrollerWidth - inset
-            _ = place(sizedForChip, maxWidth: bounds.width - inset * 2) { size in
-                CGPoint(x: max(inset, trailing - size.width), y: self.terminalBounds.minY + inset)
-            }
-        }
         if let topOverlay, !topOverlay.isHidden {
             _ = place(topOverlay, maxWidth: bounds.width - inset * 2) { size in
                 CGPoint(x: inset, y: self.bounds.height - inset - size.height)
@@ -562,10 +450,31 @@ public final class TerminalHostView: NSView {
         // Framed hidden too: the bar shows itself when find opens.
         // The shared find pill sits where every pane's does (FindPillMetrics.inset from top and trailing).
         let findInset = FindPillMetrics.inset
+        var findBottom = bounds.height
         for case let bar as TerminalFindBarView in subviews {
-            _ = place(bar, maxWidth: bounds.width - findInset * 2, evenHidden: true) { size in
+            let frame = place(bar, maxWidth: bounds.width - findInset * 2, evenHidden: true) { size in
                 CGPoint(x: self.bounds.width - findInset - size.width, y: self.bounds.height - findInset - size.height)
             }
+            if !bar.isHidden { findBottom = min(findBottom, frame.minY) }
+        }
+        // The dimensions chip: top-trailing, clear of the scroller, over the hatch a narrowed grid
+        // leaves at the right; under the find pill while find is open.
+        var chipBottom = findBottom
+        if let sizedForChip, !sizedForChip.isHidden {
+            let trailing = bounds.width - scrollerWidth - inset
+            let top = findBottom < bounds.height ? findBottom - inset : bounds.height - inset
+            let frame = place(sizedForChip, maxWidth: bounds.width - inset * 2) { size in
+                CGPoint(x: max(inset, trailing - size.width), y: top - size.height)
+            }
+            chipBottom = min(chipBottom, frame.minY)
+        }
+        if let computerUsePreview, !computerUsePreview.isHidden {
+            computerUsePreview.paneWidth = bounds.width
+            let top = chipBottom < bounds.height ? chipBottom - inset : bounds.height - inset
+            // Where the person dragged it inside the pane; a new card at the top-trailing corner.
+            computerUsePreview.area = CGRect(x: inset, y: inset, width: max(0, bounds.width - scrollerWidth - inset * 2),
+                                             height: max(0, top - inset))
+            _ = place(computerUsePreview, maxWidth: bounds.width - inset * 2) { size in computerUsePreview.origin(for: size) }
         }
     }
 
@@ -574,7 +483,7 @@ public final class TerminalHostView: NSView {
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in
             place(label, maxWidth: bounds.width - 24) { size in
-                CGPoint(x: (self.bounds.width - size.width) / 2, y: self.terminalBounds.minY + 12)
+                CGPoint(x: (self.bounds.width - size.width) / 2, y: label.showsMark && buttons.isEmpty ? self.terminalBounds.midY - size.height / 2 : self.terminalBounds.minY + 12)
             }
         } ?? bottom
         for button in buttons {

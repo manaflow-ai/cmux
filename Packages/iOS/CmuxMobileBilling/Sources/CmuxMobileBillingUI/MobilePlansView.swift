@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileBilling
 import CmuxMobileSupport
+import CmuxSpinner
 import SwiftUI
 import StoreKit
 
@@ -22,6 +23,7 @@ import StoreKit
 /// ```
 public struct MobilePlansView: View {
     @Environment(BillingModel.self) private var billing
+    @Environment(\.openURL) private var openURL
     @State private var showingManageSubscriptions = false
     /// The subscription the open refund sheet is for, fixed at the tap so a
     /// reload while the sheet is up cannot change or drop it.
@@ -31,9 +33,9 @@ public struct MobilePlansView: View {
     private let entryPoint: BillingEntryPoint
 
     /// The Terms of Use page.
-    static let termsURL = URL(string: "https://cmux.com/terms-of-service")!
+    public static let termsURL = URL(string: "https://cmux.com/terms-of-service")!
     /// The Privacy Policy page.
-    static let privacyURL = URL(string: "https://cmux.com/privacy-policy")!
+    public static let privacyURL = URL(string: "https://cmux.com/privacy-policy")!
 
     /// Creates the plans screen.
     /// - Parameters:
@@ -60,7 +62,7 @@ public struct MobilePlansView: View {
             billing.paywallViewed(entryPoint: entryPoint)
             await billing.refresh()
         }
-        .refreshable { await billing.refresh() }
+        .cmuxRefreshable { await billing.refresh() }
         .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         // StoreKit's refund sheet keeps the transaction ID it was first built
         // with, so a sheet built before the tap asked Apple about transaction 0
@@ -102,7 +104,7 @@ public struct MobilePlansView: View {
         case .idle, .loading:
             Section {
                 HStack(spacing: 12) {
-                    ProgressView()
+                    CmuxSpinner(.inline)
                     Text(L10n.string("mobile.billing.loading", defaultValue: "Loading plans"))
                         .foregroundStyle(.secondary)
                 }
@@ -144,7 +146,8 @@ public struct MobilePlansView: View {
                 .accessibilityIdentifier("BillingOffersUnavailable")
             } else {
                 Section {
-                    ProgressView()
+                    CmuxSpinner(.small, role: .page)
+                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("BillingOffersLoading")
             }
@@ -210,7 +213,7 @@ public struct MobilePlansView: View {
             Section {
                 HStack(spacing: 12) {
                     if billing.purchase.isPurchasing || billing.restore == .restoring {
-                        ProgressView()
+                        CmuxSpinner(.inline)
                     }
                     Text(message)
                         .fixedSize(horizontal: false, vertical: true)
@@ -231,7 +234,15 @@ public struct MobilePlansView: View {
                 .accessibilityIdentifier("BillingRestore")
                 if account.currentPlan.source == .apple {
                     Button(L10n.string("mobile.billing.manage", defaultValue: "Manage Subscription")) {
-                        showingManageSubscriptions = true
+                        switch BillingManageSubscriptionsRoute.route(isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac) {
+                        case .storeKitSheet:
+                            showingManageSubscriptions = true
+                        case .appStorePage(let url):
+                            openURL(url) { accepted in
+                                // No App Store handler took the link: the web page still works.
+                                if !accepted { openURL(BillingManageSubscriptionsRoute.webSubscriptionsURL) }
+                            }
+                        }
                     }
                     .accessibilityIdentifier("BillingManage")
                     if let productID = billing.currentAppleProductID,

@@ -32,6 +32,7 @@
 //! registries for cached installations. It never enters harness_health's
 //! probe/auto-update path, and preserves failed-source timestamps.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +76,7 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_HARNESS_UPDATE_PREPARE,
     method::MUX_HARNESS_UPDATE,
     method::MUX_SESSIONS_RESTART_HARNESS,
+    method::MUX_PICK_NEXT,
 ];
 
 pub(super) async fn handle(
@@ -83,6 +85,10 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
+    // Pure, per daemon: the model picker's next pick (`pick_rule.rs`); it runs nothing.
+    if m == method::MUX_PICK_NEXT {
+        return hub.next_pick(params);
+    }
     if matches!(m, method::MUX_HARNESS_UPDATE_PLAN | method::MUX_HARNESS_UPDATE_PREPARE) {
         if origin != Origin::Local {
             return Err(RpcError::invalid_params("harness_update_plan.not_trusted"));
@@ -200,15 +206,29 @@ pub(super) async fn handle(
             // page never takes a failed add of an id it did not get for its own.
             if endpoint.is_some() {
                 let cfg = hub.config.read().await;
-                admin::endpoint_id_free(&p, &sources, &admin::taken_elsewhere(&cfg, &sources))
-                    .map_err(rpc_error)?;
+                admin::endpoint_id_free(
+                    &p,
+                    &sources,
+                    &endpoint_id_taken(&cfg, &sources, p.replace),
+                )
+                .map_err(rpc_error)?;
             }
+            // cmux models: the router of the app's sign-in, signed with the person's cmux token.
+            admin::resolve_cmux_models(
+                &mut p,
+                key.is_some(),
+                crate::agent_tools::cmux_cli(),
+                |cmux| async move { crate::hosted_mcp::signed_in_platform(cmux.as_os_str()).await },
+            )
+            .await
+            .map_err(rpc_error)?;
             // `*`: the endpoint's own model list, read with the key this add brings or the stored one.
-            admin::fetch_endpoint_models(
+            admin::prepare_endpoint_models(
                 &mut p,
                 key.as_deref().map(String::as_str),
                 &sources,
                 profiles::keychain_lookup,
+                params.get("validateEndpoint").and_then(Value::as_bool).unwrap_or(false),
             )
             .await
             .map_err(rpc_error)?;
@@ -220,8 +240,8 @@ pub(super) async fn handle(
                         &sources,
                         &admin::EndpointKey {
                             value: key.as_deref().map(String::as_str),
-                            store: &crate::cli::harness_secret::run_store,
-                            taken: &admin::taken_elsewhere(&cfg, &sources),
+                            store: &crate::harness_secret::run_store,
+                            taken: &endpoint_id_taken(&cfg, &sources, p.replace),
                         },
                     )
                 })
@@ -234,12 +254,12 @@ pub(super) async fn handle(
             }
             let registry = match &p.registry {
                 Some(rid) => {
-                    let reg = crate::cli::harness_registry::registry(false)
+                    let reg = crate::harness_registry::registry(false)
                         .await
                         .map_err(|e| RpcError::internal(format!("{e:#}")))?;
                     // An agent the saved copy lacks may be new: fetch once.
                     let reg = if reg.agent(rid).is_none() {
-                        crate::cli::harness_registry::registry(true)
+                        crate::harness_registry::registry(true)
                             .await
                             .map_err(|e| RpcError::internal(format!("{e:#}")))?
                     } else {
@@ -264,15 +284,25 @@ pub(super) async fn handle(
             // `forgetKey`: the caller owns this add and drops it for good (no Undo), so the
             // endpoint's own Keychain items go too. Otherwise they stay for Undo.
             let forget_key = params.get("forgetKey").and_then(Value::as_bool).unwrap_or(false);
+            let revision = text("endpointRevision").map(str::to_owned);
             let cfg = hub.config.read().await.clone();
             let removed = tokio::task::spawn_blocking(move || {
-                let forget: &dyn Fn(&_) -> _ = &crate::cli::harness_secret::run_delete;
-                admin::remove(&id, &cfg, &sources, &home, forget_key.then_some(forget))
+                let forget: &dyn Fn(&_) -> _ = &crate::harness_secret::run_delete;
+                admin::remove_checked(
+                    &id,
+                    &cfg,
+                    &sources,
+                    &home,
+                    forget_key.then_some(forget),
+                    revision.as_deref(),
+                )
             })
             .await
             .map_err(joined)?
             .map_err(rpc_error)?;
-            hub.reload_and_announce().await;
+            if !hub.reload_and_announce().await {
+                super::connections::announce_later(hub);
+            }
             // A key `forgetKey` could not delete: removed (Undo still works), and `keyError` says why.
             json!({"id": removed.id, "backup": removed.backup, "keyError": removed.key_error})
         }
@@ -304,7 +334,30 @@ pub(super) async fn handle(
                 timeout: Duration::from_secs(secs),
                 lookup_env: Box::new(crate::login_env::reference_var),
                 lookup_keychain: Box::new(profiles::keychain_lookup),
+                extra_env: BTreeMap::new(),
             };
+            // `chief: true` (the Chief editor's check): an open-source brain is checked the way
+            // a Chief turn runs it, from the Chief's own brain home with the person's provider
+            // keys blanked, never from the person's own home.
+            let mut opts = opts;
+            if params.get("chief").and_then(Value::as_bool) == Some(true)
+                && let Some(profile) = cfg.harnesses.get(&id)
+            {
+                let family = crate::config::derive_family(&id, profile);
+                match crate::config::chief_builtins::brain_check_env(
+                    &family,
+                    &crate::config::chief_builtins::Context::current(),
+                    text("chiefId"),
+                ) {
+                    Some(Ok(env)) => opts.extra_env = env,
+                    Some(Err(e)) => {
+                        return Ok(
+                            json!({"id": id, "ok": false, "steps": [{"name": "brain home", "status": "fail", "ok": false, "detail": e}]}),
+                        );
+                    }
+                    None => {}
+                }
+            }
             admin::doctor_value(&doctor(&cfg, &id, &opts).await)
         }
         method::MUX_HARNESS_SECRET_SET => {
@@ -322,7 +375,7 @@ pub(super) async fn handle(
             let cfg = hub.config.read().await.clone();
             let stored = tokio::task::spawn_blocking(move || {
                 admin::secret_set(&id, &key, value.as_str(), &cfg, &|cmd| {
-                    crate::cli::harness_secret::run_store(cmd)
+                    crate::harness_secret::run_store(cmd)
                 })
             })
             .await
@@ -367,7 +420,7 @@ pub(super) async fn handle(
         }
         method::MUX_REGISTRY => {
             let refresh = params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
-            let reg = crate::cli::harness_registry::registry(refresh)
+            let reg = crate::harness_registry::registry(refresh)
                 .await
                 .map_err(|e| RpcError::internal(format!("{e:#}")))?;
             admin::registry_value(&reg, &crate::config::which)
@@ -376,7 +429,19 @@ pub(super) async fn handle(
         method::MUX_HARNESS_UPDATE => return hub.update_harnesses(params).await,
         method::MUX_SESSIONS_RESTART_HARNESS => {
             let harnesses = id_set(params, "harnesses", "harnesses must be harness ids")?;
-            let sessions = id_set(params, "sessions", "sessions must be session ids")?;
+            let sessions = restart_sessions(params)?;
+            // `session restart --cwd`: one named chat moves to the folder first, through the same
+            // remote-folder checks its spawn runs (`Hub::set_restart_cwd`).
+            if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
+                let cwd = cwd
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid_params("cwd must be a folder path"))?;
+                let one = sessions.as_ref().filter(|ids| ids.len() == 1 && harnesses.is_none());
+                let Some(id) = one.and_then(|ids| ids.iter().next()) else {
+                    return Err(RpcError::invalid_params("cwd moves exactly one named session"));
+                };
+                hub.set_restart_cwd(id, cwd).await?;
+            }
             let done = hub.restart_harnesses(harnesses.as_ref(), sessions.as_ref()).await;
             let errors: Vec<Value> = done
                 .failed
@@ -391,30 +456,80 @@ pub(super) async fn handle(
     Ok(reply)
 }
 
+fn endpoint_id_taken<'a>(
+    config: &'a crate::config::Config,
+    sources: &'a profiles::ProfileSources,
+    replace: bool,
+) -> impl Fn(&str) -> bool + 'a {
+    let taken_elsewhere = admin::taken_elsewhere(config, sources);
+    let (dir, _) = crate::routes::places(config);
+    move |id| taken_elsewhere(id) || (!replace && crate::routes::find(dir.as_deref(), id).is_ok())
+}
+
+/// The capabilities gating `_acpmux/peer_state_changed` and `_acpmux/start_mode_changed`
+/// (`capabilities.rs`).
+const PEER_STATE_EVENTS: &str = "peer-state-events-v1";
+const START_MODE: &str = "start-mode-v1";
+
 /// One payload of the watchers' harness feed to watching connection `conn`:
 /// `_acpmux/harnesses_changed`, `_acpmux/peer_state_changed` when marked a peer
 /// state note (`peer.rs` `report_states`), or `_acpmux/start_mode_changed {}` when
 /// marked a start-mode notice (`hub/start_mode.rs`), which only local
 /// connections get (a remote-origin connection's chats get no start mode).
 pub(super) fn watch_note(conn: &super::Conn, note: Value) {
-    if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
+    if let Some(change) = note.get(crate::account_lifecycle::NOTE) {
+        // An account's lifecycle change: this machine's own, never to Web or a peer.
+        if !conn.origin.web_class()
+            && conn.client_features.hears_any(&[crate::capabilities::ACCOUNTS_EVENTS])
+        {
+            conn.send(&crate::rpc::Message::notification(
+                method::MUX_ACCOUNTS_CHANGED,
+                change.clone(),
+            ));
+        }
+    } else if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
         // Model connections (`server/connections.rs`): this machine's own, never to Web or a peer.
-        if !conn.origin.web_class() {
+        if !conn.origin.web_class()
+            && conn.client_features.hears_any(&[crate::capabilities::CONNECTIONS_EVENTS])
+        {
             conn.send(&crate::rpc::Message::notification(
                 method::MUX_CONNECTIONS_CHANGED,
                 state.clone(),
             ));
         }
     } else if let Some(state) = note.get(crate::peer_states::STATE_NOTE) {
+        // Gated by the feature peer links read and the capability panes read (`peerStateEvents`,
+        // `peer-state-events-v1`): a client that listed neither never hears it.
+        let gates = [crate::peer_states::STATE_EVENTS_FEATURE, PEER_STATE_EVENTS];
+        if !conn.client_features.hears_any(&gates) {
+            return;
+        }
         conn.send(&crate::rpc::Message::notification(
             method::MUX_PEER_STATE_CHANGED,
             state.clone(),
         ));
     } else if note.get(crate::hub::start_mode::START_MODE_NOTE).is_none() {
         conn.send(&crate::rpc::Message::notification(method::MUX_HARNESSES_CHANGED, note));
-    } else if !conn.origin.web_class() {
+    } else if !conn.origin.web_class() && conn.client_features.hears_any(&[START_MODE]) {
         conn.send(&crate::rpc::Message::notification(method::MUX_START_MODE_CHANGED, json!({})));
     }
+}
+
+/// Whether `a` and `b` are notes of one kind of the harness feed
+/// (`Hub::subscribe_harness_changes`): a model connections note, a start mode change, or
+/// `_acpmux/harnesses_changed`. A later note of a kind carries the whole state, so a page that
+/// was hidden hears only the latest. Peer state notes ride their own feed (`peer_states.rs`).
+pub(super) fn same_note_kind(a: &Value, b: &Value) -> bool {
+    let kind = |note: &Value| {
+        [
+            super::connections::CONNECTIONS_NOTE,
+            crate::hub::start_mode::START_MODE_NOTE,
+            crate::account_lifecycle::NOTE,
+        ]
+        .iter()
+        .position(|key| note.get(*key).is_some())
+    };
+    kind(a) == kind(b)
 }
 
 /// An optional list of ids in `params[key]` (`restart_harness`'s filters): None when absent.
@@ -432,5 +547,37 @@ fn id_set(
             .map(Some)
             .ok_or_else(|| RpcError::invalid_params(error)),
         Some(_) => Err(RpcError::invalid_params(error)),
+    }
+}
+
+/// The sessions a `restart_harness` request names: `sessions`, or the one `sessionId` a request
+/// forwarded from another machine carries (`session restart HOST/NAME`; `sessionId` wins).
+fn restart_sessions(
+    params: &Value,
+) -> Result<Option<std::collections::BTreeSet<String>>, RpcError> {
+    if let Some(one) = params.get("sessionId").and_then(Value::as_str) {
+        return Ok(Some(std::iter::once(one.to_owned()).collect()));
+    }
+    id_set(params, "sessions", "sessions must be session ids")
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod restart_sessions_tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_restart_names_its_one_session() {
+        let p = json!({"sessions": [], "sessionId": "abc", "cwd": "/w"});
+        let got = restart_sessions(&p).unwrap().unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["abc".to_owned()]);
+    }
+
+    #[test]
+    fn sessions_alone_and_an_empty_list_keep_their_meaning() {
+        let some = restart_sessions(&json!({"sessions": ["a", "b"]})).unwrap().unwrap();
+        assert_eq!(some.len(), 2);
+        // An empty list names nobody: an older owner of a forwarded request restarts nothing.
+        assert!(restart_sessions(&json!({"sessions": []})).unwrap().unwrap().is_empty());
+        assert!(restart_sessions(&json!({})).unwrap().is_none());
     }
 }

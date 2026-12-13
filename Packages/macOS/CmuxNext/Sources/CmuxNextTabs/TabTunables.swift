@@ -124,23 +124,22 @@ public nonisolated enum TabTunables {
     public static let pinnedGroupGap = points("pinnedGroupGap", "Pinned gap", help: "Extra space after the last pinned tab, for its divider. Default: the gap between two tabs plus the line.") {
         2 * Metrics.tabBackgroundInset + 1
     }
-    // @intent Lawrence 2026-11-13: "need to match the X icon on helium in terms of hover too (like roundness of it), should
-    // be applied to all densities". Helium's x on its 28 pt tab (2x captures of Helium 0.21.3.1): a 14 pt hover square 6 pt
-    // inside the pill's end, 8 pt of ink; the same shares of the tab at every density (`HeliumTabCloseButtonTests`).
-    public static let contentTrailingInset = points("contentTrailingInset", "Tab trailing inset", help: "Inset of the close button from a tab's trailing edge. Default: Helium's 6 on a 28 pt tab.") {
+    // Match the workspace row close button (`SidebarIconButton.rowClose`): square box `2/3` of the row height,
+    // icon-pack glyph at the row symbol size, and even trailing inset inside the tab pill.
+    public static let contentTrailingInset = points("contentTrailingInset", "Tab trailing inset", help: "Inset of the close button's square from a tab's trailing edge. Default: even padding inside the tab pill.") {
         BrowserChromeTuning.value(.closeTrailing)
     }
-    public static let closeButtonSize = points("closeButtonSize", "Close button size", help: "Side of a tab's close button (its hover square). Default: Helium's 14 on a 28 pt tab.") {
+    public static let closeButtonSize = points("closeButtonSize", "Close button size", help: "Side of a tab's close button square. Default: 2/3 of tab height, matching workspace rows.") {
         BrowserChromeTuning.value(.closeSize)
     }
-    public static let closeGlyphSize = points("closeGlyphSize", "Close glyph size", help: "Side of the x's ink inside the close button. Default: Helium's 8 on a 28 pt tab.") {
+    public static let closeGlyphSize = points("closeGlyphSize", "Close glyph size", help: "Icon-pack glyph side of the close button's x. Default: matches workspace row controls.") {
         BrowserChromeTuning.value(.closeInk)
     }
     public static let iconTitleSpacing = points("iconTitleSpacing", "Icon to title", help: "Gap between a tab's icon and its title.") {
-        Metrics.compactTabs ? Metrics.space2 : (Metrics.densityToken("tabIconTitleGap") ?? Metrics.space3)
+        PaneTabRowFieldRow.iconTitleGap
     }
     public static let titleCloseSpacing = points("titleCloseSpacing", "Title to close", help: "Gap between a tab's title and its close button.") { Metrics.space2 }
-    public static let titleFadeWidth = points("titleFadeWidth", "Title fade", help: "Length of the fade that clips a long title.") { Metrics.space6 + Metrics.space2 }
+    public static let titleFadeWidth = points("titleFadeWidth", "Title fade", help: "Length of the fade that clips a long title.") { PaneTabRowFieldRow.titleFadeWidth }
     public static let badgeSize = points("badgeSize", "Badge size", help: "Diameter of the unread / status dot.") { Metrics.space3 }
     public static let closeMinContentsWidth = points("closeMinContentsWidth", "Close button threshold", help: "Contents width from which a hovered inactive tab shows its x (Helium: 56; Chromium: 68).",
                                                      range: 0...200) { 3 * Metrics.space6 + Metrics.space4 }
@@ -226,11 +225,21 @@ public nonisolated enum TabTunables {
         default: .full, code: "TabTunables.hoverPreviews")
     // @intent Leo 2026-11-07 asked whether the card should "morph together with the tab" ("goo ...
     // that water surface tension thing"): the three entrances side by side in the tab bar
-    // playground's Hover Card page; the card grows out of its tab by default.
+    // playground's Hover Card page. The card fades in where it rests by default: grown out of its tab
+    // it first drew a sliver over the tab's lower edge, then dropped and widened to its size, which
+    // read as a bounce (Leo 2026-11-18, a recording of the pointer resting on a tab: "the hover
+    // preview bounces for some reason"). Growing out of the tab stays an arm here.
     public static let hoverCardEntrance = Tunable<HoverCardEntrance>.choice(
         "tabs.hoverCardEntrance", .tabs, "Tab hover card entrance",
         help: "How a tab's hover card first shows: a fade, a fade and slide, or growing out of its tab.",
-        default: .morph, code: "TabTunables.hoverCardEntrance")
+        default: .fade, code: "TabTunables.hoverCardEntrance")
+    // @intent Leo 2026-11-18, "the hover preview bounces for some reason": the card slid and eased from tab
+    // to tab (the glide, Lawrence 2026-11-15 msg 34360). It switches in place by default; the three moves
+    // side by side in the tab bar playground's Hover Card page.
+    public static let hoverCardRetarget = Tunable<HoverCardRetarget>.choice(
+        "tabs.hoverCardRetarget", .tabs, "Tab hover card retarget",
+        help: "How a tab's hover card moves to the next tab: switched in place, switched with its content crossfading, or gliding.",
+        default: .jump, code: "TabTunables.hoverCardRetarget")
     /// Debug-only loading transition prototypes. Instant is the production
     /// default until one of the variants is selected for dogfood.
     public static let loadingAnimation = Tunable<TabLoadingAnimation>.choice(
@@ -244,6 +253,11 @@ public nonisolated enum TabTunables {
         "tabs.trailingButtons", .tabs, "Tab bar buttons",
         help: "How the tab bar's plus, pane-type chevron and More look and show hover.",
         default: .split, code: "TabTunables.trailingButtons")
+    /// The trailing controls' look in use: the tunable's, unless `appearance.toolbarButtonStyle` asks for bare glyphs
+    /// (plain) or for the pane's pill (grouped, glass), where a fill per button would stack on the pill.
+    @MainActor public static var effectiveTrailingButtons: TabTrailingButtons {
+        DesignSettings.shared.toolbarButtonStyle == .standard ? trailingButtons.value : .glyphs
+    }
     // @intent Leo 2026-10-22 (ask-a8b97f1201): one mark for a busy tab with unread output, not the dot and the
     // spinner side by side; the tab bar playground's Busy + Unread page compares the looks.
     public static let busyUnreadMark = Tunable<TabBusyUnreadMark>.choice(
@@ -262,6 +276,7 @@ public nonisolated enum TabTunables {
          separatorHeight, groupChipPadding, groupUnderlineHeight, tearOffDistance, dragStartDistance].map(\.descriptor)
             + [separators.descriptor, pinnedDivider.descriptor, separatorOpacity.descriptor, restingControlOpacity.descriptor, crowdedControls.descriptor,
                crowdedControlOpacity.descriptor, groupJoinHysteresis.descriptor, autoscrollGain.descriptor,
-               hoverPreviews.descriptor, hoverCardEntrance.descriptor, loadingAnimation.descriptor, busyUnreadMark.descriptor, statusMarkPlacement.descriptor, trailingButtons.descriptor, chevronOnHover.descriptor] + VerticalTabTunables.all
+               hoverPreviews.descriptor, hoverCardEntrance.descriptor, hoverCardRetarget.descriptor, loadingAnimation.descriptor, busyUnreadMark.descriptor, statusMarkPlacement.descriptor, trailingButtons.descriptor, chevronOnHover.descriptor] + VerticalTabTunables.all
+            + GooTunables.all // the gooey tabs' knobs, a section per level (plans/cmux-next/gooey-tabs.md, "Knobs")
     }
 }

@@ -7,7 +7,8 @@ import { isDefaultChoice } from "./defaultChoice";
 const KNOWN: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini CLI",
+  gemini: "Antigravity",
+  antigravity: "Antigravity",
   muse: "Muse Code",
   opencode: "OpenCode",
   cursor: "Cursor",
@@ -17,23 +18,51 @@ const KNOWN: Record<string, string> = {
   qwen: "Qwen Code",
   copilot: "GitHub Copilot",
   aider: "Aider",
+  deepseek: "DeepSeek",
+  openclaw: "OpenClaw",
+  kiro: "Kiro",
   // acpmux's built-in Chief harness (`cmux chief acp`): the person's chat with their Chief.
   chief: "Chief",
 };
 
+/// acpmux's harness id of the bridge a Cloud v2 chat runs on (cloudV2.ts `CLOUD_V2_HARNESS`): cmux's own wiring,
+/// no agent the person picked, so nothing names it to them. Where only the harness is known it is the place, never
+/// the profile's name ("Cloud V2").
+const CLOUD_BRIDGE = "cloud-v2";
+const CLOUD_BRIDGE_NAME = "Cloud"; // l10n-allow: the product's name for the place, as KNOWN's names are.
+
 /// The agent's name for a harness id. Variants share their agent's name ("claude-sr" is
 /// Claude Code); an unknown id is title-cased ("my-agent" is "My Agent").
 export function agentDisplayName(id: string): string {
+  if (id === CLOUD_BRIDGE) return CLOUD_BRIDGE_NAME;
   const words = id.split(/[-_\s]+/).filter(Boolean);
-  const key = agentKey(id);
-  const known = key && Object.hasOwn(KNOWN, key) ? KNOWN[key] : undefined;
+  const known = knownAgentName(id);
   if (known) return known;
   return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
 }
 
+/// The name of the agent this app knows a harness id or program as ("claude-sr" is Claude Code), or
+/// undefined for one it does not know ("cmux", "my-agent").
+export function knownAgentName(id: string): string | undefined {
+  const key = agentKey(id);
+  return key && Object.hasOwn(KNOWN, key) ? KNOWN[key] : undefined;
+}
+
 /// The catalog's name when the daemon gave a real one, else the display name for the id.
 export function agentName(id: string, name?: string): string {
+  // The bridge's profile name ("Cloud V2") is never said: the place is. A name a picker gave its entry (the agent
+  // the chat runs, or cmux for the plan's included models) is that entry's.
+  if (id === CLOUD_BRIDGE && (!name || name === id || /^cloud[ -]?v2$/i.test(name))) return agentDisplayName(id);
   return name && name !== id ? name : agentDisplayName(id);
+}
+
+/// The agent a chat runs, by name: what a card, a failure line or the pane's title calls it. A Cloud v2 chat's
+/// harness is the bridge, and its model names its agent (`claude/claude-opus-5-5` is Claude Code's): that agent,
+/// else "Cloud" while it has said no model. Any other chat: its harness's name (`agentName`).
+export function chatAgentName(chat: { harness: string; model?: string | undefined }, name?: string): string {
+  if (chat.harness !== CLOUD_BRIDGE) return agentName(chat.harness, name);
+  const head = chat.model?.split("/")[0];
+  return (head && head !== chat.model ? knownAgentName(head) : undefined) ?? agentDisplayName(CLOUD_BRIDGE);
 }
 
 /// The model chip's label when the chat's harness offers no models at all (its catalog row and

@@ -10,27 +10,46 @@ import CmuxNextCompat
 ///
 /// The popup is a ``NativePopupPanel`` under a ``NativePopupHost`` (placement, the one-frame open and
 /// the fade on close, the dismiss rules) with ``Glass/makeMenuPanel(content:cornerRadius:interactive:)``
-/// as its card. Rows are ``PopupRowView``s on the menu grid (``MenuMetrics``). The pointer and the
+/// as its card, at ``GlassMenuMaterial/menuCornerRadius`` around a hover pill of the surface radius: the Codex and
+/// ChatGPT menus' look (Lawrence 2026-11-23: "we need better menu design. potentially let's just match these
+/// screenshots"), with plain icons in the secondary ink. Rows are ``PopupRowView``s on the menu grid (``MenuMetrics``). The pointer and the
 /// keys share one highlight: Up and Down move it, Right or Return opens a submenu beside its row, Left
 /// closes one layer, Escape closes the menu, Return or a click runs the row. A row runs after the menu
 /// has closed, on the next turn of the run loop, as a chosen `NSMenuItem` does.
 @MainActor
 public final class GlassMenu {
+    /// Visual layout style of a ``GlassMenu``: standard cmux menu grid, or Helium-style browser More
+    /// menu (full-bleed 1 pt section separators, 8 pt section padding, 303 pt root card width).
+    public enum ChromeStyle: Sendable {
+        case standard
+        case browserMore
+    }
+
+    /// Outer corner radius for ``ChromeStyle/browserMore`` (concentric with its 6 pt row inset and 6 pt hover pill).
+    static let browserMoreCornerRadius: CGFloat = 12
+
     /// The menu being drawn; its items are read at each open (`update()` validates them first).
     public let menu: NSMenu
+    /// Visual layout style (`.standard` by default; propagated to submenus).
+    public var chromeStyle: ChromeStyle = .standard
     /// Called once when the menu closes, whether a row ran or not.
     public var onClose: (() -> Void)?
 
     let panel = NativePopupPanel(identifier: "cmux.glass-menu")
     let host: NativePopupHost
     let list = GlassMenuListView()
-    private let surface: OverlaySurfaceView
-    private weak var parentMenu: GlassMenu?
-    private var child: GlassMenu?
+    let surface: OverlaySurfaceView
+    /// The theme file's fill and rim over the glass (``MenuLook``); nil while the look sets neither.
+    var lookView: GlassMenuLookView?
+    weak var parentMenu: GlassMenu?
+    /// The submenu open beside this menu, else nil.
+    private(set) var child: GlassMenu?
     private var scope: ThemeScope?
     /// The control the menu opened from: a click on it is the control's (it closes the menu
     /// itself, a toggle), not a click outside that closes and then reopens it.
     private weak var anchorView: NSView?
+    /// A press-tracking anchor control (`ChromeIconButton`, etc.) bound while this root menu shows.
+    private weak var anchorControl: (any GlassMenuAnchorControl)?
     private var closed = false
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
     private var holdsSelf: GlassMenu?
@@ -38,58 +57,82 @@ public final class GlassMenu {
     public init(menu: NSMenu) {
         self.menu = menu
         host = NativePopupHost(panel: panel)
-        surface = Glass.makeMenuPanel(content: list)
+        host.closesPanelWhenHidden = true
+        surface = Glass.makeMenuPanel(content: list, cornerRadius: GlassMenuMaterial.menuCornerRadius)
         surface.samplesBehindWindow = true
-        panel.adoptPopupStyle(card: surface)
+        // The rounder card, and its shadow, at the menu radius (the host gives a card the popup radius).
+        panel.adoptPopupStyle(card: surface).cornerRadius = GlassMenuMaterial.menuCornerRadius
         panel.setAccessibilityRole(.menu)
         host.onDismiss = { [weak self] in self?.finish(runs: nil) }
         // A click in a submenu, or in the menu a submenu opened from, is inside the menu.
         host.keepsOpen = { [weak self] event in
             guard let self else { return false }
-            return self.isInChain(event.window) || self.isOnAnchor(event)
+            return self.isInChainCard(event) || self.isOnAnchor(event)
         }
         // A submenu giving the keys back, or taking them, never closes a layer: the root's rules
         // (a click elsewhere, the app going inactive, Escape) close the whole chain.
         host.keepsOpenOnKeyLoss = { [weak self] in self.map { $0.child != nil || $0.parentMenu != nil } ?? false }
         list.onPick = { [weak self] index in self?.pick(index) }
+        list.onCloseAndRun = { [weak self] item in self?.root.finish(runs: item) }
         list.onOpenSubmenu = { [weak self] index in self?.openSubmenu(index, fromKeyboard: true) }
         list.onHoverRow = { [weak self] index in self?.hovered(index) }
         list.onBack = { [weak self] in self?.closeLayer() }
         list.onKeyEquivalent = { [weak self] event in self?.runKeyEquivalent(event) ?? false }
+        list.onTypeSelect = { [weak self] index in
+            self?.closeChild()
+            self?.list.highlight(index)
+        }
+        list.onCancel = { [weak self] in self?.root.finish(runs: nil) }
     }
 
     /// Whether the menu is on screen.
     public var isShown: Bool { host.isShown }
 
     /// Opens the menu over `anchor` (a control in a window) in `anchor`'s theme: above it with its
-    /// leading edges lined up (`preferred` .above, the sidebar's bottom-left), or below. Returns false
-    /// when it cannot show (no window, no visible row).
+    /// leading edges lined up (`preferred` .above, the sidebar's bottom-left), or below. `trailing`
+    /// lines up the trailing edges instead (a toolbar's last button, the browser's More). Returns
+    /// false when it cannot show (no window, no visible row).
     @discardableResult
-    public func show(from anchor: NSView, preferred: PopupPlacement.Side = .below) -> Bool {
+    public func show(from anchor: NSView, preferred: PopupPlacement.Side = .below, trailing: Bool = false) -> Bool {
         guard let window = anchor.window else { return false }
         anchorView = anchor
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        return show(at: rect, in: window, preferred: preferred, scope: anchor.themeScope.fullStrength)
+        guard show(at: rect, in: window, preferred: preferred, trailing: trailing, scope: anchor.themeScope.fullStrength) else {
+            return false
+        }
+        attachAnchorControl(anchor as? any GlassMenuAnchorControl)
+        return true
     }
 
-    /// Opens the menu at `anchor` (screen) over `window`, in `scope` (the window's when nil).
+    private func attachAnchorControl(_ control: (any GlassMenuAnchorControl)?) {
+        guard let control else { return }
+        anchorControl = control
+        control.isMenuOpen = true
+        // Opened by a press still held: its drag and release highlight rows, open submenus, and pick, as on an NSMenu.
+        if control.holdsPress { control.pressTracker = { [weak self] in self?.trackPress($0) } }
+    }
+
+    /// Opens the menu at `anchor` (screen) over `window`, in `scope` (the window's when nil);
+    /// `trailing` lines up the trailing edges.
     @discardableResult
     public func show(at anchor: CGRect, in window: NSWindow, preferred: PopupPlacement.Side = .below,
-                     scope: ThemeScope? = nil) -> Bool {
-        present(at: anchor, in: window, preferred: preferred, sideBySide: false, makeKey: true,
+                     trailing: Bool = false, scope: ThemeScope? = nil) -> Bool {
+        present(at: anchor, in: window, preferred: preferred, trailing: trailing, sideBySide: false, makeKey: true,
              scope: scope ?? window.themeScope.fullStrength)
     }
 
-    private func present(at anchor: CGRect, in window: NSWindow, preferred: PopupPlacement.Side, sideBySide: Bool,
-                      makeKey: Bool, scope: ThemeScope) -> Bool {
+    private func present(at anchor: CGRect, in window: NSWindow, preferred: PopupPlacement.Side, trailing: Bool = false,
+                         sideBySide: Bool, makeKey: Bool, scope: ThemeScope) -> Bool {
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         let rows = GlassMenuRow.rows(of: menu)
         guard rows.contains(where: { $0.item != nil }) else { return false }
         self.scope = scope
         scope.adopt(panel)
+        applyLook(DesignSettings.shared.menuLook)
         list.load(rows)
         let size = list.fittingMenuSize()
-        guard host.show(size: size, anchor: anchor, in: window, preferred: preferred, makeKey: makeKey,
+        guard host.show(size: size, anchor: anchor, in: window, preferred: preferred, trailing: trailing, makeKey: makeKey,
                         sideBySide: sideBySide) != nil else { return false }
         // The rows fill the card the host placed (a screen too short for them shortens it).
         surface.layoutSubtreeIfNeeded()
@@ -97,11 +140,50 @@ public final class GlassMenu {
         list.needsLayout = true
         holdsSelf = self
         panel.makeFirstResponder(list)
+        list.postAccessibility(list, GlassMenuListView.menuOpened, nil)
         return true
     }
 
     /// Closes the menu and its submenus without running a row.
     public func close() { root.finish(runs: nil) }
+
+    /// Releases the anchor control without clearing its state (used when a replacement menu opens
+    /// immediately on the same shared anchor button, so a held press is preserved).
+    public func detachAnchorControl() { root.anchorControl = nil }
+
+    /// Reads the menu's stepper rows (``GlassMenuStepperItem``) again, in its submenus too: the
+    /// owner's state they show changed (a page's zoom settled after a press).
+    public func refreshControls() {
+        list.refreshControls()
+        child?.refreshControls()
+    }
+
+    /// Opens the submenu of the shown menu's row titled `title` as Right on it does (keys and
+    /// highlight in the submenu), then each later title's in that submenu. Returns false when a
+    /// title names no enabled submenu row (captures and tests: a capture slot's app never takes
+    /// the keys, so posted arrows cannot reach the menu).
+    @discardableResult
+    public func openSubmenus(_ titles: [String]) -> Bool {
+        var menu = self
+        for title in titles {
+            guard let index = (0..<menu.list.rowCount).first(where: { menu.list.row(at: $0)?.item?.title == title }),
+                  menu.list.row(at: index)?.item?.submenu != nil else { return false }
+            menu.list.highlight(index)
+            menu.openSubmenu(index, fromKeyboard: true)
+            guard let next = menu.child else { return false }
+            menu = next
+        }
+        return true
+    }
+
+    /// Loads the menu's rows without showing it (tests drive the rows and keys directly).
+    func loadRows() {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        list.chromeStyle = chromeStyle
+        list.isSubmenu = parentMenu != nil
+        list.load(GlassMenuRow.rows(of: menu))
+    }
 
     // MARK: Press tracking
 
@@ -129,14 +211,15 @@ public final class GlassMenu {
                 root.deepest.list.highlight(nil)
                 return
             }
-            if let index, let item = menu.list.row(at: index)?.item, item.isEnabled {
+            if let index, let item = menu.list.row(at: index)?.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) {
                 menu.hovered(index)
             } else if menu.child == nil {
                 menu.list.highlight(nil)
             }
         case .leftMouseUp:
             if let (menu, index) = hit {
-                guard let index, let item = menu.list.row(at: index)?.item, item.isEnabled, item.submenu == nil else { return }
+                guard let index, let item = menu.list.row(at: index)?.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item),
+                      item.submenu == nil, !(item is GlassMenuStepperItem) else { return }
                 root.finish(runs: item)
                 return
             }
@@ -145,6 +228,18 @@ public final class GlassMenu {
         default:
             return
         }
+    }
+
+    /// The stepper row of this menu (or a submenu) whose button `event`'s key equivalent runs.
+    private func stepperPart(matching event: NSEvent) -> (GlassMenuStepperItem, NSMenuItem)? {
+        func find(in menu: NSMenu) -> (GlassMenuStepperItem, NSMenuItem)? {
+            for item in menu.items where !item.isHidden {
+                if let stepper = item as? GlassMenuStepperItem, let part = stepper.part(matching: event) { return (stepper, part) }
+                if let submenu = item.submenu, let found = find(in: submenu) { return found }
+            }
+            return nil
+        }
+        return find(in: menu)
     }
 
     /// The last open menu of the chain (the root without a submenu open).
@@ -159,7 +254,7 @@ public final class GlassMenu {
             chain.append(current)
             menu = current.child
         }
-        for current in chain.reversed() where current.isShown && current.panel.frame.contains(point) {
+        for current in chain.reversed() where current.isShown && current.panel.popupCardFrame.contains(point) {
             let local = current.list.convert(current.panel.convertPoint(fromScreen: point), from: nil)
             return (current, current.list.index(at: local))
         }
@@ -174,6 +269,12 @@ public final class GlassMenu {
     // MARK: Rows
 
     private func hovered(_ index: Int) {
+        if list.row(at: index)?.item is GlassMenuStepperItem {
+            list.highlight(nil)
+            closeChild()
+            takeKeys()
+            return
+        }
         list.highlight(index)
         guard let row = list.row(at: index), let item = row.item, item.isEnabled, item.submenu != nil else {
             closeChild()
@@ -191,14 +292,29 @@ public final class GlassMenu {
     }
 
     private func pick(_ index: Int) {
-        guard let row = list.row(at: index), let item = row.item, item.isEnabled else { return }
+        guard let row = list.row(at: index), let item = row.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) else { return }
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
+        // A stepper row's buttons run its items; the row itself never closes the menu.
+        if item is GlassMenuStepperItem { return }
         root.finish(runs: item)
     }
 
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.
     func runKeyEquivalent(_ event: NSEvent) -> Bool {
         let root = root
+        // A stepper's shortcut (⌘- ⌘= ⌘0 on the zoom row) steps it in place: the menu stays open.
+        // It runs after the key, as the row's arrow keys do (``GlassMenuStepperRowView/handleKey(_:)``).
+        if let (stepper, part) = root.stepperPart(matching: event) {
+            if part === stepper.trailingAction {
+                root.finish(runs: part)
+                return true
+            }
+            MainRunLoopBlock.perform { [weak root] in
+                stepper.run(part)
+                root?.refreshControls()
+            }
+            return true
+        }
         guard let item = GlassMenuRow.item(matching: event, in: root.menu) else { return false }
         root.finish(runs: item)
         return true
@@ -213,9 +329,10 @@ public final class GlassMenu {
         }
         closeChild()
         let next = GlassMenu(menu: submenu)
+        next.chromeStyle = chromeStyle
         next.parentMenu = self
         child = next
-        let rect = panel.convertToScreen(view.convert(view.bounds, to: nil))
+        let rect = submenuAnchor(row: panel.convertToScreen(view.convert(view.bounds, to: nil)))
         guard next.present(at: rect, in: window, preferred: .below, sideBySide: true, makeKey: fromKeyboard, scope: scope) else {
             child = nil
             return
@@ -243,6 +360,23 @@ public final class GlassMenu {
         return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
     }
 
+    /// `event` landed inside one of this chain's menu cards (excluding the transparent shadow band).
+    private func isInChainCard(_ event: NSEvent) -> Bool {
+        guard let window = event.window else { return false }
+        if isInChain(window) { return window.containsPopupCardClick(event) }
+        // A click jumping straight onto a chain panel whose shadow band set `ignoresMouseEvents`
+        // arrives on a window below; keep the chain open so that panel can take the click.
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        var menu: GlassMenu? = root
+        while let current = menu {
+            if current.isShown, current.panel.ignoresMouseEvents, current.panel.popupCardFrame.contains(screenPoint) {
+                return true
+            }
+            menu = current.child
+        }
+        return false
+    }
+
     /// `window` is one of this chain's panels.
     private func isInChain(_ window: NSWindow?) -> Bool {
         guard let window else { return false }
@@ -261,8 +395,14 @@ public final class GlassMenu {
         guard !closed else { return }
         closed = true
         closeChild()
+        list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
         host.hide()
         holdsSelf = nil
+        if let control = anchorControl {
+            control.pressTracker = nil
+            control.isMenuOpen = false
+            anchorControl = nil
+        }
         guard parentMenu == nil else { return }
         let done = onClose
         onClose = nil
@@ -282,238 +422,5 @@ public final class GlassMenu {
                 if index >= 0 { owner.performActionForItem(at: index) }
             }
         }
-    }
-}
-
-/// One line of a ``GlassMenu``: an item, or a separator (`item` nil).
-struct GlassMenuRow {
-    let item: NSMenuItem?
-
-    /// The visible rows of `menu`: no hidden items, no item with a view of its own (the native header
-    /// rows stay in `NSMenu`s), no separator first, last or twice.
-    static func rows(of menu: NSMenu) -> [GlassMenuRow] {
-        var rows: [GlassMenuRow] = []
-        for item in menu.items where !item.isHidden && item.view == nil {
-            if item.isSeparatorItem {
-                if let last = rows.last, last.item != nil { rows.append(GlassMenuRow(item: nil)) }
-            } else {
-                rows.append(GlassMenuRow(item: item))
-            }
-        }
-        if let last = rows.last, last.item == nil { rows.removeLast() }
-        return rows
-    }
-
-    /// The enabled, visible item of `menu` (or of one of its submenus) whose key equivalent `event`
-    /// presses, as `NSMenu.performKeyEquivalent(with:)` finds it: the same key, ignoring case, and
-    /// the same Command, Option, Control and Shift (an uppercase key equivalent implies Shift).
-    static func item(matching event: NSEvent, in menu: NSMenu) -> NSMenuItem? {
-        guard event.type == .keyDown, let pressed = event.charactersIgnoringModifiers?.lowercased(), !pressed.isEmpty
-        else { return nil }
-        let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
-        let flags = event.modifierFlags.intersection(relevant)
-        for item in menu.items where !item.isHidden && !item.isSeparatorItem {
-            if let submenu = item.submenu {
-                submenu.update()
-                if let found = Self.item(matching: event, in: submenu) { return found }
-                continue
-            }
-            let key = item.keyEquivalent
-            guard !key.isEmpty, item.isEnabled, key.lowercased() == pressed else { continue }
-            var wanted = item.keyEquivalentModifierMask.intersection(relevant)
-            if key != key.lowercased() { wanted.insert(.shift) }
-            if wanted == flags { return item }
-        }
-        return nil
-    }
-
-    /// `item`'s shortcut as the menu draws it (⌘, for Settings), or nil without one.
-    static func shortcut(_ item: NSMenuItem) -> String? {
-        let key = item.keyEquivalent
-        guard !key.isEmpty else { return nil }
-        let mask = item.keyEquivalentModifierMask
-        var text = ""
-        if mask.contains(.control) { text += "⌃" }
-        if mask.contains(.option) { text += "⌥" }
-        let shifted = key != key.lowercased()
-        if mask.contains(.shift) || shifted { text += "⇧" }
-        if mask.contains(.command) { text += "⌘" }
-        let names: [String: String] = ["\r": "↩", "\u{1b}": "⎋", "\t": "⇥", " ": "Space", "\u{8}": "⌫", "\u{7f}": "⌫"]
-        return text + (names[key] ?? key.uppercased())
-    }
-}
-
-/// The rows of a ``GlassMenu`` on the menu grid: ``MenuMetrics/highlightInset`` around them, the
-/// icon at ``MenuMetrics/iconX``, the text on ``MenuMetrics/textX(iconColumn:stateColumn:)``, the
-/// shortcut or chevron ``MenuMetrics/trailing`` from the edge, rows ``GlassMenuMaterial/rowHeight``
-/// high, separators a hairline ``MenuMetrics/separatorInset`` in from the edges.
-@MainActor
-final class GlassMenuListView: NSView {
-    var onPick: (Int) -> Void = { _ in }
-    var onOpenSubmenu: (Int) -> Void = { _ in }
-    var onHoverRow: (Int) -> Void = { _ in }
-    var onBack: () -> Void = {}
-    /// A key equivalent of one of the menu's items was pressed while the menu had the keys.
-    var onKeyEquivalent: (NSEvent) -> Bool = { _ in false }
-
-    private var rows: [GlassMenuRow] = []
-    private var views: [NSView] = []
-    private var highlighted: Int?
-    /// The rows' least and most width (points): a menu is as wide as its longest row within them.
-    static let minWidth: CGFloat = 220
-    static let maxWidth: CGFloat = 360
-    static let separatorHeight: CGFloat = 9
-
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    func load(_ rows: [GlassMenuRow]) {
-        self.rows = rows
-        highlighted = nil
-        views.forEach { $0.removeFromSuperview() }
-        let iconColumn = rows.contains { $0.item?.image != nil }
-        views = rows.enumerated().map { index, row in
-            guard let item = row.item else { return GlassMenuSeparatorView() }
-            let view = makeRow(item, iconColumn: iconColumn)
-            view.onActivate = { [weak self] in self?.onPick(index) }
-            view.onHover = { [weak self] in self?.onHoverRow(index) }
-            return view
-        }
-        views.forEach(addSubview)
-        setAccessibilityRole(.menu)
-    }
-
-    private func makeRow(_ item: NSMenuItem, iconColumn: Bool) -> PopupRowView {
-        var layout = PopupRowView.Layout()
-        let inset = MenuMetrics.highlightInset
-        layout.leading = MenuMetrics.iconX - inset
-        layout.leadingColumn = iconColumn ? MenuMetrics.iconSize : 0
-        layout.gap = iconColumn ? MenuMetrics.iconGap : 0
-        layout.trailing = MenuMetrics.trailing - inset
-        layout.trailingGap = MenuMetrics.shortcutGap
-        layout.minHeight = GlassMenuMaterial.rowHeight
-        layout.hoverFills = false
-        var subtitle: String?
-        if #available(macOS 14.4, *) { subtitle = item.subtitle }
-        let row = PopupRowView(leading: iconColumn ? icon(item.image) : nil, title: item.title, subtitle: subtitle,
-                               trailing: trailing(item), layout: layout)
-        row.isEnabled = item.isEnabled
-        if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
-        row.setAccessibilityRole(.menuItem)
-        return row
-    }
-
-    private func icon(_ image: NSImage?) -> NSView {
-        let view = ThemedImageView()
-        view.image = image?.fittedToMenuIconBox()
-        view.imageScaling = .scaleProportionallyDown
-        if image?.isTemplate ?? true { view.ink = .primary }
-        NSLayoutConstraint.activate([
-            view.widthAnchor.constraint(equalToConstant: MenuMetrics.iconSize),
-            view.heightAnchor.constraint(equalToConstant: MenuMetrics.iconSize),
-        ])
-        return view
-    }
-
-    private func trailing(_ item: NSMenuItem) -> NSView? {
-        if item.submenu != nil { return symbol("chevron.right", ink: .tertiary) }
-        if item.state == .on { return symbol("checkmark", ink: .primary) }
-        if item.state == .mixed { return symbol("minus", ink: .primary) }
-        return GlassMenuRow.shortcut(item).map(PopupRowView.shortcut)
-    }
-
-    private func symbol(_ name: String, ink: ThemeInk) -> NSView {
-        let view = ThemedImageView()
-        view.image = NSImage.menuSymbol(name)
-        view.ink = ink
-        return view
-    }
-
-    /// The size the rows ask for: the widest row within ``minWidth`` and ``maxWidth``, every row's
-    /// height and the inset above and below.
-    func fittingMenuSize() -> CGSize {
-        let inset = MenuMetrics.highlightInset
-        var width = Self.minWidth
-        var height = inset * 2
-        for view in views {
-            let size = view.fittingSize
-            width = max(width, size.width + inset * 2)
-            height += view is GlassMenuSeparatorView ? Self.separatorHeight : max(size.height, GlassMenuMaterial.rowHeight)
-        }
-        return CGSize(width: min(width, Self.maxWidth).rounded(.up), height: height.rounded(.up))
-    }
-
-    override func layout() {
-        super.layout()
-        let inset = MenuMetrics.highlightInset
-        var y = inset
-        for view in views {
-            let height = view is GlassMenuSeparatorView ? Self.separatorHeight
-                : max(view.fittingSize.height, GlassMenuMaterial.rowHeight)
-            view.frame = CGRect(x: inset, y: y, width: bounds.width - inset * 2, height: height)
-            y += height
-        }
-    }
-
-    func row(at index: Int) -> GlassMenuRow? { rows.indices.contains(index) ? rows[index] : nil }
-    /// The row whose view holds `point` (the list's coordinates), or nil on the inset.
-    func index(at point: CGPoint) -> Int? { views.firstIndex { $0.frame.contains(point) } }
-    func view(at index: Int) -> NSView? { views.indices.contains(index) ? views[index] : nil }
-
-    func highlight(_ index: Int?) {
-        highlighted = index
-        for (offset, view) in views.enumerated() { (view as? PopupRowView)?.isHighlighted = offset == index }
-    }
-
-    func highlightFirst() { highlight(step(from: nil, by: 1)) }
-
-    /// The next enabled row from `index` in `direction`, wrapping.
-    private func step(from index: Int?, by direction: Int) -> Int? {
-        guard !rows.isEmpty else { return nil }
-        var next = index ?? (direction > 0 ? -1 : rows.count)
-        for _ in rows.indices {
-            next = (next + direction + rows.count) % rows.count
-            if let item = rows[next].item, item.isEnabled { return next }
-        }
-        return nil
-    }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 125: highlight(step(from: highlighted, by: 1))  // Down
-        case 126: highlight(step(from: highlighted, by: -1))  // Up
-        case 124: if let highlighted { onOpenSubmenu(highlighted) }  // Right
-        case 123: onBack()  // Left (Escape is the popup host's: it closes the whole menu)
-        case 36, 76, 49: if let highlighted { onPick(highlighted) }  // Return, Enter, Space
-        default: if !onKeyEquivalent(event) { super.keyDown(with: event) }
-        }
-    }
-
-    /// A shortcut pressed while the menu is open runs its row, as it does in an open `NSMenu`
-    /// (⌘, opens Settings), instead of going nowhere.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        onKeyEquivalent(event) || super.performKeyEquivalent(with: event)
-    }
-
-}
-
-/// A menu's separator: one hairline, ``MenuMetrics/separatorInset`` in from the menu's edges.
-@MainActor
-final class GlassMenuSeparatorView: NSView {
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let inset = MenuMetrics.separatorInset - MenuMetrics.highlightInset
-        let line = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
-        guard line > 0 else { return }
-        performWithTheme {
-            Palette.separator.setFill()
-            NSRect(x: inset, y: (bounds.midY - line / 2), width: max(0, bounds.width - inset * 2), height: line).fill()
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
     }
 }

@@ -3,27 +3,28 @@ import CmuxNextWakeups
 import Observation
 public import CmuxNextDesignTokens
 
-/// Launch load-in, region by region: a view held for a region stays clear
-/// on the window glass until that region's data is ready, then fades in
-/// (`MotionFade.fadeIn`; capped under Reduce Motion), independently of the
-/// other regions, never all at once. A view held after its region is
-/// ready, or ready before the window first drew it, shows at once, so a
-/// fast launch or a relaunch with saved data adds no fade and no delay.
+/// Launch readiness, region by region. Every view draws from the first frame
+/// with what it has (saved state first: the launch snapshot's sidebar and
+/// splits, saved tab strips, terminal frames and pages), and nothing is
+/// hidden or faded in while data arrives (Leo, 2026-11-27: "stop putting the
+/// opaque thing from the start like it should just load fast look like as it
+/// was asap ... all settings all layout all as soon as it comes"). A region's
+/// readiness is still tracked: the real launch window swaps in over stage 0
+/// at `whenContentReady`, and launch work waits on `whenReady`.
 ///
 /// Producers call `markReady` where the data lands (the sidebar's first
 /// rows, the first non-empty tab strip, the first terminal frame); a
 /// launch that cannot produce a region (daemon unavailable) calls
 /// `markAllReady`. A region whose data never arrives (no tabs, a pane
-/// that never draws) is released by the deadline, which the first `hold`
+/// that never draws) is marked ready by the deadline, which the first `hold`
 /// arms (a region made after the window: its own first hold): a missed
-/// producer costs a short delay, never a blank window.
+/// producer delays only the work waiting on it.
 ///
 /// Call `markReady` where real data lands, not on an empty placeholder
 /// model (unless nothing is coming before the first frame: a fresh
-/// profile's sidebar has no saved rows to wait for), and hold containers,
-/// not views that animate their own alpha.
+/// profile's sidebar has no saved rows to wait for).
 /// The regions are app-wide and cover the first launch: once a region is
-/// ready, windows opened later show it at once.
+/// ready, windows opened later see it ready at once.
 @MainActor
 @Observable
 public final class LaunchReveal {
@@ -33,6 +34,8 @@ public final class LaunchReveal {
     public private(set) var ready: Set<LaunchRegion> = []
     @ObservationIgnored private var held: [LaunchRegion: NSHashTable<NSView>] = [:]
     @ObservationIgnored private var waiters: [LaunchRegion: [@MainActor () -> Void]] = [:]
+    /// Work that waits for a region to show content, saved or live (``whenDrawn(_:_:)``).
+    @ObservationIgnored private var drawnWaiters: [LaunchRegion: [@MainActor () -> Void]] = [:]
     @ObservationIgnored private let deadlineTimer: DemandTimer
     /// The deadlines of regions made after the window (`LaunchRegion.hasOwnDeadline`).
     @ObservationIgnored private var ownDeadlines: [LaunchRegion: DemandTimer] = [:]
@@ -40,8 +43,13 @@ public final class LaunchReveal {
     /// Regions shown by their deadline, not their data (the launch marks' `reveal.<region>.by_deadline`).
     @ObservationIgnored public private(set) var shownByDeadline: Set<LaunchRegion> = []
     @ObservationIgnored private let deadline: Duration
+    /// The launch's first window frame (the app's `FirstFrameGate`), for a region's view that holds its
+    /// own launch work until after it (``FirstFrameHold``). nil: no gate (tests), that work runs at once.
+    @ObservationIgnored public var firstFrame: FirstFrameGate?
     /// The pending waits of ``whenReady(_:orAfter:_:)``, by timer; each leaves at its region's ready or its fire.
     @ObservationIgnored private var waits: [ObjectIdentifier: DemandTimer] = [:]
+    /// Page views wait for the first window frame (``LaunchPageDeferral``); the app binds its gate.
+    @ObservationIgnored public let pages = LaunchPageDeferral()
 
     /// - Parameter deadline: How long after the first `hold` every region
     ///   shows anyway.
@@ -53,10 +61,10 @@ public final class LaunchReveal {
 
     public func isReady(_ region: LaunchRegion) -> Bool { ready.contains(region) }
 
-    /// Keeps `view` clear until `region` is ready (a no-op once it is).
+    /// Tracks `view` as drawing `region` until the region is ready (a no-op once it is). The view
+    /// stays visible: this arms the region's deadline, it never hides the view.
     public func hold(_ view: NSView, until region: LaunchRegion) {
         guard !isReady(region) else { return }
-        view.alphaValue = 0
         // NSHashTable is a class: insert the table first, since `add` through
         // a defaulted subscript would go to a temporary.
         let table = held[region] ?? NSHashTable<NSView>.weakObjects()
@@ -84,6 +92,31 @@ public final class LaunchReveal {
         if isReady(region) { work() } else { waiters[region, default: []].append(work) }
     }
 
+    /// Runs `ready` once the sidebar, the tab strips and the panes all show their content: when the
+    /// real launch window may swap in over stage 0 (LaunchShellContent.contentReady). The panes show it
+    /// once each held one draws its saved frame (``release(_:)``), not only at the first live terminal frame:
+    /// stage 0's image is those saved frames, so the swap lands on the same picture (startup-tti 2026-11-28:
+    /// every visible terminal drew its saved frame ~170 ms before the first live one, and the swap waited out
+    /// its 400 ms bound as a mismatch).
+    public func whenContentReady(_ ready: @escaping @MainActor () -> Void) {
+        whenReady(.sidebar) { [weak self] in self?.whenReady(.tabs) { self?.whenDrawn(.pane) { ready() } } }
+    }
+
+    /// Whether `region` shows content: ready, or it held views and each of them has drawn its saved content.
+    public func isDrawn(_ region: LaunchRegion) -> Bool {
+        isReady(region) || held[region].map { $0.allObjects.isEmpty } ?? false
+    }
+
+    /// Runs `work` once `region` shows content, saved or live (``isDrawn(_:)``; at once when it does).
+    public func whenDrawn(_ region: LaunchRegion, _ work: @escaping @MainActor () -> Void) {
+        if isDrawn(region) { work() } else { drawnWaiters[region, default: []].append(work) }
+    }
+
+    private func runDrawn(_ region: LaunchRegion) {
+        guard isDrawn(region) else { return }
+        for work in drawnWaiters.removeValue(forKey: region) ?? [] { work() }
+    }
+
     /// Runs `work` once: when `region` is ready, or `wait` from now when it is not by then. A region
     /// nothing holds never becomes ready (Home, when every window restores another workspace: no
     /// hold, so no deadline), so work that must run every launch waits for it with this.
@@ -97,18 +130,12 @@ public final class LaunchReveal {
         timer.schedule(after: wait) { @MainActor [weak self] in self?.waits.removeValue(forKey: id); once.run() }
     }
 
-    /// `region`'s data arrived: its held views fade in. Later calls do nothing.
+    /// `region`'s data arrived: what waits on it runs. Later calls do nothing.
     public func markReady(_ region: LaunchRegion) {
         guard ready.insert(region).inserted else { return }
-        let views = held.removeValue(forKey: region)?.allObjects ?? []
-        for view in views {
-            // The model value at once; the fade runs on the layer.
-            view.alphaValue = 1
-            // A view whose window has not drawn it yet (no presentation layer: a relaunch's saved
-            // tabs before the first frame) shows in its first frame, not faded in from clear.
-            if let layer = view.layer, layer.presentation() != nil { Motion.panes.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0)) }
-        }
+        held.removeValue(forKey: region)
         for work in waiters.removeValue(forKey: region) ?? [] { work() }
+        runDrawn(region)
     }
 
     /// The deadline passed with `region`'s data still missing: it shows anyway.
@@ -117,12 +144,12 @@ public final class LaunchReveal {
         markReady(region)
     }
 
-    /// `view` has its data before its region (a terminal's frame from the last quit): it shows at
-    /// once, with no fade, while the region's other views stay held.
+    /// `view` has its data before its region (a terminal's frame from the last quit): it is no
+    /// longer tracked with the region's other views.
     public func release(_ view: NSView) {
         guard held.values.contains(where: { $0.contains(view) }) else { return }
         for table in held.values { table.remove(view) }
-        view.alphaValue = 1
+        for region in drawnWaiters.keys { runDrawn(region) }
     }
 
     /// Every region is ready (or will never be): nothing stays held.

@@ -100,6 +100,13 @@ impl Class {
             let (_, oldest) = self.items.pop_front().expect("more than one item");
             self.bytes -= oldest.datagram.len();
             self.dropped += 1;
+            if self.dropped.is_power_of_two() {
+                tracing::debug!(
+                    dropped = self.dropped,
+                    limit,
+                    "stream carrier queue full; oldest datagrams dropped"
+                );
+            }
         }
     }
 
@@ -211,6 +218,17 @@ impl ClassQueue {
             }
             ready.await;
         }
+    }
+
+    /// The next datagram by priority if one is queued now, without waiting
+    /// (a writer packing what is ready into one relay frame); `None` when
+    /// nothing is queued or the queue is closed.
+    pub(crate) fn try_next(&self) -> Option<Queued> {
+        let mut queues = self.lock();
+        if queues.closed {
+            return None;
+        }
+        queues.pop()
     }
 
     /// Drop what is queued and refuse more.

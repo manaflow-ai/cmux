@@ -8,6 +8,8 @@ use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use crate::child::Child;
 use crate::stdio::Stdio;
@@ -38,6 +40,13 @@ pub struct Command {
     /// (descriptor, the number the child gets it at).
     #[cfg(unix)]
     pub(crate) inherit: Vec<(OwnedFd, RawFd)>,
+    /// Windows process creation flags ([`Command::creation_flags`]).
+    #[cfg(windows)]
+    pub(crate) creation_flags: u32,
+    /// Windows: the next spawn's job ends the tree when its handle closes
+    /// ([`Command::spawn_owned`], `crate::job::Job::owned`).
+    #[cfg(windows)]
+    pub(crate) owned: bool,
 }
 
 impl Command {
@@ -60,6 +69,10 @@ impl Command {
             disclaim_responsibility: false,
             #[cfg(unix)]
             inherit: Vec::new(),
+            #[cfg(windows)]
+            creation_flags: 0,
+            #[cfg(windows)]
+            owned: false,
         }
     }
 
@@ -183,6 +196,14 @@ impl Command {
         self
     }
 
+    /// Windows: the process creation flags (`CREATE_NO_WINDOW`, ...), as
+    /// `std::os::windows::process::CommandExt::creation_flags`.
+    #[cfg(windows)]
+    pub fn creation_flags(&mut self, flags: u32) -> &mut Self {
+        self.creation_flags = flags;
+        self
+    }
+
     /// Give the child a copy of `fd` at descriptor number `at` (3 or more:
     /// 0-2 are [`Command::stdin`], [`Command::stdout`], [`Command::stderr`]).
     /// The only way a descriptor other than 0-2 reaches the child.
@@ -228,7 +249,7 @@ impl Command {
         #[cfg(target_vendor = "apple")]
         let spawned = crate::spawn_apple::spawn(self);
         #[cfg(not(target_vendor = "apple"))]
-        let spawned = self.spawn_std();
+        let spawned = self.spawn_std(leads_group);
         self.process_group = asked;
         let mut child = spawned?;
         child.set_leads_group(leads_group);
@@ -255,10 +276,104 @@ impl Command {
         self.spawn()?.wait()
     }
 
+    /// [`Command::output`] with a bound: the child's status and what it wrote, or an
+    /// [`io::ErrorKind::TimedOut`] error that names the program and the bound once it ran that
+    /// long. At the bound the child's whole process group gets SIGTERM, then SIGKILL after
+    /// [`crate::DROP_GRACE`], and is reaped off this thread (the [`Child`] drop). After the
+    /// child exits, its output gets [`OUTPUT_DRAIN`] more to reach its end; a process it left
+    /// behind that still holds a pipe is ended with the group, and the call fails naming it,
+    /// so nothing the child started can hold this call either. The child leads a process
+    /// group of its own unless [`Command::process_group`] put it in another.
+    pub fn output_within(&mut self, limit: Duration) -> io::Result<Output> {
+        if self.stdin.is_none() && self.stdin_path.is_none() {
+            self.stdin = Some(Stdio::null());
+        }
+        for stream in [&mut self.stdout, &mut self.stderr] {
+            if stream.is_none() {
+                *stream = Some(Stdio::piped());
+            }
+        }
+        let mut child = self.spawn_leading()?;
+        let started = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let mut readers = 0;
+        if let Some(pipe) = child.stdout.take() {
+            read_to_end_on_thread(pipe, true, tx.clone());
+            readers += 1;
+        }
+        if let Some(pipe) = child.stderr.take() {
+            read_to_end_on_thread(pipe, false, tx.clone());
+            readers += 1;
+        }
+        drop(tx);
+        if !child.exited_within(limit)? {
+            drop(child);
+            return Err(self.past_bound(limit, "ran past its bound; its process group was ended"));
+        }
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let drain_end = Instant::now() + OUTPUT_DRAIN;
+        for _ in 0..readers {
+            match rx.recv_timeout(drain_end.saturating_duration_since(Instant::now())) {
+                Ok((true, bytes)) => stdout = bytes?,
+                Ok((false, bytes)) => stderr = bytes?,
+                Err(_) => {
+                    drop(child);
+                    return Err(self.past_bound(
+                        started.elapsed(),
+                        "exited, but a process it started held its output open; its process group was ended",
+                    ));
+                }
+            }
+        }
+        let status = child.wait()?;
+        Ok(Output { status, stdout, stderr })
+    }
+
+    /// [`Command::status`] with a bound: the child's status, or an [`io::ErrorKind::TimedOut`]
+    /// error naming the program and the bound, its whole process group ended as in
+    /// [`Command::output_within`].
+    pub fn status_within(&mut self, limit: Duration) -> io::Result<ExitStatus> {
+        let mut child = self.spawn_leading()?;
+        match child.wait_timeout(limit)? {
+            Some(status) => Ok(status),
+            None => {
+                drop(child);
+                Err(self.past_bound(limit, "ran past its bound; its process group was ended"))
+            }
+        }
+    }
+
+    /// Spawn with the child leading a process group of its own (unless one was asked for),
+    /// so ending it at a bound ends what it started.
+    fn spawn_leading(&mut self) -> io::Result<Child> {
+        let asked = self.process_group;
+        if asked.is_none() && !self.new_session {
+            self.process_group = Some(0);
+        }
+        let spawned = self.spawn();
+        self.process_group = asked;
+        spawned
+    }
+
+    /// The error a bounded call returns: the program and its first argument, so the report
+    /// names the call that did not end.
+    fn past_bound(&self, after: Duration, what: &str) -> io::Error {
+        let mut call = self.program.to_string_lossy().into_owned();
+        if let Some(first) = self.args.first() {
+            call.push(' ');
+            call.push_str(&first.to_string_lossy());
+        }
+        io::Error::new(io::ErrorKind::TimedOut, format!("`{call}` {what} ({after:?})"))
+    }
+
     /// The std path (Linux, Windows): the kernel makes every descriptor this
     /// process opens close-on-exec atomically, so nothing leaks.
+    ///
+    /// On Windows a child that leads its group (`contain`) starts suspended and
+    /// runs once it is in a job of its own (`crate::job`), so ending it ends
+    /// what it started.
     #[cfg(not(target_vendor = "apple"))]
-    fn spawn_std(&mut self) -> io::Result<Child> {
+    fn spawn_std(&mut self, contain: bool) -> io::Result<Child> {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
         if self.env_clear {
@@ -282,6 +397,24 @@ impl Command {
         if let Some(stdio) = self.stderr.take() {
             command.stderr(stdio.into_std());
         }
+        #[cfg(windows)]
+        let contain = contain || self.owned;
+        #[cfg(windows)]
+        let resume = contain && self.creation_flags & crate::job::CREATE_SUSPENDED == 0;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let flags = if contain {
+                self.creation_flags | crate::job::CREATE_SUSPENDED
+            } else {
+                self.creation_flags
+            };
+            if flags != 0 {
+                command.creation_flags(flags);
+            }
+        }
+        #[cfg(unix)]
+        let _ = contain;
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -354,10 +487,42 @@ impl Command {
                 }
             }
         }
+        #[cfg(unix)]
         let child = command.spawn()?;
         #[cfg(unix)]
         self.inherit.clear();
-        Ok(Child::from_std(child))
+        #[cfg(unix)]
+        return Ok(Child::from_std(child));
+        #[cfg(windows)]
+        {
+            let mut child = command.spawn()?;
+            if !contain {
+                return Ok(Child::from_std(child));
+            }
+            // An owned child without its job would not die with this process:
+            // refuse it. A group leader's job the system refuses (none should
+            // since Windows 8, which nests jobs) leaves it as before: ended alone.
+            let job = if self.owned {
+                match crate::job::Job::owned(&child) {
+                    Ok(job) => Some(job),
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error);
+                    }
+                }
+            } else {
+                crate::job::Job::contain(&child).ok()
+            };
+            if resume && let Err(error) = crate::job::resume(child.id()) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+            let mut child = Child::from_std(child);
+            child.set_job(job);
+            Ok(child)
+        }
     }
 }
 
@@ -380,4 +545,23 @@ pub(crate) fn has_controlling_terminal() -> bool {
     {
         true
     }
+}
+
+/// How long a bounded call's output may take to reach its end after the child exited
+/// ([`Command::output_within`]).
+pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
+
+type Drained = (bool, io::Result<Vec<u8>>);
+
+/// Read `pipe` to its end on a thread of its own and send the bytes, tagged stdout or not.
+fn read_to_end_on_thread<R: io::Read + Send + 'static>(
+    mut pipe: R,
+    stdout: bool,
+    tx: mpsc::Sender<Drained>,
+) {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = tx.send((stdout, read));
+    });
 }

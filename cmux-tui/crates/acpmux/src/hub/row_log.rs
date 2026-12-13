@@ -115,7 +115,10 @@ impl RowLog {
 /// `server::deliver` sends a `session_changed` for.
 pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
     let rec = &ev.record;
-    if rec.kind == PEER_LAGGED {
+    if rec.kind == PEER_LAGGED
+        || rec.kind == crate::peer::PEER_REWOUND
+        || rec.kind == PEER_ROWS_CHANGED
+    {
         return None;
     }
     if let Some(remote) = &ev.remote {
@@ -155,8 +158,10 @@ pub(super) fn row_event(session: &str) -> HubEvent {
         }),
         remote: None,
         update_line: Default::default(),
+        event_params: Default::default(),
         row: Default::default(),
         list_seq: 0,
+        peer_batch: false,
     }
 }
 
@@ -220,13 +225,48 @@ impl Hub {
         }
     }
 
-    /// A session came (made, forked, moved here): every closed row is built again, and its row and
-    /// the rows that read it are told before the next list read: a child that came before its
-    /// parent folds under it now.
+    /// A session came (made, forked, moved here): its row and the rows that read it are told
+    /// before the next list read. A child that came before its parent folds under it now, so
+    /// every closed row is built again only when a session already names this one as its parent
+    /// (or lineage root); otherwise only its parent's row is. Before, every fork made each closed
+    /// row stale: with chats forked in a loop, every list read rebuilt them all (the bigchat
+    /// duress leg: ls 535 ms with the forks, 181 ms without).
     pub(super) fn session_came(&self, session: &Session) {
-        self.events.all_rows_stale();
+        let id = session.id.as_str();
+        let waited_on = self.session_handles().iter().any(|s| {
+            s.id != id
+                && s.read_meta(|m| {
+                    super::views::activity_parent_id(m) == Some(id)
+                        || m.lineage.as_ref().is_some_and(|l| l.root == id)
+                })
+        });
+        self.session_came_with(session, waited_on);
+    }
+
+    /// A session read from the store, as at start: every closed row is built again, with no walk
+    /// of the others. [`Self::session_came`]'s walk is one per fork; a fixture that puts 110,000
+    /// chats in through it walked them all for each (the usage gate's god fixture never served,
+    /// and the quality report's v2 gates ran out of time behind it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn session_loaded(&self, session: &Session) {
+        self.session_came_with(session, true);
+    }
+
+    fn session_came_with(&self, session: &Session, waited_on: bool) {
+        let id = session.id.as_str();
+        if waited_on {
+            self.events.all_rows_stale();
+        } else if let Some(parent) = session
+            .read_meta(|m| super::views::activity_parent_id(m).map(str::to_owned))
+            .filter(|p| p != id)
+            .and_then(|p| self.session_by_id(&p))
+        {
+            parent.summary_gen.fetch_add(1, Ordering::SeqCst);
+        }
         self.events.row_changed(session);
         self.note_rows_reading(session);
+        // Synced winners kept for it while it was elsewhere (`synced.rs`).
+        self.synced_chat_came(&session.id);
     }
 
     /// The newest list position and this run's epoch.
@@ -238,6 +278,7 @@ impl Hub {
     /// The reply to `_acpmux/watch {afterSeq: after}` of a list that holds this daemon's own rows
     /// only (`own_only`, a peer's link) or the peers' too, with tools when `tools`. None: `after`
     /// is not a cursor this log can follow (reset).
+    #[cfg(test)]
     pub(crate) fn list_follow(
         &self,
         after: u64,
@@ -245,6 +286,19 @@ impl Hub {
         tools: bool,
         budget: usize,
     ) -> Option<Follow> {
+        self.list_follow_in(after, super::page_replies::Reach::own_only(own_only), tools, budget)
+    }
+
+    /// [`Self::list_follow`] of a list that holds the rows `reach` does: a list with no hub
+    /// machine's rows (`Reach::NO_HUB`) follows none of their changes either.
+    pub(crate) fn list_follow_in(
+        &self,
+        after: u64,
+        reach: super::page_replies::Reach,
+        tools: bool,
+        budget: usize,
+    ) -> Option<Follow> {
+        let own_only = reach.is_own();
         self.tell_reached();
         let since = self.events.list_since(after)?;
         let mut sessions: Vec<String> = Vec::new();
@@ -271,8 +325,12 @@ impl Hub {
                     let held = held.or_else(|| {
                         let mine =
                             |r: &RemoteSession| r.peer == *peer && r.receipt.mux_session_id == *mux;
-                        self.mesh_book_rows(mine).into_iter().next()
+                        reach.hub.then(|| self.mesh_book_rows(mine).into_iter().next()).flatten()
                     });
+                    // A list that holds no hub row hears neither its change nor its removal.
+                    if held.is_none() && !reach.hub {
+                        continue;
+                    }
                     // The row's own text, not parsed (`peer_row.rs`).
                     held.map(|r| super::peers::listed_remote_text(&r, &states, tools))
                 }
@@ -356,8 +414,10 @@ impl Hub {
             }),
             remote: None,
             update_line: Default::default(),
+            event_params: Default::default(),
             row: Default::default(),
             list_seq: 0,
+            peer_batch: false,
         }
     }
 }
@@ -372,6 +432,6 @@ pub(crate) fn with_cursor(text: &str, head: u64, epoch: &str, reset: bool) -> St
     format!("{{\"listEpoch\":{epoch},\"listSeq\":{head}{reset}{comma}{rest}")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "row_log_tests.rs"]
 mod tests;

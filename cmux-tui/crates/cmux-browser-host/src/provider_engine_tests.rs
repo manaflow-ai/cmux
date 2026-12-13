@@ -18,6 +18,7 @@ pub(super) fn tab(target_id: &str, engine: &str) -> TabAnnounce {
         visible: true,
         input_scale: 1.0,
         touch: false,
+        incognito: false,
     }
 }
 
@@ -31,6 +32,16 @@ pub(super) struct FakeApp {
 
 impl FakeApp {
     pub(super) fn start(tabs: Vec<TabAnnounce>) -> (FakeApp, Arc<ProviderDriver>) {
+        FakeApp::start_with(tabs, true)
+    }
+
+    /// `honors_incognito`: the app opens `tabs.open {incognito: true}` in the
+    /// session's own in-memory store and says so (`incognito: true` in its
+    /// answer); false plays an older app that ignores the flag.
+    pub(super) fn start_with(
+        tabs: Vec<TabAnnounce>,
+        honors_incognito: bool,
+    ) -> (FakeApp, Arc<ProviderDriver>) {
         let (app, host) = UnixStream::pair().unwrap();
         let provider = ProviderDriver::start(
             host.try_clone().unwrap(),
@@ -76,11 +87,11 @@ impl FakeApp {
                                 break;
                             }
                         }
-                        Some(Frame::Result {
-                            id,
-                            result: Some(json!({"method": method, "targetId": target})),
-                            error: None,
-                        })
+                        let mut result = json!({"method": method, "targetId": target});
+                        if honors_incognito && params["incognito"] == true {
+                            result["incognito"] = Value::Bool(true);
+                        }
+                        Some(Frame::Result { id, result: Some(result), error: None })
                     }
                     Frame::Call { id, method, .. } => Some(Frame::Result {
                         id,
@@ -351,6 +362,31 @@ fn sessions_list_their_engine_tabs_and_webkit_calls_go_to_the_app() {
     assert!(all.as_array().unwrap().iter().any(|t| t["targetId"] == "C"), "{all}");
 }
 
+/// A tab one agent session drove is listed as agent-driven to every later session (the app
+/// marked it for its life, so a later touch rebuilds nothing); a tab no agent touched is not, and
+/// a gone tab is forgotten. Only `{all: true}` rows say it.
+#[test]
+fn a_tab_an_agent_drove_lists_as_agent_driven_to_every_session() {
+    let (app, provider) = FakeApp::start(vec![tab("W", "webkit"), tab("P", "webkit")]);
+    session(&provider, "webkit", "s1").call("tab.info", &json!({"targetId": "W"})).unwrap();
+    let later = session(&provider, "cef", "s2");
+    let driven = |tabs: &Value, id: &str| {
+        tabs.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["targetId"] == id)
+            .map(|t| t.get("agentDriven").cloned())
+    };
+    let all = later.call("tabs.list", &json!({"all": true})).unwrap();
+    assert_eq!(driven(&all, "W"), Some(Some(json!(true))), "{all}");
+    assert_eq!(driven(&all, "P"), Some(None), "the person's own tab: {all}");
+    let own = later.call("tabs.list", &json!({})).unwrap();
+    assert!(own.as_array().unwrap().iter().all(|t| t.get("agentDriven").is_none()), "{own}");
+    app.send(Frame::Event { name: "tab.gone".into(), payload: json!({"targetId": "W"}) });
+    provider.call("tab.info", &json!({"targetId": "P"})).unwrap();
+    assert!(!provider.agent_tabs.lock().unwrap().contains("W"));
+}
+
 #[test]
 fn an_unreported_cef_tab_is_driven_and_a_missing_tab_is_not_found() {
     let (app, provider) = FakeApp::start(vec![tab("W", "webkit"), tab("C", "cef")]);
@@ -491,22 +527,6 @@ fn tabs_open_drops_agent_chosen_profile_and_workspace() {
         })
         .unwrap();
     assert_eq!(open, json!({"engine": "cef"}));
-}
-
-/// Private data P1: an incognito tab opens only in a non-persistent store.
-/// The app has no incognito store yet, so the host refuses the call and
-/// never falls back to a persistent tab of the person's profile.
-#[test]
-fn an_incognito_tab_is_refused_when_the_app_has_no_private_store() {
-    let (app, provider) = FakeApp::start(vec![tab("W", "webkit")]);
-    for kind in ["cef", "webkit"] {
-        let session = engine(&provider, kind);
-        let error = session
-            .call("tabs.open", &json!({"url": "https://b.test/", "incognito": true}))
-            .unwrap_err();
-        assert_eq!(error.code, crate::protocol::ErrorCode::Unsupported, "{kind}: {error}");
-    }
-    assert_eq!(calls(&app, "tabs.open"), 0, "a persistent tab was opened instead");
 }
 
 #[test]

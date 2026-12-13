@@ -64,6 +64,12 @@ class CancelledTip(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("is building", result.stdout)
 
+    def test_an_older_build_does_not_hide_a_newest_cancelled_tip(self):
+        result, calls = self.run_script("40340830337 completed cancelled 1\n41 in_progress - 2\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1], "run rerun 40340830337 --failed -R o/r")
+        self.assertIn("re-ran its failed and cancelled jobs", result.stdout)
+
     def test_a_finished_tip_is_left_alone(self):
         for conclusion in ("success", "failure"):
             result, calls = self.run_script(f"40340830337 completed {conclusion} 1\n")
@@ -80,17 +86,14 @@ class CancelledTip(unittest.TestCase):
         result, calls = self.run_script("")
         self.assertEqual((result.returncode, len(calls)), (0, 1))
 
-    def test_the_tick_runs_it_from_its_own_tooling_before_the_promotion(self):
+    def test_the_tick_no_longer_reruns_a_cancelled_tip(self):
+        # #74985 took the cancelled-tip re-run out of the tick: every 30 minutes it asks for the tip and never
+        # supersedes a started build (Leo: "evrey 30 minutes at MOST is the interval. for nightlies"; "you always
+        # have my ok to remove it"). A later tick takes the then-current tip, so nothing here re-runs one.
         steps = yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]
-        tooling = next(step for step in steps if step.get("with", {}).get("path") == ".tick-tooling")
-        self.assertIn("scripts/ci/nightly_next_cancelled_tip.sh", tooling["with"]["sparse-checkout"].split())
-        names = [step.get("name") for step in steps]
-        check = steps[names.index("Re-run a cancelled nightly-next tip")]
-        self.assertTrue(check["continue-on-error"])
-        self.assertNotIn("if", check)  # every train mode, "off" included: the promotion still runs then
-        self.assertEqual(check["run"], 'bash .tick-tooling/scripts/ci/nightly_next_cancelled_tip.sh "$GITHUB_REPOSITORY"')
-        self.assertLess(names.index("Wait through GitHub API rate limits in this job's gh calls"),
-                        names.index("Re-run a cancelled nightly-next tip"))
+        runs = [str(step.get("run", "")) for step in steps]
+        self.assertFalse([run for run in runs if "nightly_next_cancelled_tip.sh" in run])
+        self.assertTrue(any("promote_nightly_next_sha" in run for run in runs))
 
 
 if __name__ == "__main__":

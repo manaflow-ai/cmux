@@ -17,7 +17,7 @@ full counts, and the hook must stay under 1 s on a 30-file push and on a warm 80
 (which reads no file twice: the facts cache). The installed-hook path (install-git-hooks.sh
 copying arch_rules/, guardrails running the ratchet) is in tests/test_cmux_next_guardrails.py.
 
-Not a CI job (Lawrence 2026-10-23: no new CI gates): run it yourself after a change to the ratchet:
+Not a CI job (Lawrence 2026-10-23: no new CI gates, lifted 2026-11-18): run it yourself after a change to the ratchet:
   python3 -I scripts/cmux-next/tests/test_arch_ratchet.py
 """
 
@@ -49,6 +49,8 @@ SRC = "Packages/macOS/CmuxNext/Sources"
 
 
 def load(name: str, path: Path):
+    if name in sys.modules:  # one module object per file, whichever test loads it first
+        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -58,7 +60,7 @@ def load(name: str, path: Path):
 
 counts = load("cmux_next_arch_counts", SCRIPTS / "arch_counts.py")
 ratchet = load("cmux_next_arch_ratchet_under_test", SCRIPTS / "arch-ratchet.py")
-guardrails = load("cmux_next_guardrails_under_test", SCRIPTS / "guardrails.py")
+guardrails = load("cmux_next_guardrails", SCRIPTS / "guardrails.py")
 
 STATEFUL = "public final class Store {\n    private var items: [String] = []\n    public init() {}\n}\n"
 MANIFEST = """// swift-tools-version: 6.2
@@ -1028,6 +1030,20 @@ class LayerTests(Repo):
                                  "CmuxNextUI": ["CmuxNextDomain"], "CFFI": []})
         self.assertEqual(manifest.unreadable, {})
 
+    def test_a_ternary_dependency_variable_is_both_arms(self):
+        manifest = counts.parse_manifest(
+            'let linux = true\n'
+            'let ffi: [Target.Dependency] = linux ? ["CFFILinux"] : ["CFFI"]\n'
+            'let package = Package(name: "P", targets: [\n'
+            '    .target(name: "CFFI"),\n'
+            '    .target(name: "CFFILinux"),\n'
+            '    .target(name: "Core", dependencies: ffi + ["Base"]),\n'
+            '    .target(name: "Base"),\n'
+            '])\n')
+        self.assertEqual(sorted(manifest.targets["Core"].deps), ["Base", "CFFI", "CFFILinux"])
+        self.assertEqual(manifest.targets["Core"].unresolved, set())
+        self.assertEqual(manifest.unreadable, {})
+
     def test_an_upward_edge_from_core_is_counted_and_refused(self):
         # Core -> domain is neither hard nor soft, but edges only point down (DESIGN section 2).
         self.write("Packages/macOS/CmuxNext/Package.swift",
@@ -1710,17 +1726,21 @@ class RatchetTests(Repo):
             code = ratchet.update(self.repo, upstream_ref="upstream", **kwargs)
         return code, out.getvalue()
 
-    def test_update_names_the_anchor_for_a_measured_sha_a_squash_orphaned(self):
+    def test_update_takes_the_first_anchor_for_a_measured_sha_a_squash_orphaned(self):
+        orphan, recording, landed = self.orphaned_record()
+        code, out = self.update_at()
+        self.assertEqual(code, 0, out)
+        self.assertIn("no --anchor given: taking", out)
+        self.assertEqual(self.recorded()["reanchor"]["measured_sha"], orphan)
+
+    def test_update_refuses_an_anchor_that_does_not_record_the_orphan(self):
         orphan, recording, landed = self.orphaned_record()
         recorded = self.recorded()
-        code, out = self.update_at()
+        code, out = self.update_at(anchor=self.base)
         self.assertEqual(code, 1, out)
         self.assertIn(f"measured_sha {orphan} is not a commit of upstream", out)
         self.assertIn(f"--anchor {recording}", out)
         self.assertEqual(self.recorded(), recorded, "a refused update writes nothing")
-        # An anchor that does not record the orphan (nor is its merge base) is refused too.
-        code, out = self.update_at(anchor=self.base)
-        self.assertEqual(code, 1, out)
         self.assertIn(f"--anchor {self.base} is not a commit of upstream", out)
 
     def test_update_refuses_an_anchor_for_a_record_on_upstream(self):
@@ -1798,7 +1818,7 @@ class RatchetTests(Repo):
 
     def test_the_audit_counts_an_orphaned_record_from_its_recording_commit(self):
         orphan, recording, landed = self.orphaned_record()
-        self.git("branch", "--force", "origin/feat-cmux-next", "upstream")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", "upstream")
         result = ratchet.audit(self.repo)
         self.assertTrue(result["orphaned"])
         self.assertEqual(result["anchored_at"], recording)
@@ -2323,6 +2343,42 @@ class BatchDeadlockTests(Repo):
         self.assertEqual(out, str(self.PACKAGES + 1))
 
 
+class BloblessCloneTests(Repo):
+    """A wt checkout is a worktree of a blobless mirror, and `cat-file --batch` fetches each blob it lacks by itself:
+    one fetch, one promisor pack in the shared mirror per blob (fs-agent-lane-10, 2026-11-24: `--update --anchor`
+    wrote 1301 packs in an hour). A read fetches what it lacks in one fetch, and raised_by fetches a range once."""
+
+    COMMITS = 6
+
+    def setUp(self):
+        super().setUp()
+        for i in range(self.COMMITS):
+            self.write(f"{SRC}/CmuxNextApp/F{i}.swift", "".join(f"let a{i}_{n} = {n}\n" for n in range(i + 1)))
+            self.commit(f"app {i}")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        self.clone = Path(self.tmp.name) / "blobless"
+        git_fixture_env.clone_repo(f"file://{self.repo}", self.clone, "--bare", "--filter=blob:none", env=self.env)
+
+    def packs(self):
+        return len(list((self.clone / "objects" / "pack").glob("*.pack")))
+
+    def test_a_read_of_many_missing_blobs_writes_one_pack(self):
+        before = self.packs()
+        items = [(self.head, f"{SRC}/CmuxNextApp/F{i}.swift") for i in range(self.COMMITS)]
+        texts = counts.Git(self.clone).read(items)
+        self.assertEqual(texts[items[-1]].count("\n"), self.COMMITS)
+        self.assertEqual(self.packs() - before, 1)
+        self.assertEqual(counts.Git(self.clone).fetch_missing(counts.Git(self.clone).ids([f"{r}:{p}" for r, p in items])), 0)
+
+    def test_raised_by_fetches_a_ranges_blobs_once(self):
+        before = self.packs()
+        found = ratchet.raised_by(self.clone, self.base, self.head, {ratchet.APP_LINES})
+        self.assertEqual(self.packs() - before, 1, "one fetch for the whole range, never one per commit or blob")
+        self.assertEqual(len(found[ratchet.APP_LINES]), self.COMMITS)
+
+
 class MethodTests(unittest.TestCase):
     def test_strip_blanks_comments_and_strings_and_keeps_offsets(self):
         raw = 'let a = "x \\(f("}")) y" // static let shared = Foo()\n/* { */ let b = #"\\("{"#\n'
@@ -2340,6 +2396,187 @@ class MethodTests(unittest.TestCase):
         for expr, want in cases.items():
             with self.subTest(expr=expr):
                 self.assertEqual(counts._init_type(expr, "Owner"), want)
+
+
+WATCH_SITE = ("final class {name} {{\n    func start() {{\n        _ = NotificationCenter.default.addObserver(\n"
+              "            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) {{ _ in }}\n    }}\n}}\n")
+
+
+class StackedBranchTests(Repo):
+    """A branch stacked on another open PR (#77041 on #77011, 2026-12-07: refused for #77011's
+    ImmersiveStageHandoff.swift growth, byte-identical in #77011's head). push_range.stacked_parents asks GitHub
+    once; here its answer is the fixture's (_github_answer is replaced, nothing reaches the network)."""
+
+    def setUp(self):
+        super().setUp()
+        self.push_range = ratchet.load_push_range()
+        self.git("remote", "add", "origin", "https://github.com/manaflow-ai/cmux.git")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.base)
+        self.prs: dict[str, list[dict]] = {}  # sha -> the PRs GitHub says hold it
+        self.mine: list[dict] = []  # the pushed branch's open PR
+        self.calls = 0
+        saved = self.push_range._github_answer
+
+        def answer(repo, remote, branch, shas):
+            self.calls += 1
+            if self.prs is None:
+                return None
+            out = {"pullRequests": {"nodes": self.mine}}
+            for i, sha in enumerate(shas):
+                out[f"c{i}"] = {"associatedPullRequests": {"nodes": self.prs.get(sha, [])}}
+            return out
+
+        self.push_range._github_answer = answer
+        self.addCleanup(setattr, self.push_range, "_github_answer", saved)
+        # The parent PR (#10, lane/parent into feat-cmux-next) adds an observer site.
+        self.git("checkout", "--quiet", "-b", "lane/parent")
+        self.write(f"{SRC}/CmuxNextDomain/Handoff.swift", WATCH_SITE.format(name="Handoff"))
+        self.parent = self.commit("parent: an observer site")
+        self.git("update-ref", "refs/remotes/origin/lane/parent", self.parent)
+
+    def pr(self, number, head, base="feat-cmux-next"):
+        return {"number": number, "state": "OPEN", "headRefName": head, "baseRefName": base,
+                "headRefOid": self.git("rev-parse", f"refs/heads/{head}") if head != "lane/copy" else "0" * 40,
+                "isCrossRepository": False}
+
+    def child(self, own_growth=False):
+        """lane/child (#20) cut from the parent: a plain edit, and an observer site of its own when OWN_GROWTH."""
+        self.git("checkout", "--quiet", "-b", "lane/child", self.parent)
+        self.write(f"{SRC}/CmuxNextDomain/Style.swift", "public struct Style {\n    public let size = 13\n}\n")
+        if own_growth:
+            self.write(f"{SRC}/CmuxNextDomain/Own.swift", WATCH_SITE.format(name="Own"))
+        head = self.commit("child")
+        self.mine = [self.pr(20, "lane/child")]
+        self.prs = {self.parent: [self.pr(10, "lane/parent"), self.pr(20, "lane/child")],
+                    head: [self.pr(20, "lane/child")]}
+        return head
+
+    def push(self, head, known=()):
+        own = self.push_range.own_range(self.repo, head, list(known), remote="origin",
+                                        remote_ref="refs/heads/lane/child", local_ref="refs/heads/lane/child")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            refused = ratchet.run_push(self.repo, [own])
+        return own, refused, out.getvalue()
+
+    def test_growth_only_inherited_from_the_parent_passes(self):
+        head = self.child()
+        own, refused, out = self.push(head)
+        self.assertFalse(refused, out)
+        self.assertEqual((own.base, own.commits), (self.parent, 1))
+        self.assertIn("stacked on #10 (lane/parent)", own.note)
+
+    def test_with_no_answer_from_github_the_parent_counts_as_before(self):
+        head = self.child()
+        self.prs = None  # gh missing, offline or past its limit: nothing is taken off
+        own, refused, out = self.push(head)
+        self.assertTrue(refused, out)
+        self.assertIn("Handoff.swift", out)
+        self.assertEqual((own.base, own.commits), (self.base, 2))
+
+    def test_a_parent_merged_in_whose_branch_moved_on_is_taken_off(self):
+        # #77041's shape: the child merged the parent's head, and the parent pushed more since (its head is no longer
+        # in the child's history): where HEAD meets the parent's current head is the parent's part.
+        self.write(f"{SRC}/CmuxNextDomain/Handoff2.swift", WATCH_SITE.format(name="Handoff2"))
+        older = self.commit("parent: a second site")
+        self.git("checkout", "--quiet", "-b", "lane/child", self.base)
+        self.write(f"{SRC}/CmuxNextDomain/Style.swift", "public struct Style {\n    public let size = 13\n}\n")
+        own_commit = self.commit("child")
+        self.git("merge", "--quiet", "--no-edit", "--no-ff", "lane/parent")
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--quiet", "lane/parent")
+        self.write("README", "parent moves on\n")
+        self.commit("parent: more")
+        self.mine = [self.pr(20, "lane/child")]
+        self.prs = {older: [self.pr(10, "lane/parent"), self.pr(20, "lane/child")],
+                    self.parent: [self.pr(10, "lane/parent"), self.pr(20, "lane/child")],
+                    own_commit: [self.pr(20, "lane/child")], head: [self.pr(20, "lane/child")]}
+        own, refused, out = self.push(head)
+        self.assertFalse(refused, out)
+        self.assertEqual(own.commits, 2)  # the child's commit and its merge
+        self.assertIn("stacked on #10 (lane/parent)", own.note)
+
+    def test_real_growth_of_its_own_still_fails(self):
+        head = self.child(own_growth=True)
+        own, refused, out = self.push(head)
+        self.assertTrue(refused, out)
+        self.assertIn("Own.swift", out)
+        self.assertNotIn("Handoff.swift", out)
+        self.assertIn("stacked on #10", own.note)
+
+    def test_a_merge_of_a_newer_base_takes_the_parent_off_and_keeps_its_own(self):
+        # The child merges a feat-cmux-next newer than the parent's: two edges, the base is feat-cmux-next's side
+        # and base..head holds the parent's site, so the arch ratchet takes off the parent's range word for word.
+        self.git("checkout", "--quiet", "-b", "upstream", self.base)
+        self.write("README", "fixture 2\n")
+        newer = self.commit("upstream moves on")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", newer)
+        for own_growth in (False, True):
+            with self.subTest(own_growth=own_growth):
+                self.git("checkout", "--quiet", "lane/parent")
+                subprocess.run(["git", "-C", str(self.repo), "branch", "-D", "lane/child"], env=self.env,
+                               capture_output=True)
+                head = self.child(own_growth=own_growth)
+                self.git("merge", "--quiet", "--no-edit", "--no-ff", "upstream")
+                merged = self.git("rev-parse", "HEAD")
+                self.prs[merged] = [self.pr(20, "lane/child")]
+                own, refused, out = self.push(merged)
+                self.assertEqual(own.base, newer)
+                self.assertEqual(own.stacked, ((self.base, self.parent),))
+                self.assertEqual(refused, own_growth, out)
+                self.assertNotIn("Handoff.swift", out)
+                self.assertIn("with the stacked parent's", out)
+                if own_growth:
+                    self.assertIn("observer sites: +1 (CmuxNextDomain +1)", out)
+                    self.assertIn("Own.swift", out)
+
+    def test_a_parent_that_conflicts_with_the_base_is_taken_off_word_for_word(self):
+        # The upstream changed the parent's file another way: no clean merge to count from, so the parent's
+        # refusals are taken off as they are, and a refusal of the push's own stays.
+        self.git("checkout", "--quiet", "-b", "upstream", self.base)
+        self.write(f"{SRC}/CmuxNextDomain/Handoff.swift", "final class Handoff {}\n")
+        newer = self.commit("upstream writes the parent's file")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", newer)
+        for own_growth in (False, True):
+            with self.subTest(own_growth=own_growth):
+                self.git("checkout", "--quiet", "lane/parent")
+                subprocess.run(["git", "-C", str(self.repo), "branch", "-D", "lane/child"], env=self.env,
+                               capture_output=True)
+                self.child(own_growth=own_growth)
+                self.git("merge", "--quiet", "--no-edit", "-X", "ours", "upstream")
+                merged = self.git("rev-parse", "HEAD")
+                self.prs[merged] = [self.pr(20, "lane/child")]
+                own, refused, out = self.push(merged)
+                self.assertEqual(own.stacked, ((self.base, self.parent),))
+                self.assertNotIn("with the stacked parent's", out)
+                if own_growth:
+                    # Its own site and the parent's in one refusal (+2): not the parent's word for word, so it stays.
+                    self.assertTrue(refused, out)
+                    self.assertIn("Own.swift", out)
+                else:
+                    self.assertFalse(refused, out)
+                    self.assertIn("refusal(s) are the stacked parent's own", out)
+
+    def test_a_later_copy_or_child_of_the_branch_takes_nothing_off(self):
+        # A PR opened after this branch's (#30) holds the branch's commits too: it is never the parent.
+        head = self.child(own_growth=True)
+        self.prs = {sha: prs + [self.pr(30, "lane/copy")] for sha, prs in self.prs.items()}
+        self.prs[self.parent] = [self.pr(20, "lane/child"), self.pr(30, "lane/copy")]
+        own, refused, out = self.push(head)
+        self.assertTrue(refused, out)
+        self.assertIn("Own.swift", out)
+        self.assertIn("Handoff.swift", out)
+        self.assertNotIn("stacked on", own.note)
+
+    def test_a_pr_based_on_the_parent_branch_is_measured_from_it(self):
+        # A PR into lane/parent: its base branch bounds the walk like the upstream, whatever its commits say.
+        head = self.child()
+        self.mine = [self.pr(20, "lane/child", base="lane/parent")]
+        self.prs = {}
+        own, refused, out = self.push(head)
+        self.assertFalse(refused, out)
+        self.assertEqual((own.base, own.commits), (self.parent, 1))
+        self.assertIn("its PR's base is origin/lane/parent", own.note)
 
 
 if __name__ == "__main__":

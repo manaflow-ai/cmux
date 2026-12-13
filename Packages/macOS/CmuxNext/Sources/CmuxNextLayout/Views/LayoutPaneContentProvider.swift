@@ -28,6 +28,10 @@ public protocol LayoutPaneContentProvider: AnyObject {
     /// The pane scrolled on screen, into the keep-alive band, or away (other
     /// screen, far scroll). Panes start `.hidden`.
     func panePresenceDidChange(_ pane: PaneID, presence: PanePresence)
+    /// The pane's content kind for the frame-timing log (`terminal`, `browser`, `agent`, `page`, ...) and whether
+    /// its content has presented a picture (a terminal's surface drew, a page's window shows); nil: unknown. Read once
+    /// per pane per timed transition, at its first frame (`TransitionFrameLog`, `surface` and `blank_first_frame`).
+    func transitionSurface(for pane: PaneID) -> (kind: String, presented: Bool)?
 }
 
 extension LayoutPaneContentProvider {
@@ -35,6 +39,7 @@ extension LayoutPaneContentProvider {
     public func releaseContentView(_ view: NSView, for pane: PaneID) {}
     public func retainContentView(_ view: NSView, for pane: PaneID, retired: Bool) {}
     public func panePresenceDidChange(_ pane: PaneID, presence: PanePresence) {}
+    public func transitionSurface(for pane: PaneID) -> (kind: String, presented: Bool)? { nil }
 }
 
 /// Pasteboard type for tab drags the layout accepts through AppKit drag and
@@ -54,6 +59,10 @@ final class LayoutViewContext {
     private(set) var hosts: [PaneID: PaneHostView] = [:]
     /// Panes present in any screen of the current snapshot.
     var livePanes: Set<PaneID> = []
+    #if DEBUG
+    /// The views a screen's last resize drag or window live resize start read to find its followers.
+    var resizeStartExamined = 0
+    #endif
     var requestFrames: () -> Void = {}
     /// The window's frame tick applies its input now (`LayoutFrameInput`): a screen's presentation and the overlay
     /// sync wait for the frame's one pass, after its springs step.
@@ -68,7 +77,7 @@ final class LayoutViewContext {
     /// A pane's strip clip changed since the last overlay sync (`PaneHostView.setStripClip`): that sync tells the
     /// window once, with its divider lines, and its Chromium pages re-read their clips (`reportInteractiveRects`).
     var stripClipsChanged = false
-    /// Screens whose terminals keep their grids until their panes land (`ScreenContentView.holdsGrids`: nothing sets it now).
+    /// Screens whose terminals keep their grids until their panes land (empty at rest; retained for observer API).
     var gridHoldScreens: Set<ScreenID> = [] {
         didSet { if oldValue.isEmpty != gridHoldScreens.isEmpty { gridHoldDidChange(!gridHoldScreens.isEmpty) } }
     }
@@ -76,6 +85,8 @@ final class LayoutViewContext {
     var gridHoldDidChange: (Bool) -> Void = { _ in }
     /// The right-click menu of a split's divider (``LayoutRootView/dividerMenu``).
     var dividerMenu: ((SplitID) -> NSMenu?)?
+    /// The divider drag's frame timing (``LayoutRootView/frameTiming``).
+    var frameTiming: TransitionFrameLog?
     /// The strip scrollbar's fade-out deadline clock.
     let scrollbarClock: any Clock<Duration>
     /// Where the pointer is now, in `window`'s coordinates; nil when it cannot
@@ -215,7 +226,10 @@ final class LayoutViewContext {
             if entry.until == .landing { provider?.retainContentView(entry.host.content, for: pane, retired: false) }
             return entry.host
         }
+        // A probe's time of the make of a pane's content while `debug.motion` records (with views made ahead or with none).
+        MotionTrace.begin("layout.content")
         let content = provider?.makeContentView(for: pane) ?? NSView()
+        MotionTrace.end("layout.content")
         // The provider handed the content made ahead: its host, parked in the window, takes the pane (no window walk now).
         if let spare = spareHost, spare.content === content {
             spareHost = nil
@@ -236,7 +250,7 @@ final class LayoutViewContext {
         tearDown(host)
     }
 
-    private func tearDown(_ host: PaneHostView) {
+    func tearDown(_ host: PaneHostView) {
         host.removeFromSuperview()
         host.chrome.removeFromSuperview()
         provider?.releaseContentView(host.content, for: host.pane)
@@ -253,7 +267,7 @@ final class LayoutViewContext {
     /// one frame of 42 ms, and the unzoom made them all again in one frame of 48 ms).
     /// `shown`: a layout change took the pane out and has not shown yet (`ScreenContentView+SnapFrame`): the host shows
     /// as it was until that change shows (``hideRetiredShown(of:)``), and is not torn down before.
-    private(set) var retired: [PaneID: (host: PaneHostView, screen: ScreenID, until: Retirement, shown: Bool)] = [:]
+    var retired: [PaneID: (host: PaneHostView, screen: ScreenID, until: Retirement, shown: Bool)] = [:]
     /// Work that waits for a closing pane to go (``afterClosing(_:id:_:)``), by pane and id.
     private var closingWork: [PaneID: [String: @MainActor () -> Void]] = [:]
     /// Runs work once the current main run-loop pass committed its frame (`AfterFrameCommit`); a test collects it and runs it.
@@ -296,11 +310,21 @@ final class LayoutViewContext {
         }
     }
 
+    /// The panes `screen` took out of its layout that still show (``retire(_:from:until:)``): until the change that took
+    /// them out shows, or, when that change moves its panes, under the panes that take their room until the motion's end
+    /// (`PaneCommitMotion.keepsDeparted`). O(retired panes).
+    func retiredShown(of screen: ScreenID) -> [PaneID] {
+        retired.compactMap { pane, entry in entry.screen == screen && entry.shown ? pane : nil }
+    }
+
     /// The layout change that took them out shows in this turn: the hosts `screen` kept shown for it
     /// (``retire(_:from:until:)``) hide, their rings with them. Their teardown is work no frame
     /// shows: it follows that frame's commit (``releaseRetired(of:until:)``). Returns whether any hid.
     @discardableResult
     func hideRetiredShown(of screen: ScreenID) -> Bool {
+        // A probe's time of this loop while `debug.motion` records (one hide for each pane that the change took out).
+        MotionTrace.begin("layout.hide")
+        defer { MotionTrace.end("layout.hide") }
         var hid = false
         for (pane, entry) in retired where entry.screen == screen && entry.shown {
             entry.host.isLeaving = false
@@ -310,6 +334,21 @@ final class LayoutViewContext {
             hid = true
         }
         return hid
+    }
+
+    /// The presentation that shows an unzoom placed its panes: each host of `panes` that `screen` holds hidden shows
+    /// (the panes that the zoom covered come back). Returns whether any did.
+    func showReturning(_ panes: [PaneID], on screen: NSView) -> Bool {
+        // A probe's time of this loop while `debug.motion` records (one show for each pane that comes back).
+        MotionTrace.begin("layout.show")
+        defer { MotionTrace.end("layout.show") }
+        var shown = false
+        for pane in panes {
+            guard let host = hosts[pane], host.superview === screen, host.isHidden else { continue }
+            host.isHidden = false
+            shown = true
+        }
+        return shown
     }
 
     /// Whether `pane` left the layout in a close whose host has not gone yet: it waits for the close to show, or,
@@ -331,7 +370,7 @@ final class LayoutViewContext {
     }
 
     /// `now`: the pane comes back and the work runs before it shows again; else after this frame's commit.
-    private func runClosingWork(of pane: PaneID, now: Bool = false) {
+    func runClosingWork(of pane: PaneID, now: Bool = false) {
         guard let work = closingWork.removeValue(forKey: pane) else { return }
         if now { for item in work.values { item() } } else { afterCommit { for item in work.values { item() } } }
     }

@@ -29,7 +29,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-import app_host_test_products as products
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import app_host_test_products as products  # noqa: E402
 import parallel_artifact_download as parallel
 import product_input_identity as product_inputs
 
@@ -646,6 +647,7 @@ def select(api, value, current_run, current_attempt, consumer, reasons):
     matches = candidates(api, value, reasons)
     if not matches:
         record_reason(reasons, "no_matching_contract_artifact")
+    valid = []
     for producer_attempt, artifact in matches:
         try:
             if artifact.get("expired"):
@@ -727,13 +729,17 @@ def select(api, value, current_run, current_attempt, consumer, reasons):
             run = dict(run)
             run["_compile_seconds"] = compile_step_seconds(compile_job, compile_step)
             run["_producer_attempt"] = producer_attempt
-            yield artifact, run
+            valid.append((artifact, run))
         except (TypeError, AttributeError, ValueError, KeyError, OSError,
                 subprocess.SubprocessError):
             # A stale candidate can disappear between the bounded artifact list
             # and its attempt/job/tree lookup. Treat only that candidate as a miss.
             record_reason(reasons, "producer_provenance_unavailable")
             continue
+    if len(valid) > 1:
+        record_reason(reasons, "ambiguous_matching_artifacts")
+        return
+    yield from valid
 
 
 def bounded_copy(source, output, limit):

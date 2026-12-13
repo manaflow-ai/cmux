@@ -38,6 +38,8 @@ pub(super) fn run_for(
         return Err(crate::launch_policy::DISABLED_MESSAGE.to_owned());
     }
     let (program, args) = argv.split_first().ok_or("no command")?;
+    // A check runs unattended: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+    let env = &crate::unattended_credentials::guarded(env);
     let build = || {
         let mut cmd = Command::new(program);
         // The daemon starter's turn values are not this command's (config::TURN_SCOPED_ENV).
@@ -77,6 +79,10 @@ pub(super) fn run_for(
     };
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // A background check's or auto-update's run: at background priority (`background_cli`).
+    if crate::background_cli::on_background_thread() {
+        crate::background_cli::lower_at_exec_std(&mut cmd);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     for pipe in [
@@ -204,10 +210,14 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
 
 /// Numeric version ordering, retaining the difference between equality and
 /// a version that cannot be compared. Missing evidence is not equality.
+/// A placeholder version (`0.0.0`, `0.0.0-next`: a dev or nightly build, as
+/// `opencode2 v0.0.0-next-17403`) cannot be compared: it says nothing about
+/// which release it is ahead of or behind (msg 42278).
 pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
     fn parts(v: &str) -> Option<Vec<u64>> {
         let core = v.trim().trim_start_matches('v').split(['-', '+', ' ']).next()?;
-        core.split('.').map(|p| p.parse().ok()).collect()
+        let parts: Vec<u64> = core.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        parts.iter().any(|&p| p != 0).then_some(parts)
     }
     let (mut a, mut b) = (parts(left)?, parts(right)?);
     let n = a.len().max(b.len());
@@ -216,7 +226,7 @@ pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
     Some(a.cmp(&b))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod pipe_tests {
     /// A control one pipe leaves open never hides the other pipe's lines.
     #[test]

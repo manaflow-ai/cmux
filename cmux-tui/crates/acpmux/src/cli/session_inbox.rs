@@ -4,21 +4,114 @@
 //! (`_acpmux/inbox_thread`). The MCP tool `inbox_read` reads the same, as text from
 //! [`describe`].
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
+
+/// How long the inbox read waits for the session's sent list before showing the inbox without it.
+const SENT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn run(
     client: &Client,
     session: &str,
     thread: Option<&str>,
     mark_read: bool,
+    search: Option<&str>,
+    before: Option<u64>,
+    subscribe: Option<&str>,
+    unsubscribe: Option<&str>,
+    subscriptions: bool,
     json_out: bool,
 ) -> Result<()> {
     let id = resolve_id(client, session).await?;
+    if let Some(thread) = subscribe {
+        let reply = client
+            .request(
+                method::MUX_INBOX_SUBSCRIPTION_SET,
+                json!({"sessionId": id, "threadId": thread}),
+            )
+            .await?;
+        if json_out {
+            print_json(&reply);
+        } else {
+            println!(
+                "Subscribed to surge thread {}.",
+                reply.get("threadId").and_then(Value::as_str).unwrap_or(thread)
+            );
+        }
+        return Ok(());
+    }
+    if let Some(thread) = unsubscribe {
+        let reply = client
+            .request(
+                method::MUX_INBOX_SUBSCRIPTION_REMOVE,
+                json!({"sessionId": id, "threadId": thread}),
+            )
+            .await?;
+        if json_out {
+            print_json(&reply);
+        } else {
+            println!(
+                "Unsubscribed from surge thread {}.",
+                reply.get("threadId").and_then(Value::as_str).unwrap_or(thread)
+            );
+        }
+        return Ok(());
+    }
+    if subscriptions {
+        let reply =
+            client.request(method::MUX_INBOX_SUBSCRIPTIONS, json!({"sessionId": id})).await?;
+        if json_out {
+            print_json(&reply);
+        } else {
+            let rows =
+                reply.get("subscriptions").and_then(Value::as_array).cloned().unwrap_or_default();
+            if rows.is_empty() {
+                println!("No surge thread subscriptions.");
+            } else {
+                for row in rows {
+                    println!("{}", row.get("threadId").and_then(Value::as_str).unwrap_or_default());
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(query) = search {
+        let reply = client
+            .request(
+                method::MUX_INBOX_THREADS,
+                json!({"sessionId":id,"search":query,"before":before}),
+            )
+            .await?;
+        let hits = reply
+            .get("hits")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("this daemon does not support held-inbox search"))?;
+        if json_out {
+            print_json(&reply);
+        } else {
+            for hit in hits {
+                let field = |key: &str| hit.get(key).and_then(Value::as_str).unwrap_or_default();
+                println!(
+                    "[{}] {} · {}\n{}",
+                    field("promptId"),
+                    field("from"),
+                    field("threadId"),
+                    field("text")
+                );
+            }
+            if hits.is_empty() {
+                println!("No matching held messages.");
+            }
+            if let Some(next) = reply.get("next").and_then(Value::as_u64) {
+                println!("Continue with --before {next}.");
+            }
+        }
+        return Ok(());
+    }
     let reply = match thread {
         Some(thread) => {
             let params = json!({"sessionId": id, "threadId": thread, "markRead": mark_read});
@@ -29,18 +122,21 @@ pub async fn run(
     // The thread list ends with the messages this session sent and their delivery state: queued
     // here, delivering, delivered or failed (`hub/outbox.rs`). A daemon from before the list,
     // or a session on a peer (whose outbox is that daemon's), adds nothing.
+    // The sent list is an extra: a daemon slow to answer it (its outbox book held by a save
+    // under load) leaves it out after [`SENT_WAIT`] rather than holding the inbox read.
     let sent = match thread {
         Some(_) => None,
-        None => client
-            .request(
+        None => tokio::time::timeout(
+            SENT_WAIT,
+            client.request(
                 method::MUX_SEND_STATUS,
                 json!({"list": true, "caller": id, "limit": SENT_SHOWN}),
-            )
-            .await
-            .ok()
-            .filter(|v| {
-                v.get("deliveries").and_then(Value::as_array).is_some_and(|d| !d.is_empty())
-            }),
+            ),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|v| v.get("deliveries").and_then(Value::as_array).is_some_and(|d| !d.is_empty())),
     };
     if json_out {
         let mut reply = reply;
@@ -100,9 +196,11 @@ pub fn describe(reply: &Value) -> String {
         }
         for m in messages {
             text.push_str(&format!(
-                "\n\n[{}] from {}, promptId {}:\n{}",
+                "\n\n[{}] from {}{}{}, promptId {}:\n{}",
                 s(&m["kind"]),
                 s(&m["from"]),
+                sender_link(m, "agent_link"),
+                sender_link(m, "tab_link"),
                 s(&m["promptId"]),
                 s(&m["text"])
             ));
@@ -112,22 +210,11 @@ pub fn describe(reply: &Value) -> String {
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn describe_lists_threads_and_messages() {
-        assert_eq!(describe(&json!({"threads": []})), "The inbox is empty.");
-        let threads = json!({"threads": [{"threadId": "pr:12", "label": "#12", "class": "action", "unread": 2, "count": 3, "from": ["lane-a", "lane-b"], "newestPreview": "merged"}]});
-        assert_eq!(
-            describe(&threads),
-            "#12 (action): 2 unread of 3, from lane-a, lane-b; newest: merged [thread pr:12]"
-        );
-        let thread = json!({"threadId": "pr:12", "label": "#12", "messages": [{"kind": "blocker", "from": "lane-a", "promptId": "p1", "text": "rebase"}]});
-        assert_eq!(
-            describe(&thread),
-            "Thread #12 (pr:12), newest first:\n\n[blocker] from lane-a, promptId p1:\nrebase"
-        );
-    }
+/// A thread can have several senders. Show the address beside its own message.
+fn sender_link(message: &Value, key: &str) -> String {
+    message["sender"][key].as_str().map(|link| format!(" {link}")).unwrap_or_default()
 }
+
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_inbox_tests.rs"]
+mod tests;

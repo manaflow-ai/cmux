@@ -116,6 +116,7 @@ job needs, given an expiry, and stored where it's used.
 cmux keys connect cloudflare --account ACCOUNT_ID
 cmux keys mint cloudflare-r2 --bucket NAME (--rw|--ro) [--ttl 90d] [--create-bucket] [--expire-objects-days N] --store SPEC...
 cmux keys revoke ID
+cmux keys rotate ID [--ttl 90d]
 ```
 
 ### Connect Cloudflare (once per account)
@@ -153,5 +154,48 @@ Store specs (repeat `--store` to put the same key in several places):
 
 If a store fails, the new key is revoked at once and nothing is recorded as live.
 
-`cmux keys revoke ID` deletes a minted token at Cloudflare, so every stored copy stops working. To rotate a
-minted key, mint again with the same `--store` (that overwrites the secrets), then revoke the old id.
+`cmux keys revoke ID` deletes a minted token at Cloudflare, so every stored copy stops working.
+
+`cmux keys rotate ID` mints the same scope again (account, bucket, `--rw` or `--ro`, and the old key's
+lifetime unless `--ttl` is given), stores the new key under every name the old one was stored under, then
+revokes the old key. The new key is stored before the old one is revoked, so the names never hold a dead key.
+The audit links the two (`rotated_to`, `rotated_from`). If the revoke fails, the new key is already in place
+and the reply names the `cmux keys revoke` to run.
+
+### Mint from a Linux machine
+
+The bootstrap token stays in the Mac's Keychain. A Linux machine that is an acpmux peer of that Mac asks the
+Mac's broker for a key instead, and gets back only the scoped key:
+
+```
+cmux keys mint cloudflare-r2 --via MAC --bucket cmux-ci-handoff --ro --ttl 30d --store vault:CI_HANDOFF_R2
+```
+
+- The ask goes to this machine's acpmux, then over the peer link to the Mac (`_acpmux/keys_mint`). The Mac
+  takes it only from a peer that proved its peer token or a `client` device credential, as Computer Use does.
+- The ask carries only the key's scope (bucket, access, ttl, account, bucket setup). The Mac mints with
+  `cmux keys mint ... --reply-to-machine NAME` and sends back the key's id, scope, expiry and its S3 pair,
+  and nothing else. The bootstrap never leaves the Mac.
+- This machine stores the pair in its own `--store`s (usually `vault:`) and records the key in its own
+  audit with `via`. The Mac's audit lists the key as delivered to `machine:NAME`. Revoke it on the Mac.
+
+## Mint PlanetScale branch passwords (behind `CMUX_KEYS_PLANETSCALE=1`)
+
+Off by default. With `CMUX_KEYS_PLANETSCALE=1`, the broker mints short-lived PlanetScale branch passwords
+from a service token it holds, so an agent can get a database password with nobody at a terminal.
+
+```
+cmux keys connect planetscale --org ORG
+cmux keys mint planetscale --org ORG --database DB --branch BRANCH [--role reader|writer|readwriter] [--ttl 1h] --store SPEC...
+```
+
+- `connect` reads the service token as `ID:TOKEN` from a no-echo prompt or stdin, never argv. It proves the
+  token can list the org's databases, then keeps it in the login Keychain (service `cmux-key-provider`,
+  account `planetscale/ORG`). Give the service token `read_database` and `create_branch_password`
+  (and `delete_branch_password`, so `revoke` works) on only the databases agents may use.
+- A password defaults to `reader` for one hour. `admin` is never minted, and a password always expires,
+  at most 7 days out (PlanetScale's `ttl`).
+- Each `--store` gets `PREFIX_USERNAME`, `PREFIX_PASSWORD` and `PREFIX_HOST`. If any store fails, the
+  password is deleted at PlanetScale and the error lists what had been stored.
+- The audit records the password's id, org, database, branch, role and expiry, never a value.
+  `cmux keys revoke ID` deletes it at PlanetScale. `rotate` and `--via` are Cloudflare-only for now.

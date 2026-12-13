@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA_GENERATION = 2
 FORMAT_GENERATION = "app-host-products-tar-gz-v1"
@@ -52,8 +54,15 @@ DEFAULT_RESTORE_LEASE_SECONDS = 2 * 60 * 60
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_TAR_MEMBERS = 250_000
 MAX_WAITERS_PER_FILL = 64
-# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`.
-OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-glaeda(?:-[0-9]+)?")
+# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`; the CI v2 scheduler's asker (hq
+# build-fleet/mini-ops/sched-mac-asker.py runner_name) names its one-job runners `<mac>-cv2-<yymmddHHMMSS>-<hex>`,
+# on the same persistent Macs as the same user. Without the cv2 form, every scheduler-placed consumer kept no
+# store and pulled the 572 MB product from GitHub (360-523 s per CLI regressions shard, run 48455294839),
+# even on the Mac whose admission had just built it.
+OWNED_RUNNER = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?|"
+    r"cv2-[0-9]{12}-[0-9a-f]{4})"
+)
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an
@@ -64,6 +73,17 @@ _HEX64 = re.compile(r"[a-f0-9]{64}")
 SOURCE_CLASSES = frozenset({"github", "r2", "peer", "producer-local"})
 FINALIZE_SOURCE_CLASSES = SOURCE_CLASSES | {"lan"}
 _REVISION = re.compile(r"[a-f0-9]{6,64}")
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def _digest(value: str) -> str:
@@ -170,7 +190,14 @@ def _mkdir(path: Path) -> None:
         pass
 
 
-def _atomic_json(path: Path, value: dict) -> None:
+def _atomic_json(path: Path, value: dict, *, durable: bool = True) -> None:
+    """Replace path with value atomically (temp file, rename).
+
+    durable=False skips both fsyncs. Use it only for records that die with their
+    process anyway: a fill's waiter list names FIFOs a crash removes, and stats are
+    counters. Those writes sit under the per-key lock once per waiter, so with six
+    or seven consumers on one node their fsyncs ran back to back and a busy disk
+    turned a sub-second fan-out into seconds (cmux#55833's red linux job)."""
     _mkdir(path.parent)
     fd, raw = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     tmp = Path(raw)
@@ -178,13 +205,15 @@ def _atomic_json(path: Path, value: dict) -> None:
         with os.fdopen(fd, "w") as handle:
             json.dump(value, handle, sort_keys=True, separators=(",", ":"))
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
         try:
             tmp.chmod(0o660)
         except PermissionError:
             pass
         os.replace(tmp, path)
-        _fsync_dir(path.parent)
+        if durable:
+            _fsync_dir(path.parent)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -555,7 +584,7 @@ def _stats_update(store: Store, **increments) -> dict:
         }
         for field, amount in increments.items():
             value[field] = int(value.get(field, 0)) + int(amount)
-        _atomic_json(path, value)
+        _atomic_json(path, value, durable=False)
         return value
 
 
@@ -626,7 +655,7 @@ def _register_waiter_locked(store: Store, key: str, fill: dict) -> tuple[str, Pa
         keepalive_fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
         updated = dict(fill)
         updated["waiters"] = [*waiters, token]
-        _atomic_json(store.fill(key), updated)
+        _atomic_json(store.fill(key), updated, durable=False)
         return token, path, read_fd, keepalive_fd
     except Exception:
         if read_fd >= 0:
@@ -646,7 +675,7 @@ def _remove_waiter_locked(store: Store, key: str, token: str) -> None:
         return
     updated = dict(fill)
     updated["waiters"] = [value for value in waiters if value != token]
-    _atomic_json(store.fill(key), updated)
+    _atomic_json(store.fill(key), updated, durable=False)
 
 
 def _finish_fill_locked(store: Store, key: str, token: str) -> list[str]:
@@ -675,7 +704,7 @@ def _signal_waiters(store: Store, key: str, waiters: list[str]) -> None:
 
 
 def _wait_for_fill_signal(read_fd: int, timeout: float) -> bool:
-    ready, _, _ = select.select([read_fd], [], [], max(0.0, timeout))
+    ready = _readable([read_fd], max(0.0, timeout))
     if not ready:
         return False
     try:
@@ -831,11 +860,11 @@ def acquire(
     return _fallback_result(store, started, waited=True)
 
 def github_metadata(identity: Identity) -> dict:
-    raw = subprocess.check_output(
+    raw = run_bounded(
         ["gh", "api", f"repos/{identity.repository}/actions/artifacts/{identity.artifact_id}"],
         text=True,
         timeout=20,
-    )
+     stdout=subprocess.PIPE, check=True).stdout
     return json.loads(raw)
 
 
@@ -919,6 +948,15 @@ def _verify_archive(archive: Path, identity: Identity) -> int:
 
 
 def _copy_verified(source: Path, target: Path, expected_digest: str) -> int:
+    # A private APFS clone avoids rewriting a large producer archive just to
+    # make it available to the node/LAN cache. Verify the actual staged bytes,
+    # never just the original pathname; the original may change concurrently.
+    if not source.is_symlink() and source.is_file() and _clonefile(source, target):
+        if (target.is_symlink() or not target.is_file() or target.stat().st_nlink != 1
+                or _sha256(target) != expected_digest):
+            raise ValueError("compiled product changed while publishing")
+        _fsync_file(target)
+        return target.stat().st_size
     digest = hashlib.sha256()
     size = 0
     with source.open("rb") as incoming, target.open("xb") as output:
@@ -939,13 +977,24 @@ def _publish_locked(
     archive: Path,
     source_class: str,
     provider_created_at: str | None,
+    *,
+    validate_receipts: bool = True,
 ) -> dict:
     key = identity.key()
     existing = _validate_entry_locked(store, identity)
     if existing:
         metadata, _ = existing
         return metadata
-    verified_size = _verify_archive(archive, identity)
+    if validate_receipts:
+        verified_size = _verify_archive(archive, identity)
+    else:
+        # Raw release handoffs have no compiled-product receipts to parse.
+        # _copy_verified hashes every byte while copying into private staging;
+        # require that digest and the original size before atomic publication.
+        # A separate source hash would read the whole archive twice.
+        verified_size = archive.stat().st_size
+        if verified_size <= 0:
+            raise ValueError("empty nightly archive")
     parent = store.entry(key).parent
     _mkdir(parent)
     staging = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=store.root / "staging"))
@@ -1111,6 +1160,65 @@ def seed(
         reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
         return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
+        return {"status": "cache-error", "error": type(error).__name__}
+
+
+def materialize_nightly(store: Store | None, identity: Identity, destination: Path) -> bool:
+    """Read an exact Nightly object without claiming a fill or waiting for a peer.
+
+    Keep the existing per-key lock through verification and the independent
+    clone/copy. Reclaim cannot remove the entry while this copy is in progress.
+    No lease is needed after materialization: the destination is independent.
+    """
+    if store is None:
+        return False
+    try:
+        with store.lock(identity.key(), blocking=False):
+            validated = _validate_entry_locked(store, identity)
+            if validated is None:
+                return False
+            _, obj = validated
+            _materialize(obj, destination)
+            _state_update_locked(store, identity.key(), consumer_hit_count=1)
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def seed_nightly(
+    store: Store | None,
+    identity: Identity,
+    archive: Path,
+    *,
+    budget: int = DEFAULT_BUDGET_BYTES,
+    source_class: str = "producer-local",
+) -> dict:
+    """Publish a nightly handoff archive for the LAN helper.
+
+    Nightly's archive is a signed-app handoff, not the app-host product format,
+    so it has no app-host receipts for ``seed`` to validate. The producer still
+    records the exact SHA-256 in the handoff manifest, and the signer verifies
+    that manifest after the LAN fetch. The node store remains immutable and
+    content-addressed, which is the only data the LAN helper serves.
+    """
+    if store is None:
+        return {"status": "disabled"}
+    if source_class not in SOURCE_CLASSES:
+        return {"status": "cache-error", "error": "invalid-source"}
+    key = identity.key()
+    try:
+        with store.lock(key):
+            metadata = _publish_locked(
+                store,
+                identity,
+                archive,
+                source_class,
+                None,
+                validate_receipts=False,
+            )
+        reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
+        return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
         return {"status": "cache-error", "error": type(error).__name__}
 
 
@@ -1418,9 +1526,9 @@ def _maintenance_reclaim(argv: list[str]) -> int:
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"acquire", "finalize", "seed", "reclaim"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"acquire", "finalize", "seed", "seed-nightly", "reclaim"}:
         raise SystemExit(
-            "usage: node-product-cache.py acquire DEST | finalize ARCHIVE | seed ARCHIVE | "
+            "usage: node-product-cache.py acquire DEST | finalize ARCHIVE | seed ARCHIVE | seed-nightly ARCHIVE | "
             "reclaim [--plan|--apply]"
         )
     command = sys.argv[1]
@@ -1472,8 +1580,11 @@ def main() -> None:
         )
     else:
         if len(sys.argv) != 3:
-            raise SystemExit("usage: node-product-cache.py seed ARCHIVE")
-        result = seed(store, identity, Path(sys.argv[2]), budget=budget_bytes())
+            raise SystemExit(f"usage: node-product-cache.py {command} ARCHIVE")
+        if command == "seed-nightly":
+            result = seed_nightly(store, identity, Path(sys.argv[2]), budget=budget_bytes())
+        else:
+            result = seed(store, identity, Path(sys.argv[2]), budget=budget_bytes())
     _report(command, result)
 
 

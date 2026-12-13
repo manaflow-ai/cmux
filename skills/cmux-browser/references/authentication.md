@@ -30,6 +30,51 @@ finish the provider step or the 2FA code in the tab, then confirm with
 `cmux browser "$TAB" state`, or wait for the return URL with
 `wait --url-contains`.
 
+## Passkeys
+
+A passkey, security key or Touch ID step is the person's: they touch the
+sensor. Start it for them with no selector:
+
+```bash
+cmux browser "$TAB" passkey --agent "<your name>" --reason "Sign in to github.com to open the PR"
+cmux browser "$TAB" wait --url-contains /dashboard --timeout-ms 120000
+```
+
+With no selector the app clicks the page's own passkey control ("Sign in
+with a passkey", "Use a security key", "Touch ID", or a button whose id or
+label names a passkey), else focuses the passkey autofill field
+(`autocomplete="username webauthn"`), else leaves a page that already called
+WebAuthn to ask by itself. Help and setup links ("Learn more about
+passkeys") are never clicked. `triggered` means the tab was in front and the
+step started; `pending` means the person gets a banner and the step starts
+on their click (it lapses after 5 minutes). If the page has more than one
+passkey control and you need a specific one, pass its selector or snapshot
+ref: `cmux browser "$TAB" passkey e7`.
+
+## Hand the tab back to the person
+
+A password you were not given, a 2FA code, a CAPTCHA, a payment or any
+consent screen is the person's step, not yours. Stop driving the tab and hand
+it back:
+
+1. Leave the page as it is. Do not type guesses, retry a code, or click
+   through a payment or consent button.
+2. Tell the person in chat, in one message: the tab (its name or `tab_…` id),
+   the site, and the step they need to take ("Sign in to github.com in the
+   Research tab, then I will open the PR"). Do not focus the tab or move their
+   pointer; they open it when they are ready.
+3. Block on the page's next state instead of asking them to report back:
+   `cmux browser "$TAB" wait --url-contains /dashboard --timeout-ms 120000`
+   (or `wait --text`, or `page.waitForURL` in the REPL). On a timeout, run the
+   same wait again a few times; if the page still has not moved, take a
+   `snapshot` and say what it shows.
+4. When the wait returns, confirm with `state` and carry on in the same tab.
+   Say in one line that you have resumed. Do not repeat the step they just
+   did.
+
+One hand-back per step. If the site asks again (a second factor after the
+password), hand back again with the new step named.
+
 ## Saved state and cookies
 
 The per-tab CLI reads and sets cookies (`cookies get|set|clear`, see

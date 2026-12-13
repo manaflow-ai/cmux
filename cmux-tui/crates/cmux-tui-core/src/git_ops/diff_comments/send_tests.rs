@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::send::{prompt_id, reservation_path, reserve, send_with, sweep_reservations};
 use super::{File, Store, fingerprint};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PhoneWait};
 use crate::resource_router::{ParsedResourceRequest, parse_resource_request};
 use crate::{Mux, SurfaceOptions};
 
@@ -39,7 +39,7 @@ fn session(name: &str) -> Session {
         .iter()
         .map(|id| json!({"id": id, "message": id}).as_object().unwrap().clone())
         .collect();
-    store.write(ROOT, &File { root: ROOT.into(), comments }).unwrap();
+    store.write(ROOT, &File { root: ROOT.into(), comments, review: None }).unwrap();
     Session { mux, store, directory }
 }
 
@@ -70,7 +70,7 @@ fn send(
     answer: Handover,
     handed: &RefCell<Vec<(String, String)>>,
 ) -> Result<Value, crate::resource::ResourceError> {
-    send_with(&session.mux, &session.store, request, ROOT, |_, prompt_id, text, meta| {
+    send_with(&session.mux, &session.store, request, ROOT, |_, _, prompt_id, text, meta| {
         assert_eq!(meta["promptId"], prompt_id);
         handed.borrow_mut().push((prompt_id.to_owned(), text));
         answer
@@ -124,6 +124,63 @@ fn a_refused_send_frees_its_key() {
     assert_eq!(gone.unwrap_err().details["reason"], "no_session");
     // acpmux took nothing, so the key may carry a corrected review.
     let sent = send(&session, &request("Review B", KEY), Handover::Delivered, &handed).unwrap();
+    assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
+}
+
+/// T45: a review a paired phone's daemon lane sends is handed over as that phone (acpmux then
+/// applies the phone's own Full access to it); anyone else's names no phone.
+#[test]
+fn a_phones_review_is_handed_over_as_the_phone() {
+    let session = session("phone");
+    for (phone, key) in [(None, "mac-key"), (Some("phone-1"), "phone-key")] {
+        let mut request = request("Review", key);
+        request.phone_lane = phone.map(str::to_owned);
+        let named = RefCell::new(None);
+        let sent = send_with(&session.mux, &session.store, &request, ROOT, |lane, _, _, _, _| {
+            *named.borrow_mut() = Some(lane.map(str::to_owned));
+            Handover::Unreachable
+        });
+        assert!(sent.is_err(), "{sent:?}");
+        assert_eq!(named.into_inner(), Some(phone.map(str::to_owned)));
+    }
+}
+
+/// T45: a phone's review acpmux holds back for now says why, in the phone's words, never naming
+/// acpmux: the phone is still being set up on this Mac, or its access changed on the way. Nothing
+/// went out, so the key is free for the next try.
+#[test]
+fn a_phones_held_back_review_says_why() {
+    let session = session("held");
+    let handed = RefCell::new(Vec::new());
+    for (wait, copy) in [
+        (PhoneWait::Pending, "nothing was sent: this Mac is still setting up this phone's access"),
+        (
+            PhoneWait::AccessChanged,
+            "nothing was sent: this phone's access to this Mac changed while the review was on \
+             its way; send it again",
+        ),
+    ] {
+        let held = send(&session, &request("Review", KEY), Handover::PhoneWaits(wait), &handed);
+        let held = held.unwrap_err();
+        assert_eq!(held.details["reason"], "no_session", "{held:?}");
+        assert_eq!(held.details["extra"]["message"], copy, "{wait:?}: {held:?}");
+    }
+    let sent = send(&session, &request("Review", KEY), Handover::Delivered, &handed).unwrap();
+    assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
+}
+
+/// T45: a review from a phone the person removed from this Mac says so in the phone's words,
+/// never naming acpmux or its reason code. Nothing went out, so the key is free for the next try.
+#[test]
+fn a_removed_phones_review_says_the_phone_was_removed() {
+    let session = session("removed");
+    let handed = RefCell::new(Vec::new());
+    let refused = send(&session, &request("Review", KEY), Handover::PhoneRemoved, &handed);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.details["reason"], "send_failed", "{refused:?}");
+    let copy = "nothing was sent: this phone was removed from this Mac";
+    assert_eq!(refused.details["extra"]["message"], copy, "{refused:?}");
+    let sent = send(&session, &request("Review", KEY), Handover::Delivered, &handed).unwrap();
     assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
 }
 

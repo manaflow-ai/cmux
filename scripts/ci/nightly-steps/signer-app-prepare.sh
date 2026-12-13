@@ -5,6 +5,7 @@
 # key", "Inject nightly identities and metadata" and "Embed verified SSH daemon
 # manifest" do. Runs in the build tree; TOOLS is the workflow commit's scripts.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 : "${TOOLS:?}" "${SIGNER_WORK:?}" "${CHANNEL_APP_NAME:?}" "${NIGHTLY_BUILD:?}" "${NIGHTLY_MARKETING_VERSION:?}"
 mkdir -p "$SIGNER_WORK"
 tar -C "$SIGNER_WORK" -xzf prepared-app/cmux-prepared-app.tar.gz
@@ -31,5 +32,4 @@ bundle_args=()
 python3 scripts/verify_remote_daemon_release.py \
   --manifest "remote-daemon-assets/cmuxd-remote-manifest-${NIGHTLY_BUILD}.json" \
   --assets-dir remote-daemon-assets --app "$app" --embed ${bundle_args[@]+"${bundle_args[@]}"}
-bash scripts/ci/verify-computer-use-helper.sh layout "$app"
 echo "app=$app" >> "$GITHUB_OUTPUT"

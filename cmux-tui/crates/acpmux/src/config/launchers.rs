@@ -111,11 +111,8 @@ fn verify_launchers_checked(
     let candidates: Vec<(String, Vec<String>)> = cfg
         .harnesses
         .iter()
-        .filter(|(n, p)| {
-            is_subrouter_proxy(&p.argv)
-                || (n.as_str() == super::CODEROUTER_CLAUDE_PROFILE
-                    && p.kind == HarnessKind::ClaudeStdio)
-        })
+        // fleet-only-ok: the base already checks these; this only drops the CodeRouter arm.
+        .filter(|(_, p)| is_subrouter_proxy(&p.argv))
         .map(|(n, p)| (n.clone(), p.argv.clone()))
         .collect();
     let checked: Vec<_> = std::thread::scope(|scope| {
@@ -225,11 +222,70 @@ pub(crate) fn launcher_ok(argv: &[String]) -> std::result::Result<(), String> {
 }
 
 pub(crate) fn which(bin: &str) -> Option<String> {
-    which_in(&crate::login_env::path().unwrap_or_default(), bin).or_else(|| native_install(bin))
+    which_in(&crate::login_env::path().unwrap_or_default(), bin)
+        .or_else(|| native_install(bin))
+        .or_else(|| image_install(bin))
+}
+
+/// Where a Cloud machine's image puts its harnesses (`claude`, `codex`, ...): only a login shell
+/// lists it on PATH, and the daemon's unit PATH does not. When the 3 s login-shell read timed out
+/// on a just-booted machine, the daemon found no `claude`, and the start was refused as
+/// `agent_session.harness_missing`: "Claude (`claude`) isn't installed on that machine"
+/// (production probe 2026-11-26T15:20:44Z, vm_a6cbc8f2cc82f6433bcc). Checking the image's own
+/// directory makes discovery stop depending on that read.
+const IMAGE_BIN_DIR: &str = "/opt/cmux/current/bin";
+
+/// `bin` in the Cloud image's harness directory ([`IMAGE_BIN_DIR`]), if it can run there.
+fn image_install(bin: &str) -> Option<String> {
+    image_install_in(std::path::Path::new(IMAGE_BIN_DIR), bin)
+}
+
+/// [`image_install`] under `dir`.
+fn image_install_in(dir: &std::path::Path, bin: &str) -> Option<String> {
+    if bin.is_empty() || bin.contains('/') {
+        return None;
+    }
+    let candidate = dir.join(bin);
+    crate::harness_install::is_executable(&candidate)
+        .then(|| candidate.to_string_lossy().into_owned())
+}
+
+/// A program the daemon runs from config or a fleet tool by bare name (`sendRelay.argv`'s
+/// `lane-gh`, `peerWake`, `cmux-ci`), as a path it can spawn. A systemd user daemon starts with
+/// the system PATH, which lists no `~/.local/bin`, where lane VMs install those tools: every MCP
+/// `send` on a lane VM failed with "cannot run the send relay \"lane-gh\": No such file or
+/// directory" (gcp-agent-lane-13, 2026-11-21) while the same `lane-gh` ran from a shell. Looks in
+/// the login PATH (or this process's), then `~/.local/bin` and `~/.cmux/bin`. A name with a `/`,
+/// or one found nowhere, comes back as given, so the spawn's own error still names it.
+pub(crate) fn user_program(program: &str) -> std::path::PathBuf {
+    if program.contains('/') {
+        return program.into();
+    }
+    let path = crate::login_env::path().unwrap_or_default();
+    user_program_in(&path, dirs::home_dir().as_deref(), program)
+}
+
+/// [`user_program`] with its PATH and home given.
+fn user_program_in(
+    path: &std::ffi::OsStr,
+    home: Option<&std::path::Path>,
+    program: &str,
+) -> std::path::PathBuf {
+    if let Some(found) = which_in(path, program) {
+        return found.into();
+    }
+    for dir in [".local/bin", ".cmux/bin"] {
+        if let Some(candidate) = home.map(|h| h.join(dir).join(program))
+            && crate::harness_install::is_executable(&candidate)
+        {
+            return candidate;
+        }
+    }
+    program.into()
 }
 
 /// `bin` in the directories of `path`, in order.
-fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
+pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
     for dir in std::env::split_paths(path) {
         let candidate = dir.join(bin);
         // As a shell's lookup: a file it could not run does not hide a runnable one later on PATH.
@@ -240,23 +296,134 @@ fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
     None
 }
 
-/// Claude Code's native installer puts `claude` in `~/.local/bin`, which a login PATH may not list
-/// (the installer only asks the person to add it), and a daemon read that PATH when it started: so a
-/// `claude` installed there (`acpmux harness install claude`) is found on the next reload.
+/// Where installers put a harness CLI, relative to home, whether or not the login PATH lists them.
+/// Claude Code's, Codex's and Antigravity's (`agy`) own installers use `~/.local/bin`; OpenCode's (`opencode.ai/install`)
+/// uses `~/.opencode/bin` and only adds it to `.zshrc`; bun, npm's user prefix, pnpm, Volta, Deno,
+/// cargo and mise put global installs in their own directories. The login PATH misses all of them
+/// when the login-shell read timed out (a slow `.zshrc`), or when the CLI was installed after the
+/// daemon read that PATH. Leo, 2026-11-30: "opencode shows as unavailable for some reason evne though
+/// i have it": the picker marked OpenCode not installed because `which("opencode")` found nothing.
+const HOME_INSTALL_DIRS: &[&str] = &[
+    ".local/bin",
+    ".opencode/bin",
+    ".bun/bin",
+    ".npm-global/bin",
+    ".npm/bin",
+    "Library/pnpm",
+    ".local/share/pnpm",
+    ".volta/bin",
+    ".deno/bin",
+    ".cargo/bin",
+    ".local/share/mise/shims",
+    ".asdf/shims",
+    "go/bin",
+];
+
+/// Package-manager directories outside home: Homebrew on Apple silicon and Intel, and Linuxbrew.
+/// A launchd or systemd daemon's PATH lists none of them.
+///
+/// Linuxbrew only on Linux: on macOS `/home` is the automounter's `auto_home` map, so every look at
+/// a missing `/home/linuxbrew/...` makes automountd exec `/usr/libexec/od_user_homes`, which asks
+/// opendirectoryd for a user record, and a miss is never cached. One probe per harness binary per
+/// `care tick` kept opendirectoryd busy on most of a core.
+#[cfg(not(target_os = "macos"))]
+const SYSTEM_INSTALL_DIRS: &[&str] =
+    &["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+#[cfg(target_os = "macos")]
+const SYSTEM_INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+
+/// A harness CLI in one of the known install directories (`HOME_INSTALL_DIRS` under home, then
+/// `SYSTEM_INSTALL_DIRS`), for every harness binary, so a CLI the login PATH did not list is found
+/// on the next look. Without it a fresh Mac's Codex install ended in "cmux can't run it yet"
+/// (first-run findings row 3), and an installed OpenCode showed as unavailable (ask c-b1c4bf40e6).
+///
+/// The account's own home (its passwd entry) is looked in too when `$HOME` is another folder: a copy
+/// of the app run with a scratch `HOME` (a from-zero side copy) and a bare launchd PATH still finds
+/// the CLIs the person installed (Leo, of such a copy listing Install for every agent he has:
+/// "shouldnt it maybe have detected it? ... or opencode or pi").
 fn native_install(bin: &str) -> Option<String> {
-    if bin != "claude" {
-        return None;
-    }
-    let candidate = dirs::home_dir()?.join(".local/bin").join(bin);
-    // A stale or non-executable file there is no installed CLI (as `harness install` checks).
-    crate::harness_install::is_executable(&candidate)
-        .then(|| candidate.to_string_lossy().into_owned())
+    let home = dirs::home_dir();
+    let account = crate::daemon::account_home();
+    native_install_from(home.as_deref(), account.as_deref(), SYSTEM_INSTALL_DIRS, bin)
 }
 
-#[cfg(all(test, unix))]
+/// [`native_install`] under `home` and `system`, then under `account` when that is another folder.
+fn native_install_from(
+    home: Option<&std::path::Path>,
+    account: Option<&std::path::Path>,
+    system: &[&str],
+    bin: &str,
+) -> Option<String> {
+    native_install_in(home, system, bin).or_else(|| {
+        account
+            .filter(|account| Some(*account) != home)
+            .and_then(|a| native_install_in(Some(a), &[], bin))
+    })
+}
+
+/// [`native_install`] under `home`, then in `system`.
+fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str) -> Option<String> {
+    if bin.is_empty() || bin.contains('/') {
+        return None;
+    }
+    let under_home =
+        home.into_iter().flat_map(|h| HOME_INSTALL_DIRS.iter().map(move |d| h.join(d)));
+    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from));
+    for dir in dirs {
+        let candidate = dir.join(bin);
+        // A stale or non-executable file there is no installed CLI (as `harness install` checks).
+        if crate::harness_install::is_executable(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
-    use super::which_in;
+    use super::{native_install_from, which_in};
+
+    /// A launchd app's bare PATH and a scratch `$HOME` (a from-zero side copy): a CLI in the account's
+    /// own `~/.local/bin` is still found, and Homebrew's too.
+    #[test]
+    fn a_bare_path_and_a_scratch_home_still_find_the_accounts_clis() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let account = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        let bin = account.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (dir, name) in [(&bin, "claude"), (&brew.path().to_path_buf(), "gemini")] {
+            let file = dir.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let bare = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        assert_eq!(which_in(&bare, "claude"), None);
+        let system = [brew.path().to_str().unwrap()];
+        let found =
+            |name| native_install_from(Some(scratch.path()), Some(account.path()), &system, name);
+        assert_eq!(found("claude"), Some(bin.join("claude").to_string_lossy().into_owned()));
+        assert_eq!(
+            found("gemini"),
+            Some(brew.path().join("gemini").to_string_lossy().into_owned())
+        );
+        assert_eq!(found("codex"), None);
+        // The same folder as home is looked in once.
+        assert_eq!(
+            native_install_from(Some(account.path()), Some(account.path()), &[], "claude"),
+            found("claude")
+        );
+    }
     use std::os::unix::fs::PermissionsExt as _;
+
+    /// On macOS a look under `/home` runs the automounter and opendirectoryd (`auto_home`), so the
+    /// install-dir probe stays out of it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_install_dirs_stay_out_of_the_home_automount() {
+        assert!(super::SYSTEM_INSTALL_DIRS.iter().all(|d| !d.starts_with("/home/")));
+    }
 
     /// A `claude` the shell could not run (no execute bit) earlier on PATH does not hide the one it
     /// would run.
@@ -272,45 +439,124 @@ mod tests {
         assert_eq!(which_in(&path, "claude"), Some(runnable.to_string_lossy().into_owned()));
         assert_eq!(which_in(&path, "codex"), None);
     }
-}
 
-#[cfg(test)]
-mod cache_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
+    /// Codex's own installer (`chatgpt.com/codex/install.sh`, what the Harnesses page's Install runs
+    /// on a Mac with no npm) puts `codex` in `~/.local/bin`, as Claude Code's does, and a fresh Mac's
+    /// login PATH does not list it: after Install the row said "Finished, but cmux can't run it yet"
+    /// (first-run findings row 3). Both are found there; a file that cannot run is no install.
     #[test]
-    fn launcher_cache_keeps_parallel_successes_and_only_current_versions() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("checks.json");
-        let mut cfg = Config::default();
-        cfg.harnesses.clear();
-        for name in ["first", "second"] {
-            let binary = dir.path().join(name);
-            std::fs::write(&binary, "version one").unwrap();
-            let profile = serde_json::from_value(serde_json::json!({
-                "argv": [binary, "claude", "proxy"]
-            }))
-            .unwrap();
-            cfg.harnesses.insert(name.into(), profile);
+    fn codex_and_claude_from_their_own_installers_are_found_in_local_bin() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["codex", "claude", "agy"] {
+            let file = bin.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &[], name),
+                Some(file.to_string_lossy().into_owned()),
+                "{name}"
+            );
         }
-        let calls = AtomicUsize::new(0);
-        let probe = |_: &[String]| {
-            calls.fetch_add(1, Ordering::Relaxed);
-            Ok(())
+        std::fs::write(bin.join("opencode"), "").unwrap();
+        assert_eq!(super::native_install_in(Some(home.path()), &[], "opencode"), None);
+        assert_eq!(super::native_install_in(Some(home.path()), &[], "cursor-agent"), None);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(super::native_install_in(Some(empty.path()), &[], "codex"), None);
+    }
+
+    /// OpenCode's own installer puts `opencode` in `~/.opencode/bin` (and bun in `~/.bun/bin`), which
+    /// a login PATH does not list: it must still be found (ask c-b1c4bf40e6, "opencode shows as
+    /// unavailable ... even though i have it"). A file that cannot run is no install.
+    #[test]
+    fn opencode_from_its_own_installer_is_found_outside_the_login_path() {
+        for dir in [".opencode/bin", ".bun/bin"] {
+            let home = tempfile::tempdir().unwrap();
+            let bin = home.path().join(dir);
+            std::fs::create_dir_all(&bin).unwrap();
+            let file = bin.join("opencode");
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &[], "opencode"),
+                None,
+                "{dir} not runnable"
+            );
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &[], "opencode"),
+                Some(file.to_string_lossy().into_owned()),
+                "{dir}"
+            );
+        }
+    }
+
+    /// Leo, 2026-11-30: "opencode shows as unavailable for some reason evne though i have it".
+    /// OpenCode's installer puts `opencode` in `~/.opencode/bin` and lists it only in `.zshrc`; a
+    /// daemon whose login-PATH read missed it found no `opencode`, and the picker said not installed.
+    /// Every harness in an installer's own directory (OpenCode's, bun's, npm's user prefix, mise's
+    /// shims, Homebrew) is found without the login PATH; a file that cannot run, or a name with a
+    /// slash, is not.
+    #[test]
+    fn a_harness_in_an_installers_own_dir_is_found_without_the_login_path() {
+        let home = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        let install = |dir: &std::path::Path, name: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = dir.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file.to_string_lossy().into_owned()
         };
-        verify_launchers_cached(&mut cfg, None, &cache, &probe);
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
-        verify_launchers_cached(&mut cfg, None, &cache, &probe);
-        assert_eq!(calls.load(Ordering::Relaxed), 2, "warm launch reran a successful probe");
-        std::fs::write(dir.path().join("first"), "version two is a different size").unwrap();
-        verify_launchers_cached(&mut cfg, None, &cache, &probe);
-        assert_eq!(calls.load(Ordering::Relaxed), 3, "only the changed binary is reprobed");
-        cfg.harnesses.remove("second");
-        verify_launchers_cached(&mut cfg, None, &cache, &probe);
-        let keys: std::collections::BTreeSet<String> =
-            serde_json::from_slice(&std::fs::read(cache).unwrap()).unwrap();
-        assert_eq!(keys.len(), 1, "old versions and removed launchers grew the cache");
-        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        let cases = [
+            (".opencode/bin", "opencode"),
+            (".bun/bin", "pi-acp"),
+            (".npm-global/bin", "gemini"),
+            (".local/share/mise/shims", "codex-acp"),
+            (".cargo/bin", "grok"),
+        ];
+        for (dir, name) in cases {
+            let file = install(&home.path().join(dir), name);
+            let system = [brew.path().to_str().unwrap()];
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &system, name),
+                Some(file),
+                "{dir}"
+            );
+        }
+        let system = [brew.path().to_str().unwrap()];
+        let hermes = install(brew.path(), "hermes");
+        assert_eq!(super::native_install_in(Some(home.path()), &system, "hermes"), Some(hermes));
+        assert_eq!(super::native_install_in(None, &system, "opencode"), None);
+        std::fs::write(brew.path().join("omp"), "").unwrap();
+        assert_eq!(super::native_install_in(Some(home.path()), &system, "omp"), None);
+        assert_eq!(
+            super::native_install_in(Some(home.path()), &system, ".opencode/bin/opencode"),
+            None
+        );
+    }
+
+    /// A Cloud image keeps `claude` in `/opt/cmux/current/bin`, which only a login shell lists on
+    /// PATH: with the login-shell read timed out, a just-booted machine refused the start as "Claude
+    /// (`claude`) isn't installed on that machine" (production probe 2026-11-26T15:20:44Z). The
+    /// image directory finds it; a file that cannot run, or a name with a slash, does not.
+    #[test]
+    fn a_harness_in_the_cloud_image_dir_is_found_without_the_login_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("claude");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            super::image_install_in(dir.path(), "claude"),
+            Some(file.to_string_lossy().into_owned())
+        );
+        std::fs::write(dir.path().join("codex"), "").unwrap();
+        assert_eq!(super::image_install_in(dir.path(), "codex"), None);
+        assert_eq!(super::image_install_in(dir.path(), "../claude"), None);
+        assert_eq!(super::image_install_in(dir.path(), "opencode"), None);
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "launchers_cache_tests.rs"]
+mod cache_tests;

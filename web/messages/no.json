@@ -527,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "Betalingsmåten er oppdatert, og den utestående betalingen er gjennomført.",
+        "payment_failed": "Den nye betalingsmåten er lagret, men den utestående betalingen ble avvist. Prøv et annet kort.",
         "team_admin_required": "Bare teamadministratorer kan administrere faktureringen for dette teamet.",
         "team_not_found": "Det teamet er ikke tilgjengelig. Du kan ha forlatt det, eller det er slettet.",
         "authorization_unavailable": "Kunne ikke kontrollere teamtillatelsene. Prøv igjen om litt.",
@@ -3363,7 +3365,8 @@
       "darkArt": "Mørk kunst",
       "museumIcons": "Museumsikoner",
       "calm": "Rolig",
-      "dore": "Doré"
+      "dore": "Doré",
+      "eastAsian": "Østasiatisk maleri"
     }
   },
   "testimonials": {
@@ -3474,6 +3477,7 @@
     "brandPage": "Merkevareressurser"
   },
   "afterSignIn": {
+    "confirmBody": "Fortsett bare hvis du nettopp startet innloggingen fra denne appen.",
     "title": "Logget på cmux",
     "body": "Hvis cmux ikke åpnet automatisk, bruk knappen nedenfor.",
     "button": "Gå tilbake til cmux",
@@ -5494,7 +5498,9 @@
     "errorInvalidTotp": "Tofaktorkoden er ikke gyldig.",
     "errorSignUpNotAllowed": "Nye kontoer kan ikke opprettes akkurat nå.",
     "errorPasskey": "Innlogging med passnøkkel ble ikke fullført. Prøv igjen eller bruk en annen metode.",
-    "errorGeneric": "Noe gikk galt. Prøv igjen."
+    "errorGeneric": "Noe gikk galt. Prøv igjen.",
+    "errorRedirectNotAllowed": "Påloggingsadressen til denne builden er ikke tillatt på {backend}.",
+    "backendDevelopment": "utviklingsbackenden"
   },
   "MobileRelease106": {
     "title": "Nytt i 1.0.6",
@@ -5530,5 +5536,15 @@
     "unavailableTitle": "Vi kunne ikke bekrefte innloggingen din",
     "unavailableBody": "Innloggingstjenesten vår er opptatt. Vent noen sekunder, og åpne invitasjonen igjen. Du trenger ikke å logge inn på nytt.",
     "retry": "Prøv igjen"
+  },
+  "connected": {
+    "title": "Du er logget på {app}",
+    "titleGeneric": "Du er logget på",
+    "errorTitle": "Kunne ikke logge på {app}",
+    "errorTitleGeneric": "Påloggingen ble ikke fullført",
+    "body": "Gå tilbake til cmux for å fortsette.",
+    "errorBody": "Gå tilbake til cmux og prøv igjen.",
+    "button": "Tilbake til cmux",
+    "closeHint": "Du kan lukke denne fanen."
   }
 }

@@ -11,7 +11,8 @@
 //! and nothing is written.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 
 /// What decides whether Codex can authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,106 +116,57 @@ pub(crate) fn from_config(config: &toml::Table, env: &BTreeMap<String, String>) 
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ProviderAuth, codex_home, from_config, provider_auth};
-    use std::collections::BTreeMap;
+/// The gateway launchers that run Codex on a route of their own, by the names
+/// `codex_app_server::is_launcher` knows them (`sr2 codex ...`, `subrouter2 codex ...`).
+const ROUTERS: [&str; 2] = ["sr2", "subrouter2"];
 
-    fn auth(config: &str, env: &[(&str, &str)]) -> ProviderAuth {
-        let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        from_config(&config.parse().expect("test config"), &env)
+/// The most of a wrapper script read for its route: a wrapper is a page or two of shell.
+const WRAPPER_READ_LIMIT: u64 = 64 * 1024;
+
+/// Whether `program` (the `codex` a harness runs, as found on disk) sends Codex through a route of
+/// its own instead of the ChatGPT sign-in, so `codex login status` says "Not logged in" while
+/// Codex works (cmux#79890): a gateway launcher itself ([`ROUTERS`]), or a script (`#!`) whose
+/// commands run one or set `model_provider` (the cmux-codex wrapper at `~/.local/bin/codex`
+/// runs every Codex through `sr2 codex`). A launcher a script names counts only when `found`
+/// finds it, as the wrapper runs unrouted without it. Comment lines are not commands. Reads at
+/// most [`WRAPPER_READ_LIMIT`] bytes of the file; nothing is run.
+pub(crate) fn wrapper_route(program: &Path, found: impl Fn(&str) -> bool) -> Option<String> {
+    let stem = program.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    if ROUTERS.contains(&stem) {
+        return Some(format!("Codex runs through the `{stem}` gateway, which routes it"));
     }
-
-    fn configured(a: &ProviderAuth) -> bool {
-        matches!(a, ProviderAuth::Configured(_))
+    let real = std::fs::canonicalize(program).ok()?;
+    let mut head = Vec::new();
+    std::fs::File::open(&real).ok()?.take(WRAPPER_READ_LIMIT).read_to_end(&mut head).ok()?;
+    if !head.starts_with(b"#!") {
+        return None;
     }
-
-    #[test]
-    fn default_and_openai_use_the_openai_sign_in() {
-        assert_eq!(auth("", &[]), ProviderAuth::OpenAiLogin);
-        assert_eq!(auth("model = \"gpt-5\"\n", &[]), ProviderAuth::OpenAiLogin);
-        assert_eq!(auth("model_provider = \"openai\"\n", &[]), ProviderAuth::OpenAiLogin);
-        // A same-named table cannot replace Codex's own provider.
-        let shadow = "model_provider = \"openai\"\n[model_providers.openai]\nexperimental_bearer_token = \"t\"\n";
-        assert_eq!(auth(shadow, &[]), ProviderAuth::OpenAiLogin);
-    }
-
-    /// The sr layout on the capture minis (hq#2569 #2): a custom provider with
-    /// a bearer token. `codex login status` says "Not logged in" there.
-    #[test]
-    fn a_custom_provider_with_a_bearer_token_is_configured() {
-        let config = "model_provider = \"subrouter\"\n[model_providers.subrouter]\nname = \"Subrouter\"\nbase_url = \"http://127.0.0.1:31415/v1\"\nexperimental_bearer_token = \"secret\"\nwire_api = \"responses\"\n";
-        let a = auth(config, &[]);
-        assert!(configured(&a), "{a:?}");
-        let ProviderAuth::Configured(detail) = a else { unreachable!() };
-        assert!(detail.contains("subrouter") && !detail.contains("secret"), "{detail}");
-        // An empty token is no token.
-        let empty = "model_provider = \"x\"\n[model_providers.x]\nexperimental_bearer_token = \" \"\nenv_key = \"X_KEY\"\n";
-        assert!(matches!(auth(empty, &[]), ProviderAuth::Missing(_)));
-    }
-
-    #[test]
-    fn an_env_key_counts_only_when_set() {
-        let config = "model_provider = \"router\"\n[model_providers.router]\nbase_url = \"https://r.example/v1\"\nenv_key = \"ROUTER_KEY\"\n";
-        assert!(configured(&auth(config, &[("ROUTER_KEY", "k")])));
-        assert!(matches!(auth(config, &[]), ProviderAuth::Missing(_)));
-        assert!(matches!(auth(config, &[("ROUTER_KEY", "  ")]), ProviderAuth::Missing(_)));
-    }
-
-    #[test]
-    fn an_auth_command_or_no_credential_is_configured() {
-        let command = "model_provider = \"c\"\n[model_providers.c]\nbase_url = \"https://c/v1\"\n[model_providers.c.auth]\ncommand = \"print-token\"\n";
-        assert!(configured(&auth(command, &[])));
-        let open = "model_provider = \"proxy\"\n[model_providers.proxy]\nbase_url = \"http://127.0.0.1:8080/v1\"\n";
-        assert!(configured(&auth(open, &[])));
-        for local in ["oss", "ollama", "lmstudio"] {
-            assert!(configured(&auth(&format!("model_provider = \"{local}\"\n"), &[])), "{local}");
+    let text = String::from_utf8_lossy(&head);
+    let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("codex");
+    let commands = text.lines().map(str::trim).filter(|l| !l.starts_with('#'));
+    for line in commands {
+        if let Some(router) = ROUTERS.iter().find(|r| has_word(line, r))
+            && found(router)
+        {
+            return Some(format!(
+                "`{name}` runs Codex through the `{router}` gateway, which routes it"
+            ));
+        }
+        if has_word(line, "model_provider") {
+            return Some(format!("`{name}` runs Codex with a `model_provider` of its own"));
         }
     }
-
-    #[test]
-    fn requires_openai_auth_defers_to_the_sign_in() {
-        let config = "model_provider = \"azure\"\n[model_providers.azure]\nbase_url = \"https://a/v1\"\nrequires_openai_auth = true\nexperimental_bearer_token = \"t\"\n";
-        assert_eq!(auth(config, &[]), ProviderAuth::OpenAiLogin);
-    }
-
-    #[test]
-    fn the_active_profile_picks_the_provider() {
-        let config = "profile = \"sr\"\nmodel_provider = \"openai\"\n[profiles.sr]\nmodel_provider = \"subrouter\"\n[model_providers.subrouter]\nexperimental_bearer_token = \"t\"\n";
-        assert!(configured(&auth(config, &[])));
-        // A profile without its own provider keeps the top level's.
-        let plain = "profile = \"fast\"\nmodel_provider = \"subrouter\"\n[profiles.fast]\nmodel = \"o3\"\n[model_providers.subrouter]\nexperimental_bearer_token = \"t\"\n";
-        assert!(configured(&auth(plain, &[])));
-        let back = "profile = \"plain\"\nmodel_provider = \"subrouter\"\n[profiles.plain]\nmodel_provider = \"openai\"\n";
-        assert_eq!(auth(back, &[]), ProviderAuth::OpenAiLogin);
-    }
-
-    #[test]
-    fn an_undefined_provider_is_missing() {
-        assert!(matches!(auth("model_provider = \"nope\"\n", &[]), ProviderAuth::Missing(_)));
-    }
-
-    /// `CODEX_HOME` names the config read; a missing or broken config is
-    /// the OpenAI sign-in's case.
-    #[test]
-    fn codex_home_selects_the_config() {
-        let dir = std::env::temp_dir().join(format!("amx-codex-provider-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let env: BTreeMap<String, String> =
-            BTreeMap::from([("CODEX_HOME".into(), dir.display().to_string())]);
-        assert_eq!(codex_home(&env), Some(dir.clone()));
-        assert_eq!(provider_auth(&env), ProviderAuth::OpenAiLogin);
-        std::fs::write(dir.join("config.toml"), "not toml [").unwrap();
-        assert_eq!(provider_auth(&env), ProviderAuth::OpenAiLogin);
-        std::fs::write(
-            dir.join("config.toml"),
-            "model_provider = \"sr\"\n[model_providers.sr]\nexperimental_bearer_token = \"t\"\n",
-        )
-        .unwrap();
-        assert!(matches!(provider_auth(&env), ProviderAuth::Configured(_)));
-        let home: BTreeMap<String, String> = BTreeMap::from([("HOME".into(), "/u".into())]);
-        assert_eq!(codex_home(&home), Some(std::path::PathBuf::from("/u/.codex")));
-        let _ = std::fs::remove_dir_all(dir);
-    }
+    None
 }
+
+/// Whether `line` holds `word` with no letter, digit or `_` either side of it.
+fn has_word(line: &str, word: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    line.match_indices(word).any(|(at, _)| {
+        !part(line[..at].chars().next_back()) && !part(line[at + word.len()..].chars().next())
+    })
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "codex_provider_tests.rs"]
+mod tests;
