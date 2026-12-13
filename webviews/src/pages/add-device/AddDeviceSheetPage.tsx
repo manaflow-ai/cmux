@@ -9,6 +9,7 @@ import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
+import { Tooltip } from "../../ui/Tooltip";
 
 const PLATFORM_OPTIONS: readonly { id: AddDevicePlatformId; label: string }[] = [
   { id: "macOrLinux", label: "Mac or Linux" },
@@ -272,9 +273,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             ) : (
               <>
                 <div className="ad-cmd-well ad-cmd-well--solo">
-                  <code className="ad-cmd-well__code" title={snap.signedOutCommand}>
-                    {snap.signedOutCommand}
-                  </code>
+                  <Tooltip label={snap.signedOutCommand}>
+                    <code className="ad-cmd-well__code">{snap.signedOutCommand}</code>
+                  </Tooltip>
                 </div>
                 <Button
                   variant="solid"
@@ -409,9 +410,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               </div>
 
               <div className="ad-cmd-well">
-                <code className="ad-cmd-well__code" title={activeCmd}>
-                  {activeCmd}
-                </code>
+                <Tooltip label={activeCmd}>
+                  <code className="ad-cmd-well__code">{activeCmd}</code>
+                </Tooltip>
                 <Button variant="solid" size="md" onClick={() => void triggerCopy(copyTarget, copyTarget)}>
                   <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
                   <span>{cmdCopied ? "Copied" : "Copy"}</span>
@@ -761,9 +762,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-card">
               <span className="ad-card__label">Run in a terminal on the new machine</span>
               <div className="ad-cmd-well ad-cmd-well--solo">
-                <code className="ad-cmd-well__code" title={snap.platformCommand}>
-                  {snap.platformCommand}
-                </code>
+                <Tooltip label={snap.platformCommand}>
+                  <code className="ad-cmd-well__code">{snap.platformCommand}</code>
+                </Tooltip>
               </div>
             </div>
           ) : (

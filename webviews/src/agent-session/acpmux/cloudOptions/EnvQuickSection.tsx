@@ -29,6 +29,7 @@ import {
 } from "./envQuick";
 import type { CloudOptionsSectionProps } from "./types";
 import "./envQuickSection.css";
+import { Tooltip } from "../../../ui/Tooltip";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -482,12 +483,14 @@ export function EnvQuickSection({
             <div className="cloud-options-envq-title-group">
               <span className="cloud-options-envq-title">{t("cloudOptions.env.title")}</span>
               {scopeLabel && (
-                <span className="cloud-options-envq-scope" title={scopeLabel}>
-                  <span className="cloud-options-envq-scope-icon" aria-hidden="true">
-                    <Icon name={scopeIcon} size={12} />
+                <Tooltip label={scopeLabel}>
+                  <span className="cloud-options-envq-scope">
+                    <span className="cloud-options-envq-scope-icon" aria-hidden="true">
+                      <Icon name={scopeIcon} size={12} />
+                    </span>
+                    <span className="cloud-options-envq-name">{scopeLabel}</span>
                   </span>
-                  <span className="cloud-options-envq-name">{scopeLabel}</span>
-                </span>
+                </Tooltip>
               )}
             </div>
             <div className="cloud-options-envq-head-actions">
@@ -592,19 +595,20 @@ export function EnvQuickSection({
                         />
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            role="tab"
-                            className="cloud-options-envq-dir-tab"
-                            aria-selected={active}
-                            title={dir || "/"}
-                            data-envq-dir={dir || "/"}
-                            onClick={() => switchDirectory(dir)}
-                            onDoubleClick={() => startRenameDirectory(dir)}
-                          >
-                            <Icon name="folder" size={12} />
-                            <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
-                          </button>
+                          <Tooltip label={dir || "/"}>
+                            <button
+                              type="button"
+                              role="tab"
+                              className="cloud-options-envq-dir-tab"
+                              aria-selected={active}
+                              data-envq-dir={dir || "/"}
+                              onClick={() => switchDirectory(dir)}
+                              onDoubleClick={() => startRenameDirectory(dir)}
+                            >
+                              <Icon name="folder" size={12} />
+                              <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
+                            </button>
+                          </Tooltip>
                           {!isRoot && !readOnly && (
                             <Button
                               bare

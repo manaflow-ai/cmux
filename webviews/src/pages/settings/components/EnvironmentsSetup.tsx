@@ -55,6 +55,7 @@ import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
+import { Tooltip } from "../../../ui/Tooltip";
 
 /** The editor's client over the Settings page's host. */
 function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
@@ -2178,24 +2179,25 @@ function DirectoryEnvironmentValues({
                   />
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      role="tab"
-                      className="project-setup-dir-tab"
-                      aria-selected={active}
-                      title={dir || "/"}
-                      data-project-setup-dir={dir || "/"}
-                      onClick={() => selectDirectory(dir)}
-                      onDoubleClick={() => {
-                        if (isRoot) return;
-                        setAddingDir(false);
-                        setRenamingDir(dir);
-                        setRenameInput(dir);
-                      }}
-                    >
-                      <Icon name="folder" className="project-setup-dir-icon" />
-                      <span>{dir || "/"}</span>
-                    </button>
+                    <Tooltip label={dir || "/"}>
+                      <button
+                        type="button"
+                        role="tab"
+                        className="project-setup-dir-tab"
+                        aria-selected={active}
+                        data-project-setup-dir={dir || "/"}
+                        onClick={() => selectDirectory(dir)}
+                        onDoubleClick={() => {
+                          if (isRoot) return;
+                          setAddingDir(false);
+                          setRenamingDir(dir);
+                          setRenameInput(dir);
+                        }}
+                      >
+                        <Icon name="folder" className="project-setup-dir-icon" />
+                        <span>{dir || "/"}</span>
+                      </button>
+                    </Tooltip>
                     {!isRoot && (
                       <Button
                         bare
