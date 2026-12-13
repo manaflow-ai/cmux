@@ -221,8 +221,9 @@ fn run(scenario: &Scenario) -> Measured {
                     recorder.record(SSRC, packet.twcc_seq, due as i64);
                     missing.remove(&index);
                     if newest.is_none_or(|n| index > n) {
-                        for gap in newest.map_or(0, |n| n + 1)..index {
-                            if !sent[gap].arrived {
+                        let first = newest.map_or(0, |n| n + 1);
+                        for (gap, earlier) in sent.iter().enumerate().take(index).skip(first) {
+                            if !earlier.arrived {
                                 missing.insert(gap, due);
                             }
                         }
