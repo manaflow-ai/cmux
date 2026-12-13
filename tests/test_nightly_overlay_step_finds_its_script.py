@@ -9,73 +9,116 @@ docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
 from __future__ import annotations
 
 import os
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 SCRIPT = "scripts/ci/nightly-steps/use-local-cmux-infra.sh"
 
 
-def overlay_run_line() -> str:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    block = text.split("- &ci-infra-scripts-local", 1)[1].split("\n      - ", 1)[0]
-    match = re.search(r"^\s*run: (.+)$", block, re.M)
-    assert match, "the &ci-infra-scripts-local step has no one-line run"
-    return match.group(1)
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 class OverlayStepFindsItsScript(unittest.TestCase):
-    def run_step(self, workspace: Path) -> subprocess.CompletedProcess[str]:
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "GITHUB_WORKSPACE": str(workspace),
-            "GITHUB_ENV": str(workspace / ".github_env"),
-            "RUNNER_TEMP": str(workspace / ".tmp"),
-            "HOME": str(workspace / ".home"),
-            "CMUX_INFRA_LOCAL_DIR": str(workspace / ".none"),
-            "GLAEDA_GIT_MIRROR_DIR": str(workspace / ".none"),
-        }
-        (workspace / ".tmp").mkdir()
-        return subprocess.run(
-            ["bash", "-e", "-c", overlay_run_line()], cwd=workspace, env=env, text=True, capture_output=True, timeout=60
-        )
+    def test_local_overlay_runs_without_a_root_checkout(self) -> None:
+        # PR #75047 ran a script present in a full checkout but missing from the preflight
+        # archive and from the picker's workspace root. Exercise the actual YAML steps.
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        sha = git(ROOT, "rev-parse", "HEAD")
+        objects = git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        for layout in ("mirror", "sparse", "picker"):
+            job = "pick-nightly-build-runner" if layout == "picker" else "runner-preflight"
+            steps = jobs[job]["steps"]
+            overlay = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                workspace = root / "workspace"
+                workspace.mkdir()
+                host = root / "host"
+                env = git_fixture_env.fixture_env({
+                    "PATH": os.environ["PATH"], "HOME": tmp, "RUNNER_TEMP": tmp, "GITHUB_WORKSPACE": str(workspace),
+                    "GITHUB_REF": "refs/heads/nightly-next", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                    "GITHUB_JOB": job, "GITHUB_SHA": sha, "GITHUB_ENV": str(root / "env"), "GITHUB_OUTPUT": str(root / "out"),
+                    "CMUX_INFRA_LOCAL_DIR": str(host), "GLAEDA_GIT_MIRROR_DIR": tmp, "RUNNER_TOOL_CACHE": tmp,
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+                })
+                # The fixture reads this checkout's objects, never a remote or the runner's repository.
+                env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
 
-    def with_script_at(self, prefix: str) -> subprocess.CompletedProcess[str]:
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = Path(tmp)
-            if prefix is not None:
-                dest = ws / prefix / SCRIPT
-                dest.parent.mkdir(parents=True)
-                shutil.copy(ROOT / SCRIPT, dest)
-            return self.run_step(ws)
+                def run(*args, cwd=workspace, stdin=None):
+                    result = subprocess.run(args, cwd=cwd, env=env, input=stdin, text=True, capture_output=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    return result.stdout
 
-    def test_runs_the_root_copy(self) -> None:
-        out = self.with_script_at("")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("cmux-infra local overlay", out.stdout)
+                if layout == "mirror":
+                    checkout = workspace
+                    git_fixture_env.init_repo(root / "cmux.git", "--bare", cwd=root, env=env)
+                    (root / "cmux.git/glaeda-verified").touch()
+                    read = next(s for s in steps if s.get("id") == "preflight-src")
+                    self.assertLess(steps.index(read), steps.index(overlay))
+                    # Keep a runner's real Linux mirror out of this isolated replay.
+                    command = read["run"].replace("/var/lib/cmux-git", '"$RUNNER_TEMP/no-linux-mirror"')
+                    self.assertIn("git mirror", run("bash", "-eo", "pipefail", "-c", command))
+                    self.assertIn("ok=true", (root / "out").read_text().splitlines())
+                else:
+                    action = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+                    self.assertLess(steps.index(action), steps.index(overlay))
+                    inputs = action["with"]
+                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
+                    checkout = workspace / inputs.get("path", "")
+                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout == "picker" else workspace)
+                    git_fixture_env.init_repo(checkout, env=env)
+                    cone = "--no-cone" if str(inputs.get("sparse-checkout-cone-mode")).lower() == "false" else "--cone"
+                    run("git", "sparse-checkout", "set", cone, "--stdin", cwd=checkout, stdin=inputs["sparse-checkout"])
+                    run("git", "checkout", "-q", "--detach", sha, cwd=checkout)
 
-    def test_runs_a_copy_under_a_side_checkout(self) -> None:
-        out = self.with_script_at(".publish-tooling")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertNotIn("no copy of", out.stdout)
-        self.assertIn("cmux-infra local overlay", out.stdout)
+                script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
+                target = checkout / "scripts/ci" / script
+                original = target.read_bytes()
+                command = ("bash", "-eo", "pipefail", "-c", overlay["run"])
+                env["CI_INFRA_PIN"] = "1" * 40
+                self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
+                self.assertIn("no local copy", run(*command))
+                self.assertEqual(target.read_bytes(), original)
+                del env["CI_INFRA_PIN"]
+                # A reused picker workspace can also have a stale copy at the root.
+                stale = workspace if layout == "picker" else workspace / "unrelated"
+                helper = stale / SCRIPT
+                helper.parent.mkdir(parents=True)
+                helper.write_text("exit 47\n")
+                stale_target = stale / "scripts/ci" / script
+                stale_target.write_text("unrelated")
+                source = host / "scripts/ci" / script
+                source.parent.mkdir(parents=True)
+                source.write_text("local overlay")
+                run(*command)
+                self.assertEqual(target.read_text(), "local overlay")
+                self.assertEqual(stale_target.read_text(), "unrelated")
 
-    def test_no_copy_is_not_a_failure(self) -> None:
-        out = self.with_script_at(None)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("no copy of use-local-cmux-infra.sh", out.stdout)
-
-    def test_runner_preflight_reads_the_script(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("\n  runner-preflight:\n", 1)[1].split("\n  nightly-handoff-gate:\n", 1)[0]
-        files = re.search(r"files=\((.*)\)", job)
-        self.assertIsNotNone(files)
-        self.assertIn('"$ci/nightly-steps/use-local-cmux-infra.sh"', files.group(1))
+                # A broken or omitted required helper must not silently fall back to a stale copy.
+                required = checkout / SCRIPT
+                required.write_text("exit 29\n")
+                for state in ("broken", "missing"):
+                    if state == "missing":
+                        required.unlink()
+                    result = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=10)
+                    self.assertNotIn(result.returncode, (0, 47), state)
+                if layout == "picker":
+                    env["GITHUB_REF"] = "refs/heads/main"  # This ref intentionally skips checkout.
+                    run(*command)
 
 
 if __name__ == "__main__":
