@@ -136,13 +136,6 @@ env:
   RELAY_HOST_SUFFIX: debussy.workers.dev
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cloudflare-relay
-      public: true
-
   cloudflare-relay:
     name: Cloudflare Durable Object relay
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -154,7 +147,6 @@ jobs:
     defaults:
       run:
         working-directory: cmux-tui/relays/cloudflare-do
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -163,15 +155,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -289,7 +275,6 @@ jobs:
       production: ${{ steps.plan.outputs.production }}
       journeys: ${{ steps.plan.outputs.journeys }}
       migrations_changed: ${{ steps.plan.outputs.migrations_changed }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -298,17 +283,12 @@ jobs:
             cmux-tui/relays/cloudflare-do
             cmux-tui/crates/cmux-remote-protocol
             scripts/ci
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The plan's ordering guard needs the served commits' ancestry: feat-cmux-next's history alone, not
       # checkout's fetch-depth 0 of every branch and tag (it stalled and failed plan, job 137746568589).
       - name: Fetch feat-cmux-next's history without blobs
@@ -416,6 +396,7 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
+            .github/actions/ci-infra-lay
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
@@ -427,19 +408,14 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "${{ github.workspace }}/.relay-tools/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "${{ github.workspace }}/.relay-tools/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -447,15 +423,9 @@ jobs:
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -498,16 +468,9 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.plan.outputs.mode != 'version'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "cmux-tui/relays/cloudflare-do/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "needs.plan.outputs.mode != 'version'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "cmux-tui/relays/cloudflare-do/scripts/ci" 2>/dev/null || true
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -533,15 +496,9 @@ jobs:
             "$WORKER" "$previous" "$previous" >> "$GITHUB_STEP_SUMMARY"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: ".relay-tools/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x ".relay-tools/scripts/ci" 2>/dev/null || true
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -629,10 +586,8 @@ jobs:
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux cmux-tui build dependencies
         run: |
@@ -644,15 +599,9 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
@@ -705,15 +654,9 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build Linux cmux-tui for the journeys
         working-directory: cmux-tui
         env:
@@ -764,21 +707,16 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -827,21 +765,16 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -941,6 +874,7 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
+            .github/actions/ci-infra-lay
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
@@ -952,19 +886,14 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "${{ github.workspace }}/.relay-tools/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "${{ github.workspace }}/.relay-tools/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -972,15 +901,9 @@ jobs:
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -1023,16 +946,9 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.plan.outputs.mode != 'version'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "cmux-tui/relays/cloudflare-do/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "needs.plan.outputs.mode != 'version'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "cmux-tui/relays/cloudflare-do/scripts/ci" 2>/dev/null || true
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -1058,15 +974,9 @@ jobs:
             "$WORKER" "$previous" "$previous" >> "$GITHUB_STEP_SUMMARY"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: ".relay-tools/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x ".relay-tools/scripts/ci" 2>/dev/null || true
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -1141,6 +1051,7 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
@@ -1153,15 +1064,9 @@ jobs:
           path: ${{ runner.temp }}/cloud-journey
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1214,6 +1119,7 @@ jobs:
           sparse-checkout: |
             cmux-tui/relays/cloudflare-do
             scripts/ci/api_call_log
+            .github/actions/ci-infra-lay
       # The sparse checkout above names only the relay: read the pins (.node-version*) of this
       # workflow's own commit, so setup-node never fails before the rollback runs.
       - name: Check out the Node pins
@@ -1226,19 +1132,14 @@ jobs:
             /.node-version*
             /.gitmodules
             scripts/ci/toolchain-r2.sh
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
