@@ -637,6 +637,41 @@ def hub_brief(st):
     return out
 
 
+# Where a Mac Screen pane's connect stopped (mac_screen.state, debug.mac_screen tab rows).
+PANE_BRIEF_FIELDS = ("state", "phase", "connected", "has_frame", "hub_phase", "hub_reason", "error",
+                     "connect_stage", "waits_to_show", "scope", "session_scope", "hub_approval", "path",
+                     "transport", "window_id")
+
+
+def pane_brief(row):
+    """The connect fields of pane row ROW, strings cut to 200 chars (the no-frame failure's evidence)."""
+    row = row if isinstance(row, dict) else {}
+    return {k: (v[:200] if isinstance(v, str) else v) for k, v in row.items() if k in PANE_BRIEF_FIELDS}
+
+
+def share_blocker(host_row, viewer_row, device):
+    """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
+    hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
+    viewer's hub row VIEWER_ROW must list DEVICE online and shared: a viewer that opens before
+    its own list has the host does not know it as the person's own Mac, so macScreen.open asks
+    for less than full control or stops at the Connect card, and no frame comes."""
+    host_row = host_row if isinstance(host_row, dict) else {}
+    if host_row.get("sharing") is False:
+        why = {k: host_row.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote", "last_error")
+               if k in host_row}
+        return f"the host app does not share its screen {json.dumps(why, sort_keys=True)}"
+    devices = (viewer_row if isinstance(viewer_row, dict) else {}).get("devices") or []
+    row = next((d for d in devices if isinstance(d, dict) and d.get("id") == device), None)
+    if row is None:
+        listed = sorted(str(d.get("id")) for d in devices if isinstance(d, dict))
+        return f"the viewer's hub does not list the host device {device} (it lists {listed})"
+    if not row.get("online"):
+        return f"the viewer's hub lists the host device {device} offline"
+    if not row.get("shared"):
+        return f"the viewer's hub lists the host device {device} as not shared"
+    return None
+
+
 def hub_not_ready(st, release):
     """Why the app viewer's hub row ST never ran with this device registered, naming the step
     that stopped. A Release viewer (NIGHTLY, a side copy) is signed in through its own token
@@ -3623,9 +3658,7 @@ class Orchestrator:
         if a.app_host_device:
             return a.app_host_device, "--app-host-device"
         if a.app_host_app:
-            st = self.app_rpc(self.host, a.app_host_app, "debug.device_hub", {"action": "state"})
-            if "method_not_found" in str(st.get("error") or ""):  # a Release host: every build's hub row
-                st = self.app_rpc(self.host, a.app_host_app, APP_STATE_METHOD, {}).get("hub") or {}
+            st = self.host_hub()
             if st.get("this_device"):
                 return st["this_device"], "--app-host-app this_device"
             raise RuntimeError(f"the host app has no hub device id: {st}")
@@ -3637,6 +3670,31 @@ class Orchestrator:
             raise RuntimeError(f"no single online shared hub device named {name!r} "
                                f"(pass --app-host-device): {st.get('devices')}")
         return hits[0]["id"], f"hub device named {name!r}"
+
+    def host_hub(self):
+        """The host app's (--app-host-app) device hub row: `debug.device_hub state` (DEV), or a
+        Release app's `mac_screen.state` hub row (this_device, registered, sharing, ...)."""
+        a = self.a
+        st = self.app_rpc(self.host, a.app_host_app, "debug.device_hub", {"action": "state"})
+        if "method_not_found" in str(st.get("error") or ""):  # a Release host: every build's hub row
+            st = self.app_rpc(self.host, a.app_host_app, APP_STATE_METHOD, {}).get("hub") or {}
+        return st if isinstance(st, dict) else {}
+
+    def wait_viewable(self, device, rec):
+        """Waits up to HUB_WAIT for the host app to share and the viewer's hub to list DEVICE
+        online and shared (share_blocker), so the connect asks for a Mac the viewer knows as the
+        person's own. Raises naming what was still missing."""
+        why = [None]
+
+        def viewable():
+            host = self.host_hub() if self.a.app_host_app else {}
+            rec["host_sharing"] = {k: host.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote")
+                                   if k in host}
+            why[0] = share_blocker(host, self.viewer_hub(), device)
+            return why[0] is None
+
+        if not self.until(self.HUB_WAIT, viewable, 2):
+            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}")
 
     def open_app_pane(self, rec):
         """Launch the app viewer, open a full-control Mac Screen pane to the host through the
@@ -3668,6 +3726,7 @@ class Orchestrator:
             raise RuntimeError(hub_not_ready(seen[0], self.app_release))
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
+        self.wait_viewable(device, rec)
 
         def tabs():
             return {t["tab"] for t in self.pane_rows()}
@@ -3712,8 +3771,11 @@ class Orchestrator:
             raise RuntimeError("the Release app's mac_screen.state has no window_id (a NIGHTLY before "
                                "the pane's window fields): observe cannot find its window")
         if not row:
+            rec["pane"] = pane_brief(last[0])
+            hint = "" if a.app_host_app else ", or pass --app-host-app"
             raise RuntimeError("the app's Mac Screen pane showed no frame of the host in "
-                               f"{a.timeout:g} s (approve it on the host, or pass --app-host-app)")
+                               f"{a.timeout:g} s (approve it on the host{hint}); the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}")
         if row.get("session_scope") != "full":
             raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
         if row.get("window_on_primary_display") is False:
