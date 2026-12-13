@@ -12,7 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 stage() {
-  local build="$1" sha="$2" source="$3" dir="$root/$1" app bundle version commit
+  local build="$1" sha="$2" source="$3" dir="$root/$1" app bundle version commit assessment
   echo "Verifying $build"
   mkdir -p "$dir/h/Library/Application Support" "$dir/h/Library/Preferences" "$dir/h/Library/Caches" "$dir/h/Library/Logs" "$dir/t" "$dir/m"
   curl -fsSL --retry 2 --max-time 150 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
@@ -26,8 +26,13 @@ stage() {
   version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
   commit="$(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$app/Contents/Info.plist")"
   [[ "$bundle" == com.cmuxterm.app.nightly && "$version" == "$build" && "$commit" =~ ^[a-f0-9]{7,40}$ && "$source" == "$commit"* ]]
-  xcrun stapler validate "$app"
-  spctl -a -vv --type execute "$app"
+  # Same notary policy as the scheduled canary at 275cae5. A single-round
+  # build has a DMG ticket and requires Gatekeeper's explicit app verdict.
+  assessment="$(spctl -a -vv --type execute "$app" 2>&1)" || { printf '%s\n' "$assessment"; exit 1; }
+  printf '%s\n' "$assessment"
+  if ! xcrun stapler validate "$app"; then
+    grep -Fq 'source=Notarized Developer ID' <<<"$assessment" || exit 1
+  fi
   ditto "$app" "$dir/cmux NIGHTLY.app"
   codesign --verify --deep --strict "$dir/cmux NIGHTLY.app"
   spctl -a -vv --type execute "$dir/cmux NIGHTLY.app"
