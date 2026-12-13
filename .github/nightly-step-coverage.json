@@ -1052,6 +1052,10 @@
         }
       },
       "verify-signed-nightly": {
+        "Empty the signed app and daemon asset download directories": {
+          "plumbing": true,
+          "note": "rm -rf of the two download directories so a file an earlier job left on a persistent Mac is never verified as this run's; no product check"
+        },
         "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
@@ -1106,6 +1110,10 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Empty the final DMG download directory": {
+          "plumbing": true,
+          "note": "rm -rf of the DMG download directory so a DMG an earlier job left on a persistent Mac is never verified as this run's; no product check"
+        },
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
