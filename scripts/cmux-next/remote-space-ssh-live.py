@@ -1067,8 +1067,15 @@ def outage():
     """The link drop: the ssh process of the carrier, ended by its pid, with a decoy on this Mac's PORT."""
     decoy, S["decoy_log"] = mac_static_server("DECOY-ON-THE-GUI-MAC")
     procs["decoy"] = decoy
-    carrier, ssh_proc = carrier_ssh()
+    # rs-int-20 run 3: one lookup found no ssh under the app while the chat had just used the link; look again for 15 s.
+    carrier, ssh_proc = wait(lambda: (lambda found: found if found[1] else None)(carrier_ssh()), "the link's ssh process", 15) or (None, None)
     note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
+    if not ssh_proc:
+        tree = [r[:3] for r in descendants(app.pid)][:40]
+        for lane, cid in (("terminal", "T5"), ("browser", "B8")):
+            record(lane, cid, "UNVERIFIED", why="no ssh process of the host link under the app: the link drop was not made",
+                   link=link_state()[:2], app_tree=tree)
+        return
     S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
     dropped = S["dropped"] = time.time()
     os.kill(ssh_proc[0], 15)
