@@ -221,6 +221,46 @@ impl HubCarrier {
         }
     }
 
+    /// Open the `lane` kept circuit to `daemon` on the punched connection that just connected,
+    /// while the far side still waits for its handshake. The far side's acceptor gives a punched
+    /// connection `timings.handshake` (10 s) and drops it unhandshaken. Parked for the next dial,
+    /// which on a kept lane whose relay circuit is live comes minutes later, it was dead by then:
+    /// the far side logged "a circuit's handshake took over 10000 ms; dropped", the dial's open
+    /// failed, the miss held the machine off the punch (doubling to an hour), and every call rode
+    /// the relay although the punch had connected.
+    pub(super) async fn keep_punched(&self, daemon: &str, lane: CircuitLane) {
+        let slot = self.direct.kept.slot(daemon, lane);
+        let mut kept = slot.lock().await;
+        if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
+            return;
+        }
+        // A dial that took the punched connection first opened it already.
+        let (mux, said, _stages) = match self.open_kept(daemon, lane, Path::Punched).await {
+            Ok(opened) => opened,
+            Err(e) => {
+                tracing::info!("hub carrier punch: {daemon}'s kept circuit not opened now ({e})");
+                return;
+            }
+        };
+        match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok(Ok(Ok(()))) => {
+                tracing::info!("hub carrier punch: {daemon}'s {} circuit kept direct", lane.name());
+                self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
+                if kept.held {
+                    mux.hold();
+                }
+                kept.live = Some(mux);
+                kept.path = Some(Path::Punched);
+                kept.reopen_at = None;
+                kept.saved_since = None;
+            }
+            _ => {
+                mux.close().await;
+                self.direct.punch.miss(daemon);
+            }
+        }
+    }
+
     /// The iroh path's answer for a dial to `daemon` (`hub_carrier_iroh.rs`), once its kept
     /// circuit is open: a stream on it, or the far machine's own refusal. None (iroh off, the
     /// circuit still opening beside this dial, or the path failed, which holds the machine off

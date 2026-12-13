@@ -86,6 +86,28 @@ class ReturnSwitch(unittest.TestCase):
         self.assertEqual((s["wrong_frames"], s["blank_frames"]), (0, 0))
         self.assertEqual(s["to_content_ms"], 12.0)
 
+    def test_lossy_video_accepts_luma_noise_across_quantization_buckets(self):
+        def encoded(frame):
+            return bytes(value - 1 if value and value % 8 == 0 else value for value in frame)
+
+        frames = [(at(-50), self.old), (at(3), encoded(self.old)), (at(12), encoded(self.end))]
+        strict = judge.judge_switch(frames, MARK, W, FULL, FRAME_MS, reference=self.end)
+        self.assertIsNone(strict["to_content_ms"])
+
+        result = judge.judge_switch(frames, MARK, W, FULL, FRAME_MS, reference=self.end, lossy_content=True)
+        self.assertTrue(result["end_matches_reference"])
+        self.assertEqual(result["to_content_ms"], 12.0)
+        self.assertEqual((result["wrong_frames"], result["blank_frames"]), (0, 0))
+
+    def test_lossy_video_rejects_changed_and_shifted_content(self):
+        shifted = shifted_down(self.end, 3)
+        changed = bytes(value ^ 8 for value in self.end)
+        frames = [(at(-50), self.old), (at(8), shifted), (at(17), changed)]
+        result = judge.judge_switch(frames, MARK, W, FULL, FRAME_MS, reference=self.end, lossy_content=True)
+        self.assertFalse(result["end_matches_reference"])
+        self.assertIsNone(result["to_content_ms"])
+        self.assertEqual(result["shift_px"], 3)
+
 
 def strip_frame(tabs, content_seed=5):
     """A frame whose top 6 rows are a tab strip: background 40, each tab (x0, x1) drawn at 220."""
