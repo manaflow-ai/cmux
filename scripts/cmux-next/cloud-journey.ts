@@ -6340,7 +6340,10 @@ export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = ST
     // No creation time, no age: never picked.
     if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
     const active = at(r.last_active_at);
-    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    // Past LONG_JOURNEY_MS (the longest run that could still hold a spare) activity no longer keeps one: run 49088808412
+    // (2026-12-13 08:46Z) found quota_machines 20/20 with spares 3-19 h old reading "idle 0 min", because the idle clock
+    // counts an attached client, so they never aged out.
+    if (r.status !== "failed" && nowMs - made <= LONG_JOURNEY_MS && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
     const id = String(r.id ?? r.machine_id ?? "");
     if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
   }

@@ -27,6 +27,86 @@ enum ChatListEngine {
     static var trustsMeasures: Bool {
         UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
     }
+
+    /// `chat.cellFit` at `cell`: a SwiftUI row's cell is laid out before it measures itself
+    /// (`ChatRowCell.preferredLayoutAttributesFitting`). Developer builds only, read once a launch
+    /// (every sizing pass asks); `CMUX_MOBILE_CHAT_CELL_FIT` says it for one launch.
+    static let fitsCell: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_CELL_FIT"] { return asked == "cell" }
+        return DevSwitch.chatCellFit.current() == "cell"
+        #else
+        return false
+        #endif
+    }()
+
+    /// `chat.nativeKinds`: at `sized` and `more`, SwiftUI rows whose height their words decide take
+    /// it from a text measure (`ChatHostedHeights`); at `more` the person's steered message also
+    /// draws natively. Developer builds only, read once a launch; `CMUX_MOBILE_CHAT_NATIVE_KINDS`
+    /// says it for one launch.
+    enum NativeKinds: String { case today, sized, more }
+
+    static let nativeKinds: NativeKinds = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_NATIVE_KINDS"] { return NativeKinds(rawValue: asked) ?? .today }
+        return NativeKinds(rawValue: DevSwitch.chatNativeKinds.current()) ?? .today
+        #else
+        return .today
+        #endif
+    }()
+
+    static var moreNativeKinds: Bool { nativeKinds == .more }
+    static var sizesFromText: Bool { nativeKinds != .today }
+
+    /// `chat.openLand` at `together`: the rows a chat opens on are first drawn in the frame the
+    /// composer takes its place (`ChatTranscriptController.holdOpeningRows`). Developer builds
+    /// only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it for one launch.
+    static let landsOpenTogether: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_LAND"] { return asked == "together" }
+        return DevSwitch.chatOpenLand.current() == "together"
+        #else
+        return false
+        #endif
+    }()
+
+    /// `chat.openLand` at `resting`: while a chat's history is on its way the composer is drawn as it will rest
+    /// once the turns are in (collapsed), so the first rows are placed on the height the stack keeps
+    /// (`AgentChatBottomStack`). Developer builds only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it
+    /// for one launch.
+    static let opensResting: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_LAND"] { return asked == "resting" }
+        return DevSwitch.chatOpenLand.current() == "resting"
+        #else
+        return false
+        #endif
+    }()
+
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION=1` (`ChatTranscriptController.reducesMotion`).
+    static let benchFollowMotion = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION"] == "1"
+    #endif
+
+    /// `chat.openEmpty` at `known`: a chat its source knows to have no turn does not rest its composer for the
+    /// load (`AgentChatStore.opensEmpty`). Read once a launch; `CMUX_MOBILE_CHAT_OPEN_EMPTY` says it for one
+    /// DEBUG launch.
+    static let knowsEmptyAtOpen: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_EMPTY"] { return asked == "known" }
+        #endif
+        return DevSwitch.chatOpenEmpty.current() == "known"
+    }()
+
+    /// `chat.openArrival` at `rise`: a turn that begins under rows already drawn, inside the open window, is
+    /// risen to (`ChatTranscriptController.follow`). Read once a launch; `CMUX_MOBILE_CHAT_OPEN_ARRIVAL` says it
+    /// for one DEBUG launch.
+    static let risesToOpenArrival: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_ARRIVAL"] { return asked == "rise" }
+        #endif
+        return DevSwitch.chatOpenArrival.current() == "rise"
+    }()
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads
@@ -142,8 +222,26 @@ final class ChatSteadyHeights {
 
     /// The height `row` draws at in a cell `width` wide: the same content, margins and fitting
     /// call as the cell on screen (`ChatRowLookup.configure`, `ChatRowCell`).
-    func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat) -> CGFloat {
+    func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat, fromText: Bool = true) -> CGFloat {
+        // `devswitch.chat.nativeKinds` at `sized` or `more`: a row whose height its words decide builds no view here.
+        if fromText, ChatListEngine.sizesFromText,
+           let height = ChatHostedHeights.height(row, width: width - 40, category: host.traitCollection.preferredContentSizeCategory,
+                                                 disclosures: context.surface.disclosures) {
+            #if DEBUG
+            if ChatHostedCensus.isOn { ChatHostedCensus.fromText(row) }
+            if ChatHostedHeights.checks {
+                ChatHostedCensus.checked(row, fromText: height, measured: measure(row, context: context, width: width, fromText: false))
+            }
+            #endif
+            return height
+        }
         let start = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("row.measure", openMark) }
+        #if DEBUG
+        let census = ChatHostedCensus.isOn
+        let censusCpu = census ? ChatHostedCensus.cpuMs() : 0
+        #endif
         let key = row.hostedReuseKey
         let cell: ChatRowCell
         if let made = sizers[key] {
@@ -176,6 +274,13 @@ final class ChatSteadyHeights {
         let size = fit()
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
+        #if DEBUG
+        if census {
+            ChatHostedCensus.measured(row, cpuMs: ChatHostedCensus.cpuMs() - censusCpu,
+                                      accessibilitySize: cell.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+                                      disclosures: context.surface.disclosures)
+        }
+        #endif
         releaseSizersWhenIdle()
         return max(1, ceil(size.height))
     }
@@ -235,6 +340,8 @@ final class ChatSteadyHeights {
 
     fileprivate func frame() {
         let start = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("steady.frame", openMark) }
         let budget = isScrolling() ? Self.scrollBudget : Self.restBudget
         let width = width()
         if width > 0, let context = context() {
