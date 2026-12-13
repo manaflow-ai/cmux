@@ -161,6 +161,7 @@ import Testing
     }
 }
 
+#if os(iOS)
 /// A dial that never answers: the relaunched phone has no link to the Mac yet.
 private struct NoLinkYetDialer: MacLinkDialer {
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
@@ -278,6 +279,8 @@ private struct NoLinkYetDialer: MacLinkDialer {
             == KeptTerminals.Entry(account: userID, mac: "m1", tab: "s7", terminal: "term_a", directory: "/tmp/w"))
     }
 }
+
+#endif
 
 @Suite struct KeptTerminalsStoreTests {
     @Test func keepsTheNewestAndForgets() {
