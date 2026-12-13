@@ -50,4 +50,34 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
         assert_ne!(std::fs::metadata(&path).unwrap().ino(), ino, "new bytes replace it");
     }
+
+    /// The bytes this thread read (`rchar`): every `read`, a page-cached one too. The thread's,
+    /// not the process's: the tests beside it read in parallel.
+    #[cfg(target_os = "linux")]
+    fn thread_read() -> u64 {
+        let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+        let line = io.lines().find(|l| l.starts_with("rchar:")).unwrap();
+        line["rchar:".len()..].trim().parse().unwrap()
+    }
+
+    /// An equal save reads none of the file back: a god chat's restart saves its adoption
+    /// checkpoint (tens of MB) again, and a compare that read it whole made the restart's read
+    /// grow with the chat (degenerate lab, run 49060444925: god 25.2 MB against small 20.1 MB,
+    /// over 1.2x). Its bytes are known from the read or write before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_equal_save_reads_none_of_the_file() {
+        use std::os::unix::fs::MetadataExt;
+        const BIG: usize = 8 << 20;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("adoption-checkpoint.json");
+        let bytes: Vec<u8> = (0..BIG).map(|i| (i % 251) as u8).collect();
+        write_atomic_if_changed(&path, &bytes).unwrap();
+        let ino = std::fs::metadata(&path).unwrap().ino();
+        let read = thread_read();
+        write_atomic_if_changed(&path, &bytes).unwrap();
+        let again = thread_read() - read;
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), ino, "equal bytes: the file stays");
+        assert!(again < (BIG / 8) as u64, "an equal save read {again} B of an {BIG} B file");
+    }
 }
