@@ -921,7 +921,7 @@ fn connect_and_start(
                     if is_loopback {
                         peer.ip().to_canonical().is_loopback()
                     } else {
-                        egress::egress_ip_allowed(peer.ip())
+                        egress_ip_allowed(peer.ip())
                     }
                 });
                 if peer_ok {
