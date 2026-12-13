@@ -1,6 +1,6 @@
 // The transcript's Jump to latest mark as a theme slot (schemas/theme/slots.json `chat.jumpToBottom`):
 // what the glass circle above the composer draws inside itself, and how that mark arrives, rests and
-// answers a press. VirtualTranscript.tsx's JumpToLatest owns the button (its glass, place, fade, label
+// answers a press. transcript/JumpButtons.tsx's JumpToLatest owns the button (its glass, place, fade, label
 // and click); the slot draws only what is inside it.
 import { defineSlot } from "../registry";
 

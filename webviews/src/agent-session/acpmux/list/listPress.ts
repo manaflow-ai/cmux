@@ -3,7 +3,7 @@
 // the view stays where it is and the reply streams on under it. Written to the end at each chunk, the
 // text went away under the pointer before the reader could select it.
 //
-// The rule and its time are the shipped list's (VirtualTranscript.tsx `followDeferred`,
+// The rule and its time are the shipped list's (TranscriptView.tsx `followDeferred`,
 // conversation/userScroll.ts `isHeld` and `USER_SCROLL_INTENT_MS`): the hold lasts from the press
 // until the reader's input has been quiet for that time, and an explicit move to the latest row (Jump
 // to latest, a send, a wheel or a key down, the reader's scroll that reaches the end) follows through

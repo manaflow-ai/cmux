@@ -1,5 +1,5 @@
 // The anchored list's frame guard: the shipped list's rule (conversation/frameGuard.ts says how it
-// runs, VirtualTranscript.tsx `armFrameGuard` and `guardOffset` run it there). While the reader
+// runs, TranscriptView.tsx `armFrameGuard` and `guardOffset` run it there). While the reader
 // scrolls, the scroller's offset is read once more after every frame callback and before the frame
 // paints, and an offset that moved is handled as its scroll event would be, in the frame that paints it.
 //
