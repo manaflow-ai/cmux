@@ -2019,6 +2019,23 @@ jobs:
         with:
           bun-version: "1.4.4"
 
+      # A reused app skips the shared web-bundle path, but the one-job webview check still needs Bun.
+      - &one-restore-bun-webview
+        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && !env.LEFT_SLOT
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - &one-x26-webview
+        name: Set up Bun (cmux-next web bundles)
+        if: *one-webview-bun-if
+        uses: *a-setup-bun
+        with:
+          bun-version: "1.4.4"
+
       # Why: 2026-12-03-build-nightly-app-x26node.md
       - &x26node
         name: Read the build tree's Node pin (cmux-next web bundles)
@@ -6733,7 +6750,8 @@ jobs:
 
   # Why: pick-nightly-next-signer.md
   pick-nightly-next-signer:
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    # Choose when the signer can take the app, so a Release build cannot age the placement.
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-build, nightly-next-prebuild]
     if: >-
       !cancelled() && github.repository == 'manaflow-ai/cmux' &&
       (vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') &&
@@ -7223,8 +7241,8 @@ jobs:
       - *mobile-host-key
       - *mobile-host-cache
       - *x25
-      - *restore-bun-web-bundles
-      - *x26
+      - *one-restore-bun-webview
+      - *one-x26-webview
       - *x26node
       - *restore-node-web-bundles
       - *x27
@@ -7722,7 +7740,7 @@ jobs:
   # Why: 2026-12-05-shadow-release-publisher.md
   shadow-release-publisher:
     needs: [decide, nightly-next-one, publish-nightly]
-    if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next'
+    if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true')
     environment:
       name: ${{ needs.decide.outputs.environment }}
       deployment: false
@@ -7752,6 +7770,8 @@ jobs:
           R2_ENDPOINT: *next-r2-endpoint
           RUN_ID: ${{ github.run_id }}
           SHADOW_DEPTH: "40"
+          SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
+          SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
 
