@@ -121,8 +121,14 @@ jobs:
           pin: ${{ vars.CI_INFRA_PIN }}
       - name: Look for test paths in the complete diff
         id: candidates
+        env:
+          ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
         run: |
           set -euo pipefail
+          if [[ ! "$ROUTING_OVERLAY_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::ci-infra/stable did not load for test routing"
+            exit 1
+          fi
           # Both checkouts use GitHub's pull-request merge commit. Its first parent is the base, even when the
           # pull request's own head is a merge made by a base update.
           # The ci-stable overlay supplies deleted scripts/ci files. Route other deletions normally.
@@ -153,7 +159,10 @@ jobs:
           sparse-checkout: |
             /*
 
+      # Each attempt resolves ci-stable before routing, then lays that same commit over the full checkout.
+      # Keep the checkout's test files so the run exercises the changes under review.
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: full-overlay
         if: steps.candidates.outputs.full == 'true'
         timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
@@ -163,7 +172,15 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        run: python3 tests/test_ci_changed_tests_full_tree.py
+        env:
+          ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
+          FULL_OVERLAY_REF: ${{ steps.full-overlay.outputs.ref }}
+        run: |
+          if [[ "$FULL_OVERLAY_REF" != "$ROUTING_OVERLAY_REF" ]]; then
+            echo "::error::the full checkout did not load the ci-infra/stable commit used for test routing"
+            exit 1
+          fi
+          python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
