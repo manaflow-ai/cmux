@@ -11435,6 +11435,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
+                                                            <KeepThoughtsContext.Provider
+                                                              value={childRows ? childThoughts : chatThoughts}
+                                                            >
                                                             <ChatFindScope
                                                               rows={
                                                                 chatPresentation === "messages"
@@ -11516,6 +11519,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     !workflowTranscript.rows &&
                                                                     !childRows &&
                                                                     snapshot.noOlderTurns === true
+                                                                  }
+                                                                  turnWindowHistory={
+                                                                    !workflowTranscript.rows &&
+                                                                    !childRows &&
+                                                                    snapshot.turnWindowHistory === true
                                                                   }
                                                                   historyFrom={
                                                                     workflowTranscript.rows
@@ -11683,6 +11691,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                               />
                                                             )}
                                                             <AnnotationLayer sessionId={shownSessionId} />
+                                                            </KeepThoughtsContext.Provider>
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
                                                       </SubsessionNamesProvider>
