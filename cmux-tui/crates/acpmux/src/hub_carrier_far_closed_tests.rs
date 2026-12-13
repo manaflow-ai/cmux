@@ -69,7 +69,10 @@ async fn a_circuit_the_far_machine_closed_says_so() {
 async fn a_circuit_whose_link_failed_was_not_closed_by_the_far_machine() {
     let owner = Arc::new(());
     let (mux, push) = dialer(&owner).await;
-    push.send(Err(LinkError::PeerLost { silent_us: 90_000_000 })).unwrap();
+    push.send(Err(LinkError::Transport(
+        "relay circuit became unavailable (peer-disconnected)".into(),
+    )))
+    .unwrap();
     assert!(mux.closed_within(Duration::from_secs(2)).await);
     assert!(!mux.far_closed());
 }
