@@ -150,7 +150,12 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
+            # Each file the value lists, once: the four bash, Python and gh files, then fetch_hook.cjs (JavaScript action
+            # steps; last, so a ci-stable that lacks it still bootstraps: test below).
+            listed = value.split("for x in ", 1)[1].split(";", 1)[0].split()
+            self.assertEqual(listed[:4], ["env.sh", "gh", "sitecustomize.py", "isolated.py"])
+            self.assertIn(listed[4:], [[], ["fetch_hook.cjs"]])
+            self.assertEqual([url.rsplit("/", 1)[1] for url in self.fetches()], listed, self.fetches())
             self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
                                 for url in self.fetches()), self.fetches())
         self.each_value(check)
