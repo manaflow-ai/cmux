@@ -55,7 +55,9 @@ import Testing
     @Test func aMiddleClickOnAChatLinkOpensInTheBackground() {
         #expect(LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 2)))
         #expect(!LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 0)))
-        #expect(LinkRouter.isOtherTarget(LinkRouter.clickFlags(.shift, button: 2)))
+        let shiftedMiddleFlags = LinkRouter.clickFlags(.shift, button: 2)
+        #expect(!LinkRouter.isOtherTarget(shiftedMiddleFlags))
+        #expect(!LinkRouter.opensInBackground(shiftedMiddleFlags))
     }
 
     /// A chrome over a tab at b, with a behind it and c ahead.
