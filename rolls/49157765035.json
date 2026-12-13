@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49157765035",
+  "recorded_at": "2026-12-13T20:25:28Z",
+  "reason": "cmux-tui 35efa570f0f6 changes the image's cmux-tui (pinned 0018b98b566d)",
+  "dry_run": false,
+  "cmux_tui": "35efa570f0f6d60f5e4a3cc6b706f7cc8d937639",
+  "fixes": [
+    {
+      "sha": "35efa570f0f6d60f5e4a3cc6b706f7cc8d937639",
+      "mergedAt": "2026-12-13T19:38:11Z",
+      "subject": "perf(agent chat): older history pages in whole-turn windows, opt-in; scroll frames over 25 ms 23 → 6, renderer CPU 85% → 56% (#71464)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-13T20:25:28Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
