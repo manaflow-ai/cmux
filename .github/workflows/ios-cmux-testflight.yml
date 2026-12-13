@@ -97,6 +97,7 @@ jobs:
         with:
           sparse: |
             scripts/ci
+            .github/actions/ci-infra-lay
       - name: Checkout the builder branch (trusted script)
         if: steps.mirror-scripts.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -109,6 +110,11 @@ jobs:
             /.gitmodules
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "scripts/ci"
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
         id: mirror-project
@@ -131,15 +137,8 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/project.yml
             /.gitmodules
-            scripts/ci/deadline_http.py
-            scripts/ci/ios_cmux_testflight.py
-            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "scripts/ci"
       - name: Stamp
         id: stamp
         env:

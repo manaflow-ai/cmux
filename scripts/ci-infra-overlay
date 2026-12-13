@@ -6,6 +6,10 @@
 set -euo pipefail
 ref="${1:-ci-infra/stable}"
 root="$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)"
+# Hooks export repository-specific Git variables. The temporary checkout must use its own Git directory.
+while IFS= read -r var; do
+    unset "$var"
+done < <(git rev-parse --local-env-vars)
 t="$(mktemp -d "${TMPDIR:-/tmp}/ci-infra-overlay.XXXXXXXX")"
 trap 'rm -rf "$t"' EXIT
 git init -q "$t"
