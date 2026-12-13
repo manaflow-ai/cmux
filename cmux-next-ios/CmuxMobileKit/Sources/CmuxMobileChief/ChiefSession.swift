@@ -16,14 +16,14 @@ import UIKit
 public final class ChiefSession {
     /// The Mac Chief: the Mac's Chief owner over the link (``ChiefDaemonBackend``),
     /// which `LiveCoordinator` swaps in and out as the Mac link changes.
-    public static let shared = ChiefSession(backend: defaultBackend(), transcripts: ChiefSession.transcripts)
+    public static let shared = ChiefSession(backend: defaultBackend(), transcripts: ChiefSession.transcripts, unsent: ChiefSession.unsent)
 
     /// The Cloud Chief: the main conversation of the user's Cloud Chief
     /// (``ChiefCloudBackend``), set by ``ChiefSources`` after sign-in. Home
     /// shows it first when it answers; offline until then.
     public static let cloud = ChiefSession(
         backend: ChiefOfflineBackend(reason: ChiefSources.signedOutReason),
-        transcripts: ChiefSession.transcripts
+        transcripts: ChiefSession.transcripts, unsent: ChiefSession.unsent
     )
 
     /// Chief before a Mac link: offline (``ChiefOfflineBackend``). DEBUG
@@ -139,8 +139,16 @@ public final class ChiefSession {
             // Mac before that Mac's backend replaces the current one, and until
             // then what shows is still the current Chief's.
             if backend is ChiefOfflineBackend {
+                let previous = chiefTarget
                 chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
                 store.useTranscriptCache(transcripts, key: transcriptKey)
+                // The outbox keeps and reads this Chief's messages on disk from now on. A launch
+                // without the Mac learns its Chief here and nowhere else: what was kept for it
+                // shows at once, waiting. (Rows of another Chief on screen stay that Chief's:
+                // the next backend's store sorts them out, ``use(_:identity:)``.)
+                attachOutbox()
+                let showsUnsent = store.messages.contains { $0.seq == nil && $0.clientMessageID != nil && !$0.isScheduled }
+                if previous == nil || !showsUnsent { restoreUnsent() }
             }
             guard !engineReportIsCurrent else { return }
             engineReport = macID.flatMap { preferences.engineReport(macID: $0) }
@@ -169,8 +177,10 @@ public final class ChiefSession {
     public init(backend: any ConversationBackend, identity: ChiefIdentity = .standard,
                 preferences: ChiefPreferences = ChiefPreferences(),
                 transcripts: ConversationTranscriptCache? = nil, transcriptKey: String? = nil,
+                unsent: UnsentStore? = nil,
                 clock: any Clock<Duration> = ContinuousClock(), notifications: NotificationCenter = .default) {
         self.transcripts = transcripts
+        self.unsent = unsent
         fixedTranscriptKey = transcriptKey
         self.identity = identity
         self.clock = clock
@@ -248,6 +258,11 @@ public final class ChiefSession {
     public static let transcripts = ConversationTranscriptCache.inApplicationSupport(
         "cmux-mobile-chief-history", replacing: ["cmux-mobile-chief-transcripts"])
     private let transcripts: ConversationTranscriptCache?
+    /// Every Chief's unsent messages and their media, kept on this phone per account until the
+    /// Chief takes them (``ChiefSendOutbox``, ``UnsentStore``): 50 messages and 200 MB of media
+    /// for each Chief, emptied at sign-out.
+    public static let unsent = UnsentStore.inApplicationSupport("cmux-mobile-chief-unsent")
+    private let unsent: UnsentStore?
     /// The kept transcript's key when the session names it (a conversation of a Mac's Home list,
     /// which is not that Mac's Chief): nil keys it by ``chiefTarget``.
     private let fixedTranscriptKey: String?
@@ -257,6 +272,7 @@ public final class ChiefSession {
     public func discardTranscripts() {
         store.discardKeptTranscript()
         transcripts?.removeAll()
+        unsent?.removeAll()
         ChiefAttachmentBytes.shared.removeAll()
     }
 
@@ -277,15 +293,18 @@ public final class ChiefSession {
         // An offline store (the link coming back) knows no sender: mine are the last link's.
         if let me = store.meID { unsentSenderID = me }
         let me = store.meID ?? unsentSenderID
-        let unsent = store.messages.filter { message in
+        let unsentRows = store.messages.filter { message in
             message.senderID == me && message.seq == nil && !message.isScheduled
                 && (message.delivery == .sending || message.delivery?.isFailed == true || message.delivery?.isWaiting == true)
         }
         let nextTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
-        let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsent : []
+        let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
         if carried.isEmpty {
-            keepUnsent(unsent.map(\.text))
-            outbox?.forget(unsent)
+            // Another Chief's store is next: what is kept on disk stays there for this Chief and
+            // shows again with it; only what is not goes back to the composer.
+            let loose = outbox?.release(unsentRows) ?? unsentRows
+            keepUnsent(loose.map(\.text))
+            outbox?.forget(loose)
         }
         keepUnsent(awaitingSender.map(\.text))
         awaitingSender = []
@@ -330,6 +349,8 @@ public final class ChiefSession {
         // backend keeps the Chief that was open), until this backend reads the newest page.
         store.useTranscriptCache(transcripts, key: transcriptKey)
         if !carried.isEmpty { outbox?.carry(carried, to: store) }
+        attachOutbox()
+        restoreUnsent()
         attach()
         syncHistory()
     }
@@ -364,6 +385,9 @@ public final class ChiefSession {
     /// The account whose kept history this Chief reads and writes from now on (nil: signed
     /// out). The previous account's rows on screen go at once; the new account's show.
     func useTranscriptAccount(_ account: String?) {
+        // This account's unsent messages, kept on disk: they show again and go out with the link.
+        unsent?.activate(account: account)
+        defer { restoreUnsent() }
         guard let transcripts else { return }
         // The cache is shared (the Mac and Cloud sessions): it may already serve `account`,
         // but this session's store still holds what it bound before.
@@ -1081,6 +1105,8 @@ public final class ChiefSession {
         // Offline, also with a kept transcript (which gives the store a sender): nothing can send,
         // unless the link is only coming back.
         if let offline = backend as? ChiefOfflineBackend, !(offline.waitsForLink && waits) { return false }
+        // No room in this Chief's outbox: nothing is sent or kept, and the caller keeps the message.
+        if sendRefusal(for: message) != nil { return false }
         if asksForAlerts { ChiefAlerts.shared.requestPermissionIfUndetermined() }
         if store.connection != .connected, waits {
             store.sendNow(message)
@@ -1089,6 +1115,14 @@ public final class ChiefSession {
         if store.connection != .connected { awaitingSender.append(message) }
         store.sendWhenConnected(message)
         return true
+    }
+
+    /// Why `message` would not be taken now (this Chief's outbox has no room for it), or nil.
+    public func sendRefusal(for message: ConversationComposeMessage) -> ConversationSendRefusal? {
+        let mediaBytes = message.images.reduce(0) { $0 + $1.data.count } + message.files.reduce(0) { $0 + $1.data.count }
+            + (message.audio?.data.count ?? 0)
+        // Text or images with a recording go as two messages: both need room, or neither goes.
+        return store.sendRefusal(mediaBytes: mediaBytes, messages: message.hasTextOrImages && message.audio != nil ? 2 : 1)
     }
 
     // MARK: The outbox
@@ -1112,6 +1146,17 @@ public final class ChiefSession {
     private func attachOutbox() {
         outbox?.store = store
         store.sendOutbox = backend is ChiefReplicaBackend ? nil : outbox
+        // What it holds is kept on disk for this Chief (``UnsentStore``).
+        outbox?.disk = unsent
+        outbox?.diskKey = chiefTarget
+    }
+
+    /// Shows this Chief's messages kept on disk from an earlier run or an earlier visit
+    /// (``ChiefSendOutbox/restore(into:)``). Not on the Mac's cloud copy, which sends nothing
+    /// through the outbox.
+    private func restoreUnsent() {
+        guard store.sendOutbox != nil else { return }
+        outbox?.restore(into: store)
     }
 
     /// What a message waiting in the outbox says under its bubble.

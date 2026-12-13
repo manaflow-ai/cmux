@@ -1,4 +1,6 @@
 """Preserve the New Tab acceptance budget while allowing the CLI to explain a refusal."""
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import os
 import runpy
@@ -56,6 +58,36 @@ class Deadline(unittest.TestCase):
         block = block.split('STEP="canary: ${CANARY_SECONDS}s with no crash"', 1)[0]
         self.assertIn('kill -0 "$APP_PID"', block)
         self.assertLess(block.index('/usr/bin/sample "$APP_PID"'), block.index('fail "a canary check failed"'))
+
+
+class DaemonRefusal(unittest.TestCase):
+    def test_visible_window_then_not_run_preserves_first_error(self):
+        # As in run 49126232677, the window is visible and the CLI refuses
+        # New Tab before starting the agent. The app can exit before the probe.
+        initial = {"result": {"topology": {"windows": [{"visible": True, "id": "test"}],
+                                          "daemon_state": "connecting"}}}
+        final = {"result": {"topology": {"daemon_state": "failed",
+                                        "daemon_failure": "cmux-tui server ensure failed: private-path"}}}
+        refusal = '{"code":"unavailable","data":{"not_run":true,"not_run_waited_ms":45009}}'
+        for reply, expected in ((final, "daemon_state=failed daemon_failure=ensure_failed"),
+                                (ConnectionError("private-path"), "snapshot unavailable")):
+            errors = StringIO()
+            client = mock.Mock()
+            client.return_value.call.side_effect = [initial, initial, reply]
+            with (self.subTest(expected=expected), redirect_stderr(errors),
+                  mock.patch.dict(CANARY["main"].__globals__, Client=client),
+                  mock.patch.object(subprocess, "run",
+                                    return_value=subprocess.CompletedProcess([], 1, refusal, "")) as cli):
+                result = CANARY["main"](["--socket", "s.sock", "--cli", "cmux", "--acpmux-home", "acp",
+                                         "--harness", "test", "--cwd", "."])
+                self.assertEqual(result, 1)
+                cli.assert_called_once()
+                self.assertEqual(cli.call_args.args[0][-2:], ["tab", "new-page"])
+                self.assertEqual(client.call_args, mock.call("s.sock", timeout=1))
+                self.assertIn("before New Tab: daemon_state=connecting", errors.getvalue())
+                self.assertIn("after New Tab failure: " + expected, errors.getvalue())
+                self.assertIn(refusal, errors.getvalue())
+                self.assertNotIn("private-path", errors.getvalue())
 
 
 class AgentCompletion(unittest.TestCase):
