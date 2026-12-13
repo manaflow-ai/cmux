@@ -67,18 +67,30 @@ test("projection remounts run in parallel and only hold their owning session", a
     mkdirSync(join(isolatedHome, "chats", "folders", req.sessionId), { recursive: true });
     return req;
   })();
+  const c = (() => {
+    const req: MachineFolderProjectRequest = { sessionId: a.sessionId, id: "fd_ready000003", projection: { v: 1, name: "a", root: { n: "", t: "d", m: 0o755, s: 0, mt: 0 } } };
+    mkdirSync(join(isolatedHome, ".cloud-ts", "projection", req.id), { recursive: true });
+    writeFileSync(join(isolatedHome, ".cloud-ts", "projection", req.id, "request.json"), JSON.stringify(req));
+    return req;
+  })();
   let releaseA!: () => void;
+  const startedA: string[] = [];
   const remounts = startProjectionRemounts(isolatedApi, async (req) => {
-    if (req.id === a.id) await new Promise<void>((resolve) => (releaseA = resolve));
+    if (req.sessionId === a.sessionId) {
+      startedA.push(req.id);
+      if (startedA.length === 1) await new Promise<void>((resolve) => (releaseA = resolve));
+    }
   });
 
   await remounts.ready(b.sessionId);
   let aReady = false;
   void remounts.ready(a.sessionId).then(() => (aReady = true));
   expect(aReady).toBe(false);
+  expect(startedA).toHaveLength(1);
   releaseA();
   await remounts.ready(a.sessionId);
   expect(aReady).toBe(true);
+  expect(startedA).toEqual(expect.arrayContaining([a.id, c.id]));
   removeDir(isolatedHome);
 });
 
