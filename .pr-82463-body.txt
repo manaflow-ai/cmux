@@ -1,0 +1,77 @@
+What: Improve native link preview cards with pull request lifecycle colors and deterministic simulator variants while preserving existing layout and loading behavior.
+Why: Make pull request state legible at a glance and address Leo’s request for purple, better depiction, and polish across iOS and macOS.
+Done when: The pinned PR is merged into feat-cmux-next, published in NIGHTLY, and read back with all four lifecycle fixtures and wire-decoding coverage.
+Authorship: opened by the lander GitHub App.
+
+## Summary
+
+- Adds an optional `pullRequestState` lifecycle field to native link previews: `open`, `merged`, `closed`, or `draft`.
+- Keeps loading/tap-to-load metadata state independent; missing and unknown lifecycle values remain neutral.
+- Tints the GitHub/link glyph consistently in iOS and macOS native renderers: open green, merged purple, closed neutral, draft yellow.
+- Extends conversation-sim with canonical wire output and deterministic gallery fixtures for all four states (`#64800`–`#64803`).
+- Adds wire-decoding regression coverage for all states, legacy `prState` compatibility, unknown values, and loading-state preservation.
+
+## Leo's ask
+
+> As for this thing, I feel like this should be purple, and I don't know if there's any more, like, better ways we can depict how things are.
+
+This preserves the existing glass, hover, layout, image-derived tint, and loading visuals while making PR lifecycle state legible through the link glyph.
+
+Leo-ask: ask-083cb1e333
+Leo-Ask-Trace: ask-083cb1e333
+
+## Verification
+
+- `bun run services/conversation-sim/selftest.ts` — PASS, 205 checks.
+- `git diff --check` — PASS.
+- Pre-push gate — PASS for `8f7bdd38f6ba23966d37f15465f0b495f0d18f49`; native type-check and package compile remain CI-owned.
+- Duress: the conversation simulator self-test exercises reconnect/resume, lagged history, retries, generated history, and link-preview round trips; it passed all 205 checks at the pushed head. A long live native agent session and offline chat-sim capture are not available from this lane yet.
+
+## Capture notes
+
+- Four deterministic simulator gallery URLs are included in `services/conversation-sim/links.ts`: `pull/64800` open, `pull/64801` merged, `pull/64802` closed, `pull/64803` draft.
+- Native `CmuxConversation` has no documented gallery scene, and the browser preview could not be created because the caller's preview tab was unavailable. The private design-reference checkout and usable HIG fetch were also unavailable; implementation follows the existing native/sidebar status-color convention.
+
+## Brief checklist
+
+- Native iOS/macOS parity: implemented.
+- Four PR lifecycle states and neutral fallback: implemented and decoded.
+- Loading state and image tint preserved: implemented.
+- Wire regression tests: implemented.
+- Three-plus deterministic variants: implemented (four).
+- Screenshots attached: not available from this lane because no native gallery route or preview tab was available; capture limitation is recorded above.
+
+agent-identity footer --repo manaflow-ai/cmux
+
+## Changelog
+
+none
+
+🤖 Generated with [Codex](https://openai.com/codex)
+
+Agent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e8ad3c8f4164d69cc769)
+
+<!-- codesmith:footer -->
+---
+<a href="https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799774771&installation_model_id=21920&pr_number=82463&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82463&variant=show_it_working&signature=fbc9502d1dad6388666841201a16b1e9769c7cbd821e55f6e71f42e3c9f2860a"><picture><source media="(prefers-color-scheme: dark)" srcset="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg"><img alt="Show it working" src="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png" width="140" height="28"></picture></a>
+<sup><a href="https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/82463?autoLogin=true&ref=codesmith_pr_footer">Open in [code]smith</a> · Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>
+
+<!-- codesmith:autofix:disabled -->
+<!-- /codesmith:footer -->
+
+<!-- This is an auto-generated description by cubic. -->
+---
+## Summary by cubic
+Colors native link preview glyphs by pull request state so PR lifecycle is legible at a glance.
+
+- Adds an optional `pullRequestState` wire field (`open`, `merged`, `closed`, `draft`) and decodes the legacy `prState` field for compatibility.
+- Tints the GitHub glyph in both iOS and macOS renderers: open green, merged purple, closed neutral, draft yellow. Missing or unknown states stay neutral, and loading/tap-to-load visuals are preserved.
+- Adds deterministic simulator gallery URLs (`pull/64800`–`pull/64803`) and regression tests covering all states, legacy decoding, unknown values, and loading-state preservation.
+
+<sup>Written for commit 8f7bdd38f6ba23966d37f15465f0b495f0d18f49. Summary will update on new commits.</sup>
+
+<a href="https://cubic.dev/pr/manaflow-ai/cmux/pull/82463?utm_source=github" target="_blank" rel="noopener noreferrer" data-no-image-dialog="true"><picture><source media="(prefers-color-scheme: dark)" srcset="https://www.cubic.dev/buttons/review-in-cubic-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://www.cubic.dev/buttons/review-in-cubic-light.svg"><img alt="View guided diff" src="https://www.cubic.dev/buttons/review-in-cubic-light.svg"></picture></a> <a href="https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/82463?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82463&source=description" target="_blank" rel="noopener noreferrer" data-no-image-dialog="true"><picture><source media="(prefers-color-scheme: dark)" srcset="https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg"><img alt="Turn on auto-fix" src="https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg"></picture></a>
+
+<!-- End of auto-generated description by cubic. -->
+
+
