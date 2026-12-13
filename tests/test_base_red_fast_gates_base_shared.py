@@ -44,8 +44,7 @@ def gate_log(base: str, *, gate_lines: list[str] | None = None) -> str:
 
 def dispatch(run_id: int, head: str, pr: int, created: str, conclusion: str = "failure") -> dict:
     return {"id": run_id, "head_sha": head, "event": "workflow_dispatch", "status": "completed",
-            "conclusion": conclusion, "display_title": f"cmux-next fast gates pr={pr}", "created_at": created,
-            "path": ".github/workflows/cmux-next-fast-gates.yml"}
+            "conclusion": conclusion, "display_title": f"cmux-next fast gates pr={pr}", "created_at": created}
 
 
 PR_RUN = dispatch(49062503378, TESTED, 81947, "2026-12-13T03:37:57Z")
