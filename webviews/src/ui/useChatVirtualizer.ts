@@ -26,7 +26,7 @@ export type ChatVirtualizerOptions = {
   initialRect?: Rect;
   /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
   itemKeyVersion?: string | number;
-  onProgrammaticWrite?: (landed: number) => void;
+  onProgrammaticWrite?: (landed: number, persistent?: boolean) => void;
 };
 
 export type ChatVirtualizerApi = {
@@ -189,7 +189,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
         writeScrollTop(el, target, "anchor");
-        onProgrammaticWriteRef.current?.(el.scrollTop);
+        onProgrammaticWriteRef.current?.(el.scrollTop, true);
       }
     },
   });

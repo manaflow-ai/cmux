@@ -51,6 +51,7 @@ import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
 import { RowFrameCache } from "../conversation/rowFrameCache";
 import { writeScrollBy, writeScrollTop } from "../conversation/scrollController";
+import { ProgrammaticScrollWriteTracker } from "../conversation/programmaticScrollWrites";
 import { noteSendFromLatest } from "../conversation/sendMorph";
 import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
@@ -595,43 +596,49 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Ring of recent programmatic scroll writes + rAF grace so heavy cold-open frames or back-to-back
   // layout writes never misread their own async browser scroll echo as a manual scroll-up.
-  const recentWritesRef = useRef<{ top: number; at: number }[]>([]);
+  const [recentWrites] = useState(() => new ProgrammaticScrollWriteTracker());
   const writeGracePendingRef = useRef(false);
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
   const scrollLeadRef = useRef({ delta: 0, at: 0 });
   const scrollWarmWindowRef = useRef<RowWindow | undefined>(undefined);
-  const recordProgrammaticWrite = useCallback((landed: number) => {
-    const now = performance.now();
-    const ring = recentWritesRef.current;
-    ring.push({ top: landed, at: now });
-    if (ring.length > 8) ring.splice(0, ring.length - 8);
-    if (typeof requestAnimationFrame === "function") {
-      writeGracePendingRef.current = true;
-      if (writeGraceRafRef.current === 0) {
-        writeGraceRafRef.current = requestAnimationFrame(() => {
-          writeGraceRafRef.current = 0;
-          writeGracePendingRef.current = false;
-        });
+  const recordProgrammaticWrite = useCallback(
+    (landed: number, persistent = false) => {
+      const now = performance.now();
+      recentWrites.record(landed, now, persistent);
+      if (typeof requestAnimationFrame === "function") {
+        writeGracePendingRef.current = true;
+        if (writeGraceRafRef.current === 0) {
+          writeGraceRafRef.current = requestAnimationFrame(() => {
+            writeGraceRafRef.current = 0;
+            writeGracePendingRef.current = false;
+          });
+        }
       }
-    }
-    lastScrollTopRef.current = landed;
-  }, []);
+      lastScrollTopRef.current = landed;
+    },
+    [recentWrites],
+  );
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
       writeScrollTop(node, target, reason);
       const landed = node.scrollTop;
-      recordProgrammaticWrite(landed);
+      recordProgrammaticWrite(landed, reason === "anchor");
       return landed;
     },
     [recordProgrammaticWrite],
   );
   const noteProgrammaticWrite = useCallback(
-    (landed: number) => {
-      recordProgrammaticWrite(landed);
+    (landed: number, persistent = false) => {
+      recordProgrammaticWrite(landed, persistent);
     },
     [recordProgrammaticWrite],
   );
+
+  const invalidateProgrammaticWrites = useCallback(() => {
+    recentWrites.clear();
+    writeGracePendingRef.current = false;
+  }, [recentWrites]);
 
   const [riseView] = useState(() => ({
     follows: () => followingRef.current,
@@ -1205,8 +1212,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const stopFollowing = useCallback(() => {
     readerActedRef.current = true;
     openAtSettleUntilRef.current = 0;
-    recentWritesRef.current.length = 0;
-    writeGracePendingRef.current = false;
+    invalidateProgrammaticWrites();
     stopListGlide();
     clearClampRetry();
     activeGlideRef.current = false;
@@ -1218,7 +1224,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (el && rowsRef.current.length > 0 && performance.now() >= resizingUntilRef.current) {
       readingAnchorRef.current = captureReadingAnchor(el);
     }
-  }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor]);
+  }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor, invalidateProgrammaticWrites]);
 
   const declareMove = useListLayoutWatch(scroller, { rows, working });
 
@@ -1328,7 +1334,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     disclosureOpenUntilRef.current = 0;
     readerActedRef.current = false;
     appliedOpenAtRef.current = null;
-    recentWritesRef.current.length = 0;
+    recentWrites.clear();
     writeGracePendingRef.current = false;
     if (writeGraceRafRef.current !== 0) {
       cancelAnimationFrame(writeGraceRafRef.current);
@@ -1778,6 +1784,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean }) => {
       const { focused, behavior, isSend = false } = options;
       const el = scroller.current;
+      invalidateProgrammaticWrites();
       disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
       stopListGlide();
@@ -1883,6 +1890,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       clearClampRetry,
       cancelResizeRestore,
       applySubpixelLift,
+      invalidateProgrammaticWrites,
       updateFollowing,
       captureReadingAnchor,
     ],
@@ -1978,17 +1986,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       lastScrollTopRef.current = top;
       const delta = top - prevTop;
       const now = performance.now();
-      const ring = recentWritesRef.current;
-      let matchedIdx = -1;
-      for (let i = ring.length - 1; i >= 0; i -= 1) {
-        const entry = ring[i]!;
-        if (Math.abs(top - entry.top) <= 1.5 && (writeGracePendingRef.current || now - entry.at < OWN_WRITE_MS)) {
-          matchedIdx = i;
-          break;
-        }
-      }
+      const matchedIdx = recentWrites.find(top, now, writeGracePendingRef.current, OWN_WRITE_MS);
       const matchedOwnWrite = matchedIdx >= 0;
-      if (fromScrollEvent && matchedOwnWrite) ring.splice(0, matchedIdx + 1);
+      if (fromScrollEvent && matchedOwnWrite) recentWrites.consumeThrough(matchedIdx);
       const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
       let domMaxTop = Math.max(0, el.scrollHeight - viewH);
       const isLayoutBottomClamp =
@@ -2017,8 +2017,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       let clampedOlder = false;
       let clampedNewer = false;
       if (readerMoved) {
-        ring.length = 0;
-        writeGracePendingRef.current = false;
+        invalidateProgrammaticWrites();
         readerActedRef.current = true;
         openAtSettleUntilRef.current = 0;
         clearClampRetry();
@@ -2133,6 +2132,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeProgrammaticScrollTop,
       scheduleVisibleReport,
       olderAsk,
+      recentWrites,
+      invalidateProgrammaticWrites,
       checkOlder,
       maybeFetchNewer,
       onAnchor,
@@ -2192,6 +2193,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Keep latest handlers in a ref so mount-once wheel/glide/gutter listeners never tear down mid-scroll.
   const inputHandlersRef = useRef({
+    invalidateProgrammaticWrites,
     stopFollowing,
     stopListGlide,
     jumpToLatest,
@@ -2202,6 +2204,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   });
   useLayoutEffect(() => {
     inputHandlersRef.current = {
+      invalidateProgrammaticWrites,
       stopFollowing,
       stopListGlide,
       jumpToLatest,
@@ -2236,6 +2239,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     const onNativeWheel = (event: WheelEvent) => {
       if (railOwnsWheel(event)) return;
+      inputHandlersRef.current.invalidateProgrammaticWrites();
       inputHandlersRef.current.stopListGlide();
       const px = wheelPixels(event, el.clientHeight);
       // Horizontal drift (`deltaY === 0`) neither advances nor resets upward scroll accumulation.
@@ -2261,6 +2265,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     };
     const onPointerDown = (event: PointerEvent) => {
+      inputHandlersRef.current.invalidateProgrammaticWrites();
       pointerInScrollerRef.current = true;
       inputHandlersRef.current.stopListGlide();
       adapter.noteInput();
@@ -2275,6 +2280,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         inputHandlersRef.current.stopFollowing();
       }
     };
+    const onTouchStart = () => {
+      inputHandlersRef.current.invalidateProgrammaticWrites();
+    };
+    const onTouchMove = () => {
+      inputHandlersRef.current.invalidateProgrammaticWrites();
+    };
     const onPointerEnd = () => {
       pointerInScrollerRef.current = false;
       draggingThumbRef.current = false;
@@ -2282,6 +2293,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (editableTarget(event.target)) return;
+      inputHandlersRef.current.invalidateProgrammaticWrites();
       adapter.noteInput();
       if (event.metaKey && event.key === "ArrowDown" && !event.shiftKey) {
         event.preventDefault();
@@ -2312,6 +2324,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (event.defaultPrevented || !toLatestKey(event) || event.target !== doc.body) return;
       if (editableTarget(event.target)) return;
       event.preventDefault();
+      inputHandlersRef.current.invalidateProgrammaticWrites();
       inputHandlersRef.current.jumpToLatest(false);
     };
     let pressedToggleAt: { x: number; y: number } | undefined;
@@ -2376,6 +2389,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     el.addEventListener("wheel", onNativeWheel, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("pointerdown", onDisclosurePointerDown, { capture: true, passive: true });
     el.addEventListener("click", onDisclosureClick, { capture: true });
     el.addEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
@@ -2388,6 +2403,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     return () => {
       el.removeEventListener("wheel", onNativeWheel);
       el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("pointerdown", onDisclosurePointerDown, { capture: true });
       el.removeEventListener("click", onDisclosureClick, { capture: true });
       el.removeEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
