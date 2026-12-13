@@ -57,11 +57,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-kit
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Pick an idle owned Mac with an iOS simulator, then fall back to Blacksmith
   # on retries. Keeping this picker ahead of the test job lets the rescue
@@ -95,6 +95,7 @@ jobs:
             scripts/ci/warm_distance.py
             scripts/ci/same_tree_reuse.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Mint the owned-pool routing token

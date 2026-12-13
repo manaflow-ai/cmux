@@ -119,6 +119,8 @@ struct ShellView: View {
             // The container hosts the tabs in their own hosting controller: pass the
             // root's objects across it (Settings → Plan reads the billing model).
             content: ShellTabs(shell: shell).environment(shell.store).environment(billing)
+                // A screen outside this module (Chief's failed turn) shows the app's top toast below.
+                .environment(\.cmuxMobileToastSlot, $shell.toast)
         )
         .ignoresSafeArea()
         #if DEBUG
@@ -247,6 +249,8 @@ struct ShellView: View {
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
+            // `devswitch.chat.openWarm` (off by default): what the first chat open would pay for, made ready now.
+            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() }, screen: { WorkspaceOpenWarm.screen() })
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
@@ -262,6 +266,12 @@ struct ShellView: View {
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
             ChatBenchLaunch.openIfRequested(shell)
+            // `CMUX_MOBILE_CHAT_OPEN_BENCH=N`: the stress chats open and close by themselves (the chat open bench).
+            ChatOpenBenchLaunch.runIfRequested(shell)
+            // The tabs screen's body passes, as counts in the performance dashboard's samples.
+            WorkspacePageProbe.install()
+            // `CMUX_MOBILE_REST_BENCH=all|only:PHASE`: what the main thread runs while nothing on screen changes.
+            RestBench.runIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }

@@ -153,6 +153,8 @@ impl Probe {
         asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
+        // A list is no sign-in: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+        let env = &crate::unattended_credentials::guarded(env);
         let family = match cli {
             Cli::Claude => "claude",
             Cli::Codex => "codex",

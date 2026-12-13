@@ -20,6 +20,8 @@
 # as each is fixed); guard_ms=0 measures only. The nightly gate:
 # .github/workflows/acpmux-harness-parity-nightly.yml.
 # Output: ACPMUX-OVERHEAD lines (the table per acpmux build); files under .build/acpmux-overhead.
+# The single report returned by `cmux-ci run --artifact` is .build/acpmux-overhead/report.txt.
+# It contains the machine identity and every measurement row emitted by this script.
 #
 # bench=daemon: the daemon's own budgets instead (plans/cmux-next/acpmux-audit.md): the release
 # build of cmux-tui/crates/acpmux/tests/perf_ops.rs (every op send to reply, token to client,
@@ -151,6 +153,11 @@ fetch_url="${ACPMUX_OVERHEAD_FETCH_URL:-$(git remote get-url origin 2>/dev/null 
 work="$root/.build/acpmux-overhead"
 measure_remove_scratch "$work"
 mkdir -p "$work/bin" "$work/tools"
+# cmux-ci can return one file from the worker. Keep the machine identity and all ACPMUX rows in it,
+# while preserving the live step log for the controller and GitHub summary.
+report="$work/report.txt"
+: > "$report"
+exec > >(tee -a "$report")
 if [[ "$bench" == daemon ]]; then
   echo "ACPMUX-PERF-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cpu=\"$(sysctl -n machdep.cpu.brand_string)\" cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD) load=\"$(sysctl -n vm.loadavg)\""
   export CI=1
