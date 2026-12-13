@@ -58,6 +58,7 @@ import {
 import { WithFacts, type FactsTrigger } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
+import { moveTargetsForCloudRelease, type HeaderMoveTarget } from "./header/headerState";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
 const CLOUD_RUN = "\u0000cloud-run";
@@ -115,6 +116,7 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
   const cloudOn = useReleaseFlag("cloudRelease");
   if (cloudOn) return <EnvironmentPickerRows {...props} />;
   const { onConnect } = props;
+  const currentKind = props.environments.find((environment) => environment.id === props.current)?.kind;
   return (
     <EnvironmentPickerRows
       {...props}
@@ -126,7 +128,7 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
       saved={undefined}
       runMode={undefined}
       offload={undefined}
-      moveTargets={undefined}
+      moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind, false)}
       cloudDevices={false}
       cloudLastSeenAt={undefined}
       cloudOff
@@ -490,7 +492,7 @@ function EnvironmentPickerRows({
   type Action = {
     value: string;
     text: string;
-    kind: "local" | "cloud";
+    kind: EnvironmentKind;
     run(): void;
     signsIn?: true;
     /// Why the row runs nothing now: greyed, with this under its name.
@@ -1666,13 +1668,7 @@ const DEVICES_MENU = ACTION + "otherDevices";
 const AGENTS_MENU = ACTION + "agentMachines";
 
 /// One place a started chat can move (Move to…); `local` is this Mac.
-export interface MoveTarget {
-  readonly id: string;
-  readonly label: string;
-  readonly kind: "local" | "cloud";
-  /// Why a move there would refuse now: the row is greyed with it.
-  readonly reason?: string;
-}
+export type MoveTarget = HeaderMoveTarget;
 
 /// A machine list's Unavailable row, opening the machines acpmux cannot reach.
 const UNAVAILABLE = ACTION + "unavailable";

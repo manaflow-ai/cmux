@@ -529,7 +529,13 @@ import { ImageViewer } from "./conversation/ImageViewer";
 import { ImageViewerContext } from "./conversation/imageViewerContext";
 import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotionAudit";
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
-import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
+import {
+  headerBreadcrumb,
+  moveTargetsForCloudRelease,
+  setHeaderState,
+  setPagePlace,
+  useHeaderState,
+} from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
 import { useHasLivePresence } from "./multiplayer/LivePresence";
 import {
@@ -4979,10 +4985,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       translate("composer.offloadNotRun", {
         action: translate("composer.moveToMenu"),
       });
-    if (!releaseFlagOn("cloudRelease")) {
-      notices.transient(notRunText());
-      return;
-    }
     if (!session || directClient.current?.selectedSession !== session) {
       notices.transient(notRunText());
       return;
@@ -9889,7 +9891,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => (["move", "bringBack"] as const).filter((kind) => cloudRelease && moves.includes(CONNECT_ACTIONS[kind])),
     [moves, cloudRelease],
   );
-  const visibleMoveTargets = cloudRelease ? moveTargets : [];
+  const visibleMoveTargets = moveTargetsForCloudRelease(
+    moveTargets,
+    chatMachineOf(snapshot.summary, undefined, snapshot.peerKinds, chatPlace(snapshot)).kind,
+    cloudRelease,
+  );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
     autoArrival?.page === newTabGeneration && (!autoArrival.session || autoArrival.session === snapshot.sessionId)

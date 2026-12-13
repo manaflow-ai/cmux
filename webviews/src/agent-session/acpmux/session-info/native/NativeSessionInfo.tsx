@@ -399,7 +399,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
     const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
-    const moves = sessionMachineMoves(sessionForMenu, say);
+    const moves = sessionMachineMoves(sessionForMenu, say, undefined, machineNow.kind);
     const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
     return machineMenuEntries(
       {

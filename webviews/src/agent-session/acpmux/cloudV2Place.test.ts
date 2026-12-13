@@ -202,7 +202,7 @@ test("the machine row's move asks the bridge first, and the app only for a move 
   expect(app).toEqual([["action.run", "cloudBringBack"]]);
 });
 
-test("Cloud release off blocks direct machine transfers", () => {
+test("Cloud release off blocks Cloud transfers but keeps direct machine transfers", () => {
   setExperimentSwitches({ cloudRelease: false });
   const app: unknown[] = [];
   const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params]);
@@ -210,7 +210,7 @@ test("Cloud release off blocks direct machine transfers", () => {
   moves.move("move");
   moves.move("bringBack");
   moves.moveTo("machine-1");
-  expect(app).toEqual([]);
+  expect(app).toEqual([["pane.moveToMachine", { machine: "machine-1", session: "c1" }]]);
 });
 
 test("a chat its caller knows is the bridge's never reads the app's place", () => {

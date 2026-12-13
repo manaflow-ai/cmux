@@ -1,6 +1,7 @@
 // The machine chip's calls bound to a chat (MachineChip.tsx, MachineRowMenu.tsx, the native Session Info row): a
 // sibling of the component so the component file exports only components (Fast Refresh).
 import type { OffloadKind } from "../environments";
+import type { HeaderMoveTargetKind } from "../header/headerState";
 import { placeActions, type PlaceClaims } from "../place/usePlace";
 import type { MachineChipActions } from "./MachineChip";
 
@@ -9,7 +10,7 @@ import type { MachineChipActions } from "./MachineChip";
 export function machineChipActions(
   session: string,
   move: (kind: OffloadKind) => void,
-  moveTo: (id: string) => void,
+  moveTo: (id: string, targetKind?: HeaderMoveTargetKind) => void,
   say?: (text: string) => void,
   claims?: () => PlaceClaims,
 ): MachineChipActions {

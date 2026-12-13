@@ -8,7 +8,7 @@ import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useCloudV2Place } from "../cloudV2Place";
-import { useHeaderState } from "../header/headerState";
+import { moveTargetsForCloudRelease, useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
@@ -41,7 +41,7 @@ export function MachineRowMenu({
   const offloads = useMemo(() => offloadsOf(moves), [moves, cloudOn]);
   const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const actions = useMemo(() => {
-    const moves = sessionMachineMoves(session, say);
+    const moves = sessionMachineMoves(session, say, undefined, machine.kind);
     return machineChipActions(session, moves.move, moves.moveTo, say);
   }, [session, say]);
   const choices = control?.modes?.length
@@ -61,7 +61,7 @@ export function MachineRowMenu({
       place={place && (!place.move?.session || place.move.session === session) ? place : undefined}
       offloads={offloads}
       offloadReasons={offloadReasons}
-      targets={cloudOn ? moveTargets : []}
+      targets={moveTargetsForCloudRelease(moveTargets, machine.kind, cloudOn)}
       actions={actions}
       choices={choices}
       chooser={chooser}

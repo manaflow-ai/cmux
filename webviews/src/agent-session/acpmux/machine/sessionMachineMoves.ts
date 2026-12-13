@@ -14,6 +14,7 @@ import type { MachineChipActions, MachineChoices } from "./MachineChip";
 import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
+import { cloudReleaseAllowsMove, type HeaderMoveTargetKind } from "../header/headerState";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
 /// With cmux Cloud off by release flag there are no Cloud transfer directions.
@@ -30,6 +31,7 @@ export function sessionMachineMoves(
   session: string,
   say?: (text: string) => void,
   call: Call = callNative,
+  chatKind?: HeaderMoveTargetKind,
 ): Pick<MachineChipActions, "move" | "moveTo"> {
   const fail = (key: "composer.moveToCloud" | "composer.bringBackLocal" | "composer.moveToMenu") =>
     say
@@ -59,8 +61,8 @@ export function sessionMachineMoves(
         (error: unknown) => say?.(error instanceof Error ? error.message : String(error)),
       );
     },
-    moveTo: (machine) => {
-      if (!releaseFlagOn("cloudRelease")) {
+    moveTo: (machine, targetKind) => {
+      if (!cloudReleaseAllowsMove(chatKind, targetKind, releaseFlagOn("cloudRelease"))) {
         say?.(translate("composer.offloadNotRun", { action: translate("composer.moveToMenu") }));
         return;
       }

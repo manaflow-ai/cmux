@@ -6,6 +6,7 @@ import { cloudLimitPayActions, type CloudLimit } from "./cloudLimit";
 import { cloudMachinesFromReply } from "./cloudMachines";
 import { offloadsOf } from "./machine/sessionMachineMoves";
 import { CONNECT_ACTIONS } from "./environments";
+import { moveTargetsForCloudRelease } from "./header/headerState";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -19,6 +20,18 @@ test("cmux Cloud off by release flag: no Cloud machines, places or transfer dire
   expect(cloudMachinesFromReply(machines)).toEqual([]);
   expect(gatedPlaceModes(["local", "cloud"], true)).toEqual([]);
   expect(offloadsOf([CONNECT_ACTIONS.move, CONNECT_ACTIONS.bringBack])).toEqual([]);
+});
+
+test("Cloud release off keeps SSH targets and filters only the Cloud/local direction", () => {
+  const targets = [
+    { id: "local", label: "This Mac", kind: "local" as const },
+    { id: "studio", label: "Studio", kind: "ssh" as const },
+    { id: "cloud-1", label: "Cloud 1", kind: "cloud" as const },
+  ];
+  expect(moveTargetsForCloudRelease(targets, "local", false).map((target) => target.id)).toEqual(["local", "studio"]);
+  expect(moveTargetsForCloudRelease(targets, "cloud", false).map((target) => target.id)).toEqual(["studio", "cloud-1"]);
+  expect(moveTargetsForCloudRelease(targets, "ssh", false).map((target) => target.id)).toEqual(["local", "studio"]);
+  expect(moveTargetsForCloudRelease(targets, "local", true)).toEqual(targets);
 });
 
 test("included inference off by release flag: the page hears no offer and asks no consent", async () => {

@@ -48,15 +48,37 @@ export interface HeaderCheck {
   readonly onBase?: boolean;
 }
 
-/// One place a started chat can move (Move to…): a Cloud machine, or this Mac (`kind: "local"`, id
-/// `local`, whose label the page writes itself).
+/// One place a started chat can move (Move to…): this Mac (`kind: "local"`, id `local`, whose label
+/// the page writes itself), an SSH machine, or a Cloud machine.
+export type HeaderMoveTargetKind = "local" | "ssh" | "cloud";
+
 export interface HeaderMoveTarget {
   readonly id: string;
   readonly label: string;
   readonly status?: string;
-  readonly kind: "local" | "cloud";
+  readonly kind: HeaderMoveTargetKind;
   /// Why a move there would refuse now: the row is greyed with it.
   readonly reason?: string;
+}
+
+export function cloudReleaseAllowsMove(
+  chatKind: HeaderMoveTargetKind | undefined,
+  targetKind: HeaderMoveTargetKind | undefined,
+  cloudOn: boolean,
+): boolean {
+  if (cloudOn || chatKind === undefined || targetKind === undefined) return true;
+  return chatKind === "cloud" ? targetKind !== "local" : targetKind !== "cloud";
+}
+
+/// Cloud's release gate hides only transfers between this Mac and Cloud. SSH destinations remain
+/// available because they are the person's own machines, not Cloud.
+export function moveTargetsForCloudRelease(
+  targets: readonly HeaderMoveTarget[],
+  chatKind: HeaderMoveTargetKind | undefined,
+  cloudOn: boolean,
+): readonly HeaderMoveTarget[] {
+  if (cloudOn || chatKind === undefined) return targets;
+  return targets.filter((target) => cloudReleaseAllowsMove(chatKind, target.kind, cloudOn));
 }
 
 export interface HeaderWorkspace {
@@ -279,7 +301,8 @@ export function setHeaderState(value: unknown, view: string | null = null): void
       ? raw.moveTargets.flatMap((target: unknown): HeaderMoveTarget[] => {
           const row = (target ?? {}) as Record<string, unknown>;
           if (typeof row.id !== "string" || !row.id || typeof row.label !== "string") return [];
-          const kind = row.kind === "local" ? "local" : "cloud";
+          const kind: HeaderMoveTargetKind =
+            row.kind === "local" || row.kind === "ssh" || row.kind === "cloud" ? row.kind : "cloud";
           // Only this Mac's row may come without a name: the page names it.
           if (!row.label && kind !== "local") return [];
           return [
