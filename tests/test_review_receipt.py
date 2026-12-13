@@ -741,6 +741,38 @@ class BotTrustFromTheTrustModule(unittest.TestCase):
         os.chmod(stale, 0o666)
         self.assertIn("writable", self.assert_people_only())
 
+    # cmux#82188 review F1: a directory beside the module with no __init__.py is a namespace package it can import
+    # from, so what is inside it is checked too.
+
+    def test_a_writable_file_in_a_namespace_package_beside_the_module_is_not_loaded(self):
+        package = Path(self.dir.name, "our_ns")
+        package.mkdir()
+        os.chmod(package, 0o755)
+        inner = Path(package, "names.py")
+        inner.write_text("BOTS = ()\n")
+        os.chmod(inner, 0o666)
+        self.write_module("import our_ns.names  # noqa: F401\n" + FAKE_TRUST)
+        self.assertIn("writable", self.assert_people_only())
+
+    # cmux#82188 review F2: loading writes no bytecode beside the module, and the module is in sys.modules while it
+    # runs (as an import would put it), and not after.
+
+    def test_loading_writes_no_bytecode_beside_the_module(self):
+        sibling = Path(self.dir.name, "our_identities.py")
+        sibling.write_text("BOTS = ()\n")
+        os.chmod(sibling, 0o444)
+        self.write_module("import our_identities  # noqa: F401\n" + FAKE_TRUST)
+        with unittest.mock.patch("sys.dont_write_bytecode", False):
+            status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertFalse(Path(self.dir.name, "__pycache__").exists(), "the gate wrote bytecode beside the module")
+
+    def test_the_module_is_in_sys_modules_while_it_runs(self):
+        self.write_module("import sys\nassert sys.modules[__name__].__dict__ is globals()\n" + FAKE_TRUST)
+        status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertNotIn("_review_receipt_trust", __import__("sys").modules)
+
     # cmux#82127 review F2 (router-review, P2): the logged sha256 came from one read and exec_module read the file
     # again, so the code that ran could differ from the hash the gate named.
 
