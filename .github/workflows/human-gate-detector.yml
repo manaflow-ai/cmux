@@ -34,6 +34,7 @@ jobs:
       pull-requests: read
       statuses: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     # One rules read per branch plus one status read for each of 15 pull requests; the budget wait below may hold
     # up to a whole API hour. 2026-12-07 and 2026-12-08 13:44Z: the shared token hour was spent (core 0 of 5000) with
     # its reset ~38 min away, past the old 20-minute cap, so gh_budget_wait failed the first rules read at once and
