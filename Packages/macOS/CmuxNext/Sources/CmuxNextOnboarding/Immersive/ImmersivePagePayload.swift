@@ -68,7 +68,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var beat: Int
     var tourCounter: String
     var tourTitle: String
-    var tourSubtitle: String
     var tourStatusHint: String?
     var tourInteractiveComplete: Bool
     var tourAutoAdvance: Bool
@@ -78,6 +77,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeToken: Int
     var nudgeMessage: String?
     var isMuted: Bool
+    var seenStageIndices: [Int]
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox

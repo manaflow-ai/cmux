@@ -251,3 +251,38 @@ test("a ChatGPT sign-in follows OpenAI's guidance in every arm: its plan, Manage
   await draw(<DeviceSignInCard family="codex" view={SIGN_IN_STATES.code} {...handlers} />);
   expect(document.body.querySelector(".signin-title")!.textContent).toBe("Sign in with ChatGPT");
 });
+
+// Leo, 2026-12-08: "there's no thing that pops up and it takes me to a terminal even though i dont
+// think it needs to do that": Antigravity, Gemini, Grok and Cursor sign in in the same card.
+test("Antigravity and the other own-login CLIs sign in in the card, titled by their brand (Google's for Antigravity)", async () => {
+  for (const family of ["antigravity", "gemini", "grok", "cursor"] as const) {
+    expect(adapter.isAccountFamily(family)).toBe(true);
+    expect(
+      adapter.parseAccountRow({ id: `${family}-login`, family, name: "x", builtin: true, signedIn: true }),
+    ).toMatchObject({ family, builtin: true, signedIn: true });
+  }
+  expect(adapter.ACCOUNT_FAMILIES).toEqual(["github", "codex", "claude"]);
+  const root = await draw(
+    <DeviceSignInCard
+      family="antigravity"
+      view={
+        {
+          state: "waiting",
+          way: { kind: "paste" },
+          copied: false,
+          url: "https://accounts.google.com/o/oauth2/auth",
+        } as SignInView
+      }
+    />,
+  );
+  // feat-cmux-next titles Antigravity's card by its Google sign-in; a family with no title of its own names its brand.
+  expect(root.textContent).toContain("Google");
+  expect(root.querySelector("input")).not.toBeNull();
+  const grok = await draw(
+    <DeviceSignInCard
+      family="grok"
+      view={{ state: "waiting", way: { kind: "paste" }, copied: false, url: "https://accounts.x.ai" } as SignInView}
+    />,
+  );
+  expect(grok.textContent).toContain("Grok");
+});

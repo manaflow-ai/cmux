@@ -9,8 +9,9 @@ import {
   ACCOUNT_FAMILIES,
   type AccountFamily,
   type AccountRowWire,
-  type SignInFamily,
   type SignInView,
+  type SwitcherFamily,
+  type SignInFamily,
 } from "./accountSignIn";
 import { DeviceSignInCard, ProviderMark, type DeviceSignInCardProps, type SignInLook } from "./DeviceSignInCard";
 import { useSignInStrings } from "./strings";
@@ -35,7 +36,7 @@ export type AccountSwitcherProps = {
   card?: Omit<DeviceSignInCardProps, "family" | "view" | "look">;
 };
 
-const GROUP_KEY: Record<AccountFamily, string> = {
+const GROUP_KEY: Record<SwitcherFamily, string> = {
   github: "signIn.group.github",
   codex: "signIn.group.codex",
   claude: "signIn.group.claude",

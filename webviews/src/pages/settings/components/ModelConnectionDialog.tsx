@@ -148,7 +148,13 @@ export function ModelConnectionDialog({
         ? "claude"
         : (provider?.id === "chatgpt" && !standaloneChatGPT) || provider?.id === "codex-login"
           ? "codex"
-          : undefined
+          : // Antigravity's and Gemini's Google sign-in in place (Leo, 2026-12-08: "there's no thing that
+            // pops up and it takes me to a terminal even though i dont think it needs to do that"): the
+            // card opens Google's page beside the window and takes the code it ends on. Connect on a
+            // signed-in Antigravity adds another Google account ("it's not even asking me to do a new one").
+            provider?.kind === "subscription" && isGoogleSignIn(provider.signIn)
+            ? provider.signIn
+            : undefined
       : undefined;
   // A first sign-in for a provider with no stack yet (SuperGrok, Copilot) gets the
   // same drawer its stack shows, opened on the picked way. Its API key keeps the key form below.

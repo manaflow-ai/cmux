@@ -27,7 +27,6 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     beat: 1,
     tourCounter: "1 of 4",
     tourTitle: "Agent Chat",
-    tourSubtitle: "Talk to your agents",
     tourInteractiveComplete: false,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,
@@ -57,6 +56,7 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     background: null,
     backgrounds: [{ id: null, name: "None", preview: null }],
     cues: [{ id: "hover", label: "Hover" }],
+    // The Dev button and bar show only where dev tools are allowed (a development build).
     ...overrides,
   };
 }
@@ -180,17 +180,20 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(tour.root.querySelectorAll("button.imm-dot-btn").length).toBe(0);
     await tour.done();
 
-    const { root, sent, done } = await mount(payload({ stageIndex: 3 }));
+    const { root, sent, done } = await mount(payload({ stageIndex: 4, seenStageIndices: [0, 1, 2, 3, 4] }));
     const dots = [...root.querySelectorAll<HTMLButtonElement>("button.imm-dot-btn")];
     expect(dots.map((dot) => dot.getAttribute("aria-label"))).toEqual([
-      "Step 1: Permissions",
-      "Step 2: Import",
-      "Step 3: Make Yours",
-      "Step 4: Card",
+      "Step 1: Agents",
+      "Step 2: Permissions",
+      "Step 3: Import",
+      "Step 4: Make cmux yours",
+      "Step 5: Card",
     ]);
-    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual(["step", null, null, null]);
+    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, null, "step", null, null]);
+    // A step not reached yet stays shut; one already seen goes back to it.
+    expect(dots[3]!.disabled).toBe(true);
     expectKeyboardActivation(dots[1]!);
-    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 4 });
+    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 3 });
     await done();
   });
 
@@ -244,7 +247,11 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
         tourInteractiveComplete: true,
       }),
     );
-    await expectSends(beat4Ready.sent, button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Next↵"), "advance");
+    await expectSends(
+      beat4Ready.sent,
+      button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Continue↵"),
+      "advance",
+    );
     await beat4Ready.done();
   });
 
@@ -257,7 +264,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(launch.getAttribute("role")).toBe("switch");
     expect(launch.getAttribute("aria-checked")).toBe("false");
     await expectSends(sent, launch, "toggleLaunchAtLogin");
-    const next = button(root, "imm-primary-full", "Next↵");
+    const next = button(root, "imm-primary-full", "Continue↵");
     sent.length = 0;
     await act(async () => {
       next.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
@@ -280,7 +287,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
 
   // The browser rows, data kinds and history sync are onboarding/BrowserImportView.tsx's (shared with
   // the classic onboarding); this sheet draws the footer under them.
-  test("import: Import Selected, Import from Files… and Skip for now", async () => {
+  test("import: Import Selected, Import from Files… and Not Now", async () => {
     const importer: NonNullable<ImmersivePayload["importer"]> = {
       phase: "ready",
       rows: [{ kind: "profile", id: "chrome:Default", browser: "chrome", browserName: "Chrome", checked: true }],
@@ -300,7 +307,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expectKeyboardActivation(start);
     await expectSends(sent, start, "importStart");
     await expectSends(sent, button(root, "imm-quiet-link", "Import from Files…"), "importFromFiles");
-    await expectSends(sent, button(root, "imm-quiet-link", "Skip for now"), "nextStage");
+    await expectSends(sent, button(root, "imm-quiet-link", "Not Now"), "nextStage");
     await done();
   });
 

@@ -117,7 +117,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             beat: state.tourBeat.rawValue,
             tourCounter: state.tourBeat.counter,
             tourTitle: state.tourBeat.title,
-            tourSubtitle: state.tourBeat.subtitle,
             tourStatusHint: state.tourStatusHint,
             tourInteractiveComplete: state.tourBeatInteractiveComplete,
             tourAutoAdvance: state.tourAutoAdvanceEnabled,
@@ -127,6 +126,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             nudgeToken: state.nudgeToken,
             nudgeMessage: state.nudgeMessage,
             isMuted: state.isMuted,
+            seenStageIndices: state.seenStages.map(\.rawValue).sorted(),
             safeInsets: .init(
                 top: Double(state.safeTopInset),
                 bottom: Double(state.safeBottomInset),
@@ -230,13 +230,14 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
-            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx) {
+            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx), state.allowsDotJump(to: stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
             }
         case "advance":
             state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
+        case "fieldFocus": state.pageFieldHasFocus = params["active"]?.boolValue == true
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
         case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
         case "cmuxSignIn": state.sound.play(.interact); state.onSignInToCmux?()

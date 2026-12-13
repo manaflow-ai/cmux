@@ -16,9 +16,9 @@ import type { HarnessesRun } from "../ops";
 import {
   ACCOUNT_ACTIONS,
   type AccountFamily,
-  type SignInFamily,
   type AccountRunParams,
   type SignInFlow,
+  type SignInFamily,
 } from "../../shared/signIn/accountSignIn";
 import {
   useAccountSignIn,
@@ -64,6 +64,8 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
  * for GitHub (before, GitHub's Add account did nothing there). */
 export function terminalSignIn(family: AccountFamily, account: string | null, name?: string): HarnessesRun {
   if (family === "github") return { action: "accountAdd", family, way: "new" };
+  // The CLI's own sign-in, as its harness row runs it (an older daemon signs only Codex and Claude in place).
+  if (family !== "codex" && family !== "claude") return { action: "signIn", id: family };
   if (account) return { action: "accountSignIn", account };
   return { action: "accountAdd", family, way: "new", ...(name?.trim() ? { name: name.trim() } : {}) };
 }

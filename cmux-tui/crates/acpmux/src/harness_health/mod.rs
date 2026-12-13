@@ -24,6 +24,7 @@ pub(crate) mod turns;
 mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
 pub mod latest;
+pub mod minimum;
 pub mod probe;
 pub mod verdict;
 
@@ -66,6 +67,12 @@ pub struct HarnessHealth {
     /// When `latest` was read (ms since the epoch).
     pub latest_checked_at: Option<u64>,
     pub outdated: bool,
+    /// The oldest version cmux runs (`minimum.rs`); None: no floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<String>,
+    /// `version` is older than `minimum`: the only state that asks for an update.
+    #[serde(default)]
+    pub update_needed: bool,
     /// Visible models added to the newer Codex release, keyed by provider ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_codex_models: Option<BTreeMap<String, String>>,
@@ -596,6 +603,8 @@ impl HealthService {
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
                 row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.update_needed =
+                    minimum::update_needed(row.version.as_deref(), row.minimum.as_deref());
             }
             self.replace_rows(rows);
         }
@@ -753,6 +762,8 @@ impl HealthService {
             }
             row.outdated =
                 matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.update_needed =
+                minimum::update_needed(row.version.as_deref(), row.minimum.as_deref());
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
@@ -955,6 +966,8 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         }
         _ => builtin.unwrap_or((Auth::Unknown, None)),
     };
+    let minimum = minimum::minimum(&s.family).map(str::to_owned);
+    let update_needed = minimum::update_needed(version.as_deref(), minimum.as_deref());
     HarnessHealth {
         id: s.id,
         // In the account home the check read (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), so Log In
@@ -972,6 +985,8 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         latest: None,
         latest_checked_at: None,
         outdated: false,
+        minimum,
+        update_needed,
         new_codex_models: None,
         auth,
         auth_detail,

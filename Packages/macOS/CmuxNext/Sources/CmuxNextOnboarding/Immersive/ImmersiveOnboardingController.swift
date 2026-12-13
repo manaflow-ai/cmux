@@ -2345,18 +2345,14 @@ public final class ImmersiveOnboardingController {
                 guard !event.isARepeat else { return true }
                 overlayPage?.evaluate("window.__cmuxPersonalizeToggle ? window.__cmuxPersonalizeToggle() : null;")
                 return true
-            case 124:
-                state.advance(respectGate: true)
-                return true
-            case 123:
-                state.goBack()
-                return true
+            case 123, 124:
+                return state.arrowKey(forward: event.keyCode == 124)
             default:
                 break
             }
             if let ch = key {
                 switch ch {
-                case "m":
+                case "m" where !state.pageFieldHasFocus:
                     state.toggleMute()
                     return true
                 default:

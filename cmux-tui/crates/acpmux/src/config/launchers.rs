@@ -303,8 +303,11 @@ pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
 /// when the login-shell read timed out (a slow `.zshrc`), or when the CLI was installed after the
 /// daemon read that PATH. Leo, 2026-11-30: "opencode shows as unavailable for some reason evne though
 /// i have it": the picker marked OpenCode not installed because `which("opencode")` found nothing.
+/// Claude Code's `claude migrate-installer` (the "local" install) keeps its `claude` in `~/.claude/local`,
+/// and fnm's `default` alias is a fixed folder; Node versions under nvm or fnm: [`NODE_VERSION_DIRS`].
 const HOME_INSTALL_DIRS: &[&str] = &[
     ".local/bin",
+    ".claude/local",
     ".opencode/bin",
     ".bun/bin",
     ".npm-global/bin",
@@ -317,7 +320,41 @@ const HOME_INSTALL_DIRS: &[&str] = &[
     ".local/share/mise/shims",
     ".asdf/shims",
     "go/bin",
+    ".local/share/fnm/aliases/default/bin",
+    "Library/Application Support/fnm/aliases/default/bin",
 ];
+
+/// Node version managers keep a `bin` per installed Node, and `npm install -g` (Claude Code's, Codex's,
+/// Gemini's npm installs) writes into that Node's: nvm `~/.nvm/versions/node/v22.11.0/bin`, fnm
+/// `<fnm dir>/node-versions/v22.11.0/installation/bin`. (root under home, `bin` under each version).
+/// Without them an agent installed under nvm or fnm showed Install in onboarding, Settings and the picker
+/// whenever the login PATH read missed the version manager's shell hook.
+const NODE_VERSION_DIRS: &[(&str, &str)] = &[
+    (".nvm/versions/node", "bin"),
+    (".local/share/fnm/node-versions", "installation/bin"),
+    ("Library/Application Support/fnm/node-versions", "installation/bin"),
+    (".fnm/node-versions", "installation/bin"),
+];
+
+/// Every Node's `bin` under `home`'s version managers ([`NODE_VERSION_DIRS`]), newest Node first.
+fn node_version_bins(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut bins = Vec::new();
+    for (root, bin) in NODE_VERSION_DIRS {
+        let Ok(entries) = std::fs::read_dir(home.join(root)) else { continue };
+        let mut versions: Vec<(Vec<u64>, std::path::PathBuf)> = entries
+            .flatten()
+            .map(|e| (node_version_key(&e.file_name().to_string_lossy()), e.path()))
+            .collect();
+        versions.sort_by(|a, b| b.0.cmp(&a.0));
+        bins.extend(versions.into_iter().map(|(_, dir)| dir.join(bin)));
+    }
+    bins
+}
+
+/// `v22.11.0` as `[22, 11, 0]`, so `v22` sorts above `v9`.
+fn node_version_key(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v').split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
 
 /// Package-manager directories outside home: Homebrew on Apple silicon and Intel, and Linuxbrew.
 /// A launchd or systemd daemon's PATH lists none of them.
@@ -361,14 +398,16 @@ fn native_install_from(
     })
 }
 
-/// [`native_install`] under `home`, then in `system`.
+/// [`native_install`] under `home`, then in `system`, then in `home`'s Node versions (read only when
+/// nothing earlier had `bin`).
 fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str) -> Option<String> {
     if bin.is_empty() || bin.contains('/') {
         return None;
     }
     let under_home =
         home.into_iter().flat_map(|h| HOME_INSTALL_DIRS.iter().map(move |d| h.join(d)));
-    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from));
+    let node_versions = home.into_iter().flat_map(node_version_bins);
+    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from)).chain(node_versions);
     for dir in dirs {
         let candidate = dir.join(bin);
         // A stale or non-executable file there is no installed CLI (as `harness install` checks).
@@ -554,6 +593,34 @@ mod tests {
         assert_eq!(super::image_install_in(dir.path(), "codex"), None);
         assert_eq!(super::image_install_in(dir.path(), "../claude"), None);
         assert_eq!(super::image_install_in(dir.path(), "opencode"), None);
+    }
+
+    /// Claude Code's local install (`~/.claude/local/claude`) and an npm install under nvm or fnm are
+    /// found with no login PATH, the newest Node first, so onboarding, Settings and the picker all see
+    /// them as installed.
+    #[test]
+    fn claude_local_and_nvm_or_fnm_installs_are_found() {
+        let home = tempfile::tempdir().unwrap();
+        let put = |rel: &str| {
+            let file = home.path().join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file.to_string_lossy().into_owned()
+        };
+        let found = |name| super::native_install_in(Some(home.path()), &[], name);
+        assert_eq!(found("claude"), None);
+        let local = put(".claude/local/claude");
+        assert_eq!(found("claude"), Some(local));
+        put(".nvm/versions/node/v9.11.2/bin/codex");
+        let newest = put(".nvm/versions/node/v22.11.0/bin/codex");
+        assert_eq!(found("codex"), Some(newest));
+        let fnm = put(".local/share/fnm/node-versions/v20.18.0/installation/bin/gemini");
+        assert_eq!(found("gemini"), Some(fnm));
+        let fnm_default = put("Library/Application Support/fnm/aliases/default/bin/opencode");
+        assert_eq!(found("opencode"), Some(fnm_default));
+        assert_eq!(found("amp"), None);
+        assert_eq!(super::node_version_key("v22.11.0"), vec![22, 11, 0]);
     }
 }
 

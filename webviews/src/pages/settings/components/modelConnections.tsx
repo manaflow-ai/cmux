@@ -44,11 +44,25 @@ export function modelEndpointBackend(
 }
 
 /** The brand mark a connection shows (agentBrands.generated.ts names). */
+/** The mark of a sign-in that serves one agent family: that agent's own, the same id the model
+ * picker's tab draws (an Antigravity sign-in drew OpenAI's mark by its route's provider before). */
+const FAMILY_MARKS: Record<string, string> = {
+  antigravity: "antigravity",
+  gemini: "gemini",
+  grok: "grok",
+  cursor: "cursor",
+  claude: "claude",
+  codex: "openai",
+};
+
 export function markOf(
   connection: Pick<ModelConnection, "kind" | "provider"> & Partial<Pick<ModelConnection, "id" | "label" | "families">>,
 ): string {
   if (connection.kind === "claude-login" || connection.kind === "claude-token") return "claude";
   if (connection.kind === "codex-login" || connection.kind === "chatgpt-plan") return "openai";
+  const families = connection.families ?? [];
+  const family = families.length === 1 ? FAMILY_MARKS[families[0] ?? ""] : undefined;
+  if (family && (connection.kind === "subscription" || connection.kind === "native-login")) return family;
   // Older daemons fell back to provider="openai" for unrecognized native-login rows (e.g. Antigravity).
   if (connection.kind === "native-login") {
     const family = connection.families?.[0]?.toLowerCase();

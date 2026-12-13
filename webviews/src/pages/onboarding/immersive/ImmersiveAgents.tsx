@@ -8,7 +8,7 @@ import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
-import { tr } from "./immStrings";
+import { tr, trFormat } from "./immStrings";
 import type { AccountFamily, AccountRunParams, AccountRunResult } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { agentFamily } from "../../shared/signIn/ProviderReadiness";
@@ -181,11 +181,7 @@ export function ImmersiveAgentsList({
             {tr(strings, "onboarding.imm.agents.noneTitle", "No local agent CLIs detected yet")}
           </span>
           <span className="imm-row-detail">
-            {tr(
-              strings,
-              "onboarding.imm.agents.noneDetail",
-              "You can use Cloud agents or install Claude Code and Codex anytime.",
-            )}
+            {tr(strings, "onboarding.imm.agents.noneDetailLocal", "You can install Claude Code and Codex anytime.")}
           </span>
         </div>
       ) : (
@@ -244,6 +240,7 @@ export function ImmersiveAgentsList({
                     bare
                     type="button"
                     className="imm-subtle-capsule"
+                    aria-label={trFormat(strings, "onboarding.agents.install.named", "Install %@", agent.name)}
                     onClick={() => send("agentInstall", { id: agent.id })}
                   >
                     {tr(strings, "onboarding.agents.install", "Install")}
@@ -251,7 +248,13 @@ export function ImmersiveAgentsList({
                 ) : isSignedIn ? (
                   <span className="imm-status-ok">✓ {tr(strings, "signIn.ready.ready", "Ready")}</span>
                 ) : showInlineCard ? null : (
-                  <Button bare type="button" className="imm-subtle-capsule" onClick={() => handleSignIn(agent)}>
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-subtle-capsule"
+                    aria-label={trFormat(strings, "onboarding.imm.agents.signIn.named", "Sign In to %@", agent.name)}
+                    onClick={() => handleSignIn(agent)}
+                  >
                     {tr(strings, "onboarding.agents.signIn", "Sign In")}
                   </Button>
                 )}

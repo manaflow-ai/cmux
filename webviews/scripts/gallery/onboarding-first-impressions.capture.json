@@ -1,0 +1,86 @@
+{
+  "envs": [["dark", "none"]],
+  "shots": [
+    {
+      "name": "agents-none",
+      "entry": "pages.onboarding-immersive",
+      "variant": "agents-none",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "agents-rows",
+      "entry": "pages.onboarding-immersive",
+      "variant": "agents-rows",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "permissions",
+      "entry": "pages.onboarding-immersive",
+      "variant": "permissions",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "iphone",
+      "entry": "pages.onboarding-immersive",
+      "variant": "iphone",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "plans",
+      "entry": "pages.onboarding-immersive",
+      "variant": "plans",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "cloud",
+      "entry": "pages.onboarding-immersive",
+      "variant": "cloud",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "finale",
+      "entry": "pages.onboarding-immersive",
+      "variant": "finale",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "tour-top",
+      "entry": "pages.onboarding-immersive",
+      "variant": "tour-top",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "tour-bottom",
+      "entry": "pages.onboarding-immersive",
+      "variant": "tour-bottom",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    {
+      "name": "finale-after-2.5s",
+      "entry": "pages.onboarding-immersive",
+      "variant": "finale",
+      "width": 1100,
+      "height": 720,
+      "deviceScaleFactor": 1,
+      "setup": "new Promise((resolve) => setTimeout(resolve, 2500))"
+    }
+  ]
+}

@@ -67,7 +67,9 @@ final class OnboardingPageProvider: PageProvider {
             }
             spentGesture = event
         }
-        return try await signIn.forward(params)
+        let reply = try await signIn.forward(params)
+        if action == "signInFinish" { model.agents.refresh(recheck: true) } // a row signed in by the card drops its Sign In
+        return reply
     }
 
     /// One gesture on the model. A step's own op runs only while the window shows that step (an

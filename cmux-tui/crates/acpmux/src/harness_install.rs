@@ -102,7 +102,13 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             result_line(id, &path)
         }
         "antigravity" => {
-            if let Some(path) = local_bin_path("agy") {
+            // Leftovers of an earlier, broken setup go quietly first (`agy_repair`).
+            let _ = crate::agy_repair::repair_here(None);
+            // A half-installed agy (found, but `agy --version` fails) is installed again.
+            if let Some(path) = agy_path()
+                && crate::harness_health::probe::installed_version(&path.display().to_string())
+                    .is_ok()
+            {
                 step(
                     "check",
                     "done",
@@ -214,18 +220,27 @@ fn result_line(id: &str, path: &Path) -> Value {
     json!({"id": id, "installed": true, "path": path, "version": version})
 }
 
+/// `agy` on PATH, else Google's installer's `~/.local/bin/agy`.
+pub fn agy_path() -> Option<PathBuf> {
+    local_bin_path("agy")
+}
+
 /// `claude` on PATH, else the native installer's `~/.local/bin/claude` (`machine-join.sh`'s `find_claude`).
 fn claude_path() -> Option<PathBuf> {
     local_bin_path("claude")
 }
 
 /// `program` on PATH, else in `~/.local/bin`, where Claude Code's and Antigravity's own
-/// installers put it.
+/// installers put it, else wherever the agent list finds it (`config::which`: the login PATH, Claude
+/// Code's `~/.claude/local`, nvm and fnm Node versions, ...), so Install never redoes an install the
+/// list already shows and an npm under nvm counts.
 fn local_bin_path(program: &str) -> Option<PathBuf> {
-    which_on_path(program).or_else(|| {
-        let local = dirs::home_dir()?.join(".local/bin").join(program);
-        is_executable(&local).then_some(local)
-    })
+    which_on_path(program)
+        .or_else(|| {
+            let local = dirs::home_dir()?.join(".local/bin").join(program);
+            is_executable(&local).then_some(local)
+        })
+        .or_else(|| crate::config::which(program).map(PathBuf::from))
 }
 
 /// `program` where an install just put it: PATH, `~/.local/bin`, npm's global bin, or OpenCode's
