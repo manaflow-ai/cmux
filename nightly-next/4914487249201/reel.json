@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "build": "4914487249201",
+  "notes": "notes/4914487249201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 82412,
+      "title": "fix: Swift packages Mac fallback rows ask base-verdict on a base push and base64 a filter the controller refuses",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82469,
+      "title": "Report only known server ensure codes on a signed New Tab refusal",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74059,
+      "title": "prod-logs reader: gaps, each machine's 7 days of pauses and wakes (RFD 0017 replay)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82429,
+      "title": "Isolate the tab-switch benchmark agent daemon",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75719,
+      "title": "ci: retire unused docs deploy and scope workflow credentials",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77041,
+      "title": "Onboarding Agents stage: Settings' harness setup (install, sign-in), one list with the card",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77041/hv-8d67cdb291ff-video.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 82423,
+      "title": "acpmux send --status: say \"inbox (receiver idle, not woken)\" for a held delivery",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79166,
+      "title": "cmux-holder: bind the socket again when something deletes it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82427,
+      "title": "ci: keep the private-names fetch off every CI runner (drained the token hour)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82250,
+      "title": "acpmux: a Codex wake during a busy turn resumes once, after turn/completed",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82430,
+      "title": "ci: decode media tour runner label arrays (ask-4925bde7d6)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82444,
+      "title": "guards tooling-tests: NightlyGateTest takes the reading parts from the laid router; tab-switch-prebuilt chmod ignores the umask",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82275,
+      "title": "ci: Linux runs-on names its labels instead of unset variables (runs-on reads-variable base red)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82312,
+      "title": "ios-live: the disk trim frees a running pair build state, never what runs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82415,
+      "title": "acpmux: the mesh relay carries a result's class as [result]",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78800,
+      "title": "acpmux: the lane-gh broker forward re-picks per repo past a broker that cannot serve it",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78800/hv-a7c9dc9680a4-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
