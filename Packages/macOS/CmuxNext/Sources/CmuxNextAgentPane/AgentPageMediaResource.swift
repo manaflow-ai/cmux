@@ -20,4 +20,16 @@ final class AgentPageMediaResource: PageDynamicResourceSource, PageRangedResourc
               let slice = await AgentPaneSchemeHandler.readSlice(of: source, range: range) else { return nil }
         return PageRangedResource(status: slice.status, headers: slice.headers, data: slice.data)
     }
+
+    /// A granted local file's range as a read that never returns to the main actor: the grant is
+    /// looked up now, in the turn Chromium asks, and the read answers Chromium from its own task.
+    /// A remote chat's media (read through its transport) goes the usual way.
+    func detachedResource(for request: PageResourceRequest, range: String?) -> (@Sendable () async -> PageRangedResource?)? {
+        guard request.prefix == Self.prefix, let source = AgentPaneSchemeHandler.mediaSource(for: request.url) else { return nil }
+        guard case .file(let file) = source else { return nil }
+        return {
+            guard let slice = await AgentPaneSchemeHandler.readSlice(of: file, range: range) else { return nil }
+            return PageRangedResource(status: slice.status, headers: slice.headers, data: slice.data)
+        }
+    }
 }

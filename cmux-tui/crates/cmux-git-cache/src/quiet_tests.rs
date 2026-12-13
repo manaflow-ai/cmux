@@ -6,6 +6,7 @@ fn mac(load: f64, idle_s: u64) -> Host {
         user_idle: Some(Duration::from_secs(idle_s)),
         load1: Some(load),
         cpus: 15,
+        free_memory_pct: Some(60),
     }
 }
 
@@ -35,10 +36,28 @@ fn a_mac_left_alone_but_loaded_still_waits() {
 
 #[test]
 fn a_server_is_never_gated_and_writes_bitmaps() {
-    let busy_linux = Host { interactive: false, user_idle: None, load1: Some(99.0), cpus: 4 };
+    let busy_linux = Host {
+        interactive: false,
+        user_idle: None,
+        load1: Some(99.0),
+        cpus: 4,
+        free_memory_pct: Some(1),
+    };
     assert_eq!(busy_linux.quiet(), Ok(()));
     assert!(busy_linux.bitmaps());
     assert!(!mac(0.0, 3600).bitmaps());
+}
+
+/// 2026-12-12: a 16 GB headless mini (no input for days) at load 5 on 12 cores, but 4 of 5 GB
+/// into swap with the kernel's free-memory level at 11%. A whole-repository fill's `index-pack`
+/// (3 GB footprint) started anyway and macOS suspended both cmux apps. It now waits.
+#[test]
+fn a_headless_mini_short_of_memory_starts_no_heavy_work() {
+    let host = Host { free_memory_pct: Some(11), cpus: 12, ..mac(5.0, 3 * 86_400) };
+    let why = host.quiet().unwrap_err();
+    assert!(why.contains("short of memory (11% free"), "{why}");
+    let roomy = Host { free_memory_pct: Some(MIN_FREE_MEMORY_PCT), ..host };
+    assert_eq!(roomy.quiet(), Ok(()));
 }
 
 #[test]
@@ -54,6 +73,7 @@ async fn this_host_reads() {
     let host = Host::now().await;
     assert!(host.cpus >= 1);
     assert!(host.load1.is_some());
+    assert_eq!(host.free_memory_pct.is_some(), cfg!(target_os = "macos"));
     assert_eq!(host.interactive, cfg!(target_os = "macos"));
 }
 
