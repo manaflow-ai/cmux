@@ -773,7 +773,20 @@ class NightlyGateTest(unittest.TestCase):
         table = ci_steps.load()
         hooks = table.steps["web-lint-hook-tests"]
         types = table.steps["webviews-typecheck"]
-        self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
+        self.assertIn("tests/unittest_shard.py", hooks.inputs)
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "tests/test_web_lint_prepush.py"
+            fixture.parent.mkdir()
+            fixture.write_text(
+                "import sys\n"
+                "assert sys.argv[1] == '--shard'\n"
+                "print(sys.argv[2])\n"
+                "sys.exit(1 if sys.argv[2] == '2/3' else 0)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(["bash", "-ec", hooks.run], cwd=directory, text=True, capture_output=True, timeout=30)
+            self.assertEqual(sorted(result.stdout.splitlines()), ["1/3", "2/3", "3/3"], result.stderr)
+            self.assertNotEqual(result.returncode, 0, "a failed shard must fail the hook gate")
         self.assertNotIn("test_web_lint_prepush.py", types.run)
         self.assertIn("bun run typecheck", types.run)
         # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
