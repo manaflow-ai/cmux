@@ -39,10 +39,7 @@ class NotesCheckout(unittest.TestCase):
         checkouts = [s for s in JOBS["publish-release-notes"]["steps"] if "actions/checkout" in str(s.get("uses", ""))]
         build = [s for s in checkouts if s.get("with", {}).get("path") != ".publish-tooling"]
         self.assertEqual(len(build), 1, build)
-        # The mirror-checkout action too: this fallback replaces the workspace, and the next step (the gh token
-        # wrapper from the host mirror) runs ./.github/actions/mirror-checkout (test_ci_local_action_on_disk.py).
-        self.assertEqual(str(build[0]["with"].get("sparse-checkout", "")).split(),
-                         ["scripts/ci", ".github/actions/mirror-checkout"])
+        self.assertEqual(str(build[0]["with"].get("sparse-checkout", "")).split(), ["scripts/ci"])
 
 
 class SpanFetchAuth(unittest.TestCase):
