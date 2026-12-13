@@ -137,7 +137,8 @@ animation) would stand still on screen for up to seconds, then jump. So after ea
 send `frame`: cmux makes a commit of its own over your picture, by a change no display shows (the hosted layer's
 opacity steps between 1, 0.9999 and 0.9998), at once for the first `frame` since the last display refresh, and once
 more at the next refresh, for a commit of yours the window server took after cmux's: at most two a refresh, however
-many `frame`s come.
+many `frame`s come. While cmux's window is in a live resize it commits at each resize step anyway, and those commits
+show yours, so a `frame` then waits for the next refresh, which steps only if no resize step came after it.
 
 Send it from right after Core Animation commits: the Swift SDK sends it from a main run-loop observer that runs before
 the run loop waits (`kCFRunLoopBeforeWaiting`, in the common modes, so control tracking loops send it too), ordered

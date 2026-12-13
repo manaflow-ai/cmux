@@ -231,6 +231,8 @@ public final class RemoteLayerPaneView: NSView {
         guard let geometry = currentGeometry(), geometry != lastGeometry else { return }
         let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
+        // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
+        frameNudge.windowCommits()
         let root = root
         // The helper draws a new size in step by the vsync this frame of cmux's makes.
         let screen = window?.screen
