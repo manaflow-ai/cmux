@@ -270,6 +270,15 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertIn(reason, failure)
             self.assertNotIn(str(folder), failure)
             self.assertNotIn("private account", failure)
+            shown = receipt["steps"][-1].get("folder_shown")
+            # A folder miss names what the Folder button and the composer's rows showed instead, the run's paths
+            # replaced by placeholders, so the next red says whether the pick was lost or drawn differently.
+            if case == "wrong parent":
+                self.assertEqual(shown, [["Folder", "<seed>/other/<target-name>"]])
+            elif case == "unrelated path":
+                self.assertEqual(shown, [["Folder"], ["<target>"]])
+            self.assertNotIn(str(folder), json.dumps(receipt))
+            self.assertNotIn("private account", json.dumps(receipt))
             return
         expected_actions = ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"]
         if reconnect:
