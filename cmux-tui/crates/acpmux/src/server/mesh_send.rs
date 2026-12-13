@@ -586,8 +586,22 @@ fn status_of(receipt: &Receipt, target: &str) -> Value {
         "refused" | "expired" => "failed",
         _ => "queued",
     };
-    let accepted = matches!(status, "delivered" | "read" | "acked")
-        .then(|| json!({"promptId": receipt.prompt_id, "detail": receipt.detail}));
+    let accepted = matches!(status, "delivered" | "read" | "acked").then(|| {
+        let mut accepted = json!({"promptId": receipt.prompt_id, "detail": receipt.detail});
+        // The receiver acked it into an idle inbox that does not wake for it (`mesh_relay.rs`
+        // `acceptance`): the same `heldInInbox` a peer or local delivery carries, so `send
+        // --status` reads "inbox (receiver idle, not woken)", never plain "delivered". A receipt
+        // the receiver has read since is no longer held.
+        let held = status == "delivered"
+            && receipt
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with(super::mesh_relay::HELD_DETAIL));
+        if held {
+            accepted[crate::rpc::HELD_IN_INBOX] = json!(true);
+        }
+        accepted
+    });
     let error = (status == "failed")
         .then(|| receipt.detail.clone().unwrap_or_else(|| receipt.state.clone()));
     let updated = receipt
