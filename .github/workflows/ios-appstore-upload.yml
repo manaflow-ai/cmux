@@ -189,6 +189,7 @@ jobs:
             ios/scripts/fetch-testflight-notes-history.sh
             scripts/ci/ios_upload_batch_decision.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

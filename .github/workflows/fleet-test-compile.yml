@@ -235,7 +235,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
       # Only the read of a needed compile uses scripts/ci, and only then did the checkout above clean it.
       - name: Lay ci-stable scripts/ci (RFD 0284)
