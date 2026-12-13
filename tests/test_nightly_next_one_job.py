@@ -671,7 +671,7 @@ echo provenance > "$2.ref"
                    "NIGHTLY_DMG_IMMUTABLE": dmg.name}
             def run(name):
                 return subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=checkout,
-                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True)
+                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run(dmg.name).returncode, 0)
             self.assertEqual((checkout / dmg.name).read_bytes(), b"immutable DMG")
             self.assertEqual(trusted.read_text(), "trusted")
@@ -744,7 +744,7 @@ echo provenance > "$2.ref"
                 env_file.write_text("")
                 env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
                        "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
-                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if url == remote:
                     self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
                 return env_file.read_text()
@@ -887,7 +887,7 @@ echo provenance > "$2.ref"
             def run(mode: str, value: str) -> str:
                 out.write_text("")
                 env = {**os.environ, "CMUX_KEPT_ZIG_CACHE": str(cache), "KEY": value, "GITHUB_OUTPUT": str(out)}
-                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True)
+                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
                 return out.read_text().strip()
 
             self.assertEqual(run("check", key), "kept=false", "no cache yet")
@@ -914,7 +914,7 @@ echo provenance > "$2.ref"
             env = dict(os.environ, NEEDS=json.dumps(needs), RUN_ID="1", RUN_ATTEMPT="1", SHA="b" * 40,
                        RECORD_FILE=str(record))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_published_build.py"), "pack"],
-                           check=True, env=env, capture_output=True)
+                           check=True, env=env, capture_output=True, stdin=subprocess.DEVNULL)
             rec = json.loads(record.read_text())
         self.assertEqual(rec["publish_result"], "success")
         self.assertEqual(rec["publish_build"], "4321")
