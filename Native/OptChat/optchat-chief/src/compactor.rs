@@ -272,8 +272,8 @@ pub struct Slots {
     over_budget: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
-/// Compactor sessions at work while the machine is over budget (load1 at
-/// least 2 x cores, or memory pressure): on 2026-12-07 a Chief on a 15-core
+/// Compactor sessions at work while the machine is over budget (CPUs at
+/// least 90% busy, or memory pressure): on 2026-12-07 a Chief on a 15-core
 /// Mac at load 66-370 ran up to 16 Claude Code compactor sessions at once;
 /// 90 of 244 nodes hit `CALL_TIMEOUT` (300 s) with no prompt sent, sessions
 /// took up to 139 s to start, and the Chief's own turns slowed with the

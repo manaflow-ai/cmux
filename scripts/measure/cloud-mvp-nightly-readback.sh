@@ -118,6 +118,7 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
   --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true \
+  --bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true \
   --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
