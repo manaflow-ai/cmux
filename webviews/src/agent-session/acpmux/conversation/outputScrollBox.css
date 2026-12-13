@@ -1,0 +1,11 @@
+:root {
+  --cv-output-box-lines: 24;
+}
+.cv-scroll-box {
+  max-height: calc(var(--cv-output-box-lines) * var(--cv-scroll-box-line, 1lh));
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+}
+:where(.cv-scroll-box[data-more-below]) {
+  mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--cv-output-fade, 28px)), transparent);
+}

@@ -6,9 +6,18 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 await requireBrowserLane("gallery pane snapshots", () => {
   test("a setup yields only a scriptless, full-height pane image within the render budget", async () => {
     const setup = path.resolve(import.meta.dir, "../../examples/looks/basalt");
-    const result = await buildGalleryCard(parseRenderCardArgs([
-      "agent-pane.streaming-thought/gemini", "--snapshot", "--setup", setup, "--scheme", "light", "--width", "normal",
-    ]));
+    const result = await buildGalleryCard(
+      parseRenderCardArgs([
+        "agent-pane.streaming-thought/gemini",
+        "--snapshot",
+        "--setup",
+        setup,
+        "--scheme",
+        "light",
+        "--width",
+        "normal",
+      ]),
+    );
     expect(result.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);
     expect(result.html).not.toMatch(/<script|agentPane\.|cmux-setup|basalt/i);
     expect(result.html).toContain('width="760" height="380"');

@@ -230,7 +230,8 @@ mod tests {
         assert_eq!(out["rendered"], true);
         assert_eq!(out["bytes"], page.len());
         assert_eq!(out["path"], path_str);
-        assert!(out["message"].as_str().unwrap().contains("waits for Run"));
+        let message = out.get("message").and_then(Value::as_str);
+        assert!(message.is_some_and(|text| text.contains("waits for Run")));
         assert!(out.get("html").is_none(), "receipt must not echo HTML back into model context");
         let card_id = out["id"].as_str().unwrap().to_owned();
 
@@ -246,7 +247,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated["updated"], true);
         assert_eq!(updated["id"], card_id);
-        assert_eq!(updated["message"], out["message"]);
+        assert_eq!(updated.get("message").and_then(Value::as_str), message);
 
         // shown() preserves path metadata for code_mode transcript replay
         let meta = shown(&args(json!({"path": path_str, "title": "Live Card"}))).unwrap();

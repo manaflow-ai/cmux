@@ -143,7 +143,10 @@ function buildContext(
 ): StageContext {
   const theme = scheme === "dark" ? darkTheme : lightTheme;
   const accent = accents?.[scheme];
-  const tokens = themeTokens(theme, accent && (APP_ACCENTS as readonly string[]).includes(accent) ? (accent as AppAccent) : "neutral");
+  const tokens = themeTokens(
+    theme,
+    accent && (APP_ACCENTS as readonly string[]).includes(accent) ? (accent as AppAccent) : "neutral",
+  );
   const pair = { dark: darkTheme, light: lightTheme };
   const env: GalleryEnv = {
     ...DEFAULT_ENV,
@@ -162,7 +165,12 @@ function buildContext(
   };
 }
 
-function applyThemeForScheme(scheme: Scheme, darkTheme: GhosttyTheme, lightTheme: GhosttyTheme, accents?: CardBootConfig["accents"]): StageContext {
+function applyThemeForScheme(
+  scheme: Scheme,
+  darkTheme: GhosttyTheme,
+  lightTheme: GhosttyTheme,
+  accents?: CardBootConfig["accents"],
+): StageContext {
   const context = buildContext(scheme, darkTheme, lightTheme, () => undefined, accents);
   applyCardMediaScheme(scheme);
   document.documentElement.dataset.cmuxCardScheme = scheme;
@@ -196,7 +204,9 @@ export async function bootGalleryCard(
     const lightTheme = findTheme(config.lightThemeName, DEFAULT_LIGHT_THEME);
     const variantNames = Object.keys(entry.variants);
     if (config.initialVariant && !Object.hasOwn(entry.variants, config.initialVariant)) {
-      throw new Error(`Unknown variant ${config.initialVariant} for ${entry.id}. Available: ${variantNames.join(", ")}`);
+      throw new Error(
+        `Unknown variant ${config.initialVariant} for ${entry.id}. Available: ${variantNames.join(", ")}`,
+      );
     }
     let currentVariant = config.initialVariant || (variantNames[0] ?? "");
     if (!currentVariant) throw new Error(`Gallery entry ${entry.id} defines no variants.`);

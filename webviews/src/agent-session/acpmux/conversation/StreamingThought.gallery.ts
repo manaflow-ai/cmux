@@ -53,7 +53,8 @@ export default agentPaneEntry({
       ),
     },
     gemini: {
-      note: "A single Gemini thought stays open with its heading formatted while the next tool runs.",
+      note: "With work open, a single Gemini thought keeps its heading formatted while the next tool runs.",
+      experiments: { "live-turn-work": "open" },
       snapshot: chat(
         [
           user(PROMPT, 0.1),

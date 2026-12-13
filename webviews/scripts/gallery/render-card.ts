@@ -336,7 +336,11 @@ function hostImportSpec(host: Exclude<GalleryHostKind, "native">): { modulePath:
   }
 }
 
-function selectThemes(darkName: string, lightName: string, look?: GoldenLook): { dark: GhosttyTheme; light: GhosttyTheme } {
+function selectThemes(
+  darkName: string,
+  lightName: string,
+  look?: GoldenLook,
+): { dark: GhosttyTheme; light: GhosttyTheme } {
   const shipped = readShippedThemes();
   const byName = new Map(shipped.map((theme) => [theme.name, theme]));
   const dark = byName.get(darkName) ?? byName.get(DEFAULT_DARK_THEME);
@@ -479,9 +483,14 @@ function ensureGeneratedStrings(): void {
 
 async function snapshotCard(source: string, title: string, options: RenderCardOptions) {
   const preset = options.width;
-  const width = preset === "narrow" || preset === "normal" || preset === "wide" ? WIDTHS[preset] :
-    !preset || preset === "full" ? 680 : Number(preset);
-  if (!Number.isInteger(width) || width < 1 || width > 4096) throw new Error("Snapshot width must be 1–4096 pixels or a gallery width preset");
+  const width =
+    preset === "narrow" || preset === "normal" || preset === "wide"
+      ? WIDTHS[preset]
+      : !preset || preset === "full"
+        ? 680
+        : Number(preset);
+  if (!Number.isInteger(width) || width < 1 || width > 4096)
+    throw new Error("Snapshot width must be 1–4096 pixels or a gallery width preset");
   const { chromium } = await import("playwright");
   useSystemChrome(chromium);
   const browser = await chromium.launch();
@@ -493,10 +502,15 @@ async function snapshotCard(source: string, title: string, options: RenderCardOp
       deviceScaleFactor: 2,
       colorScheme: options.scheme === "light" ? "light" : "dark",
     });
-    await page.route("**/*", (route) => route.request().url() === "https://gallery.invalid/"
-      ? route.fulfill({ contentType: "text/html", body: source }) : route.abort());
+    await page.route("**/*", (route) =>
+      route.request().url() === "https://gallery.invalid/"
+        ? route.fulfill({ contentType: "text/html", body: source })
+        : route.abort(),
+    );
     await page.goto("https://gallery.invalid/");
-    const ready = await page.locator("html[data-gallery-card-ready]").getAttribute("data-gallery-card-ready", { timeout: 15_000 });
+    const ready = await page
+      .locator("html[data-gallery-card-ready]")
+      .getAttribute("data-gallery-card-ready", { timeout: 15_000 });
     if (ready !== "1") throw new Error(await page.locator("[data-cmux-card-error]").innerText({ timeout: 2000 }));
     await page.evaluate(async () => {
       await document.fonts.ready;
@@ -506,7 +520,8 @@ async function snapshotCard(source: string, title: string, options: RenderCardOp
     const label = escapeHtmlText(title);
     const html = `<!doctype html><meta charset="utf-8"><title>${label}</title><style>body{margin:0}img{display:block;max-width:100%;height:auto}</style><img width="${image.readUInt32BE(16) / 2}" height="${image.readUInt32BE(20) / 2}" alt="${label}" src="data:image/png;base64,${image.toString("base64")}">`;
     const bytes = Buffer.byteLength(html);
-    if (bytes > options.maxBytes) throw new Error(`Gallery snapshot (${bytes} B) exceeds --max-bytes ${options.maxBytes}.`);
+    if (bytes > options.maxBytes)
+      throw new Error(`Gallery snapshot (${bytes} B) exceeds --max-bytes ${options.maxBytes}.`);
     return { html, bytes, rawBytes: bytes, compressed: false };
   } finally {
     await browser.close();
@@ -548,6 +563,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     root: webviewsRoot,
     base: "./",
     logLevel: "error",
+    oxc: { jsx: { development: false } },
     define: {
       ...base.define,
       "process.env.NODE_ENV": JSON.stringify("production"),
