@@ -74,7 +74,8 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 CMUX_LINUX = 'cmux-need-secret-nightly'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+                   'early-nightly-webviews', 'nightly-next-one-presign', 'nightly-next-hedge-verdict',
+                   'place-nightly-next-hedge')
 # These publication controls intentionally use the ephemeral nightly Linux label, including re-runs. They are
 # separate from the secret-free light jobs above so the route policy documents their credential-bearing purpose.
 # #81145: place-nightly-next-hedge polls with the CI pool tokens (POOL_TOKENS) on its one-job JIT label (need-secret-runner).

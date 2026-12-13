@@ -807,7 +807,7 @@ impl HubCarrier {
     async fn serve_offer_now(self: Arc<Self>, io: tokio::io::DuplexStream) {
         let Some(port) = self.direct.punch.listen_port() else { return };
         // At the cap the offer goes unanswered: the dialer's punch fails and holds it off.
-        let Some(_slot) = self.direct.punch.answer_slot() else { return };
+        let Some(slot) = self.direct.punch.answer_slot() else { return };
         let (read, mut write) = tokio::io::split(io);
         let mut read = tokio::io::BufReader::new(read);
         let theirs = match tokio::time::timeout(OFFER_BOUND, read_offer(&mut read)).await {
@@ -827,6 +827,11 @@ impl HubCarrier {
         let Some((tcp, from)) = open_toward(port, &toward, PUNCH_WINDOW, claim).await else {
             return;
         };
+        // The slot bounds offers being answered, not links carried: `accept` serves the kept
+        // circuit for as long as it lives, and a slot held that long left an answerer with
+        // `MAX_ANSWERS_AT_ONCE` live punched links closing every later offer unanswered (the
+        // dialer's "offer: EOF while parsing a value", then a relay hold of up to an hour).
+        drop(slot);
         tracing::info!("hub carrier punch: answered, {from} connected");
         let Some(incoming) = self.direct.incoming() else { return };
         let _ = tcp.set_nodelay(true);

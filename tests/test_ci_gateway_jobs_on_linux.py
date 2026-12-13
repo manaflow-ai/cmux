@@ -225,6 +225,24 @@ def signs_in(job: dict) -> bool:
     return any(SIGN_IN.search(line) for run in runs for line in run.splitlines() if not line.lstrip().startswith("#"))
 
 
+# The same route carries no compile-check job either (a compile-check is its own job kind, not a ci-step script): from a
+# packed slot fleet-compile-check.yml's submit got the 403, its OIDC retry was refused, and every run from 2026-12-12
+# 10:07Z ended "the build fleet could not give a compile verdict (HTTPError)" in seconds (runs 48961414096 ..
+# 49086404221), so the base verdict every land judge waits on stayed red. Such a client stays on mac-gateway too.
+COMPILE_CHECK = re.compile(r"(?:\bcmux-ci|\$\{?(?:client|CMUX_CI_CLIENT)\}?\"?)\s+compile-check\b")
+
+
+def submits_compile_check(job: dict) -> bool:
+    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(COMPILE_CHECK.search(line) for run in runs for line in run.splitlines()
+               if not line.lstrip().startswith("#"))
+
+
+def tailnet_only(job: dict) -> bool:
+    """A client the public route cannot carry: a --sign-in step or a compile-check submit."""
+    return signs_in(job) or submits_compile_check(job)
+
+
 # A packed cmux-ctl-linux-x64 slot hands the job's steps to a Linux pool machine, which has no ~/.local/bin/cmux-ci (a
 # gateway Mac had one). Since #78954 moved the gateway clients there, a job that falls back to that path with no
 # .github/actions/fleet-client step before it failed in seconds: "cmux-ci is not installed on runner ..."
@@ -310,8 +328,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
         for key, job in jobs():
-            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or signs_in(job):
-                continue  # a signed-in client is test_signed_in_clients_stay_on_the_tailnet_gateway's
+            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or tailnet_only(job):
+                continue  # a tailnet-only client is test_signed_in_clients_stay_on_the_tailnet_gateway's
             runs_on = yaml.safe_dump(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
@@ -319,8 +337,9 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertIn("container", job, "RFD 0030 slots require the container hook")
 
     def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
-        signed_in = sorted(key for key, job in jobs() if on_gateway(job) and signs_in(job))
+        signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
         self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
+        self.assertIn("fleet-compile-check.yml#compile-check", signed_in)
         for key, job in jobs():
             if key not in signed_in:
                 continue
@@ -337,6 +356,10 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertFalse(signs_in({"steps": [{"run": "# the client's `--sign-in agent` account\nrun --script x"}]}))
         self.assertFalse(signs_in({"steps": [{"run": "cmux-ci run --no-sign-in --script x"}]}))
         self.assertFalse(signs_in({"steps": [{"uses": "./.github/actions/fleet-client"}]}))
+        self.assertTrue(submits_compile_check({"steps": [{"run": '"$client" compile-check --ref "$SHA" --app'}]}))
+        self.assertTrue(submits_compile_check({"steps": [{"run": "cmux-ci compile-check --app"}]}))
+        self.assertFalse(submits_compile_check({"steps": [{"run": "# `cmux-ci compile-check --app`\ntrue"}]}))
+        self.assertFalse(submits_compile_check({"steps": [{"run": '"$client" run --script x'}]}))
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())
