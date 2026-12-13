@@ -50,7 +50,7 @@ extension MachineRegistry {
     var priorityMachines: [SidebarPriorityMachine] {
         remoteDaemons.compactMap { daemon in
             guard self.daemon(machine: daemon.machineID) != nil else { return nil }
-            return SidebarPriorityMachine(name: tabBadge(daemon.machineID).flatMap { _ in machineName(daemon.machineID) }, store: daemon.store)
+            return SidebarPriorityMachine(name: tabBadge(daemon.machineID).flatMap { _ in machineName(daemon.machineID) }, store: daemon.store, machineID: daemon.machineID)
         }
     }
 }

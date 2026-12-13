@@ -58,6 +58,7 @@ extension DevSwitches {
         .workspacesKnob,
         .conversationKnob,
         .tabsPageMenu,
+        .chatJumpTop,
         .debugCaretTrace,
         .chatIndicator,
         .tabsHiddenPause,
@@ -65,5 +66,6 @@ extension DevSwitches {
         .workspacesOmitEmpty,
         .workspacesSlim,
         .terminalDeflateStream,
+        .chatStackStill,
     ]
 }

@@ -1144,6 +1144,9 @@ check_no_github_hosted_runners() {
     # fork-branch and nightly rules; no exact-line exception can name it).
     python3 -W ignore::FutureWarning - "$dir" "$ROOT_DIR" "$hosted" "$fork_branch" "$trusted_list" "$nightly_hosted" <<'PY'
 import pathlib, re, sys, yaml
+# libyaml's parser when this host has it: the same nodes and marks, several times faster than the pure-Python one
+# over every workflow (cmux#81535: this guard ran past CI's 240 s bound; four whole-tree parses cost ~20 s idle).
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 root, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
 hosted, fork, trusted, nightly = (re.compile(p) for p in sys.argv[3:7])
 key = re.compile(r"^(runs-on|runs_on|os|labels|group|[A-Za-z0-9_-]*runner[A-Za-z0-9_-]*|[A-Za-z0-9_-]*_label|fleet_linux)$", re.IGNORECASE)
@@ -1162,7 +1165,7 @@ def spans(node):
             yield from spans(v)
 for f in sorted(root.rglob("*.y*ml")):
     try:
-        doc = yaml.compose(f.read_text(encoding="utf-8"))
+        doc = yaml.compose(f.read_text(encoding="utf-8"), Loader=LOADER)
     except yaml.YAMLError:
         continue
     is_nightly = re.search(r"(nightly|notarization)[^/]*[.]yml$", f.name) is not None
@@ -1175,6 +1178,14 @@ for f in sorted(root.rglob("*.y*ml")):
         print(f"FAIL: multi-line runner selection (write it on one line so this guard can read it): "
               f"{str(f).removeprefix(repo + '/')}:{line}: {name}"[:260])
 PY
+    # The candidate lines, and each with the fork branch and the trusted list stripped in one sed for all of them:
+    # the loop below forks several times a line, and ~1,000 lines name a hosted label only inside the fork
+    # branch (24 s of this guard idle, past 240 s on a packed CI runner: cmux#81535). A line whose stripped text
+    # names no hosted label cannot fail below (the loop only strips more), so only the rest reach it.
+    local candidates
+    candidates="$(mktemp)"
+    grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir" |
+      grep -E "^[^:]*:[0-9]+:.*$hosted" > "$candidates" || true
     while IFS= read -r line; do
       file="${line%%:*}"
       line_number="${line#*:}"
@@ -1196,7 +1207,13 @@ PY
       done
       [[ "$allowed" -eq 1 ]] && continue
       echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
-    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+    # Only lines whose raw value already names a hosted label reach the loop: the loop only deletes text
+    # (comments, the fork branch, the trusted list, the nightly Windows image) before it matches $hosted, so a
+    # line that does not match it raw cannot fail. The per-line forks of ~2,700 lines ran this guard past
+    # CI's 240 s bound (cmux#81535); about a third of them name a hosted label.
+    done < <(paste -d $'\x1f' "$candidates" <(sed -E "s/$fork_branch//g; s/$trusted_list//g" "$candidates") |
+               grep -E $'\x1f'".*$hosted" | cut -d $'\x1f' -f1)
+    rm -f "$candidates"
   }
   local fixture scan_out failed=0
   fixture="$(mktemp -d)"
@@ -1338,7 +1355,7 @@ from pathlib import Path
 import yaml
 
 for file in sorted(Path(sys.argv[1]).glob("*.y*ml")):
-    document = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+    document = yaml.load(file.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     events = document.get("on", document.get(True)) or {}
     if isinstance(events, str):
         events = [events]
@@ -1673,7 +1690,12 @@ PYTHON
     { printf '%s\n' "$content_without_allowed" | grep -Eiq "($fleet)" ||
       printf '%s\n' "$content_without_allowed" | grep -Eq "($selfhosted)"; } || continue
     hits+="$line"$'\n'
-  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value already matches a fleet or self-hosted label reach the loop (case-insensitive,
+  # a superset of both matches): every step above only deletes text from the value before matching, so a line
+  # that matches neither raw cannot be a hit. The loop forks ~15 processes a line; over all ~1,800 selection
+  # lines it ran this guard past CI's 240 s bound (cmux#81535), and fewer than 1 in 10 match raw.
+  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -iE "^[^:]*:[0-9]+:.*($fleet|$selfhosted)" || true)
   if [[ -n "$hits" ]]; then
     echo "FAIL: workflow references a self-hosted mac fleet label or bare self-hosted runner in a runner-selection position."
     echo "      Reach an owned Mac pool (glaeda-[<lane>-]<class>-xcode-<version>) only as a quoted literal in a \${{ }}"
@@ -1777,7 +1799,7 @@ def strings(node, path):
 
 violations = []
 for file in sorted(Path(sys.argv[1]).glob("*.y*ml")):
-    workflow = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+    workflow = yaml.load(file.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     for path, value in strings(workflow, ()):
         where = f"{file.name}:{'.'.join(path)}"
         if PICKED in value:
@@ -2099,7 +2121,7 @@ LANE = ("CMUX_CI_XCODE_APP_PR", "CMUX_CI_HELPER_XCODE_APP_PR")
 violations = []
 for path in sorted(Path(sys.argv[1]).glob("*.yml")):
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except yaml.YAMLError as error:
         violations.append(f"{path.name}: unparseable ({error})")
         continue
@@ -2332,7 +2354,11 @@ check_background_macos_lane() {
     echo "FAIL: GitHub-hosted macOS label outside the background lane: ${line#"$ROOT_DIR"/}"
     echo "      Use \${{ $lane_expr }} for non-urgent work, or a MACOS_RUNNER_* variable with a Blacksmith fallback."
     failed=1
-  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value names a hosted macOS label: strip_background_lane_expr only deletes text, so
+  # no other line can fail, and the per-line forks over every selection line cost this guard its CI bound
+  # (cmux#81535).
+  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -E "^[^:]*:[0-9]+:.*$hosted_mac" || true)
 
   # 2. Every reference carries exactly the hosted fallback, so an unset
   #    variable (and every fork) lands on free capacity, never Warp.

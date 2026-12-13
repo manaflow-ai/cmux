@@ -276,6 +276,7 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[cfg(unix)]
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
 pub(crate) mod program_name;
@@ -364,6 +365,7 @@ mod job;
 mod joined_model_plane;
 #[path = "server/peer_auth.rs"]
 pub mod peer_auth;
+pub mod projected_git_env;
 mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
