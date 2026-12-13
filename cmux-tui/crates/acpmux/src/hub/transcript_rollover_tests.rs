@@ -232,7 +232,8 @@ fn a_rollover_lookup_cannot_be_reused_for_another_transcript_source() {
         "harness": "claude", "cwd": "/tmp", "status": "idle",
         "createdAt": 1, "updatedAt": 1,
         "agentSessionId": SID, "agentSessionFamily": "claude"
-    })).unwrap();
+    }))
+    .unwrap();
     let mut now = before.clone();
     assert!(same_rollover_source(&before, &now));
     now.name = "renamed".into();
