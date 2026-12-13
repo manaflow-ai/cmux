@@ -552,6 +552,7 @@ class InstalledHelperRegression(unittest.TestCase):
                + shlex.quote(json.dumps({"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": f} for f in changed_files], "pageInfo": {"hasNextPage": False}}}}}}))
                + "; exit 0; fi\n" if files_rest_fails else "") +
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'pulls/42/files'; then "
+            "[ -z \"${FILES_READS:-}\" ] || printf '%s\\n' \"$*\" >>\"$FILES_READS\"; "
             "printf '%s\\n' " + " ".join(shlex.quote(f) for f in changed_files) + "; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'cmux-next.yml?ref='; then touch \"$GATE_READY\"; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/contents/'; then printf '%s\\n' 'HTTP/2.0 200'; exit 0; fi\n"
@@ -786,6 +787,21 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertIn("fast gate", summary[0])
             self.assertIn("cmux-next fast tier", summary[0])
             self.assertIn("waited", summary[0])
+
+    def test_one_run_reads_the_changed_file_list_once(self):
+        """2026-12-12: one fast-gate merge read the same pulls/N/files list several times, each
+        call a wait on the gh hub that could outlast a 60 s caller (cmux#81684)."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            reads_log = Path(directory) / "files-reads"
+            with mock.patch.dict(os.environ, {"FILES_READS": str(reads_log)}):
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         cmux_next_runs=[("in_progress", None, 1)],
+                                         extra_checks=[("cmux-next swift test", "in_progress", "")])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            reads = reads_log.read_text().splitlines() if reads_log.exists() else []
+            self.assertEqual(len([r for r in reads if "filename" in r]), 1, reads)
 
     def test_a_merge_stopped_while_the_gate_waits_says_so(self):
         """2026-10-20: a caller's timeout stopped gh-merge-green while the fast tier was still
@@ -2783,7 +2799,8 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
     VALUE = {'--match-head-commit', '--subject', '-t', '--body', '-b', '--body-file', '-F', '--author-email', '-A'}
     FLAGS = {'--squash', '-s', '--merge', '-m', '--rebase', '-r', '--delete-branch', '-d', '--auto', '--admin', '--disable-auto'}
     if a[:2] == ['pr', 'view']:
-        print(json.dumps({'headRefOid': x['head'], 'baseRefName': x['base'], 'state': 'OPEN', 'labels': [],
+        merged_now = x.get('merge_lands') and Path(os.environ['MERGE_MARKER']).exists()
+        print(json.dumps({'headRefOid': x['head'], 'baseRefName': x['base'], 'state': 'MERGED' if merged_now else 'OPEN', 'labels': [],
                           'isCrossRepository': False, 'title': 'fix', 'body': ''}))
     elif a[:2] == ['pr', 'comment']:
         Path(os.environ['MERGE_MARKER'] + '.comment').touch()
@@ -2802,6 +2819,9 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
             for n in range(38):
                 print('  usage line %d' % n, file=sys.stderr)
             sys.exit(1)
+        if x.get('merge_lands'):
+            # The merge goes through, but its answer is lost: the shim handed it to the land executor.
+            Path(os.environ['MERGE_MARKER']).write_text(joined)
         if x.get('merge_error'):
             print(x['merge_error'], file=sys.stderr)
             sys.exit(1)
@@ -2872,7 +2892,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure"):
+                 lint_conclusion="failure", merge_lands=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -2902,7 +2922,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             fixture = directory / "fixture.json"
             fixture.write_text(json.dumps({"head": HEAD, "base": "feat-cmux-next", "routes": routes,
                                            "logs": {"7": lint_log(*head_red), "8": lint_log(*base_red)},
-                                           "merge_error": merge_error}))
+                                           "merge_error": merge_error, "merge_lands": merge_lands}))
             gh = directory / "gh"
             gh.write_text(FIXTURE_GH)
             gh.chmod(0o755)
@@ -2984,6 +3004,41 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertIn("is not mergeable", self.tail(result))
         self.assertIn(HEAD[:10], self.tail(result))
 
+    LAND_HANDOFF = ("gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here\n"
+                    "gh-quota: cmux-gh land gave no answer in 140s; manaflow-ai/cmux#42 may be on the land queue: do not re-run "
+                    "(read it: cmux-gh land status manaflow-ai/cmux#42)")
+
+    def summary(self, result):
+        return [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+
+    def test_a_merge_whose_answer_was_lost_reports_merged(self):
+        # 2026-12-12, cmux-infra#6606: the land executor merged it at 22:12:35Z, and gh-merge-green, whose
+        # merge call stopped listening after 140 s, printed "not merged ... refused".
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.LAND_HANDOFF, merge_lands=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("gh-merge-green: merged", self.summary(result)[0])
+
+    def test_a_merge_handed_to_the_land_executor_ends_on_the_handoff_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.LAND_HANDOFF)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("handed off to the land executor", self.summary(result)[0])
+        self.assertIn("cmux-gh land status manaflow-ai/cmux#42", result.stderr)
+
+    def test_a_land_executor_that_answered_with_a_refusal_still_refuses(self):
+        # Only the shim's "no answer ... may be on the land queue" is a handoff (review of #81865, F1).
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here\n"
+                        "cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 75)
+        self.assertIn("refused", result.stderr)
+
     def test_a_refusal_prints_no_generic_trap_line(self):
         # bash 3.2 runs the ERR trap inside $(...) even under `if !`, so a failed base
         # comparison printed the generic "inspect the failed GitHub query" line first.
@@ -3021,6 +3076,9 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         rest_merge_error=False,
         rest_quota=False,
         busy_once=False,
+        statuses_rest_error=False,
+        hub_slow_merge_once=False,
+        merge_refusal="",
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3048,6 +3106,18 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = pr ] && [ "$2" = merge ]; then
+                      if [ "{int(hub_slow_merge_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.hub" ]; then
+                        : > "$GH_FAKE_LOG.hub"
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "gh-quota: still waiting on the gh hub (pid 1) after 30s of 80s" >&2
+                        echo "gh-quota: the gh hub (pid 1) is still running this call after 90s; not judged again here (a second judgment doubles the wait). Its fork finishes on its own and records its answer: run the call again, or follow it with: ps -p 1" >&2
+                        exit 75
+                      fi
+                      if [ -n "{merge_refusal}" ]; then
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "{merge_refusal}" >&2
+                        exit 1
+                      fi
                       if [ "{int(merge_quota)}" = 1 ]; then
                         echo "GraphQL: {merge_error}" >&2
                         exit 1
@@ -3056,6 +3126,17 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = pr ] && [ "$2" = comment ]; then
+                      exit 0
+                    fi
+                    if [ "$1" = api ] && [ "$2" = graphql ]; then
+                      # A commit with no legacy status contexts: GitHub answers status: null.
+                      jqexpr=""
+                      prev=""
+                      for arg in "$@"; do
+                        [ "$prev" = --jq ] && jqexpr="$arg"
+                        prev="$arg"
+                      done
+                      printf '%s' '{{"data":{{"repository":{{"object":{{"status":null}}}}}}}}' | jq -c "$jqexpr"
                       exit 0
                     fi
                     if [ "$1" = api ]; then
@@ -3083,6 +3164,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                           printf '[{{"check_runs":[{{"id":1,"name":"ci-status","status":"completed","conclusion":"success","app":{{"slug":"github-actions"}}}}]}}]\\n'
                           ;;
                         repos/example/repo/commits/*/statuses*)
+                          if [ "{int(statuses_rest_error)}" = 1 ]; then
+                            echo 'gh: HTTP 502' >&2
+                            exit 1
+                          fi
                           printf '[]\\n'
                           ;;
                         repos/example/repo/pulls/123/files*)
@@ -3145,6 +3230,31 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(calls[0].startswith("pr view"))
         self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
         self.assertTrue(any(call.startswith("pr merge") for call in calls))
+
+    def test_a_merge_the_gh_hub_never_judged_in_time_is_asked_again(self):
+        # cmux#81680 (2026-12-12 ~20:46Z): the shim's hub wait expired on the final gh pr merge (exit 75: gh never
+        # ran), and gh-merge-green refused the merge. The merge is pinned to the head, so asking again is safe.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              hub_slow_merge_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum(call.startswith("pr merge") for call in calls), 2, calls)
+
+    def test_a_refused_merge_names_ghs_reason_not_the_shims_wait_note(self):
+        # cmux#81680: the only reason shown was "gh-quota: waiting up to 80s for the gh hub ...", the shim's note.
+        result, _calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                               merge_refusal="Pull request is not mergeable: base branch policy")
+        self.assertNotEqual(result.returncode, 0)
+        refusal = next(line for line in result.stderr.splitlines() if line.startswith("not merged:"))
+        self.assertIn("Pull request is not mergeable", refusal)
+        self.assertNotIn("gh-quota:", refusal)
+
+    def test_a_commit_with_no_status_contexts_reads_as_zero_through_the_graphql_fallback(self):
+        # GitHub answers status: null for a commit that has check runs but no
+        # legacy status contexts. That is zero contexts, not an unreadable head.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), statuses_rest_error=True)
+        self.assertNotIn("cannot read status contexts", result.stderr)
+        self.assertTrue(any(call.startswith("api graphql") for call in calls))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
