@@ -336,7 +336,7 @@ class TheResolverStartsAnywhere(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(
                     job["runs-on"],
-                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}",
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}",
                 )
 
 

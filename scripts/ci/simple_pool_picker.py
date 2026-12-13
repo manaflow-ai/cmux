@@ -44,6 +44,8 @@ import sys
 import urllib.request
 from typing import Any, Mapping, Sequence
 
+# The bot's re-runs (owned_pool_rescue.RESCUE_ACTORS, the same set: tests/test_ci_rerun_bot_actors.py).
+RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 BLACKSMITH = ("blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "blacksmith-6vcpu-macos-15")
 CAPACITY = dict(zip(BLACKSMITH, (5, 10, 10)))
 # Public alias retained for callers and table-driven tests.
@@ -481,7 +483,7 @@ def wait_on_owned(env: Mapping[str, str], *, head: str, repository: str) -> bool
     if not repository or head != repository:
         return False
     rerun = (env.get("GITHUB_RUN_ATTEMPT") or "1").strip() not in ("", "1")
-    return not (rerun and (env.get("GITHUB_TRIGGERING_ACTOR") or "").strip() == "github-actions[bot]")
+    return not (rerun and (env.get("GITHUB_TRIGGERING_ACTOR") or "").strip() in RESCUE_ACTORS)
 
 
 def observe(*, token: str, repository: str, jobs: int, env: Mapping[str, str], fork: bool,

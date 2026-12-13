@@ -1,4 +1,6 @@
-const BASE = "https://cmux.com";
+import { ORGANIZATION_ID, SITE_URL } from "../../lib/site-identity";
+
+const BASE = SITE_URL;
 
 /** Build an absolute cmux.com URL for a locale + path, matching i18n/seo.ts. */
 export function localizedUrl(locale: string, path: string) {
@@ -82,7 +84,12 @@ export function articleSchema(opts: {
           }
         : {}),
     },
-    publisher: { "@type": "Organization", name: "cmux", url: BASE },
+    publisher: {
+      "@type": "Organization",
+      "@id": ORGANIZATION_ID,
+      name: "cmux",
+      url: BASE,
+    },
     mainEntityOfPage: localizedUrl(opts.locale, opts.path),
   };
 }

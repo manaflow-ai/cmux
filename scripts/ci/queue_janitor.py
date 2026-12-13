@@ -267,7 +267,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
-from pr_runner_pool import LANE_LABEL  # noqa: E402
+from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
 from pr_runner_pool import OWNED_POOL_LEAD_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
@@ -843,8 +843,11 @@ def attach_owned_idle(snapshot: dict[str, Any], token: str | None, repo: str, *,
 
 
 def lane_label(job: Mapping[str, Any]) -> str | None:
-    """The feat-cmux-next lane label (pr_runner_pool.LANE_LABEL: session, fast, dev, nightly) a job asked for."""
-    return next((str(label) for label in job.get("labels") or () if LANE_LABEL.fullmatch(str(label))), None)
+    """The feat-cmux-next lane label (pr_runner_pool.LANE_LABEL: session, fast, dev, nightly) a job asked for, or
+    the version-free owned label (pr_runner_pool.version_free(): mac-std, mac-light, mac-gui, ...), which like a lane
+    label is no pool of the pickers but its own queue."""
+    return next((str(label) for label in job.get("labels") or ()
+                 if LANE_LABEL.fullmatch(str(label)) or version_free(str(label))), None)
 
 
 def runner_pool(job: Mapping[str, Any]) -> str:
@@ -1030,7 +1033,8 @@ def fleet_gates_label(label: Any) -> bool:
     """A label the fleet gates own: a glaeda Mac pool, or an owned Linux one (pr_runner_pool.OWNED_POOL_LEAD_LINUX,
     which the dashboard's reading has carried since `cmux-fleet-linux-x64` got native listeners; until 2026-11-25 this
     reader took glaeda- labels alone and refused every such reading whole, so starved-label pages said no reading)."""
-    return isinstance(label, str) and (label.startswith("glaeda-") or label in OWNED_POOL_LEAD_LINUX)
+    return isinstance(label, str) and (label.startswith("glaeda-") or version_free(label)
+                                       or label in OWNED_POOL_LEAD_LINUX)
 
 
 def fleet_gates(raw: str | None) -> tuple[dict[str, Any] | None, str | None]:
@@ -1070,7 +1074,12 @@ def fleet_gates(raw: str | None) -> tuple[dict[str, Any] | None, str | None]:
                       "held_offline": {key: held[key] for key in FLEET_GATES_HELD},
                       **{key: row[key] for key in FLEET_GATES_COUNTS[2:]},
                       "as_of": stamp(row.get("as_of")) or as_of}
-    return {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}, None
+    reading = {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}
+    # Whether the dashboard read GitHub's runner listing fresh this pass: only then does a row of zeros mean that no
+    # runner carries the label (starved_labels.carriers()); anything but true is left out, which reads unread.
+    if data.get("runners_listed") is True:
+        reading["runners_listed"] = True
+    return reading, None
 
 
 def _runner_state_moment(value: Any) -> dt.datetime:
@@ -1235,8 +1244,8 @@ def may_hold_owned_pool(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]
     ios-screenshots.yml and iroh-release-gate.yml uploads the same marker),
     can: a full re-run picks again like attempt 1 and publishes its own
     marker, and a re-run of failed jobs publishes none, costing one listing.
-    A pull request run's re-run someone other than github-actions[bot]
-    started follows a code failure and picks like attempt 1
+    A pull request run's re-run someone other than the bot
+    (rescue.RESCUE_ACTORS) started follows a code failure and picks like attempt 1
     (pr_runner_pool.host_fault_retry()), so any attempt of it can too; the
     bot's later attempts never hold one. Its other macOS jobs say nothing:
     swift-package-tests usually runs on a Blacksmith pool beside a run on an
@@ -1244,7 +1253,7 @@ def may_hold_owned_pool(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]
     """
     path = str(run.get("path") or "")
     code_retry = (run.get("event") == "pull_request" and path.endswith("/ci.yml")
-                  and str((run.get("triggering_actor") or {}).get("login") or "") != "github-actions[bot]")
+                  and str((run.get("triggering_actor") or {}).get("login") or "") not in rescue.RESCUE_ACTORS)
     if (run.get("run_attempt") or 1) > 2 and not code_retry:
         return False
     if (run.get("head_repository") or {}).get("id") != (run.get("repository") or {}).get("id"):
@@ -1424,7 +1433,8 @@ def label_started(runs: Sequence[Mapping[str, Any]],
             if started is None:
                 continue
             for label in {str(item) for item in job.get("labels") or ()}:
-                if not (owned_pool(label) or LANE_LABEL.fullmatch(label) or "macos" in label.lower()
+                if not (owned_pool(label) or LANE_LABEL.fullmatch(label) or version_free(label)
+                        or "macos" in label.lower()
                         or rescue.BLACKSMITH_PORTABLE_LABEL.fullmatch(label) or label in OWNED_POOL_LEAD_LINUX):
                     continue
                 if label not in newest or started > newest[label]:
@@ -4263,7 +4273,7 @@ def render_jobless_summary(decisions: Sequence[JoblessDecision], notes: Sequence
 # (lane/rd-host-heal-scope at 08139f38, created 2026-11-19 00:26Z) had its last two jobs queued on ubuntu-24.04 with
 # no runner from 11-20 14:19Z while run 44807860049 at the branch tip sat `pending` from 20:03Z. Run 44781509486
 # (lane/cloud-codex-failed-launch at 2af1e6e3, from 17:15Z) held run 44800231757 `pending` from 19:14Z the same way
-# once only its `drop this run's build artifacts` job was left, queued on cmux-gcp-nightly-jit-x64. A coordinator's
+# once only its `drop this run's build artifacts` job was left, queued on cmux-need-secret-nightly. A coordinator's
 # plain cancel left both reading `queued`. The concurrency-holder pass judges only pull request runs, the jobless
 # pass waits JOBLESS_AGE for the parked run, and neither acts on a truncated sweep, which is every sweep while
 # thousands of runs are queued.
@@ -4493,6 +4503,12 @@ def render_push_holder_summary(decisions: Sequence[OrphanDecision], notes: Seque
 def _cancel_refused(error: RuntimeError) -> bool:
     """Whether GitHub rejected a cancellation because the run cannot be cancelled."""
     return "(409)" in str(error)
+
+
+def _rerun_failed_refused(error: Exception) -> bool:
+    """Whether GitHub refused a failed-jobs re-run for a non-rate-limit reason."""
+    text = str(error).lower()
+    return "(403)" in text and "rate limit" not in text
 
 
 def _force_cancel(github: "GitHub", orphan: Orphan, why: str) -> str:
@@ -5491,6 +5507,8 @@ def rerun_lost(github: GitHub, decisions: Sequence[LostRerun]) -> tuple[list[dic
         run_id = int(decision.entry["run_id"])
         app_only = bool(decision.entry.get("app_actor") or decision.entry.get("open_head"))
         job_id = decision.entry.get("job_id")
+        rerun_failed_jobs = (not decision.entry.get("jobless")
+                             and not (isinstance(job_id, int) and not isinstance(job_id, bool)))
         try:
             if decision.entry.get("jobless"):
                 # No job to re-run on its own: the whole run, at the attempt's head and event.
@@ -5503,8 +5521,15 @@ def rerun_lost(github: GitHub, decisions: Sequence[LostRerun]) -> tuple[list[dic
                 github.rerun_failed(run_id, app_only=app_only)
                 results[run_id] = f"{RERAN}failed jobs"
         except Exception as error:  # noqa: BLE001 one failed re-run never drops the other entries
-            failures += 1
-            results[run_id] = f"failed: {error!r}"
+            if rerun_failed_jobs and _rerun_failed_refused(error):
+                # GitHub can refuse this idempotent recovery when the run is no longer eligible. Keep it in
+                # the snapshot for the next sweep, but do not turn an expected refusal into a red janitor run.
+                results[run_id] = f"pending: failed-jobs re-run refused ({error!r})"
+                print(f"queue-janitor: failed-jobs re-run of run {run_id} refused; kept pending ({error!r})",
+                      file=sys.stderr)
+            else:
+                failures += 1
+                results[run_id] = f"failed: {error!r}"
             entry = dict(decision.entry)
             if entry.get("jobless"):
                 entry["tries"] = int(entry.get("tries") or 0) + 1

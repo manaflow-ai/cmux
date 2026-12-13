@@ -3339,8 +3339,8 @@ final class BrowserPanel: Panel, ObservableObject {
         webView.onScreenshotCopied = { [weak self] in
             self?.screenshotCopiedToken &+= 1
         }
-        webView.onContextMenuOpenLinkInNewTab = { [weak self] url in
-            self?.openContextMenuLinkInNewTab(url: url)
+        webView.onContextMenuOpenLinkInNewTab = { [weak self] url, sourceIsLocalFile in
+            self?.openContextMenuLinkInNewTab(url: url, sourceIsLocalFile: sourceIsLocalFile)
         }
         configureMoveTabToNewWorkspaceContextMenu(for: webView)
         navigationDelegate?.resetTrustedInternalNavigationState()
@@ -3814,6 +3814,9 @@ final class BrowserPanel: Panel, ObservableObject {
         navDelegate.owner = self
         navDelegate.openInNewTab = { [weak self] url in
             self?.openLinkInNewTab(url: url)
+        }
+        navDelegate.openLinkInMarkdownViewer = { [weak self] url in
+            self?.openLinkInMarkdownViewer(url: url) ?? false
         }
         navDelegate.openAppLinkInBrowserSplit = { [weak self] url in
             self?.openAppLinkInBrowserSplit?(url) ?? false
@@ -6787,8 +6790,22 @@ extension BrowserPanel {
         )
     }
 
+    /// Opens a link to a local Markdown file in a Markdown viewer tab when
+    /// `app.openMarkdownInCmuxViewer` is on and local files are allowed, and
+    /// returns whether it did.
+    func openLinkInMarkdownViewer(url: URL) -> Bool {
+        guard url.isFileURL,
+              BrowserURLAllowlistPolicy(defaults: .standard).allowsTrustedInternalURL(url),
+              FileRouteSettingsStore(defaults: .standard).shouldRouteMarkdown(path: url.path),
+              let appDelegate = AppDelegate.shared,
+              let target = appDelegate.browserActionTarget(for: self) else {
+            return false
+        }
+        return appDelegate.openFilePreviews([url], relativeTo: target, zone: .center)
+    }
+
     /// Routes the context-menu tab action through configured external rules.
-    func openContextMenuLinkInNewTab(url: URL) {
+    func openContextMenuLinkInNewTab(url: URL, sourceIsLocalFile: Bool? = nil) {
         switch externalNavigationHandler.openConfiguredExternallyResult(
             url,
             navigationType: .linkActivated,
@@ -6800,6 +6817,11 @@ extension BrowserPanel {
             browserPresentExternalNavigationFailure(for: url, in: webView)
             return
         case .notConfigured:
+            let fromLocalFile = sourceIsLocalFile ?? (webView.url?.isFileURL == true)
+            if fromLocalFile,
+               openLinkInMarkdownViewer(url: url) {
+                return
+            }
             openLinkInNewTab(url: url)
         }
     }

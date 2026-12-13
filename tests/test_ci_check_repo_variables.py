@@ -50,6 +50,11 @@ class Values(unittest.TestCase):
         self.assertEqual(check.problems(env()), [])
         self.assertEqual(check.problems(env(CI_OWNED_POOL_SLOTS="")), [])
 
+    def test_namespace_overflow_label_is_allowed_for_signing_runner_variable(self) -> None:
+        label = "nscloud-ubuntu-24.04-amd64-4x8"
+        found = check.problems(env(CMUX_CI_RUNNER_VARIABLES=GOOD_RUNNERS + f"CI_OVERFLOW_LINUX={label}\n"))
+        self.assertFalse([problem for problem in found if problem.startswith("CI_OVERFLOW_LINUX=")], found)
+
     def test_slot_values_the_picker_reads_as_zero_fail(self) -> None:
         for value in ('{"glaeda-std-xcode-26.6": "42"}', "forty", '{"glaeda-std-xcode": 4}', "[4]"):
             with self.subTest(value=value):

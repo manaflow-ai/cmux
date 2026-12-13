@@ -19,6 +19,7 @@ env:
 jobs:
   validate:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
     outputs:
@@ -119,7 +120,7 @@ jobs:
             npm_target: darwin-x64
             executable: coderouter
             maturin_container: "off"
-          - runner: cmux-gcp-secret-jit-x64
+          - runner: cmux-need-secret
             rust_target: x86_64-unknown-linux-gnu
             npm_target: linux-x64
             executable: coderouter

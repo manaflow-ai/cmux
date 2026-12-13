@@ -2,7 +2,7 @@
 """risk-tier.yml grades a held pull request a second time on GITHUB_TOKEN only when the sign-off read was refused.
 
 GitHub runs pull_request_target workflows from main's copy, so this file is the one that grades every pull request
-into feat-cmux-next. Its job runs on cmux-gcp-pr-control-jit-x64, and a self-hosted job's GITHUB_TOKEN draws on the
+into feat-cmux-next. Its job runs on cmux-need-gate-control, and a self-hosted job's GITHUB_TOKEN draws on the
 repository's self-hosted token hour: the one that ran dry about every hour on 2026-11-21 (15:49, 16:12, 17:28,
 18:46, 19:48Z) and that the production promote gates read their staging runs from.
 

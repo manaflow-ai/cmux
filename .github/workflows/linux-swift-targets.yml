@@ -46,6 +46,7 @@ env:
 jobs:
   ratchet:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -59,8 +60,7 @@ jobs:
           if pkg-config --exists sqlite3 2>/dev/null || [ -f /usr/include/sqlite3.h ]; then
             exit 0
           fi
-          sudo -n apt-get update -qq
-          sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libsqlite3-dev
+          bash scripts/ci/apt-retry.sh -y -qq libsqlite3-dev
       - name: Install Swift ${{ env.SWIFT_VERSION }}
         run: |
           set -euo pipefail

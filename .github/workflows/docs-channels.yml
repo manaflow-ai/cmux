@@ -32,6 +32,11 @@ jobs:
       role: docs
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      # Used here only to read the commit cmux.com serves, which the guard does not judge again (the docs role
+      # never cancels or deploys). Without it, a refused commit production had long served, a direct push among
+      # them, blocked every docs deploy from 2026-11-15 to 2026-12-02.
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
 
   nightly:
     if: github.ref == 'refs/heads/main'

@@ -43,6 +43,7 @@ env:
 jobs:
   decide:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     permissions:
       actions: read
@@ -174,7 +175,7 @@ jobs:
     # runner route. Unset (the default) is the runner route everywhere.
     # The flag and the trusted pool reach runs-on through decide's step_pool,
     # not a variable (tests/test_ci_linux_runs_on_no_variable.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-need-secret' || matrix.pool || 'cmux-need-secret' }}
     # Two lanes per pool, one seed at a time in each, and never
     # cancel-in-progress. main takes several merges an hour and a cold seed
     # takes 15-20 minutes on Blacksmith (about an hour on the trusted pool), so
@@ -206,6 +207,7 @@ jobs:
     env:
       # The macOS 15 pool compiles with its own Xcode, as a pull request run
       # pr_runner_pool.py overflows there does; every other pool, the lane's.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ endsWith(matrix.pool, 'vcpu-macos-15') && vars.CMUX_CI_XCODE_APP_MACOS_15 || vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains((endsWith(matrix.pool, 'vcpu-macos-15') && vars.CMUX_CI_XCODE_APP_MACOS_15 || vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15), 'Xcode_27') && '27' || '26' }}
       CMUX_SKIP_ZIG_BUILD: "1"
@@ -708,6 +710,15 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         run: scripts/ci/git-seed.sh save "$GITHUB_WORKSPACE"
+
+      # The seed is in R2 (and cloned into the local seed cache) by now, so the
+      # root's DerivedData and CAS are no later job's: "Prepare admission build
+      # paths" clears them at the next start anyway. Clear them at the end too,
+      # so a persistent runner does not keep the DerivedData between jobs.
+      - name: Clear the admission build paths
+        if: env.SEED_VIA_STEP != '1' && (always() && env.CMUX_COMPILE_ADMISSION_DERIVED_DATA != '')
+        continue-on-error: true
+        run: scripts/ci/clear-dirs.sh "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$CMUX_COMPILE_ADMISSION_CAS"
 
       - name: Summarize
         if: always()

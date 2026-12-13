@@ -250,6 +250,16 @@ build() {
     CLANG_ENABLE_PREFIX_MAPPING=YES
     SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES
     CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES
+    # Cached Swift jobs compile one file each. Xcode 27.2's build service
+    # aborts (bad_optional_access in FileSpecificDiagnosticConsumer) when it
+    # replays the diagnostics of a cached batch job that mixes a generated
+    # source with files that warn under project prefix mapping, so every
+    # cache hit on such a batch fails the build. Per-file jobs replay cleanly
+    # and give each file its own key on every host. Targets without the cache
+    # keep batch mode. The fleet writer's fill sets the same macros.
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
     # Xcode 26.6 emits one bounded remark per cache query. The build metrics
     # receipt turns those remarks into cacheable-task and hit counters.
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES

@@ -173,7 +173,7 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
           'SELECTED_COUNT': '${{ steps.selected_scope.outputs.selected_count }}',
           'MERGE_REPO': '${{ steps.merge.outputs.repo }}',
           'MERGE_TREE': '${{ steps.merge.outputs.tree }}'},
-  'if': "github.event_name != 'push' && steps.scope.outputs.run == 'true'",
+  'if': "github.event_name != 'push' && github.event_name != 'workflow_dispatch' && steps.scope.outputs.run == 'true'",
   'name': 'Check pull-request or merge-group source with trusted policy',
   'run': 'set -euo pipefail\n'
          'checker=(\n'
@@ -210,8 +210,8 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
          'esac\n',
   'working-directory': 'trusted/web'},
  {'env': {'BEFORE_SHA': '${{ github.event.before }}', 'HEAD_SHA': '${{ github.sha }}'},
-  'if': "github.event_name == 'push'",
-  'name': 'Check main push with trusted policy',
+  'if': "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
+  'name': 'Check main push or dispatch with trusted policy',
   'run': 'set -euo pipefail\n'
          'if [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != '
          '"0000000000000000000000000000000000000000" ]; then\n'
@@ -1007,16 +1007,31 @@ def test_ephemeral_guard_admits_the_routed_runner() -> None:
     assert "cmux-gcp-pr-control-jit-x64" in job["runs-on"], job["runs-on"]
     guard = next(step for step in job["steps"] if step.get("name") == "Require an ephemeral runner")
     allowed = re.findall(r"!startsWith\(runner\.name, '([^']+)'\)", guard["if"])
+    infixes = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])
+    refused = re.findall(r"\|\| contains\(runner\.name, '([^']+)'\)", guard["if"])
+    assert infixes and refused, guard["if"]
 
     def fails(environment: str, name: str) -> bool:
-        return environment != "github-hosted" and not any(name.startswith(p) for p in allowed)
+        admitted = any(name.startswith(p) for p in allowed) or any(i in name for i in infixes)
+        return (environment != "github-hosted" and not admitted) or any(r in name for r in refused)
 
     # cmuxterm-hq runner_pool.py: PR_CONTROL_JIT_LABEL's VMs are PREFIX + "pc-".
     assert not fails("self-hosted", "cmux-gha-runner-pc-1121-130000-abc123")
     assert not fails("self-hosted", "blacksmith-4vcpu-ubuntu-2404-xyz")
+    # Owned one-job runners: <box>-el-<n> elastic runners, <box>-oc-<n> containers.
+    assert not fails("self-hosted", "box-1-el-w18")
+    assert not fails("self-hosted", "box-1-oc-7f3c2a91")
+    assert fails("self-hosted", "box-1")
+    assert fails("self-hosted", "box-1-glaeda-el-w7")
     assert not fails("github-hosted", "GitHub Actions 12")
     assert fails("self-hosted", "cmux-runner-pool-e1bx-0012")
     assert fails("self-hosted", "cmux-gha-runner-nj-1121-130000-abc123")
+    # The owned one-job elastic runners took cmux-gcp-pr-control-jit-x64 on 2026-12-04
+    # as <box>-el-w<n>; a persistent owned host did not.
+    assert not fails("self-hosted", "box-1-el-w9")
+    # The lane-gh broker's pool mints for the same label: <vm>-el-<hex8> (job 146158816590).
+    assert not fails("self-hosted", "vm-4-el-5b8f609d")
+    assert fails("self-hosted", "box-2-glaeda-el-w1")
 
 
 def main() -> int:
@@ -1041,12 +1056,16 @@ def main() -> int:
         for step in job["steps"]
         if step.get("name") == "Checkout trusted policy revision"
     )
-    expected_fetch_depth = "${{ github.event_name != 'push' && 1 || 0 }}"
+    expected_fetch_depth = "${{ github.event_name != 'push' && github.event_name != 'workflow_dispatch' && 1 || 0 }}"
     if trusted_checkout.get("with", {}).get("fetch-depth") != expected_fetch_depth:
         print(
             "FAIL: trusted policy checkout must stay shallow on PR/merge-group runs "
             "and retain full history only for main pushes"
         )
+        return 1
+    if trusted_checkout.get("with", {}).get("filter") != "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'blob:none' || '' }}":
+        print("FAIL: a main push's full-history trusted checkout must be blobless (filter: blob:none), or it "
+              "outlives the job's timeout and main gets no Web complexity verdict")
         return 1
     steps = job["steps"]
     checks = [step for step in steps if "check-complexity.mjs" in str(step.get("run", "")) and "bun " in step["run"]]
@@ -1070,7 +1089,7 @@ def main() -> int:
         "Install trusted web tooling",
         "Create empty trusted Bun config",
     }
-    expected_if = "github.event_name == 'push' || steps.scope.outputs.run == 'true'"
+    expected_if = "github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.run == 'true'"
     for step in steps:
         if step.get("name") in expensive and step.get("if") != expected_if:
             print(f"FAIL: {step['name']} must be skipped for complexity-irrelevant PRs")

@@ -31,6 +31,12 @@ peer = importlib.util.module_from_spec(peer_spec)
 sys.modules[peer_spec.name] = peer
 peer_spec.loader.exec_module(peer)
 
+# Ceilings, not delays: every wait below ends the moment its event fires or its fill publishes (acquire's
+# wait is a select timeout). On a loaded CI runner (main run 48211997756: 43 tests took 187 s) six
+# threads took over 1-3 s to reach the store lock, so the 1-3 s ceilings turned base red with no code change.
+REGISTER_WAIT_SECONDS = 30.0
+WAITER_WAIT_SECONDS = 60.0
+
 
 class ConfiguredRootTests(unittest.TestCase):
     def test_owned_runners_get_the_default_root(self):
@@ -247,12 +253,12 @@ class NodeProductCacheTests(unittest.TestCase):
             return real_wait(read_fd, timeout)
 
         def waiter():
-            observed.update(cache.acquire(self.store, self.identity, second_dest, wait=2))
+            observed.update(cache.acquire(self.store, self.identity, second_dest, wait=WAITER_WAIT_SECONDS))
 
         with mock.patch.object(cache, "_wait_for_fill_signal", side_effect=wait_for_signal):
             thread = threading.Thread(target=waiter)
             thread.start()
-            self.assertTrue(waiter_registered.wait(1), "waiter never registered its FIFO signal")
+            self.assertTrue(waiter_registered.wait(REGISTER_WAIT_SECONDS), "waiter never registered its FIFO signal")
             fill = json.loads(self.store.fill(self.identity.key()).read_text())
             self.assertEqual(len(fill["waiters"]), 1)
 
@@ -266,7 +272,7 @@ class NodeProductCacheTests(unittest.TestCase):
                 provider_metadata=lambda _: self.provider(),
             )
             self.assertEqual(result["status"], "published")
-            thread.join(3)
+            thread.join(WAITER_WAIT_SECONDS)
 
         self.assertFalse(thread.is_alive())
         self.assertTrue(observed["hit"], observed)
@@ -298,7 +304,7 @@ class NodeProductCacheTests(unittest.TestCase):
                     self.store,
                     self.identity,
                     consumer_destinations[index],
-                    wait=3,
+                    wait=WAITER_WAIT_SECONDS,
                 )
 
             threads = [
@@ -321,7 +327,7 @@ class NodeProductCacheTests(unittest.TestCase):
             with mock.patch.object(cache, "_wait_for_fill_signal", side_effect=wait_for_signal):
                 for thread in threads:
                     thread.start()
-                self.assertTrue(waiters_registered.wait(2), "fan-out waiters never registered")
+                self.assertTrue(waiters_registered.wait(REGISTER_WAIT_SECONDS), "fan-out waiters never registered")
                 fill = json.loads(self.store.fill(self.identity.key()).read_text())
                 self.assertEqual(len(fill["waiters"]), len(consumer_destinations))
 
@@ -337,7 +343,7 @@ class NodeProductCacheTests(unittest.TestCase):
                 self.assertEqual(published["status"], "published")
 
                 for thread in threads:
-                    thread.join(3)
+                    thread.join(WAITER_WAIT_SECONDS)
                     self.assertFalse(thread.is_alive())
 
             for result, destination in zip(results, consumer_destinations):
@@ -994,7 +1000,7 @@ class NodeProductCacheTests(unittest.TestCase):
 
         def waiter(index):
             waiter_results[index] = cache.acquire(
-                self.store, self.identity, waiter_destinations[index], wait=3
+                self.store, self.identity, waiter_destinations[index], wait=WAITER_WAIT_SECONDS
             )
 
         registrations = 0
@@ -1021,7 +1027,7 @@ class NodeProductCacheTests(unittest.TestCase):
             for thread in threads:
                 thread.start()
             self.assertTrue(
-                all_registered.wait(3),
+                all_registered.wait(REGISTER_WAIT_SECONDS),
                 "all waiter registrations must exist before peer publication",
             )
 
@@ -1082,7 +1088,7 @@ class NodeProductCacheTests(unittest.TestCase):
         self.assertEqual(published["status"], "published", published)
 
         for thread in threads:
-            thread.join(3)
+            thread.join(WAITER_WAIT_SECONDS)
             self.assertFalse(thread.is_alive())
         self.assertEqual(len(fetch_calls), 1)
         self.assertTrue(all(result["hit"] for result in waiter_results))

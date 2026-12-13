@@ -29,7 +29,7 @@ env:
 jobs:
   grant:
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # The production Stack keys (cloud-vm-smoke-sweep.yml's environment): deployments from main only.
     environment: cloud-vm-canary
     timeout-minutes: 5

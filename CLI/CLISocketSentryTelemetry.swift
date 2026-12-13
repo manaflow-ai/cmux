@@ -64,6 +64,14 @@ final class CLISocketSentryTelemetry {
     private let noiseFilter: SentryNoiseFilter
     private let sentryPolicy: CLISocketSentryPolicy
     private let buildIdentityPolicy: SentryBuildIdentityPolicy
+    /// The app's own telemetry choice, managed policy and `DO_NOT_TRACK`
+    /// (``CLITelemetryConsent``). Read on the first report this process would
+    /// send, so commands that never report skip the preference read.
+    private lazy var telemetryConsented: Bool = CLITelemetryConsent(
+        appBundleIdentifier: appBundleIdentifier,
+        environment: processEnv
+    ).allowsReports
+    private let appBundleIdentifier: String?
     private var pendingBreadcrumbs: [PendingBreadcrumb] = []
 
 #if canImport(Sentry)
@@ -144,8 +152,10 @@ final class CLISocketSentryTelemetry {
         // The cmux repo is public; rebranded forks have shipped with this
         // CLI's hardcoded DSN intact. Only a build that identifies as cmux
         // may report to it (Sentry issue CMUXTERM-MACOS-1RZF).
+        let appBundleIdentifier = Self.currentSentryBundleIdentifier(environment: processEnv)
+        self.appBundleIdentifier = appBundleIdentifier
         self.buildIdentityPolicy = SentryBuildIdentityPolicy(
-            bundleIdentifier: Self.currentSentryBundleIdentifier(environment: processEnv),
+            bundleIdentifier: appBundleIdentifier,
             trustedBaseBundleIdentifier: SocketPathMarkerFiles.stableBundleIdentifier
         )
     }
@@ -186,6 +196,9 @@ final class CLISocketSentryTelemetry {
         let errorDescription = classification.errorDescription
         let cliErrorMetadata = classification.metadata
         guard !classification.isExpected else { return }
+        // Turning "Send anonymous telemetry" off in the app stops the CLI's
+        // reports too. Breadcrumbs stay in memory and leave only with a report.
+        guard telemetryConsented else { return }
         let fingerprintKind = Self.fingerprintKind(
             for: classificationError ?? error,
             message: errorDescription,

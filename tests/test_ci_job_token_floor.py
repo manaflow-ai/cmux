@@ -36,13 +36,17 @@ EXEMPT = {
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
     "nightly.yml:prepare-nightly-variant": NIGHTLY_MAIN,
     "nightly.yml:publish-nightly": NIGHTLY_MAIN,
+    "nightly.yml:build-nightly-app": NIGHTLY_MAIN + ("; github.token reads only the free /rate_limit "
+                                                    "(gh_budget_wait --reserve) before the second attestation"),
     "nightly.yml:verify-signed-nightly": NIGHTLY_MAIN + "; its artifact waits poll every 10 s to a 5100 s deadline",
     "storage-maintenance.yml:r2-binaries": "job route permits only the daily 07:53 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:pr-media": "job route permits only the Monday 06:41 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:actions-artifacts": "its own floor: stops at 50 calls left, deletes paced 0.4 s apart",
+    "storage-maintenance.yml:actions-scratch-artifacts": "its own floor: stops at 50 calls left, deletes paced 0.4 s apart (6 h schedule)",
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",
+    "app-quota-reading.yml:read": "reads only GET /rate_limit per App token, which does not count against the hour",
     "ci-token-budget-sampler.yml:sample": "reads only GET /rate_limit, which does not count against the hour; "
                                           "it measures the pool, so a floor would blind it when the pool is dry",
     "ci-hosted-backlog-rescue.yml:backlog": "gated on cmux-bot's floor (app_spend_mark --floor pass); "
@@ -60,6 +64,8 @@ EXEMPT = {
     "or as spare reads (one runs listing and at most one dispatch a tick)",
     "cmux-next-post-merge-dispatch.yml:tick": "a dispatch path (two reads a tick); cmux#55829 moves it to the "
                                               "cmux bot App's own budget",
+    "cmux-next-tip-swift-suite-dispatch.yml:dispatch": "bounded dispatch path: App first, at most ten job listings "
+    "per suite per 30-minute tick, then at most one dispatch per suite; unavailable credentials fail the tick",
     "ios-appstore-upload.yml:decide": "one compare read an hour",
     "merge-freeze.yml:check": "the glaeda-route App first; github.token only on its refusal",
     "merge-freeze.yml:expire": "the glaeda-route App first; github.token only on its refusal",
@@ -68,6 +74,9 @@ EXEMPT = {
     "nightly-next-canary.yml:verdict": NIGHTLY,
     "nightly-next-canary.yml:failed": NIGHTLY,
     "nightly-next-feed-watch.yml:watch": NIGHTLY,
+    "nightly-next-cmuxd-mirror.yml:mirror": ("github.token only when the newest build's cmuxd-remote set is missing "
+                                             "on the release: one release view and one upload per build; a tick "
+                                             "with all 5 URLs served makes no API call (curl of public URLs only)"),
     "nightly-next-health.yml:start": NIGHTLY,
     "nightly-next-launch-smoke.yml:pick": NIGHTLY,
     "nightly-next-launch-smoke.yml:crashed": NIGHTLY,

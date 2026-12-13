@@ -6,9 +6,12 @@ import {
 } from "../../../i18n/locale-availability";
 import type { Locale } from "../../../i18n/routing";
 import { LanguageSwitcher } from "./language-switcher";
-import { AnalyticsSettingsButton } from "./analytics-consent-banner";
 import { ContentLocaleLink } from "./content-locale-link";
 import { getCurrentYear } from "@/app/lib/current-year";
+import { officialProfiles } from "@/app/lib/site-identity";
+import { FooterEditionSwitch } from "./footer-edition-switch";
+import { siteHrefs, type SiteEdition } from "./site-hrefs";
+import { nextEditionHref } from "@/app/lib/next-edition";
 
 function isExternal(href: string) {
   return href.startsWith("http") || href.startsWith("mailto:");
@@ -26,28 +29,42 @@ type FooterColumn = {
   links: FooterLink[];
 };
 
-export async function SiteFooter() {
+/**
+ * The site footer. Its links follow the page's copy of the site: cmux NEXT's pages link
+ * /next/pricing, /next/docs, /next/blog and the other /next pages; classic cmux's link the root
+ * pages and /nightly.
+ *
+ * @param edition the page's copy, when the caller knows it; otherwise it comes from the path.
+ */
+export async function SiteFooter({ edition }: { edition?: SiteEdition } = {}) {
   const t = await getTranslations("footer");
   const locale = await getLocale();
   const year = await getCurrentYear();
 
-  const columns: FooterColumn[] = [
+  const columnsFor = (siteEdition: SiteEdition): FooterColumn[] => {
+  const hrefs = siteHrefs(siteEdition, "/");
+  const isNext = siteEdition === "next";
+  // A shared page (blog, community, ...): cmux NEXT's copy answers under /next.
+  const shared = (path: string) => (isNext ? nextEditionHref(path) : path);
+  return [
     {
       heading: t("product"),
       links: [
         {
           label: t("pricing"),
-          href: "/pricing",
-          contentLocales: fallbackContentLocales,
+          href: hrefs.pricing,
+          // cmux NEXT's pricing page is English only.
+          contentLocales: isNext ? undefined : fallbackContentLocales,
         },
-        { label: t("blog"), href: "/blog" },
-        { label: t("community"), href: "/community" },
-        { label: t("nightly"), href: "/nightly" },
-        { label: t("assets"), href: "/assets" },
-        { label: t("art"), href: "/art" },
+        { label: t("blog"), href: hrefs.blog },
+        { label: t("community"), href: hrefs.community },
+        // /nightly serves classic cmux's nightly builds.
+        ...(isNext ? [] : [{ label: t("nightly"), href: "/nightly" }]),
+        { label: t("assets"), href: shared("/assets") },
+        { label: t("art"), href: shared("/art") },
         {
           label: t("jobs"),
-          href: "/jobs",
+          href: shared("/jobs"),
           contentLocales: jobsContentLocales,
         },
       ] satisfies FooterLink[],
@@ -55,37 +72,36 @@ export async function SiteFooter() {
     {
       heading: t("resources"),
       links: [
-        { label: t("docs"), href: "/docs/getting-started" },
-        { label: t("guides"), href: "/guides" },
-        { label: t("compare"), href: "/compare" },
+        { label: t("docs"), href: hrefs.docs },
+        { label: t("guides"), href: shared("/guides") },
+        { label: t("compare"), href: shared("/compare") },
         { label: t("changelog"), href: "/docs/changelog" },
-        { label: t("support"), href: "/support" },
+        { label: t("support"), href: shared("/support") },
       ] satisfies FooterLink[],
     },
     {
       heading: t("legal"),
       links: [
-        { label: t("privacy"), href: "/privacy-policy" },
-        { label: t("terms"), href: "/terms-of-service", unlocalized: true },
-        { label: t("eula"), href: "/eula", unlocalized: true },
+        { label: t("privacy"), href: shared("/privacy-policy") },
+        { label: t("terms"), href: shared("/terms-of-service"), unlocalized: true },
+        { label: t("eula"), href: shared("/eula"), unlocalized: true },
       ] satisfies FooterLink[],
     },
     {
       heading: t("social"),
       links: [
-        { label: t("github"), href: "https://github.com/manaflow-ai/cmux" },
-        { label: t("twitter"), href: "https://twitter.com/manaflowai" },
-        { label: t("discord"), href: "https://discord.gg/xsgFEVrWCZ" },
+        { label: t("github"), href: officialProfiles.github },
+        { label: t("twitter"), href: officialProfiles.x },
+        { label: t("discord"), href: officialProfiles.discord },
         { label: t("contact"), href: "mailto:founders@cmux.com" },
       ] satisfies FooterLink[],
     },
   ];
+  };
 
-  return (
-    <footer className="mt-16">
-      <div className="max-w-2xl mx-auto px-6 py-12">
+  const grid = (siteEdition: SiteEdition) => (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-8">
-          {columns.map((col) => (
+          {columnsFor(siteEdition).map((col) => (
             <div key={col.heading}>
               <h3 className="text-xs font-medium text-muted tracking-tight mb-3">
                 {col.heading}
@@ -132,6 +148,12 @@ export async function SiteFooter() {
             </div>
           ))}
         </div>
+  );
+
+  return (
+    <footer className="mt-16">
+      <div className="max-w-2xl mx-auto px-6 py-12">
+        <FooterEditionSwitch edition={edition} next={grid("next")} classic={grid("classic")} />
         <div className="flex items-center justify-between mt-10">
           <p className="text-xs text-muted">
             {t("copyright", { year })}
@@ -139,17 +161,13 @@ export async function SiteFooter() {
               ·
             </span>
             <a
-              href="https://github.com/manaflow-ai/cmux"
+              href={officialProfiles.github}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-foreground transition-colors"
             >
               {t("openSource")}
             </a>
-            <span aria-hidden className="mx-2">
-              ·
-            </span>
-            <AnalyticsSettingsButton className="hover:text-foreground transition-colors" />
           </p>
           <LanguageSwitcher />
         </div>

@@ -71,6 +71,35 @@ class FindingsTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(kinds(text), [])
 
+    def test_machine_ip_addresses_are_flagged(self) -> None:
+        # 2026-12-13: an httpbin page's "origin" showed a machine address in four
+        # PR stills, and no pattern matched an address (203.0.113.x is documentation space).
+        for text in (
+            '"origin": "8.8.4.4",',
+            "Connection to 34.120.7.9 port 22",
+            "tailnet 100.101.102.103",
+            "http://52.1.2.3:8080/",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text), ["ip-address"])
+
+    def test_versions_and_unroutable_addresses_are_not_flagged(self) -> None:
+        for text in (
+            "Chrome/159.0.0.0 Safari/537.36",
+            "Intel Mac OS X 10_15_7",
+            "v1.2.3.4",
+            "build 26.5.1.2.3",
+            "127.0.0.1:8080",
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.4.2",
+            "203.0.113.7",
+            "0.0.0.0",
+            "256.1.1.1",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text), [])
+
     def test_each_hit_names_its_kind_and_line(self) -> None:
         hits = privacy.findings(["clean", "• /Users/cmux"], list(privacy.GENERIC_PATTERNS))
         self.assertEqual([(hit["kind"], hit["line"]) for hit in hits], [("capture-account", 2)])
@@ -481,6 +510,26 @@ class ApplyTests(RepoCase):
         self.assertTrue(actions["ui-lab/leak.png"].startswith("reported, not removed"))
         self.assertIn("11/leak.gif (PR #11) shows", out)
 
+    def test_an_apps_pull_request_counts_as_an_agents(self) -> None:
+        # Lanes open PRs through many GitHub Apps that PR_MEDIA_AGENT_AUTHORS does not list.
+        start = self.commit({"README.md": "hi"})
+        end = self.commit({"10/leak.png": "x", "11/leak.png": "x"})
+        report, _ = self.scan(start, end, apply=True, authors={10: "yap-goblin-9000[bot]", 11: "austinywang"})
+        paths = self.remote_paths()
+        self.assertNotIn("10/leak.png", paths)
+        self.assertIn("11/leak.png", paths)
+
+    def test_the_author_lookup_marks_an_app_as_a_bot(self) -> None:
+        answer = json.dumps({"data": {"repository": {
+            "p10": {"author": {"login": "yap-goblin-9000", "__typename": "Bot"}},
+            "p11": {"author": {"login": "austinywang", "__typename": "User"}},
+        }}})
+        done = subprocess.CompletedProcess([], 0, stdout=answer, stderr="")
+        with mock.patch.object(privacy.subprocess, "run", return_value=done) as run:
+            authors = privacy.github_authors([10, 11], "manaflow-ai/cmux")
+        self.assertIn("__typename", run.call_args.args[0][-1])
+        self.assertEqual(authors, {10: "yap-goblin-9000[bot]", 11: "austinywang"})
+
     def test_a_failed_author_lookup_keeps_every_pull_request_file(self) -> None:
         start = self.commit({"README.md": "hi"})
         end = self.commit({"10/leak.png": "x", "12/leak.png": "x"})
@@ -516,6 +565,32 @@ class ApplyTests(RepoCase):
             self.assertEqual(privacy.main(["--repo", str(self.work), "--from", "empty", "--to", end]), 0)
         self.assertEqual(json.loads(report_path.read_text())["files"][0]["action"], "removed")
         self.assertNotIn("nightly-next/leak.png", self.remote_paths())
+
+    def test_cli_marks_only_unremoved_or_unreadable_files_as_blocking(self) -> None:
+        start = self.commit({"README.md": "hi"})
+        end = self.commit({"nightly-next/leak.png": "x"})
+        output = self.root / "github-output"
+        quiet = {**GIT_ENV, "GITHUB_STEP_SUMMARY": "", "GITHUB_OUTPUT": str(output),
+                 "PR_MEDIA_PRIVATE_TERMS": "", "PR_MEDIA_AGENT_AUTHORS": ""}
+        argv = ["--repo", str(self.work), "--from", start, "--to", end, "--ocr", str(self.ocr), "--apply"]
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
+            self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["marker"], git("rev-parse", f"origin/{privacy.BRANCH}", cwd=self.work).strip())
+        self.assertNotIn("nightly-next/leak.png", self.remote_paths())
+
+        # --apply pushes the removal commit; continue from that remote tip before the next fixture commit.
+        git("fetch", "-q", "origin", cwd=self.work)
+        git("reset", "-q", "--hard", f"origin/{privacy.BRANCH}", cwd=self.work)
+        end = self.commit({"ui-lab/leak.png": "x"})
+        output.write_text("")
+        argv[argv.index("--from") + 1] = values["marker"]
+        argv[argv.index("--to") + 1] = end
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
+            self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["marker"], end)
+        self.assertIn("ui-lab/leak.png", self.remote_paths())
 
     def test_the_marker_skips_the_gates_own_removal_commit(self) -> None:
         start = self.commit({"README.md": "hi"})
@@ -1333,6 +1408,31 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(install.count("apt-get"), install.count("apt-get -o DPkg::Lock::Timeout="))
 
 
+class OcrRetryTests(unittest.TestCase):
+    """A starved Mac's accurate Vision read fails with a nil error; it is retried, never swapped for a weaker read."""
+
+    def tool(self, directory: Path, fail_first: int) -> Path:
+        counter = directory / "count"
+        script = directory / "ocr"
+        script.write_text(f'#!/bin/sh\nn=$(cat {counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {counter}\n'
+                          f'if [ $n -le {fail_first} ]; then echo nilError >&2; exit 133; fi\necho hello\n')
+        script.chmod(0o755)
+        return script
+
+    def run_ocr(self, fail_first: int):
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(privacy, "OCR_RETRY_WAIT_S", (0, 0)):
+            directory = Path(raw)
+            return privacy.ocr_file(str(self.tool(directory, fail_first)), directory / "a.png"), \
+                int((directory / "count").read_text())
+
+    def test_a_failed_read_is_retried(self):
+        self.assertEqual(self.run_ocr(2), (["hello"], 3))
+
+    def test_every_try_failing_fails_closed_with_the_retry_named(self):
+        with self.assertRaisesRegex(RuntimeError, r"held unreadable.*Retry when this Mac is less loaded"):
+            self.run_ocr(3)
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_tick_is_one_ls_remote_and_the_scan_writes_only_contents(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-media-privacy.yml").read_text())
@@ -1350,6 +1450,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("refs/pr-media-privacy/scanned", text)
         self.assertIn("secrets.PR_MEDIA_PRIVATE_TERMS", text)
         self.assertIn("vars.PR_MEDIA_AGENT_AUTHORS", text)
+        self.assertIn("steps.scan.outputs.blocking == 'true'", text)
         for forbidden in ("gh pr comment", "gh issue", "statuses", "check-runs"):
             self.assertNotIn(forbidden, text)
 

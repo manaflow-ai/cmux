@@ -1,5 +1,6 @@
 import { useTranslations, useLocale } from "next-intl";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
+import { classicEditionHref } from "@/app/lib/next-edition";
 import { HeroScreenshot } from "@/app/[locale]/components/hero-screenshot";
 import { TypingTagline } from "@/app/[locale]/typing";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
@@ -10,11 +11,7 @@ import { FaqPlatformAnswer } from "@/app/[locale]/components/faq-platform-answer
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { remoteTmuxDocsLocales } from "@/i18n/locale-availability";
-import {
-  testimonials,
-  getTestimonialSubtitle,
-  getTestimonialTranslation,
-} from "@/app/[locale]/testimonials";
+import { CommunitySection } from "@/app/[locale]/components/community-section";
 import { Link } from "@/i18n/navigation";
 import NextLink from "next/link";
 
@@ -63,12 +60,12 @@ function HomeContent() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: faqJsonLdScript }}
       />
-      <SiteHeader hideLogo />
+      <SiteHeader edition="classic" hideLogo />
 
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         {/* Header */}
         <div className="flex items-center gap-4 mb-10" data-dev="header">
-          <BrandLogoLink className="shrink-0">
+          <BrandLogoLink href={classicEditionHref("/")} className="shrink-0">
             <img
               src="/logo.png"
               alt="cmux icon"
@@ -108,7 +105,7 @@ function HomeContent() {
           data-dev="download"
           style={{ marginTop: 21, marginBottom: 10 }}
         >
-          <DownloadButton location="hero" />
+          <DownloadButton location="hero" edition="classic" />
           <GitHubButton />
         </div>
         <NextCallout className="mb-4" />
@@ -480,73 +477,11 @@ function HomeContent() {
         </section>
 
         {/* Community */}
-        <section data-dev="community" className="mb-10">
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-3">
-            {t("communitySection")}
-          </h2>
-          <ul
-            data-dev="community-ul"
-            className="text-[15px]"
-            style={{
-              lineHeight: 1.5,
-              display: "flex",
-              flexDirection: "column",
-              gap: 16,
-            }}
-          >
-            {testimonials.map((item) => {
-              const translation = getTestimonialTranslation(item, locale, tt);
-              const subtitle = getTestimonialSubtitle(item, tst);
-              return (
-              <li key={item.url}>
-                <span>
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group"
-                  >
-                    <span className="text-muted group-hover:text-foreground transition-colors">
-                      &quot;{item.text}&quot;
-                    </span>
-                    {translation && (
-                      <span className="text-muted/60 text-xs italic">
-                        {" "}
-                        — {translation}
-                      </span>
-                    )}
-                  </a>{" "}
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-muted hover:text-foreground transition-colors"
-                  >
-                    —
-                    {item.avatar && (
-                      <img
-                        src={item.avatar}
-                        alt={item.name}
-                        width={16}
-                        height={16}
-                        loading="lazy"
-                        decoding="async"
-                        className="rounded-full inline-block object-cover"
-                      />
-                    )}
-                    {item.name}
-                    {subtitle ? `, ${subtitle}` : ""}
-                  </a>
-                </span>
-              </li>
-              );
-            })}
-          </ul>
-        </section>
+        <CommunitySection />
 
         {/* Bottom CTA */}
         <div className="flex flex-wrap items-center justify-center gap-3 mt-12">
-          <DownloadButton location="bottom" />
+          <DownloadButton location="bottom" edition="classic" />
           <GitHubButton />
         </div>
         <div className="mt-3 flex justify-center">

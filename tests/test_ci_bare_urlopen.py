@@ -32,7 +32,6 @@ BASELINE = {
     "scripts/ci/download-run-artifact.py": 2,
     "scripts/ci/guard_attribution.py": 1,
     "scripts/ci/hosted_light_rescue.py": 1,
-    "scripts/ci/nightly_next_feed_watch.py": 1,
     "scripts/ci/nightly_sign_admit.py": 1,
     "scripts/ci/owned_pool_rescue.py": 2,
     "scripts/ci/parallel_artifact_download.py": 1,

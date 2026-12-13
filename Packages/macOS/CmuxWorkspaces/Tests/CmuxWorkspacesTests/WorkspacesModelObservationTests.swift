@@ -128,8 +128,11 @@ import Testing
 
         #expect(host.indexMatchedIncomingTabs == [true, true, true])
         #expect(model.tabsById.count == 1)
+        #expect(model.tabIndicesById == [second.id: 0])
         #expect(model.tab(id: second.id) === second)
+        #expect(model.tabIndex(id: second.id) == 0)
         #expect(model.tab(id: first.id) == nil)
+        #expect(model.tabIndex(id: first.id) == nil)
     }
 
     @Test
@@ -145,4 +148,5 @@ import Testing
         #expect(drainLog() == ["onChange(tabs)", "tabs.willSet"])
         withExtendedLifetime(host) {}
     }
+
 }

@@ -15,15 +15,15 @@ name: Nightly signing
 #   no publication; nightly.yml still signs and publishes as before.
 # tests/test_nightly_sign_shadow_workflow.py fails when a job here can sign,
 # notarize, publish, hold a secret or run code outside main's admit tool.
+#
+# Dispatch only (RFD 0272 phase 0, no-op runs). The `workflow_run` trigger on
+# every completed Nightly macOS build created 1,166 runs from 2026-12-01 to
+# 12-07, every one skipped: NIGHTLY_SIGN is unset, and no run of this workflow
+# has ever run a job. A run is now created only when someone or the controller
+# asks for one source run: with NIGHTLY_SIGN=shadow, the controller dispatches
+# `source_run_id`/`source_run_attempt` for each completed Nightly macOS build
+# (main, nightly-next, rc/**), the trigger this replaces.
 on:
-  workflow_run:
-    workflows:
-      - Nightly macOS build
-    types: [completed]
-    branches:
-      - main
-      - nightly-next
-      - "rc/**"
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -51,7 +51,7 @@ jobs:
     name: Admit source run (shadow)
     if: vars.NIGHTLY_SIGN == 'shadow' && (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'))
     # Literal Linux labels: a variable must not move this job to another machine.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 30
     permissions:
       actions: read

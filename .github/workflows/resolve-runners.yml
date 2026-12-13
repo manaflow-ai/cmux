@@ -53,7 +53,7 @@ jobs:
     # depend on the fleet map. Forks take GitHub-hosted Ubuntu; manaflow-ai a
     # one-job secret JIT VM the reconciler boots per job (Blacksmith retired,
     # Leo 2026-11-29).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: resolves the fleet, so reads no runner variable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: resolves the fleet, so reads no runner variable
     timeout-minutes: 5
     outputs:
       map: ${{ steps.resolve.outputs.map }}

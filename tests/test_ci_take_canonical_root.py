@@ -56,6 +56,24 @@ class CanonicalRootTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no Glaeda root helper", result.stderr)
 
+    def test_a_version_free_owned_label_without_helper_fails_closed_too(self) -> None:
+        for label in ("mac-std", "mac-light", "mac-gui"):
+            with self.subTest(label=label):
+                result = subprocess.run([str(SCRIPT)], capture_output=True, text=True, env={
+                    "PATH": os.environ["PATH"], "CMUX_PRODUCT_RUNNER": label,
+                    "CMUX_CI_CANONICAL_ROOT_HELPER": "/tmp/does-not-exist"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no Glaeda root helper", result.stderr)
+        # A hosted image is not an owned Mac: `macos-26` does not start with `mac-`.
+        result = subprocess.run([str(SCRIPT)], capture_output=True, text=True, env={
+            "PATH": os.environ["PATH"], "CMUX_PRODUCT_RUNNER": "blacksmith-6vcpu-macos-26",
+            "CMUX_CI_CANONICAL_ROOT_HELPER": "/tmp/does-not-exist"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = subprocess.run([str(SCRIPT)], capture_output=True, text=True, env={
+            "PATH": os.environ["PATH"], "CMUX_PRODUCT_RUNNER": "macos-26",
+            "CMUX_CI_CANONICAL_ROOT_HELPER": "/tmp/does-not-exist"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_admission_uses_the_held_root_before_cleanup(self) -> None:
         workflow = (ROOT / ".github/workflows/ci-macos.yml").read_text(encoding="utf-8")
         step_start = workflow.index(
