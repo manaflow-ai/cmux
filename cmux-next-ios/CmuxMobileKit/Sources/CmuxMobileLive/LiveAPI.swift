@@ -422,6 +422,7 @@ public struct LiveAPI: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data(body.utf8)
         }
+        var result: (status: UInt16, body: String)?
         do {
             try buildSpace.apply(to: &request)
             for forceRefresh in [false, true] {
@@ -429,12 +430,13 @@ public struct LiveAPI: Sendable {
                 let (data, response) = try await send(request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 401, !forceRefresh { continue }
-                return (UInt16(clamping: status), String(decoding: data, as: UTF8.self))
+                result = (UInt16(clamping: status), String(decoding: data, as: UTF8.self))
+                break
             }
         } catch {
             return nil
         }
-        return nil
+        return result
     }
 
     static func failure(status: Int, data: Data, requestID: String? = nil) -> Failure {
