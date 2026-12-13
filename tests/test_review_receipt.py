@@ -710,6 +710,60 @@ class BotTrustFromTheTrustModule(unittest.TestCase):
         self.assert_people_only("manaflow-ai/cmux")
         self.assert_people_only("Manaflow-AI/CMUX")
 
+    # cmux#82127 review F1 (router-review, P2): the checks covered the module, its sibling *.py files and the
+    # directories above it, but its own imports still resolved through sys.path (PYTHONPATH, the current directory),
+    # and a package or __pycache__ beside it went unchecked.
+
+    def test_an_import_the_module_finds_off_its_own_directory_is_not_loaded(self):
+        planted = tempfile.TemporaryDirectory()
+        self.addCleanup(planted.cleanup)
+        Path(planted.name, "our_identities.py").write_text("BOTS = ('review-app',)\n")
+        self.write_module("import our_identities  # noqa: F401\n" + FAKE_TRUST)
+        with unittest.mock.patch("sys.path", [planted.name, *__import__("sys").path]):
+            self.assert_people_only()
+        self.assertNotIn("our_identities", __import__("sys").modules)
+
+    def test_a_package_beside_the_module_others_can_write_is_not_loaded(self):
+        package = Path(self.dir.name, "our_pkg")
+        package.mkdir()
+        Path(package, "__init__.py").write_text("BOTS = ()\n")
+        os.chmod(package, 0o777)
+        self.addCleanup(os.chmod, package, 0o755)
+        self.write_module("import our_pkg  # noqa: F401\n" + FAKE_TRUST)
+        self.assertIn("writable", self.assert_people_only())
+
+    def test_a_cached_bytecode_file_others_can_write_is_not_loaded(self):
+        cache = Path(self.dir.name, "__pycache__")
+        cache.mkdir()
+        os.chmod(cache, 0o755)
+        stale = Path(cache, "our_identities.cpython-3.pyc")
+        stale.write_bytes(b"")
+        os.chmod(stale, 0o666)
+        self.assertIn("writable", self.assert_people_only())
+
+    # cmux#82127 review F2 (router-review, P2): the logged sha256 came from one read and exec_module read the file
+    # again, so the code that ran could differ from the hash the gate named.
+
+    def test_the_code_that_runs_is_the_code_the_gate_hashed(self):
+        path = Path(self.dir.name, "app_writer.py")
+        swapped = FAKE_TRUST.replace('== "review-app"', 'in ("review-app", "someone-else")')
+        real_read = Path.read_bytes
+
+        def read_then_swap(self_path):
+            data = real_read(self_path)
+            if self_path == path.resolve():
+                os.chmod(path, 0o644)
+                path.write_text(swapped)
+                os.chmod(path, 0o444)
+            return data
+
+        receipt._TRUST_MODULES.clear()
+        with unittest.mock.patch.object(Path, "read_bytes", read_then_swap):
+            receipt._trust_module()
+        other = pr([self.bot_ship(author={"__typename": "Bot", "login": "someone-else"})])
+        self.assertEqual(self.run_main("owner/ours", other)[0], 1, "the gate ran bytes it never hashed")
+        self.assertEqual(self.run_main("owner/ours", pr([self.bot_ship()]))[0], 0)
+
     def test_the_gate_names_the_module_it_loaded(self):
         status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
         self.assertEqual(status, 0, err)

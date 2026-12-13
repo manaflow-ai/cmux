@@ -107,6 +107,13 @@
       "web/CLAUDE.md"
     ],
     "label": "classic-migration",
+    "label_adders": [
+      {
+        "login": "teamleaderleo",
+        "id": 13091533
+      }
+    ],
+    "label_adders_note": "who may add `label` so it counts (login and immutable user id, a User actor, not through a GitHub App), besides `teammates`. On 2026-12-13 an agent's GitHub App added it to #60711 after the merge; that is not Leo's OK.",
     "seed_baseline": "098485d516f5e116eb508bac6202250c6e867845",
     "seed_baseline_note": "the merge of #40119, where this guard landed: the baseline until its first green push run",
     "vercel_project": "cmux",
