@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+import gh_expressions  # noqa: E402
 # The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_GATE_LINUX ||]
 # vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`, cmux#75392, cmux#75445). It names a hosted overflow label, never a mini.
 from test_ci_linux_runs_on_no_variable import OVERFLOW_SWITCH as LINUX_OVERFLOW_SWITCH  # noqa: E402
@@ -1827,6 +1828,14 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
                 and (step.get("with") or {}).get("path") == "scripts/ci")
 
+    def is_side_checkout(self, step: dict) -> bool:
+        """A sparse checkout of a few files into its own directory (the CI pool mint's .ci-pool-mint, #81195) is a
+        separate repository: it never moves the workspace's superproject or its submodules, so no reset follows it."""
+        with_ = step.get("with") or {}
+        path = str(with_.get("path") or "").strip().strip("/")
+        return (path not in ("", ".") and bool(str(with_.get("sparse-checkout") or "").strip())
+                and "submodules" not in with_)
+
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
         (#58337: release-compile re-borrows the host's git mirror on a glaeda runner before the retry)."""
@@ -1852,7 +1861,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     continue
                 # A failed checkout's retry pair (tests/test_cmux_next_checkout_retry.py)
                 # sits between the checkout and the reset, which follows either way.
-                if self.on_failed_checkout(step):
+                if self.on_failed_checkout(step) or self.is_side_checkout(step):
                     continue
                 checked.append(job_id)
                 with self.subTest(job=job_id):
@@ -4865,7 +4874,7 @@ esac
                 fake = root / "python3"
                 fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n')
                 fake.chmod(0o755)
-                script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
+                script = gh_expressions.EXPRESSION.sub(tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
                 # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
