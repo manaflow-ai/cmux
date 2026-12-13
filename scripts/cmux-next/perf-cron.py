@@ -380,7 +380,9 @@ PARTS = [
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+     # 1800 s for the bench, plus 1140 s since the two settled windows run 600 s (memory-agents-cron GOAL_WINDOW_S) for
+     # 30 s, plus a cold bench build (800 s) when this part runs first
+     "run_seconds": 3900},
     # The app's memory growth per simulated hour (memory-day-replay.py): a typical day of use replayed in about 18
     # minutes on the bench build (a chat workspace, a terminal tab with output, a browser tab, switches, the oldest
     # workspace closed, each simulated hour), MB/h per process kind (app, Chromium renderers, GPU, daemons, total).
