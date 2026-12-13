@@ -22,7 +22,7 @@ public struct TerminalMirrorReplyFilter: Sendable {
     private static let osc: UInt8 = 0x9D
     private static let dcs: UInt8 = 0x90
     private static let apc: UInt8 = 0x9F
-    private static let pasteStart = Array("200~".utf8)
+    private static let pasteStart = Array("200".utf8)
     private static let pasteEndMarker = Array("\u{1B}[201~".utf8)
 
     private var pending = Data()
@@ -114,7 +114,7 @@ public struct TerminalMirrorReplyFilter: Sendable {
         guard let final = csiFinalIndex(bytes, from: bodyStart) else {
             return nil
         }
-        if bytes[bodyStart..<final].elementsEqual(pasteStart) {
+        if bytes[bodyStart..<final].elementsEqual(pasteStart), bytes[final] == UInt8(ascii: "~") {
             guard let end = pasteEnd(bytes, from: final + 1) else { return nil }
             output.append(contentsOf: bytes[start..<end])
             return end

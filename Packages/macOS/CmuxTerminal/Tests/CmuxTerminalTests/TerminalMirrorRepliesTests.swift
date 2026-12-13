@@ -73,6 +73,11 @@ import CmuxTerminal
         #expect(filtered(write) == "\u{1B}[200~\u{1B}[I\u{1B}[201~z")
     }
 
+    @Test func preservesRepliesInsideBracketedPaste() {
+        let write = "\u{1B}[200~\u{1B}[?62;22c\u{1B}]11;rgb:1/2/3\u{07}\u{1B}[201~"
+        #expect(filtered(write) == write)
+    }
+
     @Test func filtersRepliesSplitAcrossGhosttyWrites() {
         #expect(filteredAcrossWrites(["a\u{1B}[?62;22", "c", "b"]) == "ab")
         #expect(filteredAcrossWrites(["\u{1B}]11;rgb:1/2", "/3\u{07}z"]) == "z")
