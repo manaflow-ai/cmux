@@ -98,6 +98,29 @@ class SideHubTests(unittest.TestCase):
         line, _ = self.run_main({"mac_screen.state": HUB_DOWN, "auth.status": {"signed_in": True}})
         self.assertIn('hub_log=["device-hub: logged"]', line)
 
+    def test_a_store_whose_refresh_token_the_app_dropped_reads_no_tokens(self):
+        line, _ = self.run_main({"mac_screen.state": HUB_DOWN, "auth.status": {"signed_in": False}},
+                                self.store({"other": "x"}))
+        self.assertIn('store="no tokens"', line)
+
+    def test_app_log_puts_the_auth_runtimes_lines_in_their_own_field(self):
+        def fake_run(argv, **kw):
+            if argv[0] == "pgrep":
+                return mock.Mock(stdout="123\n")
+            events = [{"subsystem": "com.cmuxterm.app.next", "category": "device-hub",
+                       "eventMessage": "device hub not started: address set, signed in false, left hub false"}]
+            events += [{"subsystem": "ai.manaflow.cmux", "category": "auth",
+                        "eventMessage": f"Session validation timed out; preserving cached session {i}"}
+                       for i in range(8)]
+            return mock.Mock(stdout="\n".join(json.dumps(e) for e in events))
+
+        with mock.patch.object(self.m.subprocess, "run", fake_run):
+            row = self.m.app_log("/x/copy.app", 10)
+        self.assertEqual(row["hub_log"],
+                         ["device-hub: device hub not started: address set, signed in false, left hub false"])
+        self.assertEqual(row["auth_log"], [f"auth: Session validation timed out; preserving cached session {i}"
+                                           for i in range(2, 8)])
+
     def test_app_log_reads_only_the_copys_own_pids_and_keeps_the_last_lines(self):
         runs = []
 
@@ -116,6 +139,7 @@ class SideHubTests(unittest.TestCase):
         self.assertEqual(runs[0][2], "/x/copy.app/Contents/MacOS/")
         self.assertIn("processIdentifier IN {123, 456}", runs[1][-1])
         self.assertIn('category IN {"device-hub", "share-host-device"}', runs[1][-1])
+        self.assertIn('subsystem == "ai.manaflow.cmux" AND category == "auth"', runs[1][-1])
         self.assertEqual(row["hub_log"], [f"device-hub: line {i}" for i in range(2, 10)]
                          + ["device-hub: device hub list read: 2 devices"])
 
