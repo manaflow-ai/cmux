@@ -187,9 +187,9 @@ final class TabCell {
     var isSpinnerExiting = false; var spinnerFadeGeneration = 0
     /// The unread dot about to take the leaving spinner's place fades in with its exit (`TabBusyUnreadMark`).
     var dotFadesIn = false
-    /// The leaving spinner fades out in the status slot it held, under the dot taking its place, never in the
-    /// cluster beside it, so the title's end holds through the hand-over (`TabBusyUnreadMark`).
+    /// The leaving spinner fades out in the status slot it held (`TabBusyUnreadMark`), or in the leading favicon slot.
     var spinnerExitsInSlot = false
+    var spinnerExitsInIconSlot = false
     var badgeLayer: CALayer?
     var statusGlyphLayer: StatusIndicatorLayer? // a status icon set's badge mark (TabCell+StatusBadge)
     var closeBackgroundLayer: CALayer?
@@ -283,9 +283,7 @@ final class TabCell {
             titleLayer.string = displayTitle
             renameTitle(from: previous?.title, drawn: old)
         }
-        if previous?.indicator != item.indicator || previous?.busyStyle != item.busyStyle {
-            updateSpinner()
-        }
+        syncSpinnerForItemChange(previous: previous)
         if previous?.status != item.status || previous?.blockedKind != item.blockedKind { updateStatusGlyph() }
         if previous?.machineBadge != item.machineBadge || previous?.machineBadgeIcon != item.machineBadgeIcon || previous?.machineName != item.machineName { updateMachineBadge() } // its color follows the machine's pick
         if previous?.themeBadge != item.themeBadge { updateThemeBadge() }
@@ -296,8 +294,8 @@ final class TabCell {
         // Animated only for a tab that hibernates or wakes while it is in the strip.
         if (previous?.isDormant ?? false) != item.isDormant { updateHibernationRing(animated: previous != nil) }
         updateColors(animated: false)
-        updateAccessibility()
-        layoutLayers()
+        updateAccessibility(); layoutLayers()
+        animateFaviconIfNeeded(previous: previous)
     }
 
     /// The name this Mac's inline rename just committed: its echo is direct manipulation (DESIGN.md
@@ -471,7 +469,7 @@ final class TabCell {
     /// spinner, a status mark or the unread dot.
     var hasStatusMark: Bool {
         guard metrics.hoverCloseSwap != .beside else { return false }
-        return (spinnerLayer != nil && !isSpinnerExiting) || hasStateMark
+        return (spinnerLayer != nil && !isSpinnerExiting && !spinnerInLeadingSlot) || hasStateMark
     }
 
     /// The tab draws its unread or status mark (`badgeColor`, or a status icon set's glyph).
@@ -483,7 +481,7 @@ final class TabCell {
     /// The look the unread dot and the busy indicator share as one mark in the status slot, nil while they draw
     /// apart (the `pair` look, no spinner showing, or a status, which keeps its own mark).
     var combinedBusyUnread: TabBusyUnreadMark? {
-        guard item.status == .none, showsUnreadDot, let spinnerLayer, !isSpinnerExiting, spinnerLayer.plan.glyph != .none else { return nil }
+        guard item.status == .none, showsUnreadDot, let spinnerLayer, !isSpinnerExiting, !spinnerInLeadingSlot, spinnerLayer.plan.glyph != .none else { return nil }
         let look = busyUnreadLook
         return look == .pair ? nil : look
     }
@@ -609,9 +607,9 @@ final class TabCell {
         let marksOnIcon = !visibility.showsTitle || (yielding && m.crowdedMarks == .onIcon)
         // Agent identity can be a custom image or symbol as well as a brand mark. Working keeps
         // that artwork under a small spinner badge; browser loading still replaces its favicon.
-        let spinnerOnIcon = marksOnIcon && spinnerLayer != nil
-        let spinnerBadgesMark = spinnerOnIcon && (item.indicator.isWorking || { switch item.icon { case .agentMark, .terminalAgentMark: true; default: false } }())
-        let showsIconArt = visibility.showsIcon && (!spinnerOnIcon || spinnerBadgesMark)
+        let spinnerOnIcon = (marksOnIcon || spinnerInLeadingSlot) && spinnerLayer != nil
+        let spinnerBadgesMark = spinnerOnIcon && !spinnerInLeadingSlot && (item.indicator.isWorking || { switch item.icon { case .agentMark, .terminalAgentMark: true; default: false } }())
+        let showsIconArt = visibility.showsIcon && !(spinnerOnIcon && !spinnerBadgesMark && !spinnerExitsInIconSlot)
         // Bounds and position, not frame: a hibernated tab's icon is scaled (TabCell+HibernationRing).
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
@@ -621,6 +619,7 @@ final class TabCell {
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)
+        if !showsIconArt { iconLayer.removeAnimation(forKey: "transform") }
         if marksOnIcon {
             // Opacities before this layout, so the hover fades from what showed.
             let iconMarks = iconMarkLayers
@@ -640,11 +639,9 @@ final class TabCell {
             }
             layoutStateMark(iconFrame: iconFrame, visible: marksPlaced, onPath: onPath)
             if visibility.closeReplacesStatus || fadesStatus {
-                for (layer, was) in zip(iconMarks, before) {
-                    setStatusMark(layer, shown: visibility.showsIcon, was: was, animated: fadesStatus)
-                }
+                for (layer, was) in zip(iconMarks, before) { setStatusMark(layer, shown: visibility.showsIcon, was: was, animated: fadesStatus) }
             }
-        }
+        } else { layoutLeadingSlotSpinner(in: iconFrame) }
 
         if let closeRect {
             let appearing = !hasCloseLayers
