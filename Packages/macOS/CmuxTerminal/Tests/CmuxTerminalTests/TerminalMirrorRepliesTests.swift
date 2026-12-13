@@ -82,5 +82,8 @@ import CmuxTerminal
     @Test func keepsUserControlStringsThatAreNotKnownReplies() {
         #expect(filteredAcrossWrites(["\u{1B}]", "typed text"]) == "\u{1B}]typed text")
         #expect(filteredAcrossWrites(["\u{1B}]12;", "typed\u{07}"]) == "\u{1B}]12;typed\u{07}")
+        #expect(filtered("\u{1B}]1$rtyped\u{07}") == "\u{1B}]1$rtyped\u{07}")
+        #expect(filtered("\u{1B}P10;typed\u{07}") == "\u{1B}P10;typed\u{07}")
+        #expect(filtered("\u{1B}_11;typed\u{07}") == "\u{1B}_11;typed\u{07}")
     }
 }

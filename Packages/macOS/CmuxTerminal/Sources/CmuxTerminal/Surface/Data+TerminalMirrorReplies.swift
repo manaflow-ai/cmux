@@ -69,7 +69,7 @@ public struct TerminalMirrorReplyFilter: Sendable {
                     }
                     index = end
                 case UInt8(ascii: "]"), UInt8(ascii: "P"), UInt8(ascii: "_"):
-                    guard let end = Self.consumeString(bytes, from: index + 2, output: &output, start: index) else {
+                    guard let end = Self.consumeString(bytes, from: index + 2, output: &output, start: index, introducer: bytes[index + 1]) else {
                         break parseLoop
                     }
                     index = end
@@ -83,7 +83,7 @@ public struct TerminalMirrorReplyFilter: Sendable {
                 }
                 index = end
             } else {
-                guard let end = Self.consumeString(bytes, from: index + 1, output: &output, start: index) else {
+                guard let end = Self.consumeString(bytes, from: index + 1, output: &output, start: index, introducer: bytes[index]) else {
                     break
                 }
                 index = end
@@ -109,10 +109,19 @@ public struct TerminalMirrorReplyFilter: Sendable {
         return final + 1
     }
 
-    private static func consumeString(_ bytes: [UInt8], from bodyStart: Int, output: inout Data, start: Int) -> Int? {
-        guard stringKind(bytes, from: bodyStart) != nil else {
-            output.append(bytes[start])
-            return start + 1
+    private static func consumeString(
+        _ bytes: [UInt8],
+        from bodyStart: Int,
+        output: inout Data,
+        start: Int,
+        introducer: UInt8
+    ) -> Int? {
+        guard stringKind(bytes, from: bodyStart, introducer: introducer) != nil else {
+            guard couldBeStringKind(bytes, from: bodyStart, introducer: introducer) else {
+                output.append(bytes[start])
+                return start + 1
+            }
+            return nil
         }
         guard let end = stringEnd(bytes, from: bodyStart) else { return nil }
         return end
@@ -122,19 +131,44 @@ public struct TerminalMirrorReplyFilter: Sendable {
         case osc10, osc11, xtversion, decrqss, kittyGraphics
     }
 
-    private static func stringKind(_ bytes: [UInt8], from start: Int) -> StringKind? {
-        if hasPrefix(bytes, from: start, pattern: Array("10;".utf8)) { return .osc10 }
-        if hasPrefix(bytes, from: start, pattern: Array("11;".utf8)) { return .osc11 }
-        if hasPrefix(bytes, from: start, pattern: Array(">|".utf8)) { return .xtversion }
-        if hasPrefix(bytes, from: start, pattern: Array("1$r".utf8)) { return .decrqss }
-        if hasPrefix(bytes, from: start, pattern: Array("G".utf8)) { return .kittyGraphics }
+    private static func stringKind(_ bytes: [UInt8], from start: Int, introducer: UInt8) -> StringKind? {
+        switch introducer {
+        case UInt8(ascii: "]"), osc:
+            if hasPrefix(bytes, from: start, pattern: Array("10;".utf8)) { return .osc10 }
+            if hasPrefix(bytes, from: start, pattern: Array("11;".utf8)) { return .osc11 }
+        case UInt8(ascii: "P"), dcs:
+            if hasPrefix(bytes, from: start, pattern: Array(">|".utf8)) { return .xtversion }
+            if hasPrefix(bytes, from: start, pattern: Array("1$r".utf8)) { return .decrqss }
+        case UInt8(ascii: "_"), apc:
+            if hasPrefix(bytes, from: start, pattern: Array("G".utf8)) { return .kittyGraphics }
+        default:
+            break
+        }
         return nil
     }
 
-    private static func hasPrefix(_ bytes: [UInt8], from start: Int, pattern: [UInt8]) -> Bool {
+    private static func couldBeStringKind(_ bytes: [UInt8], from start: Int, introducer: UInt8) -> Bool {
+        let patterns: [[UInt8]]
+        switch introducer {
+        case UInt8(ascii: "]"), osc:
+            patterns = [Array("10;".utf8), Array("11;".utf8)]
+        case UInt8(ascii: "P"), dcs:
+            patterns = [Array(">|".utf8), Array("1$r".utf8)]
+        case UInt8(ascii: "_"), apc:
+            patterns = [Array("G".utf8)]
+        default:
+            patterns = []
+        }
         let available = bytes.count - start
-        let count = min(available, pattern.count)
-        return count > 0 && bytes[start..<(start + count)].elementsEqual(pattern[..<count])
+        return patterns.contains { pattern in
+            let count = min(available, pattern.count)
+            return bytes[start..<(start + count)].elementsEqual(pattern[..<count])
+        }
+    }
+
+    private static func hasPrefix(_ bytes: [UInt8], from start: Int, pattern: [UInt8]) -> Bool {
+        guard bytes.count - start >= pattern.count else { return false }
+        return bytes[start..<(start + pattern.count)].elementsEqual(pattern)
     }
 
     private static func isReplyCSI(final: UInt8, body: ArraySlice<UInt8>) -> Bool {
