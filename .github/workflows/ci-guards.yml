@@ -2565,6 +2565,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
+          python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
