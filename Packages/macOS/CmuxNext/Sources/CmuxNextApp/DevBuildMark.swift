@@ -29,7 +29,7 @@ nonisolated struct DevBuildMark: Equatable, Sendable {
             return value as? Bool
         }
         let request: [String: Any] = ["is_dev": identity.kind == .dev, "bundle_id": identity.bundleID ?? NSNull(), "tag": identity.tag ?? NSNull(), "info": values]
-        guard let data = Self.call("dev_build_mark.parse", request), let reply = try? JSONDecoder().decode(Reply?.self, from: data), let reply else { return nil }
+        guard let data = Self.call("dev_build_mark.parse", request), let reply = try? JSONDecoder().decode(Reply?.self, from: data) else { return nil }
         commit = reply.commit; dirty = reply.dirty; slot = reply.slot; branch = reply.branch
         built = reply.built.flatMap { ISO8601DateFormatter().date(from: $0) }; details = reply.details
     }
