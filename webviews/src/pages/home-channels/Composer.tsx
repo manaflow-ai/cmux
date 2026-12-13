@@ -12,7 +12,8 @@
 // Insert Mention; the edits run in the app (composerEdit.ts). Cmd-Z and Shift-Cmd-Z undo and redo
 // the text and the staged files on one line (attachmentUndo.ts).
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
+import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
+import { plainPasteWords } from "../../agent-session/acpmux/composer/plainPaste";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
 import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
@@ -38,6 +39,9 @@ export interface ComposerProps {
   label: string;
   strings: Strings;
   disabled?: boolean;
+  /** The link is down (offline, reconnecting): typing, formatting, emoji and mentions go on, undimmed;
+   * only Send and attaching wait for it, and the draft stays put (Leo, 2026-11-24 11:57Z). */
+  held?: boolean;
   /** Resolves true when the owner took the message; the text and the sent files clear only then. */
   onSend(text: string, attachments?: readonly HomeAttachment[]): Promise<boolean>;
   /** Files upload to this conversation through this service (absent: no attach). */
@@ -89,6 +93,7 @@ export function Composer({
   label,
   strings,
   disabled,
+  held = false,
   onSend,
   people = [],
   onEditLast,
@@ -124,12 +129,14 @@ export function Composer({
   // update's reload waits for them to be sent or removed (pages/shared/webSwap.ts).
   useWebSwapHold(uploading ? "home.uploading" : files.length ? "home.attachments" : null);
   const empty = !value.trim() && ready.length === 0;
+  /** Send and attaching need the link; the rest of the composer does not. */
+  const cantSend = Boolean(disabled || held);
   const patchFile = (id: string, patch: Partial<PendingAttachment>) =>
     setFiles((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   const filesNow = useRef(files);
   filesNow.current = files;
   const addFiles = (list: Iterable<File>) => {
-    if (!attachments || disabled) return;
+    if (!attachments || cantSend) return;
     const added: PendingAttachment[] = [];
     for (const file of list) {
       const id = `f${nextFile.current++}`;
@@ -279,7 +286,7 @@ export function Composer({
   };
   /** Sends now, or with `at` queues it for then (Send Later). */
   const submit = (markdown: string, at?: number) => {
-    if (disabled || uploading || (!markdown.trim() && ready.length === 0)) return;
+    if (cantSend || uploading || (!markdown.trim() && ready.length === 0)) return;
     // A picked time never sends now, even when Send Later went away meanwhile.
     if (at !== undefined && !sendLater) return;
     const sending = ready;
@@ -345,6 +352,8 @@ export function Composer({
   };
   const runEdit = (command: ComposerEditCommand) => {
     editor.current?.focus();
+    // The host runs the paste: the field takes it plain when it comes (plainPaste.ts).
+    if (command === "pasteAsPlainText") editor.current?.plainPaste();
     edit?.(command);
   };
   const canAttach = Boolean(attachments) && !editing;
@@ -369,7 +378,7 @@ export function Composer({
             id: "attach",
             label: t("composer.menu.attachFiles"),
             separatorBefore: true,
-            disabled,
+            disabled: cantSend,
             onSelect: () => picker.current?.click(),
           },
         ]
@@ -406,7 +415,16 @@ export function Composer({
       }}
       onPasteCapture={(event) => {
         // Pasted files (a screenshot, files copied in a file manager) attach; text still pastes as text.
-        if (!attachments || event.clipboardData.files.length === 0) return;
+        if (!attachments) return;
+        // Paste and Match Style is the copy's words alone (plainPaste.ts): the field pastes them, nothing attaches.
+        if (plainPasteWords(event.nativeEvent) !== undefined) return;
+        if (event.clipboardData.files.length === 0) {
+          // Images copied as HTML or `![…](data:…)` text (a composer's copy of a draft with images, a
+          // page's Copy Image) attach too; the field pastes the text without them (issue 74005).
+          const images = pastedImageFiles(event.clipboardData).files;
+          if (images.length) addFiles(images);
+          return;
+        }
         // A file copied in a file manager also carries its name (or path) as text: drop that text.
         if (pasteIsOnlyFileNames(event.clipboardData)) event.preventDefault();
         addFiles(event.clipboardData.files);
@@ -499,7 +517,7 @@ export function Composer({
             label={t("attach.add")}
             tooltip={false}
             className="hc-tool"
-            disabled={disabled}
+            disabled={cantSend}
             onPress={() => picker.current?.click()}
           >
             <HomeIcon name="attach" />
@@ -555,7 +573,7 @@ export function Composer({
               <ToolbarButton
                 label={t("sendLater.open")}
                 className="hc-tool"
-                disabled={empty || disabled || uploading}
+                disabled={empty || cantSend || uploading}
                 keepsFocus
                 onPress={() => setPop({ kind: "later", anchor: glyph('[data-bar="later"]') })}
               >
@@ -567,8 +585,8 @@ export function Composer({
             <ToolbarButton
               label={t("composer.send")}
               tooltip={false}
-              className={`hc-send${empty || disabled || uploading ? "" : " ready"}${sendLater?.style === "split" ? " hc-send-split" : ""}`}
-              disabled={empty || disabled || uploading}
+              className={`hc-send${empty || cantSend || uploading ? "" : " ready"}${sendLater?.style === "split" ? " hc-send-split" : ""}`}
+              disabled={empty || cantSend || uploading}
               onPress={() => submit(editor.current?.value() ?? value)}
             >
               <HomeIcon name="send" />
@@ -576,8 +594,8 @@ export function Composer({
             {sendLater?.style === "split" && (
               <ToolbarButton
                 label={t("sendLater.open")}
-                className={`hc-send hc-send-later${empty || disabled || uploading ? "" : " ready"}`}
-                disabled={empty || disabled || uploading}
+                className={`hc-send hc-send-later${empty || cantSend || uploading ? "" : " ready"}`}
+                disabled={empty || cantSend || uploading}
                 keepsFocus
                 onPress={() => setPop({ kind: "later", anchor: glyph('[data-bar="later"]') })}
               >

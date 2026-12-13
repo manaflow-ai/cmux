@@ -82,21 +82,15 @@ public struct CloudEnvironmentBootstrap: Sendable {
         }
         return selection
     }
-    /// Forwards create-option validation to Rust's selected backend capability contract.
-    public func checkCreate(backend: URL, params: Data) async throws {
-        guard let cli = await BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work).resolve() else {
-            throw DaemonError.launchFailed("The bundled cmux CLI is unavailable.")
-        }
-        var environment = ProcessInfo.processInfo.environment
-        if let bundleID = Bundle.main.bundleIdentifier { environment["CMUX_BUNDLE_ID"] = bundleID }
-        // timeout: capability validation is a preflight for a user action; a
-        // wedged CLI must be killed and reaped so the caller can show failure.
-        let result = try await ProcessRunner.run(executable: cli,
-            arguments: ["--json", "cloud", "env", "check-create", "--backend", backend.absoluteString,
-                        "--params", String(decoding: params, as: UTF8.self)],
-            environment: environment, timeout: .seconds(30), clock: ContinuousClock())
-        guard result.status == 0 else {
-            throw DaemonError.launchFailed(String(decoding: result.stderr, as: UTF8.self))
+
+    /// `check-create` refused the create's options (a capability the backend does not advertise, such as
+    /// `machine_create.bootstrap` for a repository): the CLI's own sentence, which the create's failure shows.
+    public struct CreateRefused: LocalizedError, Equatable, Sendable {
+        public let message: String
+        public var errorDescription: String? { message }
+        public init(stderr: Data) {
+            let text = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            message = text.isEmpty ? "The Cloud backend refused this machine's options." : text
         }
     }
 
@@ -113,6 +107,7 @@ public struct CloudEnvironmentBootstrap: Sendable {
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
+            OpenDescriptors.noteBudgetSoon(launching: process)
             try process.run()
             return process.processIdentifier
         }

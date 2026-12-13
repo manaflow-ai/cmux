@@ -56,6 +56,32 @@ const THEMES: Record<Theme, React.CSSProperties> = {
 
 const RECAP =
   "The parser in foo.rs now tolerates missing fields and its tests pass. Next: run the fuzz corpus and open the PR.";
+const RECAP_POINTS =
+  "• I'm working through your overdue asks by fixing and landing their PRs myself, with helpers, and splitting the list with another agent.\n• Next I'm waiting on the VM image rebuild to confirm your bypass change let its push through.";
+/// The recap-and-line looks compared for Leo, 2026-12-03: "the recap thing and what's new line
+/// conflict". Each is CSS over the shipped look (unread.css, B over a recap: the card's ring lit,
+/// "New" above its top end), scoped to its stage; `before` is the look that collided.
+type RecapAlt = "before" | "gap" | "edge" | "hidden";
+const W = '[data-recap-alt] .cv-since[data-look="worked"][data-recap]';
+const PLAIN_RING = `${W} .cv-recap[data-look="card"] { box-shadow: inset 0 0 0 1px var(--ds-surface-card-line) !important; }`;
+const RULE_BACK = `${W} .cv-since__rule { visibility: visible !important; }`;
+const RECAP_ALTS: Record<RecapAlt, string> = {
+  // The mark on the card's top edge, "New" hung inside the card's top end, over its × and its text.
+  before: `${PLAIN_RING} ${RULE_BACK}
+    ${W} .cv-since__menu { translate: 0 -1px !important; }
+    ${W} .cv-since__line { position: static !important; align-items: flex-start; }
+    ${W} .cv-since__tag { position: static !important; margin-top: var(--ds-space-1); }`,
+  // The whole mark on its own line, centred in the gap above the card; the card stays plain.
+  gap: `${PLAIN_RING} ${RULE_BACK}
+    ${W} .cv-since__menu { top: calc(var(--ds-space-3) * -1) !important; translate: 0 -50% !important; height: var(--ds-control-row) !important; }
+    ${W} .cv-since__line { position: static !important; height: 100% !important; align-items: center; }
+    ${W} .cv-since__tag { position: static !important; }`,
+  // The accent rule on the card's top edge, "New" above its end; the rule runs past the rounded corners.
+  edge: `${PLAIN_RING} ${RULE_BACK}`,
+  // The recap wins: no mark over a recap, the card alone says what is new.
+  hidden: `${PLAIN_RING} ${W} .cv-since__menu { display: none !important; }`,
+};
+
 // 3:42 PM today, so the banner says "since 3:42 PM" in every capture.
 const FIRST_NEW = new Date(new Date().setHours(15, 42, 0, 0)).getTime();
 
@@ -66,10 +92,16 @@ function Reply({ text }: { text: string }) {
 /// The new turn's "Worked for" line, drawn with the transcript's own classes (conversation.css), the
 /// toggle's included: its divider sits a foot gap under its words, and the mark must light that
 /// divider, not draw its own over the words' bottom (manaflow-ai/cmux#51002).
-function Worked() {
+function Worked({ tokens = false }: { tokens?: boolean }) {
   return (
     <div className="cv-worked has-divider is-toggle" style={{ color: "var(--agent-muted)" }}>
-      Worked for 31s
+      <span className="cv-worked__label">{tokens ? "Worked for 4m 12s" : "Worked for 31s"}</span>
+      {tokens && (
+        <span className="cv-worked__count">
+          <span aria-hidden="true">·</span>
+          <span className="cv-worked__tokens">679.9K tokens</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -90,6 +122,12 @@ type Props = {
   /// The next row is a "Background task finished" line, no Worked for divider: the mark draws its own
   /// rule, centred in the gap (manaflow-ai/cmux#51747).
   task?: boolean;
+  /// The Worked for line carries its time and tokens, the widest it gets: the tag must keep off it.
+  tokens?: boolean;
+  /// A recap-and-line look compared against the shipped one (RECAP_ALTS).
+  recapAlt?: RecapAlt;
+  /// The recap's text; two points by default when set, as Leo's screenshot had.
+  recapText?: string;
 };
 
 /// A "Background task finished" line (BackgroundTurnLine.tsx), the turn's tail: 8 px under the row
@@ -119,11 +157,15 @@ function UnreadLooks({
   working = false,
   count = 157,
   task = false,
+  tokens = false,
+  recapAlt,
+  recapText = RECAP,
 }: Props) {
   const gap = task ? TAIL_GAP : TURN_GAP;
   return (
     <div
       className="acpmux-shell"
+      data-recap-alt={recapAlt}
       // `alignContent: start`: the rows keep their own heights; a stretched grid gave the 0 px line
       // row the stage's spare height, which moved the mark off the Worked for line (#51002).
       style={{
@@ -136,6 +178,7 @@ function UnreadLooks({
         minHeight: "100%",
       }}
     >
+      {recapAlt && <style>{RECAP_ALTS[recapAlt]}</style>}
       {part === "banner" && (
         <div className="acpmux-over-top" data-zone="top-start" style={{ top: 0 }}>
           <UnreadBanner
@@ -157,7 +200,7 @@ function UnreadLooks({
           from the model (the line's row is 0 px, model.ts), so the row's own min-height and bottom
           padding (.acpmux-row) never move the next one; here they would, so they are off. */}
       <div
-        className="acpmux-row"
+        className="acpmux-row acpmux-sinceDivider"
         style={
           {
             position: "relative",
@@ -172,6 +215,9 @@ function UnreadLooks({
             // under it. Here the box is that tall too, and the margin under it gives the height
             // back to the grid; `alignSelf: start` keeps the grid from stretching it.
             ...(task && { marginTop: -8, alignSelf: "start", height: 34, marginBottom: -34 }),
+            // With a recap the row takes room and the transcript's turn gap above it, which the
+            // words over the card's top end lie in (unread.css, B over a recap).
+            ...(recap && !none && { marginTop: gap - 8 }),
             "--cv-since-gap": `${gap}px`,
           } as React.CSSProperties
         }
@@ -182,7 +228,7 @@ function UnreadLooks({
               key: `gallery-${theme}-${look ?? "default"}:41`,
               seq: 41,
               turns: 3,
-              ...(recap && { recap: { key: `gallery-${theme}-${look}`, text: RECAP, awayMs: 38 * 60_000 } }),
+              ...(recap && { recap: { key: `gallery-${theme}-${look}`, text: recapText, awayMs: 38 * 60_000 } }),
             }}
             onDismissRecap={() => {}}
             look={look}
@@ -205,7 +251,7 @@ function UnreadLooks({
           ...(task && { minHeight: 0 }),
         }}
       >
-        {task ? <TaskLine /> : <Worked />}
+        {task ? <TaskLine /> : <Worked tokens={tokens} />}
       </div>
       <Reply text="Missing fields now default instead of failing; I added a test for each one." />
       <Reply text="The fuzz corpus ran clean for 10 minutes. The PR is ready for review." />
@@ -227,6 +273,10 @@ export default componentEntry<Props>({
     "line-worked": {
       note: 'B (shipped): folded into the next turn\'s Worked for line: "157 new messages" at its end and its rule lit in the accent; no height, it fades back to the plain rule.',
       props: { part: "line", theme: "dark", look: "worked" },
+    },
+    "line-worked-tokens": {
+      note: 'B over the widest Worked for line (time and tokens): the tag keeps to its row at every width, "157 new messages" where there is room, "New" where it is tight, and at ultra tight "New" shrinks toward the line\'s end and fades (Leo, 2026-11-22: "at ultra tightness the new can shrink well and fade").',
+      props: { part: "line", theme: "dark", look: "worked", tokens: true },
     },
     "line-worked-uncounted": {
       note: 'B before the rows are counted (or past the count\'s reach): "New" at its end, as before.',
@@ -285,8 +335,28 @@ export default componentEntry<Props>({
       props: { part: "line", theme: "dark", look: "worked", read: true },
     },
     "line-recap": {
-      note: "With the recap made for the same return: the recap is content and takes its room; the line lies over the gap above it.",
+      note: 'Shipped, with the recap made for the same return (Leo, 2026-12-03: "the recap thing and what\'s new line conflict"): the card is the news, so its ring is lit in the accent while the line shows and "157 new messages" sits just above its top end, clear of the ×; it fades back to the plain card.',
       props: { part: "line", theme: "dark", look: "worked", recap: true },
+    },
+    "line-recap-points": {
+      note: "Shipped, over a two-point recap as Leo's screenshot had, in the light theme.",
+      props: { part: "line", theme: "light", look: "worked", recap: true, recapText: RECAP_POINTS },
+    },
+    "line-recap-before": {
+      note: 'Before: the mark lay on the card\'s top edge with "157 new messages" hung inside its top end, printed over the × and the first point (the conflict).',
+      props: { part: "line", theme: "dark", look: "worked", recap: true, recapText: RECAP_POINTS, recapAlt: "before" },
+    },
+    "line-recap-gap": {
+      note: "Alternative: the whole mark on its own line, centred in the gap above the card; the card stays plain. Clear, but two separate things where one would do.",
+      props: { part: "line", theme: "dark", look: "worked", recap: true, recapText: RECAP_POINTS, recapAlt: "gap" },
+    },
+    "line-recap-edge": {
+      note: "Alternative: the accent rule on the card's top edge, the words above its end. Clear of the ×, but the straight rule runs past the card's rounded corners.",
+      props: { part: "line", theme: "dark", look: "worked", recap: true, recapText: RECAP_POINTS, recapAlt: "edge" },
+    },
+    "line-recap-hidden": {
+      note: "Alternative: the recap wins, no mark over it. Nothing collides, but a count of new messages under the card is lost.",
+      props: { part: "line", theme: "dark", look: "worked", recap: true, recapText: RECAP_POINTS, recapAlt: "hidden" },
     },
     "line-light": {
       note: "Shipped look in the light theme: the theme's accent.",

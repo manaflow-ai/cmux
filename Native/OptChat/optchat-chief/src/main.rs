@@ -45,7 +45,7 @@ optchat-chief pack list | status|login|wait|paste|share|logout|token|check|insta
 optchat-chief github status | login | wait [SECONDS] | pat FILE|- | mac | logout [--json] [--mux-home DIR]
                                                            this Chief's GitHub login (default: the Mac's gh): `pack ... github`
 Env: CMUX_DAEMON_SOCKET, MUX_HOME (~/.cmux/mux), MUX_AGENT_TOKEN_FILE,
-     OPTCHAT_CHIEF_HARNESS / MUX_HARNESS (claude-cr when acpmux has a configured CodeRouter route, else claude), OPTCHAT_COMPACTOR_HARNESS (the Chief's),
+     OPTCHAT_CHIEF_HARNESS / MUX_HARNESS (default claude), OPTCHAT_COMPACTOR_HARNESS (the Chief's),
      MUX_POLICY (approve-all), OPTCHAT_CHIEF_MODEL, ACPMUX_SOCKET / ACPMUX_HOME / ACPMUX_BIN,
      CMUX_SOCKET_PATH, OPTCHAT_ANTHROPIC_BASE_URL (compactor; the team subrouter)";
 
@@ -219,7 +219,9 @@ fn main() -> std::process::ExitCode {
                 .value("socket")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Paths::new(&home(&flags)).tools_socket);
-            let args: Vec<&str> = flags.words.iter().skip(1).map(String::as_str).collect();
+            // The raw words: `--reply-to ID`, `--cwd DIR` and the other tool options
+            // are the tool's, not global flags (cli::tool_words).
+            let args = optchat_chief::cli::tool_words(&args);
             let call = match optchat_chief::tools::command(tool, &args) {
                 Ok(optchat_chief::tools::Command::Call(call)) => Ok(call),
                 Ok(optchat_chief::tools::Command::Help(usage)) => {

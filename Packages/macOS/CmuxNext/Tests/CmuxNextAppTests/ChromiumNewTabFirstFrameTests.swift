@@ -24,34 +24,43 @@ import Testing
         #expect(entry.tab.state.url?.absoluteString == BrowserNewTabPage.chromiumURL)
     }
 
-    /// A new tab's stand-in (PaneBrowserTabOpener.openStandIn, PL-cef-tab) on any address, a link's page
-    /// included, has its page and chrome right after the frame of the key that made it: a tab
-    /// opened here has no saved history to read first. Not in the key's turn: building the page
-    /// and its chrome took 64-380 ms (Chromium) and about 190 ms (WebKit) on the fleet (mac26,
-    /// cef-tab-bench), so the key's frame shows the tab selected on its themed pane, and the
-    /// page follows in the next pass, with no asynchronous task in between.
+    /// A Chromium stand-in while Chromium is already running allocates only a lightweight `CEFTab`
+    /// (`CEFPaneHost.present` still defers `createWindow`/`tab_add` to `createAfterCommit`) and reuses the
+    /// pane's shared `BrowserChromeView`, so it binds immediately in Turn 0 alongside the tab pill.
+    /// Cold stand-ins (Chromium still starting, or WebKit) still defer until `afterFrame` commits.
     @Test func aStandInOnAnyAddressHasItsChromeRightAfterTheKeysFrame() throws {
         var afterFrame: [@MainActor () -> Void] = []
         let cache = TabContentCache(daemon: DaemonService(), cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()), fileInput: NoFileInput(), afterFrame: { afterFrame.append($0) })
         cache.browserTabs.cefUnavailable = { nil }
         cache.chromiumNow.runs = { true }
         cache.chromiumNow.make = { MockBrowserEngine(kind: .cef, completesNavigationsImmediately: false).makeMockTab($0) }
-        let provisional = ProvisionalTab()
-        let tab = TabModel(TabSnapshot(surface: provisional.surface, tabResourceID: ResourceID(rawValue: provisional.id), kind: .browser,
-                                       url: "https://example.com/", browserRenderer: "frontend", browserEngine: "cef"))
-        defer { cache.release(tab.id) }
+        let warm = ProvisionalTab()
+        let warmTab = TabModel(TabSnapshot(surface: warm.surface, tabResourceID: ResourceID(rawValue: warm.id), kind: .browser,
+                                           url: "https://example.com/", browserRenderer: "frontend", browserEngine: "cef"))
+        defer { cache.release(warmTab.id) }
+        let warmEntry = try #require(cache.browser(for: warmTab), "ready Chromium stand-in binds in Turn 0 for atomic pill + omnibar")
+        #expect(warmEntry.tab.state.url?.absoluteString == "https://example.com/")
+        #expect(afterFrame.isEmpty)
+
+        // When Chromium is not running yet, the stand-in still defers past the key's frame commit.
+        cache.chromiumNow.runs = { false }
+        let cold = ProvisionalTab()
+        let coldTab = TabModel(TabSnapshot(surface: cold.surface, tabResourceID: ResourceID(rawValue: cold.id), kind: .browser,
+                                           url: "https://example.org/", browserRenderer: "frontend", browserEngine: "cef"))
+        defer { cache.release(coldTab.id) }
         var ready: [String] = []
         cache.onBrowserReady = { ready.append($0) }
         var settled = 0
         cache.onPagesSettled = { settled += 1 }
-        #expect(cache.browser(for: tab) == nil, "the key's turn makes no page or chrome")
+        #expect(cache.browser(for: coldTab) == nil, "a cold stand-in waits until the key's frame committed")
         #expect(afterFrame.count == 1)
         #expect(settled == 0, "a page is pending: the warmup's spare window waits")
         afterFrame.forEach { $0() }
-        #expect(ready == [tab.id], "the pane asks again once the key's frame committed")
+        #expect(ready == [coldTab.id], "the pane asks again once the key's frame committed")
         #expect(settled == 1, "no page pending any more: the warmup may make its spare window")
-        let entry = try #require(cache.browser(for: tab), "the stand-in's page exists in that pass")
-        #expect(entry.tab.state.url?.absoluteString == "https://example.com/")
+        cache.chromiumNow.runs = { true }
+        let entry = try #require(cache.browser(for: coldTab), "the deferred stand-in's page exists in that pass")
+        #expect(entry.tab.state.url?.absoluteString == "https://example.org/")
     }
 
     /// The stand-in's page and chrome move to the daemon's tab on the reply: the same objects

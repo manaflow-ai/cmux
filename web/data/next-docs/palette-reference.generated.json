@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1477,
-    "shortcuts": 205
+    "entries": 1529,
+    "shortcuts": 211
   },
   "sections": [
     {
@@ -172,16 +172,46 @@
           "command": "cmux home disable-channels"
         },
         {
+          "id": "home.editChief",
+          "title": "Edit Chief…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "home.enableChannels",
           "title": "Enable Channels",
           "shortcut": null,
           "command": "cmux home enable-channels"
         },
         {
+          "id": "keyMode.enter",
+          "title": "Enter Key Mode…",
+          "shortcut": null,
+          "command": "cmux app key-mode-enter"
+        },
+        {
+          "id": "keyMode.exit",
+          "title": "Exit Key Mode",
+          "shortcut": null,
+          "command": "cmux app key-mode-exit"
+        },
+        {
+          "id": "feed.show",
+          "title": "Feed",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "window.focusDock",
           "title": "Focus Dock",
           "shortcut": null,
           "command": "cmux window focus-dock"
+        },
+        {
+          "id": "forum.show",
+          "title": "Forum",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "gallery.openStage",
@@ -193,6 +223,12 @@
           "id": "focusHistoryBack",
           "title": "Go Back",
           "shortcut": "⌥⌘,",
+          "command": null
+        },
+        {
+          "id": "focusHistoryBackSession",
+          "title": "Go Back One Session",
+          "shortcut": null,
           "command": null
         },
         {
@@ -280,6 +316,18 @@
           "command": null
         },
         {
+          "id": "home.adoptChief",
+          "title": "Make Agent a Chief…",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "home.makeItYours",
+          "title": "Make cmux Yours",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "home.setPrimaryChief",
           "title": "Make Primary Chief",
           "shortcut": null,
@@ -302,12 +350,6 @@
           "title": "Merge All Windows",
           "shortcut": null,
           "command": "cmux app merge-all-windows"
-        },
-        {
-          "id": "home.messageChiefPet",
-          "title": "Message the Chief",
-          "shortcut": null,
-          "command": null
         },
         {
           "id": "minimizeWindow",
@@ -466,10 +508,22 @@
           "command": "cmux app quit"
         },
         {
+          "id": "quitCompletely",
+          "title": "Quit Completely",
+          "shortcut": null,
+          "command": "cmux app quit-completely"
+        },
+        {
           "id": "recentlyClosed",
           "title": "Recently Closed…",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "relaunchKeepSessions",
+          "title": "Relaunch and Keep Sessions",
+          "shortcut": null,
+          "command": "cmux app relaunch"
         },
         {
           "id": "home.removeMember",
@@ -568,6 +622,24 @@
           "command": "cmux home send"
         },
         {
+          "id": "home.setChiefEffort",
+          "title": "Set Chief Effort…",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "home.setChiefModel",
+          "title": "Set Chief Model…",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "home.setMyAvatar",
+          "title": "Set My Picture…",
+          "shortcut": null,
+          "command": "cmux avatar set"
+        },
+        {
           "id": "home.showSetup",
           "title": "Set Up cmux…",
           "shortcut": null,
@@ -596,12 +668,6 @@
           "title": "Show Alerts",
           "shortcut": null,
           "command": "cmux home unmute"
-        },
-        {
-          "id": "home.toggleChiefPet",
-          "title": "Show Chief Pet",
-          "shortcut": null,
-          "command": null
         },
         {
           "id": "showMainWindow",
@@ -702,7 +768,7 @@
         {
           "id": "window.toggleDockRight",
           "title": "Toggle Right Dock",
-          "shortcut": null,
+          "shortcut": "⌥⌘B",
           "command": "cmux window toggle-dock-right"
         },
         {
@@ -1416,7 +1482,7 @@
         {
           "id": "nextWorkspaceGroup",
           "title": "Next Workspace Group",
-          "shortcut": "⌃⌥⇧⌘]",
+          "shortcut": null,
           "command": null
         },
         {
@@ -1450,10 +1516,28 @@
           "command": "cmux space open-in-new-window"
         },
         {
+          "id": "workspace.openTerminalHere",
+          "title": "Open Terminal in Workspace Folder",
+          "shortcut": null,
+          "command": "cmux workspace open-terminal-here"
+        },
+        {
           "id": "palette.openWorkspaceTodoPane",
           "title": "Open Todo Pane",
           "shortcut": null,
           "command": "cmux workspace open-todo-pane"
+        },
+        {
+          "id": "workspace.openInEditor",
+          "title": "Open Workspace in Editor",
+          "shortcut": null,
+          "command": "cmux workspace open-in-editor"
+        },
+        {
+          "id": "workspace.openInApp",
+          "title": "Open Workspace In…",
+          "shortcut": null,
+          "command": "cmux workspace open-in"
         },
         {
           "id": "workspaceGroup.togglePin",
@@ -1482,7 +1566,7 @@
         {
           "id": "prevWorkspaceGroup",
           "title": "Previous Workspace Group",
-          "shortcut": "⌃⌥⇧⌘[",
+          "shortcut": null,
           "command": null
         },
         {
@@ -1496,6 +1580,12 @@
           "title": "Reconnect Workspace",
           "shortcut": null,
           "command": "cmux workspace reconnect"
+        },
+        {
+          "id": "workspace.releaseNames",
+          "title": "Release All Workspace Names to Automatic",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "workspace.removeAllColors",
@@ -1712,6 +1802,12 @@
           "title": "Set Workspace Tint…",
           "shortcut": null,
           "command": "cmux workspace set-tint"
+        },
+        {
+          "id": "terminal.pinTail",
+          "title": "Show Last Line in Sidebar",
+          "shortcut": null,
+          "command": "cmux terminal pin-tail"
         },
         {
           "id": "terminal.project",
@@ -2188,6 +2284,12 @@
           "command": "cmux divider insert"
         },
         {
+          "id": "insertPhoto",
+          "title": "Insert Photo…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "column.moveLeft",
           "title": "Move Column Left",
           "shortcut": null,
@@ -2216,6 +2318,12 @@
           "title": "Move Pane to New Workspace",
           "shortcut": null,
           "command": "cmux pane move-to-new-workspace"
+        },
+        {
+          "id": "pane.moveToWorkspace",
+          "title": "Move Pane to Workspace…",
+          "shortcut": null,
+          "command": "cmux pane move-to-workspace"
         },
         {
           "id": "new.agentChat.up",
@@ -3468,7 +3576,7 @@
         {
           "id": "openBrowser",
           "title": "New Browser Tab",
-          "shortcut": "⇧⌘L",
+          "shortcut": null,
           "command": "cmux tab new-browser"
         },
         {
@@ -3856,6 +3964,12 @@
           "command": "cmux terminal clear"
         },
         {
+          "id": "terminal.connectedDevices",
+          "title": "Connected Devices…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "terminalCopy",
           "title": "Copy",
           "shortcut": "⌘C",
@@ -3916,6 +4030,12 @@
           "command": null
         },
         {
+          "id": "terminal.goToDirectory",
+          "title": "Go to Directory…",
+          "shortcut": "⇧⌘G",
+          "command": null
+        },
+        {
           "id": "hideFind",
           "title": "Hide Find Bar",
           "shortcut": "⌥⇧⌘F",
@@ -3925,6 +4045,12 @@
           "id": "terminal.increaseFontSize",
           "title": "Increase Font Size",
           "shortcut": "⌘=",
+          "command": null
+        },
+        {
+          "id": "insertPath",
+          "title": "Insert Path…",
+          "shortcut": "⌃⌘I",
           "command": null
         },
         {
@@ -3968,12 +4094,6 @@
           "title": "Reset Terminal",
           "shortcut": null,
           "command": "cmux terminal reset"
-        },
-        {
-          "id": "terminal.clearTheme",
-          "title": "Reset Terminal Theme",
-          "shortcut": null,
-          "command": "cmux terminal clear-theme"
         },
         {
           "id": "terminal.runLastCommandAgain",
@@ -4052,12 +4172,6 @@
           "title": "Set Tab Tint…",
           "shortcut": null,
           "command": "cmux tab set-tint"
-        },
-        {
-          "id": "terminal.setTheme",
-          "title": "Set Terminal Theme…",
-          "shortcut": null,
-          "command": "cmux terminal set-theme"
         },
         {
           "id": "toggleTerminalCopyMode",
@@ -4742,6 +4856,12 @@
           "title": "List Phones",
           "shortcut": null,
           "command": "cmux phone list"
+        },
+        {
+          "id": "browser.cloudEgress",
+          "title": "Load Sites From…",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "browser.extensions.loadUnpacked",
@@ -5602,12 +5722,6 @@
           "command": null
         },
         {
-          "id": "toggleReactGrab",
-          "title": "Toggle React Grab",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "toggleFileEditorWordWrap",
           "title": "Toggle Word Wrap",
           "shortcut": "⌥Z",
@@ -5667,12 +5781,6 @@
       "id": "category.sidebar",
       "title": "Sidebar",
       "entries": [
-        {
-          "id": "sidebar.home.add",
-          "title": "Add Chief to Sidebar",
-          "shortcut": null,
-          "command": "cmux sidebar add-home"
-        },
         {
           "id": "sidebar.item.add",
           "title": "Add to Sidebar…",
@@ -5810,6 +5918,12 @@
           "title": "Hide App",
           "shortcut": null,
           "command": "cmux sidebar hide-app"
+        },
+        {
+          "id": "sidebar.home.remove",
+          "title": "Hide Chief",
+          "shortcut": null,
+          "command": "cmux sidebar remove-home"
         },
         {
           "id": "sidebar.profileControl.hide",
@@ -5980,12 +6094,6 @@
           "command": "cmux sidebar remove-checklist-item"
         },
         {
-          "id": "sidebar.home.remove",
-          "title": "Remove Chief from Sidebar",
-          "shortcut": null,
-          "command": "cmux sidebar remove-home"
-        },
-        {
           "id": "sidebar.item.remove",
           "title": "Remove from Section",
           "shortcut": null,
@@ -6026,6 +6134,12 @@
           "title": "Reset Sidebar Layout",
           "shortcut": null,
           "command": "cmux sidebar reset"
+        },
+        {
+          "id": "sidebar.priority.restore",
+          "title": "Restore Archived Chat",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "sidebar.noFade.off",
@@ -6098,6 +6212,12 @@
           "title": "Show as List",
           "shortcut": null,
           "command": "cmux sidebar section-layout-list"
+        },
+        {
+          "id": "sidebar.home.add",
+          "title": "Show Chief",
+          "shortcut": null,
+          "command": "cmux sidebar add-home"
         },
         {
           "id": "sidebar.sections.showHidden",
@@ -6180,7 +6300,7 @@
         {
           "id": "sidebar.custom.toggle",
           "title": "Toggle Custom Sidebar",
-          "shortcut": "⌃⌥⌘B",
+          "shortcut": null,
           "command": "cmux sidebar toggle-custom"
         },
         {
@@ -6188,6 +6308,12 @@
           "title": "Toggle Left Sidebar",
           "shortcut": "⌘B",
           "command": null
+        },
+        {
+          "id": "presence.live.toggle",
+          "title": "Toggle Live",
+          "shortcut": null,
+          "command": "cmux presence live-toggle"
         },
         {
           "id": "sidebar.priorityView.toggle",
@@ -6201,6 +6327,12 @@
       "id": "category.notifications",
       "title": "Notifications",
       "entries": [
+        {
+          "id": "agent.triage.answer",
+          "title": "Allow and Go to Next Agent",
+          "shortcut": "⌃⌘Y",
+          "command": null
+        },
         {
           "id": "notifications.allowDesktop",
           "title": "Allow cmux Notifications",
@@ -6259,6 +6391,12 @@
           "id": "notificationDismiss",
           "title": "Dismiss Notification",
           "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "agent.triage.next",
+          "title": "Go to Longest-Waiting Agent",
+          "shortcut": "⌃⌘;",
           "command": null
         },
         {
@@ -6418,6 +6556,12 @@
           "command": "cmux agent actual-size"
         },
         {
+          "id": "agentPaneReload",
+          "title": "Agent Chat: Reload",
+          "shortcut": "⌘R",
+          "command": null
+        },
+        {
           "id": "agentPaneZoomIn",
           "title": "Agent Chat: Zoom In",
           "shortcut": "⌘=",
@@ -6508,6 +6652,12 @@
           "command": "cmux chief memory"
         },
         {
+          "id": "chief.toggleComputer",
+          "title": "Chief: Toggle Computer",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "chief.toggleMemoryInspector",
           "title": "Chief: Toggle Memory Inspector",
           "shortcut": null,
@@ -6560,6 +6710,12 @@
           "title": "Copy Agent Name",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "agentPane.copyCwdPath",
+          "title": "Copy Chat Folder Path",
+          "shortcut": null,
+          "command": "cmux agent copy-cwd-path"
         },
         {
           "id": "agentChat.copyHost",
@@ -6638,6 +6794,12 @@
           "title": "Deny",
           "shortcut": "⌥⌘3",
           "command": null
+        },
+        {
+          "id": "agent.harness.disableFolder",
+          "title": "Disable Folder Agent…",
+          "shortcut": null,
+          "command": "cmux harness disable"
         },
         {
           "id": "agentPane.editInstructions",
@@ -6742,6 +6904,12 @@
           "command": null
         },
         {
+          "id": "agentPane.deliverSecrets",
+          "title": "Give Secrets to This Chat…",
+          "shortcut": null,
+          "command": "cmux agent deliver-secrets"
+        },
+        {
           "id": "palette.computerUse.accessibility",
           "title": "Grant Accessibility Access",
           "shortcut": null,
@@ -6776,6 +6944,12 @@
           "title": "Launch Codex Teams",
           "shortcut": null,
           "command": "cmux agent launch-codex-teams"
+        },
+        {
+          "id": "agentPane.adoptAsChief",
+          "title": "Make This Agent a Chief",
+          "shortcut": null,
+          "command": "cmux chief adopt"
         },
         {
           "id": "agentPane.markUnread",
@@ -6856,10 +7030,28 @@
           "command": "cmux agent open-tab"
         },
         {
+          "id": "agentPane.openCwdInEditor",
+          "title": "Open Chat Folder in Editor",
+          "shortcut": null,
+          "command": "cmux agent open-cwd-in-editor"
+        },
+        {
           "id": "agentPane.openCwdInTerminal",
           "title": "Open Chat Folder in Terminal",
           "shortcut": null,
           "command": "cmux agent open-cwd-in-terminal"
+        },
+        {
+          "id": "agentPane.openCwdInApp",
+          "title": "Open Chat Folder In…",
+          "shortcut": null,
+          "command": "cmux agent open-cwd-in"
+        },
+        {
+          "id": "agentPane.openLastTurnChanges",
+          "title": "Open Last Turn's Changes",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "tasks.show",
@@ -6914,6 +7106,12 @@
           "title": "Remove Agent…",
           "shortcut": null,
           "command": "cmux agent remove-harness"
+        },
+        {
+          "id": "agentChat.renameSession",
+          "title": "Rename Agent Session…",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "agentPane.replayConversation",
@@ -6976,6 +7174,12 @@
           "command": null
         },
         {
+          "id": "agentPane.toggleSessionRecap",
+          "title": "Session Recap",
+          "shortcut": null,
+          "command": "cmux agent toggle-session-recap"
+        },
+        {
           "id": "agentPane.setEffort",
           "title": "Set Agent Chat Effort…",
           "shortcut": null,
@@ -7036,16 +7240,16 @@
           "command": null
         },
         {
-          "id": "agentPane.showInMini",
-          "title": "Show in Mini",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "agentPane.showSubagents",
           "title": "Show Subagents in Session Info",
           "shortcut": null,
           "command": "cmux agent show-subagents"
+        },
+        {
+          "id": "agentPane.toggleVerboseTranscript",
+          "title": "Show Verbose Transcript",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "palette.quickAgentChat",
@@ -7222,10 +7426,34 @@
           "command": "cmux cloud tunnel-attach"
         },
         {
+          "id": "cloudBringBackAll",
+          "title": "Bring Back All Chats",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "cloudBringBack",
           "title": "Bring Back Local",
-          "shortcut": null,
+          "shortcut": "⌃⇧⌘Y",
           "command": "cmux cloud bring-back"
+        },
+        {
+          "id": "chatMove.cancel",
+          "title": "Cancel Chat Move",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "cloudEvacuate.cancel",
+          "title": "Cancel Evacuation",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "cloud.computerControl",
+          "title": "Chief Computer Control…",
+          "shortcut": null,
+          "command": "cmux cloud computer-control"
         },
         {
           "id": "cloudPortClose",
@@ -7262,12 +7490,6 @@
           "title": "Cloud Machine Tools",
           "shortcut": null,
           "command": null
-        },
-        {
-          "id": "accounts.connect",
-          "title": "Connect Account to CodeRouter…",
-          "shortcut": null,
-          "command": "cmux accounts connect"
         },
         {
           "id": "accounts.githubConnect",
@@ -7312,6 +7534,12 @@
           "command": "cmux cloud firewall-create"
         },
         {
+          "id": "accounts.createTeam",
+          "title": "Create Team…",
+          "shortcut": null,
+          "command": "cmux accounts create-team"
+        },
+        {
           "id": "cloudFirewallDelete",
           "title": "Delete Cloud Firewall Rule",
           "shortcut": null,
@@ -7334,6 +7562,12 @@
           "title": "Detach Cloud Tunnel Network",
           "shortcut": null,
           "command": "cmux cloud tunnel-detach"
+        },
+        {
+          "id": "cloudEvacuate",
+          "title": "Evacuate to Cloud",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "cloud.team.follow",
@@ -7446,7 +7680,7 @@
         {
           "id": "cloudMove",
           "title": "Move to Cloud",
-          "shortcut": null,
+          "shortcut": "⌥⇧⌘Y",
           "command": "cmux cloud move"
         },
         {
@@ -7552,12 +7786,6 @@
           "command": "cmux accounts refresh"
         },
         {
-          "id": "accounts.remove",
-          "title": "Remove Account from CodeRouter",
-          "shortcut": null,
-          "command": "cmux accounts remove"
-        },
-        {
           "id": "cloudFileRemove",
           "title": "Remove Cloud File…",
           "shortcut": null,
@@ -7594,6 +7822,12 @@
           "command": "cmux cloud resume-machine"
         },
         {
+          "id": "chatMove.retry",
+          "title": "Retry Chat Move",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "cloudAPIKeyRevoke",
           "title": "Revoke Cloud API Key",
           "shortcut": null,
@@ -7616,6 +7850,18 @@
           "title": "Run Command on Cloud Machine…",
           "shortcut": null,
           "command": "cmux cloud exec"
+        },
+        {
+          "id": "chatPlace.set",
+          "title": "Set Chat Place",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "chatPriority.set",
+          "title": "Set Keep Running",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "cloudSetupGitHub",
@@ -7684,6 +7930,12 @@
           "command": "cmux cloud unfollow"
         },
         {
+          "id": "cloud.chiefComputer",
+          "title": "Use Chief’s Own Computer…",
+          "shortcut": null,
+          "command": "cmux cloud chief-computer"
+        },
+        {
           "id": "cloudFileWrite",
           "title": "Write Cloud File…",
           "shortcut": null,
@@ -7728,12 +7980,6 @@
         {
           "id": "remote.allowScreenRecording",
           "title": "cmux Remote: Allow Screen Recording",
-          "shortcut": null,
-          "command": null
-        },
-        {
-          "id": "remote.stopScreenSession",
-          "title": "cmux Remote: End Screen Sharing Session",
           "shortcut": null,
           "command": null
         },
@@ -7786,10 +8032,22 @@
           "command": "cmux remote forget"
         },
         {
+          "id": "machine.portForward",
+          "title": "Forward Port…",
+          "shortcut": null,
+          "command": "cmux machine port-forward"
+        },
+        {
           "id": "remote.install",
           "title": "Install cmux-tui on Machine…",
           "shortcut": null,
           "command": "cmux remote install"
+        },
+        {
+          "id": "machine.portList",
+          "title": "List Forwarded Ports",
+          "shortcut": null,
+          "command": "cmux machine port-list"
         },
         {
           "id": "remote.newGroup",
@@ -7888,8 +8146,20 @@
           "command": null
         },
         {
+          "id": "machine.portClose",
+          "title": "Stop Forwarding Port…",
+          "shortcut": null,
+          "command": "cmux machine port-close"
+        },
+        {
           "id": "macScreen.stopSharing",
           "title": "Stop Sharing This Mac",
+          "shortcut": "⌥⇧⌘S",
+          "command": null
+        },
+        {
+          "id": "machine.storage",
+          "title": "Storage on This Mac",
           "shortcut": null,
           "command": null
         },
@@ -7910,6 +8180,12 @@
           "title": "Add Server…",
           "shortcut": null,
           "command": "cmux servers add"
+        },
+        {
+          "id": "appearance.adjustBackground",
+          "title": "Adjust Background…",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "appearance.animations.cursor.toggle",
@@ -7942,6 +8218,24 @@
           "command": "cmux app store"
         },
         {
+          "id": "appearance.mode.dark",
+          "title": "Appearance: Dark",
+          "shortcut": null,
+          "command": "cmux settings appearance-dark"
+        },
+        {
+          "id": "appearance.mode.light",
+          "title": "Appearance: Light",
+          "shortcut": null,
+          "command": "cmux settings appearance-light"
+        },
+        {
+          "id": "appearance.mode.system",
+          "title": "Appearance: Match System",
+          "shortcut": null,
+          "command": "cmux settings appearance-system"
+        },
+        {
           "id": "palette.attemptUpdate",
           "title": "Attempt Update",
           "shortcut": null,
@@ -7952,6 +8246,18 @@
           "title": "Auto-Expand Tabs on Hover",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "appearance.background.fill",
+          "title": "Background: Fill Window",
+          "shortcut": null,
+          "command": "cmux settings background-fill"
+        },
+        {
+          "id": "appearance.background.fit",
+          "title": "Background: Fit Window",
+          "shortcut": null,
+          "command": "cmux settings background-fit"
         },
         {
           "id": "palette.shortcutKeymap",
@@ -7997,7 +8303,7 @@
         },
         {
           "id": "help.documentation",
-          "title": "cmux Documentation…",
+          "title": "cmux Documentation",
           "shortcut": null,
           "command": null
         },
@@ -8132,6 +8438,12 @@
           "title": "Follow @cmux on X",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "appearance.background.followDesktop",
+          "title": "Follow Desktop Wallpaper",
+          "shortcut": null,
+          "command": "cmux action appearance-background-follow-desktop"
         },
         {
           "id": "browser.hibernation.aggressive",
@@ -8428,6 +8740,12 @@
           "command": null
         },
         {
+          "id": "appearance.recentBackgrounds",
+          "title": "Recent Backgrounds…",
+          "shortcut": null,
+          "command": "cmux wallpaper recent"
+        },
+        {
           "id": "reloadConfiguration",
           "title": "Reload Configuration",
           "shortcut": "⇧⌘,",
@@ -8698,6 +9016,12 @@
           "command": null
         },
         {
+          "id": "appearance.previousBackground",
+          "title": "Switch to Previous Background",
+          "shortcut": null,
+          "command": "cmux wallpaper back"
+        },
+        {
           "id": "palette.switchAppChannel",
           "title": "Switch Update Channel…",
           "shortcut": null,
@@ -8794,14 +9118,38 @@
           "command": null
         },
         {
+          "id": "customize.revert",
+          "title": "Undo Look Change",
+          "shortcut": "⌃⌥⌘Z",
+          "command": null
+        },
+        {
+          "id": "settings.undo",
+          "title": "Undo Settings Change",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "palette.uninstallCLI",
           "title": "Uninstall cmux CLI from PATH",
           "shortcut": null,
           "command": "cmux settings uninstall-cli-from-path"
         },
         {
+          "id": "updates.status",
+          "title": "Update Status",
+          "shortcut": null,
+          "command": "cmux settings update-status"
+        },
+        {
           "id": "palette.pro.upgrade",
           "title": "Upgrade to cmux Pro",
+          "shortcut": null,
+          "command": null
+        },
+        {
+          "id": "usage.open",
+          "title": "Usage & Billing",
           "shortcut": null,
           "command": null
         },
@@ -8884,34 +9232,10 @@
           "command": "cmux settings whats-new"
         },
         {
-          "id": "appearance.chromeStyle.bare",
-          "title": "Window Style: Bare",
+          "id": "appearance.chromeStyle.connectedTabSheet",
+          "title": "Window Style: Connected Tab Sheet",
           "shortcut": null,
-          "command": "cmux settings window-style-bare"
-        },
-        {
-          "id": "appearance.chromeStyle.blocks",
-          "title": "Window Style: Blocks",
-          "shortcut": null,
-          "command": "cmux settings window-style-blocks"
-        },
-        {
-          "id": "appearance.chromeStyle.card",
-          "title": "Window Style: Card",
-          "shortcut": null,
-          "command": "cmux settings window-style-card"
-        },
-        {
-          "id": "appearance.chromeStyle.cardOutlined",
-          "title": "Window Style: Card with Outlines",
-          "shortcut": null,
-          "command": "cmux settings window-style-card-outlined"
-        },
-        {
-          "id": "appearance.chromeStyle.default",
-          "title": "Window Style: Default",
-          "shortcut": null,
-          "command": "cmux settings window-style-default"
+          "command": "cmux settings window-style-connected-tab-sheet"
         },
         {
           "id": "appearance.chromeStyle.flat",
@@ -8920,28 +9244,10 @@
           "command": "cmux settings window-style-flat"
         },
         {
-          "id": "appearance.chromeStyle.flatSidebarLine",
-          "title": "Window Style: Flat with Sidebar Line",
+          "id": "appearance.chromeStyle.shell",
+          "title": "Window Style: Shell",
           "shortcut": null,
-          "command": "cmux settings window-style-flat-sidebar-line"
-        },
-        {
-          "id": "appearance.chromeStyle.floating",
-          "title": "Window Style: Floating Panes",
-          "shortcut": null,
-          "command": "cmux settings window-style-floating"
-        },
-        {
-          "id": "appearance.chromeStyle.panes",
-          "title": "Window Style: Panes",
-          "shortcut": null,
-          "command": "cmux settings window-style-panes"
-        },
-        {
-          "id": "appearance.chromeStyle.twoTone",
-          "title": "Window Style: Two-Tone",
-          "shortcut": null,
-          "command": "cmux settings window-style-two-tone"
+          "command": "cmux settings window-style-shell"
         }
       ]
     }

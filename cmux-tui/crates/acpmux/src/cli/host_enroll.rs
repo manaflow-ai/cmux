@@ -4,12 +4,12 @@
 //! step whose dependency did not pass is `skip`. One JSON line per step as
 //! it finishes, then `{"report":{...}}`. Without `fix` nothing changes.
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::host_peering::{self, PeerTarget};
 use crate::cli::host_steps::{REASON_NOT_THIS_PROGRAM, Report, Step, StepResult, StepState};
-use crate::cli::hosts::{self, DAEMON_BIN, Remote, SshRemote};
 use crate::client::Client;
+use crate::errors::{AppError, Code};
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_peering::{self, PeerTarget};
+use crate::hosts::{self, DAEMON_BIN, Remote, SshRemote};
 use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -25,6 +25,10 @@ mod update_step;
 use daemon_step::daemon;
 #[cfg(test)]
 use daemon_step::{Verdict, judge_daemon};
+/// The guarded timer install and its probe, shared with `daemon service install` (a join's).
+pub(crate) use update_step::{
+    guarded_install_script, parse as parse_update_probe, probe_script as update_probe_script,
+};
 
 /// The machine enroll or doctor works on.
 pub(crate) struct Plan {
@@ -84,7 +88,9 @@ const INSTALL_FROM_APP: &str = "Install cmux on {host} from the app (Machines > 
 /// `--harness local`: every profile in this machine's harness folder (what
 /// Add Machine copies, so a remote chat starts with the agents this Mac has).
 pub(crate) const LOCAL_HARNESSES: &str = "local";
-const REMOTE_HARNESS_DIR: &str = "d=${XDG_CONFIG_HOME:-$HOME/.config}/cmux/harnesses";
+/// The remote's harness folder: cmux NEXT's own `cmux-next` on a Mac
+/// (`cmux_config::NEXT_DIR`), `cmux` elsewhere.
+const REMOTE_HARNESS_DIR: &str = "d=${XDG_CONFIG_HOME:-$HOME/.config}/cmux; case $(uname -s) in Darwin) d=$d-next;; esac; d=$d/harnesses";
 
 /// Set by a caller that stops a run by its process group (the app's Add
 /// Machine card, `HostCLI.stop`).
@@ -138,7 +144,12 @@ pub(crate) async fn run(client: Arc<Client>, plan: Plan, fix: bool, json_out: bo
         emit(&result);
         done.push(result);
     }
-    // Last: whether an agent is ready there, with the install and sign-in offers.
+    // Last: install missing agent CLIs during Add Machine (safe and
+    // non-secret), then report readiness and the person-owned sign-in offer.
+    // `host doctor` remains read-only and calls `step` directly.
+    if plan.lends_github && fix && gate(Step::Agents, &done).is_none() {
+        let _ = crate::cli::host_agents::install_missing(&remote, &plan.name, &mut emit);
+    }
     let agents = gate(Step::Agents, &done)
         .unwrap_or_else(|| crate::cli::host_agents::step(&remote, &plan.name));
     emit(&agents);
@@ -337,7 +348,7 @@ fn fail(step: Step, detail: impl Into<String>, fix: impl Into<String>) -> StepRe
 
 /// Why `ssh -o BatchMode=yes HOST true` failed, from its stderr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SshFailure {
+pub(crate) enum SshFailure {
     NoRoute,
     SshOff,
     KeyRejected,
@@ -350,7 +361,7 @@ pub(super) enum SshFailure {
 }
 
 impl SshFailure {
-    pub(super) fn of(stderr: &str) -> Self {
+    pub(crate) fn of(stderr: &str) -> Self {
         let s = stderr.to_ascii_lowercase();
         let any = |needles: &[&str]| needles.iter().any(|n| s.contains(n));
         // ssh prints the host key warning before anything else it reports.
@@ -388,7 +399,7 @@ impl SshFailure {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::NoRoute => "no route to the host",
             Self::SshOff => "ssh is off (connection refused)",
@@ -524,7 +535,7 @@ const PROBE_BINS: &str = r#"seen=; for b in "$(command -v acpmux 2>/dev/null)" ~
 /// starts there runs in (`linux_sandbox::bwrap::probe`'s flags): `ok`,
 /// `broken` (installed, but too old or user namespaces are off), `missing`,
 /// or `n/a` off Linux.
-const PROBE_BWRAP: &str = super::host_sandbox::PROBE;
+const PROBE_BWRAP: &str = crate::cli::host_sandbox::PROBE;
 
 /// [`PROBE_BWRAP`], [`PROBE_BINS`], then the remote daemon config.
 fn probe_script() -> String {
@@ -1278,6 +1289,6 @@ fn harness(
     StepResult::new(Step::Harness, if fixed { StepState::Fixed } else { StepState::Ok }, detail)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_enroll_tests.rs"]
 mod tests;

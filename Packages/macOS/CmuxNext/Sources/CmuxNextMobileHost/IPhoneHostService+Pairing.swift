@@ -81,8 +81,6 @@ extension IPhoneHostService {
         case .unpaired(let id):
             Self.logger.info("phone \(id.prefix(8), privacy: .public) signed out; forgetting it")
             revokePhone(id: id)
-        case let .pairAnswer(id, identityKey, approvalKey, allow, by):
-            answerFromPairedDevice(id: id, identityKey: identityKey, approvalKey: approvalKey, allow: allow, by: by)
         default:
             break
         }
@@ -124,8 +122,9 @@ extension IPhoneHostService {
         }
         // The person's own `mobile.autoApprovePhones` (off by default): a phone of the signed-in
         // user pairs as Allow would. hostd served this phone only because the service stamped its
-        // dial with the signed-in user, and the list is that user's. Machines still ask.
-        if !removed, Self.autoApproves(request, on: dependencies?.autoApprovePhones() ?? false,
+        // dial with the signed-in user, and the list is that user's. Machines still ask, and another
+        // build's dev iPhone app still waits quietly below: the quiet ask decides it, not the setting.
+        if !removed, Self.autoApproves(request, on: dependencies?.autoApprovePhones() ?? false, macDevTag: dependencies?.macDevTag,
                                        pairedUserID: list.userID, accountUserID: account?.userID) {
             Self.logger.info("phone \(request.phoneDeviceID.prefix(8), privacy: .public) paired by Approve Phone Requests Automatically")
             savePaired { $0.approve(request, at: Date()) }
@@ -146,27 +145,6 @@ extension IPhoneHostService {
     /// Settings > Mobile's Allow or Don't Allow on a waiting request (the person's own gesture,
     /// ``MobilePageProvider``). False when phone `id` has no waiting request.
     @discardableResult
-    /// Another of the person's paired devices answered a waiting request (hostd `pair-requests`;
-    /// hostd checked that the answering device is paired here, of this Mac's account, and named the
-    /// request by its fingerprint). It counts as the person's own Allow or Don't Allow, so a probe
-    /// phone of the same account pairs with no gesture on this Mac. Only a request still waiting
-    /// here with the same keys is answered, and only while the answering device is still paired.
-    /// `by` is this Mac's own device id when its owner answered with `cmux mobile pair-requests`
-    /// on this Mac (hostd's owner-only link socket, peer uid checked): the same OS user as this
-    /// app's Allow button.
-    func answerFromPairedDevice(id: String, identityKey: String, approvalKey: String, allow: Bool, by: String) {
-        let byThisMac = state.deviceID == by
-        guard let request = prompts.request(id: id), request.identityKey == identityKey,
-              request.approvalKey == approvalKey, by != id,
-              byThisMac || pairedStore.current?.hostdDevices.contains(where: { $0.id == by }) == true
-        else {
-            Self.logger.info("phone \(id.prefix(8), privacy: .public) answer from \(by.prefix(8), privacy: .public) matched no waiting request")
-            return
-        }
-        Self.logger.info("phone \(id.prefix(8), privacy: .public) answered from paired device \(by.prefix(8), privacy: .public)")
-        decide(request, allow: allow)
-    }
-
     public func answerPairRequest(id: String, allow: Bool) -> Bool {
         guard let request = prompts.request(id: id) else { return false }
         decide(request, allow: allow)
@@ -269,10 +247,28 @@ extension IPhoneHostService {
 
     /// Whether `mobile.autoApprovePhones` (`on`) pairs `request` without the prompt: a phone, never
     /// a machine, on the paired list of the signed-in user. Never true with the setting off, no
-    /// account or another user's list.
-    static func autoApproves(_ request: MobileHostPairRequest, on: Bool, pairedUserID: String, accountUserID: String?) -> Bool {
+    /// account or another user's list, nor for a request the quiet ask holds on this Mac
+    /// (`macDevTag`, ``IPhoneDevAutoApprove/asksQuietly(_:macDevTag:)``): another build's dev iPhone
+    /// app waits quietly whether the setting is on or off, so the setting never pairs a dev phone
+    /// with NIGHTLY, release or another tag's dev build.
+    static func autoApproves(_ request: MobileHostPairRequest, on: Bool, macDevTag: String?, pairedUserID: String,
+                             accountUserID: String?) -> Bool {
         guard on, !request.isMachine, let accountUserID, !accountUserID.isEmpty else { return false }
+        guard !IPhoneDevAutoApprove.asksQuietly(request, macDevTag: macDevTag) || pairsWithoutBuildSpace(request, macDevTag: macDevTag)
+        else { return false }
         return pairedUserID == accountUserID
+    }
+
+    /// The iPhone apps named `dev.cmux.mobile.<name>` that carry no cloud build space, so their Mac is NIGHTLY, RC or
+    /// release (the space with none): the Production configuration (`prod`, project.yml), the shared Demo build (`demo`,
+    /// demo-build.sh) and cmux Dev (`dev`, the untagged app of the NIGHTLY attach and live code, which shows the person's real data). These names are reserved tags
+    /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. The quiet ask still holds them from the prompt, but the
+    /// person's setting pairs them on a Mac with no dev tag, as before 2026-11-24.
+    static let buildSpacelessPhones: Set<String> = ["prod", "demo", "dev"]
+
+    static func pairsWithoutBuildSpace(_ request: MobileHostPairRequest, macDevTag: String?) -> Bool {
+        guard macDevTag == nil, let tag = IPhoneDevAutoApprove.phoneTag(of: request) else { return false }
+        return buildSpacelessPhones.contains(tag)
     }
 
     /// Whether `request` waits in Settings > Mobile only, without the prompt, banner or Dock bounce:
@@ -305,7 +301,8 @@ extension IPhoneHostService {
         setKeepAwake(false)
     }
 
-    /// `mobile.autoApprovePhones` turned on: the phones already waiting pair now, as a new request would.
+    /// `mobile.autoApprovePhones` turned on: the phones already waiting pair now, as a new request would
+    /// (another build's dev iPhone app keeps waiting quietly, ``autoApproves(_:on:macDevTag:pairedUserID:accountUserID:)``).
     func autoApproveWaiting() {
         guard dependencies?.autoApprovePhones() ?? false else { return }
         for request in prompts.pending where !request.isMachine { ask(request) }
@@ -352,18 +349,32 @@ extension IPhoneHostService {
         let list = pairedStore.current ?? MobileHostPairedDevices(userID: "")
         // At once: the next hostd start or restart gets this list, never an older one.
         supervisor.setNewestDevices(list)
-        guard let directory = dependencies?.stateDirectory,
-              let macDevice = try? MobileHostDeviceIdentity(directory: directory).deviceID() else { return }
-        approverSync?.update(list.approversParams(macDevice: macDevice))
+        guard let directory = dependencies?.stateDirectory, let owner = account?.userID else { return }
+        guard let resolved = resolvedDevice, resolved.owner == owner else {
+            // The id is read off the main actor once; the newest list is pushed when it is back.
+            let identity = MobileHostDeviceIdentity(directory: directory, owner: owner)
+            // task-owner: one file read off the main actor, then one push on it
+            Task { [weak self] in
+                guard let id = await Task.detached(priority: .medium, operation: { try? identity.deviceID() }).value,
+                      let self, self.account?.userID == owner else { return }
+                self.resolvedDevice = (owner, id)
+                self.pushPaired()
+            }
+            return
+        }
+        approverSync?.update(list.approversParams(macDevice: resolved.id))
         pushListedPhones()
     }
 
-    /// The paired phones the account lists get their own acpmux credential (their Full-access
-    /// setting); every other phone's record is revoked. Until the account's list is read (or
-    /// connections are off), none gets one and none is revoked for being unlisted.
+    /// Every paired phone gets its own acpmux credential (its Full-access setting, on by default),
+    /// whether or not the account's phone list has been read
+    /// (``MobileHostPairedDevices/credentialed(connections:signedIn:)``); every other phone's record
+    /// is revoked. With connections off none gets one. Before the pairings or the setting are
+    /// read, none gets one and none is revoked.
     func pushListedPhones() {
         let paired = pairedStore.current ?? MobileHostPairedDevices(userID: "")
-        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)),
-                                   listed: phonesKnown ? paired.listed(in: knownPhones) : nil)
+        let listed = pairedStore.current == nil ? nil
+            : paired.credentialed(connections: allowedRead ? allowed : nil, signedIn: account != nil)
+        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)), listed: listed)
     }
 }

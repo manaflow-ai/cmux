@@ -23,7 +23,7 @@
 //! The bootstrap token lives in the login Keychain (service `cmux-key-provider`) and only this broker
 //! reads it: an agent asks for a key, never for the root credential. Values move only through stdin
 //! pipes (`gh secret set`, `security -i`) and are never printed, logged or put in argv.
-//! `~/.config/cmux/keys.json` (0600) is the audit: providers, and for each minted key its provider id,
+//! `~/.config/cmux-next/keys.json` (0600) is the audit: providers, and for each minted key its provider id,
 //! scope, expiry, where it was stored and who asked, never a value. docs/cmux-next/keys.md is the design.
 //!
 //! Keys from any other provider (one an agent got from an API or CLI, one the person pastes once, a
@@ -41,6 +41,7 @@ use zeroize::Zeroizing;
 use super::UsageError;
 
 pub(super) mod local;
+mod planetscale;
 mod store;
 
 pub(super) use store::Store;
@@ -81,8 +82,18 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         }
     };
     if command == Command::Help {
-        println!("{USAGE}\n       {}", local::USAGE);
+        println!("{USAGE}\n       {}\n       {}", local::USAGE, planetscale::USAGE);
         return Some(0);
+    }
+    if let Command::PlanetScale(_) = &command
+        && let Err(message) = planetscale::enabled(|name| std::env::var(name).ok())
+    {
+        return Some(super::app::failure(
+            "keys.disabled",
+            &format!("cmux: {message}"),
+            global.output,
+            1,
+        ));
     }
     if let Command::Local(local::Local::Use(run)) = &command {
         // The command's own exit code and output (masked), not a reply.
@@ -137,6 +148,8 @@ pub(super) enum Command {
     },
     /// Keys from any provider: put, generate, request, use, write, fill.
     Local(local::Local),
+    /// `connect planetscale` and `mint planetscale`, behind `CMUX_KEYS_PLANETSCALE=1`.
+    PlanetScale(planetscale::Command),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -204,6 +217,9 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     let Some((verb, rest)) = args.split_first() else { return Ok(Command::Help) };
     if let Some(local) = local::parse(verb, rest) {
         return local.map(Command::Local);
+    }
+    if let Some(planetscale) = planetscale::parse(verb, rest) {
+        return planetscale.map(Command::PlanetScale);
     }
     match (verb.as_str(), rest) {
         ("--help" | "-h" | "help", []) => Ok(Command::Help),
@@ -320,6 +336,17 @@ pub(super) trait Http {
         bearer: &str,
         body: Option<&Value>,
     ) -> Result<(u16, Value), String>;
+    /// The same call with a raw `Authorization` header, for providers that do not take a bearer
+    /// (PlanetScale's service tokens are `ID:TOKEN`). Fakes that only speak bearer reuse `call`.
+    fn call_with_authorization(
+        &self,
+        method: &str,
+        url: &str,
+        authorization: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        self.call(method, url, authorization, body)
+    }
     /// Waits between retries while a fresh token propagates; tests make it instant.
     fn pause(&self, _attempt: u32) {}
 }
@@ -329,6 +356,10 @@ pub(super) trait Sinks {
     fn provider_token(&self, provider_account: &str) -> Result<Zeroizing<String>, String>;
     fn save_provider_token(&self, provider_account: &str, token: &str) -> Result<(), String>;
     fn read_bootstrap(&self) -> Result<Zeroizing<String>, String>;
+    /// A provider's token from a no-echo prompt or stdin, labelled for the person at the prompt.
+    fn read_provider_token(&self, _label: &str) -> Result<Zeroizing<String>, String> {
+        self.read_bootstrap()
+    }
     fn put(&self, store: &Store, name: &str, value: &str) -> Result<(), String>;
 }
 
@@ -344,7 +375,7 @@ impl Live {
             .enable_all()
             .build()
             .map_err(|e| format!("cannot start the HTTP runtime: {e}"))?;
-        let client = reqwest::Client::builder()
+        let client = cmux_egress::client_builder("cmux_tui::cli::key_broker")
             .timeout(Duration::from_secs(30))
             .user_agent(concat!("cmux-keys/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -362,7 +393,37 @@ impl Http for Live {
         body: Option<&Value>,
     ) -> Result<(u16, Value), String> {
         let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-        let mut request = self.client.request(method, url).bearer_auth(bearer);
+        self.send(self.client.request(method, url).bearer_auth(bearer), url, body)
+    }
+
+    fn call_with_authorization(
+        &self,
+        method: &str,
+        url: &str,
+        authorization: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
+        let mut value = reqwest::header::HeaderValue::from_str(authorization)
+            .map_err(|_| "the provider token is not a valid header value".to_owned())?;
+        value.set_sensitive(true);
+        let request =
+            self.client.request(method, url).header(reqwest::header::AUTHORIZATION, value);
+        self.send(request, url, body)
+    }
+
+    fn pause(&self, attempt: u32) {
+        std::thread::sleep(Duration::from_secs(u64::from(attempt.min(5)) * 2));
+    }
+}
+
+impl Live {
+    fn send(
+        &self,
+        mut request: reqwest::RequestBuilder,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -374,10 +435,6 @@ impl Http for Live {
             let text = response.text().await.map_err(|e| format!("{url}: {e}"))?;
             Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
         })
-    }
-
-    fn pause(&self, attempt: u32) {
-        std::thread::sleep(Duration::from_secs(u64::from(attempt.min(5)) * 2));
     }
 }
 
@@ -425,6 +482,10 @@ impl Sinks for LiveSinks {
     fn read_bootstrap(&self) -> Result<Zeroizing<String>, String> {
         acpmux::cli::harness_secret::read_value("Cloudflare bootstrap token")
             .map_err(|e| e.to_string())
+    }
+
+    fn read_provider_token(&self, label: &str) -> Result<Zeroizing<String>, String> {
+        acpmux::cli::harness_secret::read_value(label).map_err(|e| e.to_string())
     }
 
     fn put(&self, store: &Store, name: &str, value: &str) -> Result<(), String> {
@@ -492,7 +553,8 @@ impl Paths {
         Self::from_env(|key| std::env::var_os(key).filter(|v| !v.is_empty()), other_app)
     }
 
-    /// `$CMUX_NEXT_KEYS_AUDIT_FILE`, else `$HOME/.config/cmux/keys.json`. A `cmux` bundled in another
+    /// `$CMUX_NEXT_KEYS_AUDIT_FILE`, else `$HOME/.config/cmux/keys.json` (`.config/cmux-next/` on
+    /// macOS, `cmux_config::NEXT_DIR`). A `cmux` bundled in another
     /// app than the terminal's (`other_app`) ignores the variable: it is that app's audit.
     pub(super) fn from_env(
         env: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -502,7 +564,12 @@ impl Paths {
             return Ok(Self { audit: PathBuf::from(path) });
         }
         let home = env("HOME").ok_or("HOME is not set")?;
-        Ok(Self { audit: PathBuf::from(home).join(".config/cmux/keys.json") })
+        Ok(Self {
+            audit: PathBuf::from(home)
+                .join(".config")
+                .join(cmux_config::NEXT_DIR)
+                .join("keys.json"),
+        })
     }
 }
 
@@ -869,6 +936,7 @@ pub(super) fn run(
         Command::Help => Ok(json!({"usage": USAGE})),
         Command::Ls => list(paths),
         Command::Local(_) => Err("a stored key's command: local::run".into()),
+        Command::PlanetScale(command) => planetscale::run(command, paths, http, sinks),
         Command::Revoke { id }
             if read_audit(&paths.audit)?.get("keys").and_then(Value::as_array).is_some_and(
                 |keys| {
@@ -987,11 +1055,15 @@ pub(super) fn run(
                 .as_array_mut()
                 .and_then(|keys| keys.iter_mut().find(|k| k["id"] == id.as_str()))
                 .ok_or_else(|| format!("no key {id} in the audit (cmux keys ls)"))?;
-            let account =
-                key["account"].as_str().ok_or("the audit record has no account")?.to_owned();
-            let bootstrap = sinks.provider_token(&format!("cloudflare/{account}"))?;
-            delete_token(http, &account, &bootstrap, &id)?;
-            key["revoked_at"] = json!(rfc3339(now_secs()));
+            if key["provider"] == "planetscale" {
+                planetscale::revoke(key, http, sinks)?;
+            } else {
+                let account =
+                    key["account"].as_str().ok_or("the audit record has no account")?.to_owned();
+                let bootstrap = sinks.provider_token(&format!("cloudflare/{account}"))?;
+                delete_token(http, &account, &bootstrap, &id)?;
+                key["revoked_at"] = json!(rfc3339(now_secs()));
+            }
             let stores = key["stores"].clone();
             write_audit(&paths.audit, &audit)?;
             Ok(json!({"revoked": id, "stored_copies_now_dead": stores}))

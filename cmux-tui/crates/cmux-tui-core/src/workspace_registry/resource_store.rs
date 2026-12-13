@@ -1493,18 +1493,13 @@ impl WorkspaceRegistry {
             );
         }
         let previous_revision = transaction_resource_revision(&tx)?;
-        let current_projection_revision = tx
-            .query_row(
-                "SELECT projection_revision FROM frontend_projections
-                 WHERE frontend = ?1 AND scope = ?2 AND subject_key = ?3",
-                params![frontend, scope, subject_key],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .map(u64::try_from)
-            .transpose()
-            .context("projection revision is negative")?
-            .unwrap_or(0);
+        let current_projection_revision = projection_schema::writable_revision(
+            &tx,
+            frontend,
+            scope,
+            subject_key,
+            schema_version,
+        )?;
         if let Some(expected) = expected_projection_revision
             && expected != current_projection_revision
         {
@@ -2630,6 +2625,17 @@ pub(crate) fn prune_unchanged_resource_changes(
     Ok(ResourcePatch { changes })
 }
 
+/// True when `change` (a `SetWorkspaceOrder`) names the stored live workspaces in their stored order.
+/// The projection cross-check reads it: the prune keeps an unchanged order whenever a workspace
+/// upsert is kept, and a scoped walk that knows nothing moved leaves the order out.
+pub(crate) fn workspace_order_is_stored(
+    transaction: &Transaction<'_>,
+    change: &ResourceChange,
+) -> anyhow::Result<bool> {
+    let mut workspace_rows = None;
+    resource_change_is_stored(transaction, &mut workspace_rows, change)
+}
+
 fn content_tab_panes(
     transaction: &Transaction<'_>,
     content_id: &str,
@@ -2839,6 +2845,8 @@ fn resource_change_is_stored<'t>(
             }
         }
         ResourceChange::SetWorkspaceOrder { workspace_ids } => {
+            #[cfg(test)]
+            crate::walk_counters::workspace_list_walked(workspace_ids.len());
             let mut statement = transaction.prepare(
                 "SELECT rw.public_id, w.position
                  FROM resource_workspaces rw
@@ -3188,6 +3196,8 @@ fn prepare_resource_order_slots(
     for change in &patch.changes {
         match change {
             ResourceChange::SetWorkspaceOrder { workspace_ids } => {
+                #[cfg(test)]
+                crate::walk_counters::workspace_list_walked(workspace_ids.len());
                 let desired = workspace_ids
                     .iter()
                     .enumerate()

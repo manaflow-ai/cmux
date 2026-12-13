@@ -27,6 +27,7 @@
 //! `CMUX_TUI_TEST_DEV_ORPHAN_DELAY_MS` and `CMUX_TUI_TEST_DEV_ORPHAN_RECHECK_MS`
 //! replace the two intervals.
 
+use cmux_tui_core::server::orphan_shutdown::MuxOrphanShutdownExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

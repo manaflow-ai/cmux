@@ -29,6 +29,10 @@ zeroize.workspace = true
 [dev-dependencies]
 # Paused time: the preview deadline tests run in no wall time.
 tokio = { workspace = true, features = ["test-util"] }
+# Seeded-secret tests: gated clients send to a local capture server.
+cmux-egress = { workspace = true, features = ["capture"] }
+# tests/account_build_space.rs: a dev build's process and a server that records its headers.
+cmux-build-space = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

@@ -15,7 +15,10 @@
 //! once into the peer's cache, checks out the base in a reusable worktree, applies the diff and
 //! runs the command there. The person's own ssh does the work, so the peer serves nothing new.
 
+use base64::Engine as _;
+use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest as _, Sha256};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -100,6 +103,61 @@ pub fn command_refusal(command: &str) -> Option<String> {
             return Some(
                 "it names a path on this machine; use one relative to the repository".into(),
             );
+        }
+    }
+    None
+}
+
+/// Whether a command is worth offering another machine at once, not after the usual slow-command
+/// delay: a big fetch (`fetch_kind`) that is allowed to leave this machine (`command_refusal`).
+/// The caller adds the other half, that a machine can take the run now (download bridge,
+/// Leo-Ask-Trace: ask-4774198626, gap 3).
+pub fn offer_now(command: &str) -> bool {
+    command_refusal(command).is_none() && fetch_kind(command).is_some()
+}
+
+/// What a command downloads, when it is a big fetch: a package install, a dependency fetch, an
+/// image pull or a model download (`npm`, `pip`, `cargo`, `docker`, `model`). Such a command runs
+/// better on a machine with a datacenter link and a warm package cache, and its output (node_modules,
+/// target/) need not come back (download bridge, Leo-Ask-Trace: ask-70d77cbccc), so the plan names it
+/// for a caller that wants to offer the run before the normal slow-command delay.
+pub fn fetch_kind(command: &str) -> Option<&'static str> {
+    let parts = command.split(['|', ';', '&', '\n', '(', ')', '`']);
+    for part in parts {
+        let words: Vec<&str> = part
+            .split_whitespace()
+            .skip_while(|w| {
+                (w.contains('=') && !w.starts_with('='))
+                    || matches!(*w, "env" | "time" | "nice" | "exec" | "command" | "then" | "do")
+            })
+            .collect();
+        let Some(first) = words.first() else { continue };
+        let program = first.rsplit('/').next().unwrap_or(first).trim_matches(['"', '\'']);
+        let sub = words.get(1).copied().unwrap_or("");
+        let kind = match program {
+            // A bare `yarn` installs.
+            "yarn" if sub.is_empty() => Some("npm"),
+            "npm" | "pnpm" | "yarn" | "bun" => {
+                matches!(sub, "install" | "i" | "ci" | "add").then_some("npm")
+            }
+            "pip" | "pip3" | "uv" | "poetry" => {
+                let uv_pip = program == "uv" && sub == "pip" && words.get(2) == Some(&"install");
+                (matches!(sub, "install" | "sync") || uv_pip).then_some("pip")
+            }
+            "python" | "python3" => {
+                (sub == "-m" && words.get(2) == Some(&"pip") && words.get(3) == Some(&"install"))
+                    .then_some("pip")
+            }
+            "cargo" => {
+                matches!(sub, "build" | "fetch" | "install" | "test" | "check").then_some("cargo")
+            }
+            "docker" | "podman" => matches!(sub, "pull" | "build").then_some("docker"),
+            "huggingface-cli" | "hf" => (sub == "download").then_some("model"),
+            "ollama" => (sub == "pull").then_some("model"),
+            _ => None,
+        };
+        if kind.is_some() {
+            return kind;
         }
     }
     None
@@ -489,6 +547,15 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// The patch as the remote script sends it: gzip first, then base64 so the shell heredoc stays
+/// small and can carry binary git patches without requiring UTF-8.
+fn compressed_patch(patch: &[u8]) -> Result<String, String> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(patch).map_err(|e| format!("compressing the changes failed: {e}"))?;
+    let packed = encoder.finish().map_err(|e| format!("compressing the changes failed: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(packed))
+}
+
 /// The peer's cache folder name for a repository: its origin's readable part plus a short hash,
 /// so two origins never share one.
 fn cache_slug(origin: &str) -> String {
@@ -520,12 +587,9 @@ pub fn remote_script(
     command: &str,
     run_id: &str,
 ) -> Result<String, String> {
-    let patch = std::str::from_utf8(patch)
-        .map_err(|_| "the changes are not text git can send (a non-UTF-8 path?)".to_owned())?;
+    let no_patch = patch.is_empty();
+    let patch = compressed_patch(patch)?;
     let end = format!("CMUX_PATCH_{}", run_id.replace('-', "_"));
-    if patch.lines().any(|l| l == end) {
-        return Err("the changes hold the script's end marker".into());
-    }
     let short = plan.base.get(..12).unwrap_or(&plan.base);
     let mut s = String::new();
     s.push_str("set -eu\n");
@@ -539,6 +603,13 @@ pub fn remote_script(
     ));
     s.push_str(
         r#"say() { printf '[cmux] %s\n' "$*" >&2; }
+base64_decode() {
+  if base64 -d </dev/null >/dev/null 2>&1; then
+    base64 -d
+  else
+    base64 -D
+  fi
+}
 command -v git >/dev/null 2>&1 || { say "git is not installed on $(hostname)"; exit 127; }
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-run-elsewhere/$slug"
 mkdir -p "$cache"
@@ -593,10 +664,9 @@ else
 fi
 "#,
     );
-    if !patch.is_empty() {
+    if !no_patch {
         s.push_str(&format!(
-            "git -C \"$work\" apply --whitespace=nowarn --binary - <<'{end}'\n{patch}{nl}{end}\n",
-            nl = if patch.ends_with('\n') { "" } else { "\n" },
+            "patch_file=\"$work/.cmux-patch-$run\"\nbase64_decode <<'{end}' | gzip -dc >\"$patch_file\"\n{patch}\n{end}\ngit -C \"$work\" apply --whitespace=nowarn --binary \"$patch_file\"\nrm -f -- \"$patch_file\"\n",
         ));
     }
     // Only the files the base doesn't have: checkout restores the rest.
@@ -656,6 +726,20 @@ pub fn task_command(program: &str, destination: &str, script: &Path) -> String {
     )
 }
 
-#[cfg(test)]
+/// The task that runs `script` on `machine` over the hub carrier (`acpmux run-elsewhere-carrier`,
+/// `cli/run_elsewhere_carrier.rs`), then removes it here, as [`task_command`] does for ssh.
+pub fn carrier_task_command(
+    me: &crate::self_command::SelfCommand,
+    machine: &str,
+    script: &Path,
+) -> String {
+    let exe = shell_quote(&me.exe.to_string_lossy());
+    let words = me.args_lossy(&["run-elsewhere-carrier", "--machine", machine, "--script"]);
+    let words: Vec<String> = words.iter().map(|w| shell_quote(w)).collect();
+    let script = shell_quote(&script.to_string_lossy());
+    format!("{exe} {} {script}; rc=$?; rm -f {script}; exit $rc", words.join(" "))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "run_elsewhere_tests.rs"]
 mod tests;

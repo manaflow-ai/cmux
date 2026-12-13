@@ -6,11 +6,13 @@ import CmuxNextDesign
 @MainActor
 final class MacScreenText: NSTextField, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
-    private let wraps: Bool
+    private let emphasizedRuns: [String]
+    let wraps: Bool
 
     init(_ text: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.primary, wraps: Bool = false,
-         alignment: NSTextAlignment = .natural, width: CGFloat? = nil) {
+         alignment: NSTextAlignment = .natural, width: CGFloat? = nil, emphasizedRuns: [String] = []) {
         self.ink = ink
+        self.emphasizedRuns = emphasizedRuns
         self.wraps = wraps
         super.init(frame: .zero)
         stringValue = text
@@ -50,7 +52,31 @@ final class MacScreenText: NSTextField, MacScreenInked {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(_ colors: MacScreenColors) {
-        textColor = colors[keyPath: ink]
+        let baseColor = colors[keyPath: ink]
+        guard !emphasizedRuns.isEmpty else {
+            textColor = baseColor
+            return
+        }
+        let baseFont = font ?? MacScreenType.detail
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
+        paragraph.lineBreakMode = lineBreakMode
+        paragraph.lineBreakStrategy = lineBreakStrategy
+        let attributed = NSMutableAttributedString(string: stringValue, attributes: [
+            .font: baseFont,
+            .foregroundColor: baseColor,
+            .paragraphStyle: paragraph,
+        ])
+        let full = stringValue as NSString
+        for run in emphasizedRuns {
+            let range = full.range(of: run)
+            guard range.location != NSNotFound else { continue }
+            attributed.addAttributes([
+                .font: Typography.system(size: baseFont.pointSize, weight: TypeScale.emphasis),
+                .foregroundColor: colors.primary,
+            ], range: range)
+        }
+        attributedStringValue = attributed
     }
 
     /// A wrapping label lays its lines out at the width it was given.
@@ -74,9 +100,12 @@ final class MacScreenText: NSTextField, MacScreenInked {
 final class MacScreenGlyph: NSImageView, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
     private var pointSize: CGFloat
+    /// The SF Symbol it draws.
+    let symbol: String
 
     init(_ symbol: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.secondary, width: CGFloat? = nil) {
         self.ink = ink
+        self.symbol = symbol
         pointSize = font.pointSize
         super.init(frame: .zero)
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -121,20 +150,24 @@ final class MacScreenFill: NSView, MacScreenInked {
     /// The hairline variant: the separator, or a faint fill with borders off.
     private let hairline: Bool
     private let bordered: Bool
+    private let border: KeyPath<MacScreenColors, NSColor>
     private let shape: Shape
     private var colors: MacScreenColors?
 
-    init(_ fill: KeyPath<MacScreenColors, NSColor>, shape: Shape = .rect, bordered: Bool = false, hairline: Bool = false) {
+    init(_ fill: KeyPath<MacScreenColors, NSColor>, shape: Shape = .rect, bordered: Bool = false, hairline: Bool = false,
+         border: KeyPath<MacScreenColors, NSColor> = \.separator, clips: Bool = false) {
         self.fill = fill
         self.shape = shape
         self.bordered = bordered
         self.hairline = hairline
+        self.border = border
         super.init(frame: .zero)
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
         if case let .rounded(radius) = shape {
             layer?.cornerRadius = radius
             layer?.cornerCurve = .continuous
+            if clips { layer?.masksToBounds = true }
         }
     }
 
@@ -176,7 +209,7 @@ final class MacScreenFill: NSView, MacScreenInked {
         let color = hairline && !colors.borders ? colors.hover : colors[keyPath: fill]
         layer?.backgroundColor = color.cgColor
         layer?.borderWidth = bordered && colors.borders ? 1 : 0
-        layer?.borderColor = colors.separator.cgColor
+        layer?.borderColor = colors[keyPath: border].cgColor
     }
 }
 
@@ -221,9 +254,10 @@ enum MacScreenStack {
     }
 }
 
-/// A row that runs `onDoubleClick` on a double click anywhere but its controls.
+/// A row that runs `onClick` / `onDoubleClick` on clicks anywhere outside its buttons.
 @MainActor
 final class MacScreenRowView: NSView {
+    var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -234,6 +268,8 @@ final class MacScreenRowView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { onDoubleClick?() } else { super.mouseDown(with: event) }
+        if event.clickCount == 2, let onDoubleClick { onDoubleClick() }
+        else if let onClick { onClick() }
+        else { super.mouseDown(with: event) }
     }
 }

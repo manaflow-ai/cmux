@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxNextCompat
 import CmuxNextDaemonService
 import CmuxNextPages
@@ -6,7 +7,7 @@ import Foundation
 
 /// Serves the Chief view gallery's `cmux.chief_views.*` ops (webviews/src/pages/chief-views/types.ts):
 /// - `agents` → every agent row (``ChiefViewsAgent``); stream `agents_changed` → the rows again
-///   whenever one changes (Observation, no timer);
+///   whenever one changes (``ChiefViewsAgentsFeed``: one lane's or one workspace's change re-maps only it);
 /// - `fleet` → the CI dashboard's machines, or `fleet_unavailable` with `details.configured`;
 ///   `set_fleet_url {url}` names the dashboard (the person's click only);
 /// - `landing` → the repository's open and merged-today pull requests (GitHub search, kept 90 s
@@ -34,6 +35,8 @@ final class ChiefViewsPageProvider: PageProvider {
     /// What the provider reads and does; the app passes the live ones, tests pass their own.
     struct Host {
         var agents: @MainActor () -> [ChiefViewsAgent]
+        /// A new, unstarted follower of the rows for one `agents_changed` subscription; nil sends no events.
+        var agentsFeed: @MainActor () -> ChiefViewsAgentsFeed? = { nil }
         /// One GET; throws on a transport error or a status other than 200.
         var fetch: @Sendable (URL) async throws -> Data
         var defaults: UserDefaults
@@ -92,27 +95,25 @@ final class ChiefViewsPageProvider: PageProvider {
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         guard stream == Self.agentsChanged else { throw PageError.unknownOp(stream) }
-        let agents = host.agents
-        // task-owner: lives as long as the page's subscription; event-driven (Observation)
-        let task = Task { @MainActor in
-            var last: [ChiefViewsAgent]?
-            for await rows in ObservationStream({ agents() }) {
-                guard !Task.isCancelled else { return }
-                if rows == last { continue }
-                // The first value is what the page reads with `agents`; only changes are events.
-                if last != nil { onEvent(Self.reply(rows)) }
-                last = rows
-            }
-        }
-        return PageSubscription { task.cancel() }
+        // One lane's or one workspace's change re-maps that lane or workspace only (``ChiefViewsAgentsFeed``); the
+        // first rows are what the page reads with `agents`, so only changes are events.
+        guard let feed = host.agentsFeed() else { return PageSubscription {} }
+        feed.start(changed: onEvent)
+        return PageSubscription { feed.stop() }
     }
 
     // MARK: Fleet
 
     /// The dashboard's address: the environment's, else the one the person set.
     var fleetURL: URL? {
-        if let text = host.environment[Self.fleetURLEnvironment], let url = ChiefViewsFeeds.validFleetURL(text) { return url }
-        return host.defaults.string(forKey: Self.fleetURLKey).flatMap(ChiefViewsFeeds.validFleetURL)
+        let url: URL?
+        if let text = host.environment[Self.fleetURLEnvironment], let valid = ChiefViewsFeeds.validFleetURL(text) {
+            url = valid
+        } else {
+            url = host.defaults.string(forKey: Self.fleetURLKey).flatMap(ChiefViewsFeeds.validFleetURL)
+        }
+        CmuxEgress.allowNamed(url)   // the dashboard address the person set
+        return url
     }
 
     private func fleet() async throws -> JSONValue {
@@ -206,7 +207,7 @@ final class ChiefViewsPageProvider: PageProvider {
         if url.host == "api.github.com" {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await CmuxEgress.shared(site: "CmuxNextChiefViews.ChiefViewsPageProvider").data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return data
     }

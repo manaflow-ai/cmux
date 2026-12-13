@@ -37,12 +37,6 @@ extension LiveCoordinator {
     /// Delivers `reply` to its Mac. Throws `PushReplyFailure`.
     public func deliver(_ reply: PushReply, budget: Duration = LiveCoordinator.pushReplyBudget) async throws {
         touch(reply.mac)
-        // A button tapped in the background: the Mac holds a parked link's
-        // answers until the phone wakes it, so it resumes for this reply.
-        try await withLinkAwake(reply.mac) { try await deliverAwake(reply, budget: budget) }
-    }
-
-    private func deliverAwake(_ reply: PushReply, budget: Duration) async throws {
         if reply.kind == .chief {
             try await deliverToChief(reply, budget: budget)
             return
@@ -136,18 +130,6 @@ extension LiveCoordinator {
         guard chief.send(ConversationComposeMessage(text: text, images: images)) else {
             throw PushReplyFailure(reason: .unreachable)
         }
-    }
-
-    /// Send Message… to the Chief about a workspace or a tab of `macID`: Chief runs on the
-    /// focused Mac's link, so that Mac becomes the focus first, and the message goes only once
-    /// its Chief is connected (never to the Chief of the Mac that was focused). False when the
-    /// Mac can't be reached within `budget`; nothing was sent then.
-    public func sendToChief(_ text: String, on macID: String, budget: Duration = .seconds(20)) async -> Bool {
-        guard canLink(macID: macID) else { return false }
-        if focusedMacID != macID { select(macID: macID) }
-        let chief = ChiefSession.shared
-        guard await waitUntil(within: budget, { [weak self] in self?.chiefMacID == macID && chief.isConnected }) else { return false }
-        return chief.send(text: text)
     }
 
     /// Text into the terminal that posted the notification, over the Mac's
@@ -314,56 +296,6 @@ extension LiveCoordinator {
     public func waitUntil(within budget: Duration, _ condition: @escaping @MainActor () -> Bool) async -> Bool {
         if condition() { return true }
         return await ObservationWait(condition, clock: clock, budget: budget).value
-    }
-}
-
-/// Resolves true once `condition` reads true (Observation re-arms after each
-/// change), or false when `budget` ends or the task is cancelled.
-@MainActor
-public final class ObservationWait {
-    private let condition: @MainActor () -> Bool
-    private let clock: any Clock<Duration>
-    private let budget: Duration
-    private var continuation: CheckedContinuation<Bool, Never>?
-    private var timer: Task<Void, Never>?
-
-    public init(_ condition: @escaping @MainActor () -> Bool, clock: any Clock<Duration> = ContinuousClock(), budget: Duration) {
-        self.condition = condition
-        self.clock = clock
-        self.budget = budget
-    }
-
-    public var value: Bool {
-        get async {
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    self.continuation = continuation
-                    let clock = self.clock, budget = self.budget
-                    self.timer = Task { [weak self] in
-                        do { try await clock.sleep(for: budget) } catch { return }
-                        self?.finish(false)
-                    }
-                    self.arm()
-                }
-            } onCancel: {
-                Task { @MainActor [weak self] in self?.finish(false) }
-            }
-        }
-    }
-
-    private func arm() {
-        guard continuation != nil else { return }
-        let ready = withObservationTracking { condition() } onChange: { [weak self] in
-            Task { @MainActor in self?.arm() }
-        }
-        if ready { finish(true) }
-    }
-
-    private func finish(_ result: Bool) {
-        timer?.cancel()
-        timer = nil
-        continuation?.resume(returning: result)
-        continuation = nil
     }
 }
 #endif

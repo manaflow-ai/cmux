@@ -1,5 +1,5 @@
 // Common event schema every adapter normalizes into. The UI only knows this.
-export type AgentEvent =
+export type AgentEvent = (
   | { kind: "meta"; model?: string; providerSessionId?: string }
   /** Stable request lineage. Kept as an event so reconnects and handoffs can
    * explain which conversation/request was routed without relying on logs. */
@@ -23,7 +23,6 @@ export type AgentEvent =
   /** A cmux agent message the agent received (`cmux agent message`). */
   | { kind: "agent-message"; id: string; from: string; body: string }
   | { kind: "status"; text: string }
-  | { kind: "plan"; entries: AgentPlanEntry[] }
   | { kind: "delta"; text: string } // streaming assistant text
   | { kind: "assistant"; text: string } // full assistant message (non-streaming providers)
   | { kind: "thinking"; text: string } // streaming reasoning text
@@ -38,7 +37,8 @@ export type AgentEvent =
    * the agent itself (`resolved`), or gone with its turn (`expired`). */
   | { kind: "question-resolved"; questionId: string; outcome: AgentQuestionOutcome }
   // `prompt`: the prompt a failed send carried, which never reached the agent.
-  | { kind: "error"; message: string; prompt?: string };
+  | { kind: "error"; message: string; prompt?: string }
+) & { eventId?: string };
 
 export interface AgentQuestionOption {
   label: string;
@@ -108,14 +108,6 @@ export interface ChangedFile {
   adds: number;
   dels: number;
   status: string;
-}
-
-export type AgentPlanStatus = "pending" | "in_progress" | "completed" | "unknown";
-
-export interface AgentPlanEntry {
-  text: string;
-  status: AgentPlanStatus;
-  priority?: string;
 }
 
 export interface SessionCtx {

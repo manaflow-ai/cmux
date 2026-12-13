@@ -36,12 +36,14 @@ import Testing
         #expect(opened("https://cmux.com/terms-of-service") == nil)
     }
 
-    @Test func aMacScreenLinkOpensFromTheAppAndTheWeb() {
-        let device = "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
-        let expected = OpenedURL.link(CmuxLink(.macScreen(.init(device: device, display: "2"))))
-        #expect(opened("cmux://mac-screen?device=\(device)&display=2") == expected)
-        #expect(opened("https://cmux.com/deeplink/screen?device=\(device)&display=2") == expected)
-        #expect(opened("https://www.cmux.com/deeplink/screen?device=\(device)&display=2") == expected)
+    /// DEBUG builds (every test run): `cmux-dev://switch` sets a developer switch, ahead of the
+    /// cmux-link grammar that owns the rest of the `cmux-dev` scheme.
+    @Test func aSwitchLinkSetsADeveloperSwitch() {
+        #expect(opened("cmux-dev://switch?name=tabs.history&value=today") == .devSwitch(.set(name: "tabs.history", value: "today")))
+        #expect(opened("cmux-dev://switch?name=tabs.history&reset=1") == .devSwitch(.reset(name: "tabs.history")))
+        #expect(opened("cmux-dev://switch?reset=1") == .devSwitch(.resetAll))
+        #expect(opened("cmux://switch?name=tabs.history&value=today") == nil)
+        #expect(opened("cmux-dev://switch?name=tabs.history") == nil)
     }
 
     @Test func theMacsPairingCodeForThisPhoneOpensOnlyFromItsScheme() {

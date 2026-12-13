@@ -1,0 +1,9 @@
+# Hand-written policy (RFD 0265 GitHub Zero): the checks this repo's main requires, read by land-judge from the
+# mirror at the base tip instead of GitHub's branch protection. It may be as strict as GitHub or stricter, never
+# looser: cmux-infra tools/required_checks_drift.py goes red when GitHub requires a check this list lacks.
+required = [
+  "CLA Assistant",
+  "CLA policy guard",
+  "backend migrations applied",
+  "web / Web status",
+]

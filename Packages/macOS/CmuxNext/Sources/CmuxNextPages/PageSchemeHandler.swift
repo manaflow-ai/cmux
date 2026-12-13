@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
+import CmuxNextFirstPartyPages
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -228,6 +229,19 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     static func rangedResponse(to request: PageResourceRequest, range: String?,
                                source: any PageRangedResourceSource) async -> PageChromiumResponse {
         guard let resource = await source.rangedResource(for: request, range: range) else { return .notFound }
+        return chromiumResponse(resource)
+    }
+
+    /// The source's off-main read for `request` (``PageDetachedResourceSource``), as
+    /// ``rangedResponse(to:range:source:)`` answers it; nil when the source does not take it.
+    static func detachedResponse(to request: PageResourceRequest, range: String?,
+                                 source: any PageDetachedResourceSource) -> (@Sendable () async -> PageChromiumResponse)? {
+        guard let read = source.detachedResource(for: request, range: range) else { return nil }
+        return { await read().map(chromiumResponse) ?? .notFound }
+    }
+
+    /// A ranged answer as Chromium takes it: its type, status, body and range headers.
+    nonisolated static func chromiumResponse(_ resource: PageRangedResource) -> PageChromiumResponse {
         let type = resource.headers["Content-Type"].flatMap(validMIMEType) ?? "application/octet-stream"
         let kept = resource.headers.filter { $0.key == "Content-Range" || $0.key == "Accept-Ranges" }
         return PageChromiumResponse(status: resource.status, mimeType: type, body: resource.data, rangeHeaders: kept)
@@ -256,8 +270,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let body = PageArtifactFrame.document
         let headers = [
             "Content-Type": "text/html; charset=utf-8", "Content-Length": String(body.count), "Cache-Control": "no-store",
-            "Content-Security-Policy": PageArtifactFrame.csp, "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": PageArtifactFrame.csp, "Permissions-Policy": PageArtifactFrame.permissionsPolicy,
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         ]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             ?? HTTPURLResponse(url: url, mimeType: "text/html", expectedContentLength: body.count, textEncodingName: "utf-8")

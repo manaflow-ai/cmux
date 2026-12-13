@@ -1,9 +1,11 @@
 public import CmuxNextDaemon
 public import CmuxNextHistory
+import Foundation
 
 /// How a daemon closed item reads in History and Recently Closed: its kind, its agent chat, its
 /// shown tab and text, and whether it is worth reopening. Pure; the App names it with its pages.
-public enum DaemonClosedItem {
+public struct DaemonClosedItem {
+    public init() {}
     public static func closedKind(_ item: CmuxNextDaemon.ClosedItem) -> CmuxNextHistory.ClosedItem.Kind {
         switch item.kind {
         case .tab:
@@ -39,6 +41,16 @@ public enum DaemonClosedItem {
     /// `about:blank` (a tab item carries that as its name too), never a name or an address.
     public static func realText(_ text: String?) -> String? {
         text.flatMap { $0.isEmpty || $0 == "about:blank" ? nil : $0 }
+    }
+
+    /// Real browser tabs inside a closed item (excluding blank/New Tab/internal page tabs), with display title and URL.
+    public static func realBrowserTabs(in item: CmuxNextDaemon.ClosedItem) -> [(title: String, url: String, profileID: String?)] {
+        guard item.group == nil, isWorthReopening(item) else { return [] }
+        return item.tabs.compactMap { tab in
+            guard tab.kind == "browser", !tab.empty, tab.page == nil, let raw = realText(tab.url) else { return nil }
+            let title = realText(tab.name?.trimmingCharacters(in: .whitespacesAndNewlines)) ?? URL(string: raw)?.host() ?? raw
+            return (title, raw, tab.browserProfileID)
+        }
     }
 
     /// The tab an item is named by: its first real one, past any New Tab page beside it.

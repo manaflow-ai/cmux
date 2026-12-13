@@ -140,6 +140,9 @@ import Testing
         // The reply says where it opened: beside its caller, never "focused_pane" (Home).
         #expect(reply["placement"] == "caller", "\(reply)")
         #expect(reply["pane_id"] == .string(request.target?.id ?? "?"), "\(reply)")
+        // The action knows the agent that asked, so its chat becomes the file's opener: a quote or an
+        // annotation from the file's viewer goes back to that chat (ChatQuoteOpeners).
+        #expect(request.callerAgentSession == caller["agent_session"]?.stringValue)
     }
 
     @Test func aChiefTurnStillOpensBesideTheHomeChat() async throws {

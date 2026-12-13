@@ -9,6 +9,12 @@
 //!   gets no allocation: networks that block UDP almost always pass TLS on
 //!   443. Plain TCP (`turn:...?transport=tcp`) is the last choice.
 //!
+//! The TCP leg goes through the system's proxy for the TURN server (PAC
+//! included) with `CONNECT` or SOCKS5, and TLS verifies against the OS trust
+//! store ([`crate::egress`]), so a network whose only way out is its proxy,
+//! or that inspects TLS with a company root, still carries the tunnel. A
+//! proxy that refuses it says why ([`Allocated::refusal`]).
+//!
 //! Over TCP and TLS every STUN message and ChannelData message is framed
 //! by its own length (RFC 5766 §11.5, ChannelData padded to 4 bytes), so
 //! [`StreamConn`] turns the stream back into the messages the `turn` crate's
@@ -34,22 +40,16 @@ use crate::class_queue::{ClassQueue, Queued, SendClass};
 
 /// Bound on a UDP allocation; the dial goes on without one after this.
 const UDP_WAIT: Duration = Duration::from_millis(2000);
-/// Bound on a UDP allocation when no TCP or TLS TURN server is listed, so
-/// there is nothing to hand a slow one over to. A lost answer or two on a
-/// lossy link takes it past `UDP_WAIT`: the longest of 80 lossy-3 dials in
-/// `lan_roundtrip` (idle and under load) took 2211 ms, through the 437
-/// release. Past this, the dial goes on without a relay instead of waiting
-/// out the turn crate's 7 sends (7.8 s).
-const NO_STREAM_UDP_WAIT: Duration = Duration::from_millis(3000);
 /// A stream allocation starts this long after the UDP one, unless UDP
 /// failed sooner: UDP to the nearest TURN server takes two round trips
 /// where it works, so a network that answers UDP never opens a TLS
-/// connection it does not need. A dial starts it at once instead (relay
-/// first): it pays one TLS connection, dropped when UDP wins, so that a
-/// network that drops UDP is not held for the stagger.
+/// connection it does not need.
 const STREAM_STAGGER: Duration = Duration::from_millis(500);
 /// Bound on a stream allocation (TCP, TLS and two TURN round trips).
 const STREAM_WAIT: Duration = Duration::from_millis(4000);
+/// The same through a proxy: one more round trip (`CONNECT`) and the
+/// proxy's own connection to the server.
+const PROXIED_STREAM_WAIT: Duration = Duration::from_millis(6000);
 /// When the stream allocation finished first, UDP gets this much longer.
 const UDP_GRACE: Duration = Duration::from_millis(250);
 /// STUN retransmission timeout on a stream: TCP already retransmits, so
@@ -173,18 +173,51 @@ pub fn missing_turn(options: &DialOptions) -> Option<&'static str> {
     None
 }
 
-/// The TLS client configuration for TURN over TLS.
+/// The TLS client configuration for TURN over TLS: the OS trust store (a
+/// company root an MDM profile installed included), or a test's own roots.
+/// This TLS is not what keeps the link private: WireGuard encrypts and
+/// authenticates every datagram end to end inside it, so a TLS-inspecting
+/// proxy that the OS trusts sees the same ciphertext the TURN server sees
+/// (SECURITY.md "Link transport").
 fn tls_config(options: &DialOptions) -> Result<Arc<rustls::ClientConfig>, String> {
-    let roots = options.turn_tls_roots.clone().unwrap_or_else(|| {
-        Arc::new(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
-    });
-    let config =
-        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|error| error.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    Ok(Arc::new(config))
+    match &options.turn_tls_roots {
+        Some(roots) => crate::egress::tls::client_config(&crate::egress::TlsTrust::Only(Arc::clone(roots))),
+        None => crate::egress::tls::client_config(&options.egress.trust),
+    }
+}
+
+/// Why an allocation failed: a proxy's answer (it will say the same again
+/// soon, and a person can act on it), or anything else.
+#[derive(Debug)]
+enum AllocFailure {
+    Proxy(crate::egress::EgressError),
+    Other(String),
+}
+
+impl From<String> for AllocFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for AllocFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Proxy(error) => error.fmt(f),
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for AllocFailure {}
+
+/// An allocation, or why the stream one was refused.
+#[derive(Default)]
+pub(crate) struct Allocated {
+    pub carrier: Option<TurnCarrier>,
+    /// The proxy refused the TCP or TLS leg (sign-in it cannot do, a
+    /// policy): a dial with no other path fails with this, at once.
+    pub refusal: Option<crate::egress::EgressError>,
 }
 
 /// The next STUN or ChannelData message on a TURN stream, into `buffer`:
@@ -348,7 +381,7 @@ impl TurnCarrier {
     /// blocked), then, if UDP gives nothing, a stream (TLS on 443 first).
     /// `None` when there is no server or every allocation failed in time.
     pub async fn allocate(options: &DialOptions) -> Option<Self> {
-        Self::allocate_with(options, None, false).await
+        Self::allocate_with(options, None).await.carrier
     }
 
     /// [`Self::allocate`], told by the STUN wait running beside it whether
@@ -357,39 +390,77 @@ impl TurnCarrier {
     /// allocation starts then instead of after its whole stagger, and UDP
     /// gets no grace once the stream is ready: waiting out UDP there held
     /// every dial on a network that drops UDP (a hotel, a guest network)
-    /// about 1.5 s before TURN over TLS. `stream_now` (a dial): the stream
-    /// allocation starts at once, beside UDP, instead of after its stagger.
+    /// about 1.5 s before TURN over TLS.
     pub(crate) async fn allocate_with(
         options: &DialOptions,
         udp_silent: Option<watch::Receiver<bool>>,
-        stream_now: bool,
+    ) -> Allocated {
+        let refusal = std::sync::Mutex::new(None);
+        let carrier = Self::allocate_noting(options, udp_silent, &refusal).await;
+        let refusal = refusal.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Allocated { refusal: if carrier.is_some() { None } else { refusal }, carrier }
+    }
+
+    async fn allocate_noting(
+        options: &DialOptions,
+        udp_silent: Option<watch::Receiver<bool>>,
+        refusal: &std::sync::Mutex<Option<crate::egress::EgressError>>,
     ) -> Option<Self> {
         let silent_now = || udp_silent.as_ref().is_some_and(|silent| *silent.borrow());
         let (udp, stream) = turn_servers(&options.ice_servers);
         let udp = udp.filter(|_| !options.block_udp);
         let tried_udp = udp.is_some();
-        // UDP_WAIT hands a slow UDP allocation over to the stream one; with
-        // no stream server there is nothing to hand over to, and UDP gets
-        // NO_STREAM_UDP_WAIT (on a lossy link, losing an answer or two
-        // takes it past UDP_WAIT), within the dial's own bound.
-        let udp_wait =
-            if stream.is_some() { UDP_WAIT } else { NO_STREAM_UDP_WAIT.min(options.timeout.max(UDP_WAIT)) };
         let udp = async {
             match udp {
-                Some(server) => bounded(udp_wait, Self::allocate_on(server, options)).await,
+                Some(server) => bounded(UDP_WAIT, Self::allocate_on(server, options)).await.ok(),
                 None => None,
             }
         };
         let stream_attempt = |delay: Duration| {
             let stream = stream.clone();
-            let silent = udp_silent.clone();
+            let mut silent = udp_silent.clone();
             async move {
                 let server = stream?;
-                tokio::select! {
-                    () = tokio::time::sleep(delay) => {}
-                    () = until_silent(silent) => {}
+                let udp_blocked = async {
+                    let blocked = match silent.as_mut() {
+                        Some(silent) => silent.wait_for(|silent| *silent).await.map(|_| ()).is_ok(),
+                        None => false,
+                    };
+                    if !blocked {
+                        // No STUN beside this, or it ended with UDP answering.
+                        std::future::pending::<()>().await;
+                    }
+                };
+                // Ask the system's proxy settings (a PAC file may be fetched
+                // and run) beside the stagger, not inside the allocation's bound.
+                let hops = async {
+                    let (host, port) = split_host_port(&server.address, 443).unwrap_or_default();
+                    crate::egress::proxy::hops(
+                        &host,
+                        port,
+                        server.transport == TurnTransport::Tls,
+                        &options.egress.proxy,
+                    )
+                    .await
+                };
+                let wait = async {
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = udp_blocked => {}
+                    }
+                };
+                let (hops, ()) = tokio::join!(hops, wait);
+                let proxied = hops.first().is_some_and(|hop| *hop != crate::egress::Hop::Direct);
+                let limit = if proxied { PROXIED_STREAM_WAIT } else { STREAM_WAIT };
+                match bounded(limit, Self::allocate_on(server, options)).await {
+                    Ok(carrier) => Some(carrier),
+                    Err(AllocFailure::Proxy(error)) => {
+                        tracing::warn!(%error, "the proxy refused TURN over TLS");
+                        *refusal.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                        None
+                    }
+                    Err(AllocFailure::Other(_)) => None,
                 }
-                bounded(STREAM_WAIT, Self::allocate_on(server, options)).await
             }
         };
         if !tried_udp {
@@ -397,10 +468,7 @@ impl TurnCarrier {
         }
         tokio::pin!(udp);
         let started = tokio::time::Instant::now();
-        // Relay first (a dial): the stream attempt runs beside UDP from the
-        // start, so a network that drops UDP has TLS ready by the time STUN
-        // has been silent long enough to tell.
-        let staggered = stream_attempt(if stream_now { Duration::ZERO } else { STREAM_STAGGER });
+        let staggered = stream_attempt(STREAM_STAGGER);
         tokio::pin!(staggered);
         tokio::select! {
             udp = &mut udp => match udp {
@@ -414,13 +482,9 @@ impl TurnCarrier {
             stream = &mut staggered => match stream {
                 // UDP looks blocked: its allocation would only run out its wait.
                 Some(carrier) if silent_now() => Some(carrier),
-                // UDP gets its grace, cut short once STUN has been silent.
-                Some(carrier) => tokio::select! {
-                    udp = tokio::time::timeout(UDP_GRACE, &mut udp) => match udp {
-                        Ok(Some(udp)) => Some(udp),
-                        _ => Some(carrier),
-                    },
-                    () = until_silent(udp_silent.clone()) => Some(carrier),
+                Some(carrier) => match tokio::time::timeout(UDP_GRACE, &mut udp).await {
+                    Ok(Some(udp)) => Some(udp),
+                    _ => Some(carrier),
                 },
                 None => udp.await,
             },
@@ -430,7 +494,7 @@ impl TurnCarrier {
     /// Allocate on `server` in a task of its own: a caller that gives up (a
     /// timeout, the losing side of the UDP and TLS race) drops only the
     /// answer, and the task still finishes and releases what it opened.
-    async fn allocate_on(server: TurnServer, options: &DialOptions) -> Result<Self, String> {
+    async fn allocate_on(server: TurnServer, options: &DialOptions) -> Result<Self, AllocFailure> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let options = options.clone();
         tokio::spawn(async move {
@@ -438,14 +502,33 @@ impl TurnCarrier {
             // Unwanted by now: dropping the carrier releases the allocation.
             let _ = tx.send(result);
         });
-        rx.await.map_err(|_| "the TURN allocation task ended".to_owned())?
+        rx.await.map_err(|_| AllocFailure::Other("the TURN allocation task ended".to_owned()))?
+    }
+
+    /// The TCP leg to `server`: through the system's proxy for it when the
+    /// settings name one (`CONNECT host:443`, the TURN server's name, not an
+    /// address: the proxy resolves it).
+    async fn connect_tcp(server: &TurnServer, options: &DialOptions) -> Result<TcpStream, AllocFailure> {
+        let (host, port) = split_host_port(&server.address, 443)
+            .ok_or_else(|| AllocFailure::Other(format!("bad TURN address {}", server.address)))?;
+        let secure = server.transport == TurnTransport::Tls;
+        match crate::egress::connect_tcp(&host, port, secure, &options.egress).await {
+            Ok((tcp, via)) => {
+                if let crate::egress::Via::Proxy(hop) = via {
+                    tracing::info!(%hop, server = server.address, "TURN over TLS through the proxy");
+                }
+                Ok(tcp)
+            }
+            Err(error) if error.is_proxy_refusal() => Err(AllocFailure::Proxy(error)),
+            Err(error) => Err(AllocFailure::Other(error.to_string())),
+        }
     }
 
     async fn connect_stream(
         server: &TurnServer,
         options: &DialOptions,
-    ) -> Result<(Arc<dyn Conn + Send + Sync>, watch::Receiver<bool>), String> {
-        let tcp = TcpStream::connect(server.address.as_str()).await.map_err(|e| e.to_string())?;
+    ) -> Result<(Arc<dyn Conn + Send + Sync>, watch::Receiver<bool>), AllocFailure> {
+        let tcp = Self::connect_tcp(server, options).await?;
         let _ = tcp.set_nodelay(true);
         let keepalive =
             socket2::TcpKeepalive::new().with_time(STREAM_KEEPALIVE).with_interval(STREAM_KEEPALIVE / 2);
@@ -461,21 +544,32 @@ impl TurnCarrier {
         let tls = tokio_rustls::TlsConnector::from(tls_config(options)?)
             .connect(name, tcp)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("TLS to {}: {e}", server.host))?;
         let conn = StreamConn::new(tls, local, peer);
         let dead = conn.dead();
         Ok((Arc::new(conn), dead))
     }
 
-    async fn allocate_inner(server: TurnServer, options: &DialOptions) -> Result<Self, String> {
+    async fn allocate_inner(server: TurnServer, options: &DialOptions) -> Result<Self, AllocFailure> {
         let (conn, dead): (Arc<dyn Conn + Send + Sync>, Option<watch::Receiver<bool>>) = match server
             .transport
         {
-            TurnTransport::Udp => (Arc::new(super::wireguard::bind_udp().map_err(|e| e.to_string())?), None),
+            TurnTransport::Udp => {
+                let socket: Arc<dyn Conn + Send + Sync> =
+                    Arc::new(super::wireguard::bind_udp().map_err(|e| e.to_string())?);
+                // Behind a firewall that drops WireGuard (debug): the
+                // allocation works, the tunnel's datagrams through it do not.
+                let socket: Arc<dyn Conn + Send + Sync> = if options.drop_wireguard_udp {
+                    Arc::new(super::dpi::DpiConn::new(socket))
+                } else {
+                    socket
+                };
+                (socket, None)
+            }
             TurnTransport::Tcp | TurnTransport::Tls => {
                 let (conn, dead) = tokio::time::timeout(CONNECT_WAIT, Self::connect_stream(&server, options))
                     .await
-                    .map_err(|_| "TURN server connect timed out".to_owned())??;
+                    .map_err(|_| AllocFailure::Other("TURN server connect timed out".to_owned()))??;
                 (conn, Some(dead))
             }
         };
@@ -484,9 +578,9 @@ impl TurnCarrier {
             (Some(_), Some(peer)) => peer.to_string(),
             _ => server.address.clone(),
         };
-        let config = || webrtc::turn::client::ClientConfig {
+        let config = webrtc::turn::client::ClientConfig {
             stun_serv_addr: String::new(),
-            turn_serv_addr: turn_serv_addr.clone(),
+            turn_serv_addr,
             username: server.username.clone(),
             password: server.credential.clone(),
             realm: String::new(),
@@ -495,30 +589,14 @@ impl TurnCarrier {
             conn: Arc::clone(&conn),
             vnet: None,
         };
-        let mut client = webrtc::turn::client::Client::new(config()).await.map_err(|e| e.to_string())?;
+        let client = webrtc::turn::client::Client::new(config).await.map_err(|e| e.to_string())?;
         client.listen().await.map_err(|e| e.to_string())?;
-        let mut allocated = client.allocate().await;
-        // The server's answer to the Allocate was lost and the retransmit met
-        // the allocation it made (437): delete that one, then allocate again
-        // from the same socket. A new socket does not help where a NAT or
-        // relay keeps one 5-tuple to the server.
-        if server.transport == TurnTransport::Udp
-            && let Err(error) = &allocated
-            && is_allocation_mismatch(&error.to_string())
-        {
-            let _ = client.close().await;
-            let released = release_allocation(&*conn, &turn_serv_addr, &server).await;
-            tracing::debug!(?released, "TURN allocation already held (437): released it, allocating again");
-            client = webrtc::turn::client::Client::new(config()).await.map_err(|e| e.to_string())?;
-            client.listen().await.map_err(|e| e.to_string())?;
-            allocated = client.allocate().await;
-        }
-        let relay: Arc<dyn Conn + Send + Sync> = match allocated {
+        let relay: Arc<dyn Conn + Send + Sync> = match client.allocate().await {
             Ok(relay) => Arc::new(relay),
             Err(error) => {
                 let _ = client.close().await;
                 let _ = conn.close().await;
-                return Err(error.to_string());
+                return Err(error.to_string().into());
             }
         };
         let relayed = relay.local_addr().map_err(|e| e.to_string())?;
@@ -604,131 +682,21 @@ impl TurnCarrier {
     }
 }
 
-/// Whether a TURN client error is a 437 (Allocation Mismatch).
-fn is_allocation_mismatch(error: &str) -> bool {
-    error.contains("error 437")
-}
-
-/// Retransmission timeout of [`release_allocation`]'s requests, doubled per
-/// retransmit, and the requests sent per transaction.
-const RELEASE_RTO: Duration = Duration::from_millis(200);
-const RELEASE_SENDS: u32 = 4;
-
-/// Delete the allocation `conn` holds on `server_addr` (RFC 8656 §7: a
-/// Refresh with LIFETIME 0), whose Allocate answer this side never got: an
-/// unauthenticated Refresh for the server's nonce and realm, then the signed
-/// one. A 437 to the signed Refresh means nothing was held: also done.
-async fn release_allocation(
-    conn: &(dyn Conn + Send + Sync),
-    server_addr: &str,
-    server: &TurnServer,
-) -> Result<(), String> {
-    use webrtc::stun::attributes::{ATTR_NONCE, ATTR_REALM, ATTR_USERNAME};
-    use webrtc::stun::error_code::{CODE_ALLOC_MISMATCH, ErrorCodeAttribute};
-    use webrtc::stun::fingerprint::FINGERPRINT;
-    use webrtc::stun::integrity::MessageIntegrity;
-    use webrtc::stun::message::{
-        CLASS_ERROR_RESPONSE, CLASS_REQUEST, Getter, METHOD_REFRESH, Message, MessageType, Setter,
-    };
-    use webrtc::stun::textattrs::TextAttribute;
-    use webrtc::turn::proto::lifetime::Lifetime;
-
-    let to: SocketAddr = tokio::net::lookup_host(server_addr)
-        .await
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("no TURN server address")?;
-    let refresh = |extra: Vec<Box<dyn Setter>>| -> Result<Message, String> {
-        let mut setters: Vec<Box<dyn Setter>> = vec![
-            Box::new(webrtc::stun::agent::TransactionId::new()),
-            Box::new(MessageType::new(METHOD_REFRESH, CLASS_REQUEST)),
-            Box::new(Lifetime(Duration::ZERO)),
-        ];
-        setters.extend(extra);
-        setters.push(Box::new(FINGERPRINT));
-        let mut msg = Message::new();
-        msg.build(&setters).map_err(|e| e.to_string())?;
-        Ok(msg)
-    };
-    let unsigned = refresh(Vec::new())?;
-    let challenge = transact(conn, to, &unsigned).await?;
-    let realm = TextAttribute::get_from_as(&challenge, ATTR_REALM).map_err(|e| e.to_string())?;
-    let nonce = TextAttribute::get_from_as(&challenge, ATTR_NONCE).map_err(|e| e.to_string())?;
-    let integrity = MessageIntegrity::new_long_term_integrity(
-        server.username.clone(),
-        realm.text.clone(),
-        server.credential.clone(),
-    );
-    let signed = refresh(vec![
-        Box::new(TextAttribute::new(ATTR_USERNAME, server.username.clone())),
-        Box::new(realm),
-        Box::new(nonce),
-        Box::new(integrity),
-    ])?;
-    let answer = transact(conn, to, &signed).await?;
-    if answer.typ.class == CLASS_ERROR_RESPONSE {
-        let mut code = ErrorCodeAttribute::default();
-        if code.get_from(&answer).is_ok() && code.code == CODE_ALLOC_MISMATCH {
-            return Ok(());
-        }
-        return Err(format!("Refresh error response ({})", code.code.0));
-    }
-    Ok(())
-}
-
-/// Send `request` to `to` on `conn` and return the response with its
-/// transaction id, retransmitting after [`RELEASE_RTO`], doubled each time.
-async fn transact(
-    conn: &(dyn Conn + Send + Sync),
-    to: SocketAddr,
-    request: &webrtc::stun::message::Message,
-) -> Result<webrtc::stun::message::Message, String> {
-    let mut buffer = vec![0u8; 1500];
-    let mut wait = RELEASE_RTO;
-    for _ in 0..RELEASE_SENDS {
-        conn.send_to(&request.raw, to).await.map_err(|e| e.to_string())?;
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            let Ok(received) = tokio::time::timeout_at(deadline, conn.recv_from(&mut buffer)).await else {
-                break;
-            };
-            let (len, _) = received.map_err(|e| e.to_string())?;
-            let mut answer = webrtc::stun::message::Message::new();
-            answer.raw = buffer[..len].to_vec();
-            if answer.decode().is_ok() && answer.transaction_id == request.transaction_id {
-                return Ok(answer);
-            }
-        }
-        wait *= 2;
-    }
-    Err("TURN server did not answer".to_owned())
-}
-
-/// Returns once the STUN wait beside an allocation saw UDP look blocked;
-/// never when there is no STUN wait, or it ended with UDP answering.
-async fn until_silent(silent: Option<watch::Receiver<bool>>) {
-    if let Some(mut silent) = silent {
-        if silent.wait_for(|silent| *silent).await.is_ok() {
-            return;
-        }
-    }
-    std::future::pending::<()>().await;
-}
-
-/// `attempt`, or `None` when it fails or takes longer than `limit`.
+/// `attempt`'s carrier, or why there is none: its own failure (a proxy's
+/// refusal among them) or `limit` passing.
 async fn bounded(
     limit: Duration,
-    attempt: impl std::future::Future<Output = Result<TurnCarrier, String>>,
-) -> Option<TurnCarrier> {
+    attempt: impl std::future::Future<Output = Result<TurnCarrier, AllocFailure>>,
+) -> Result<TurnCarrier, AllocFailure> {
     match tokio::time::timeout(limit, attempt).await {
-        Ok(Ok(carrier)) => Some(carrier),
+        Ok(Ok(carrier)) => Ok(carrier),
         Ok(Err(error)) => {
             tracing::debug!(%error, "TURN allocation failed");
-            None
+            Err(error)
         }
         Err(_) => {
             tracing::debug!("TURN allocation timed out");
-            None
+            Err(AllocFailure::Other("TURN allocation timed out".to_owned()))
         }
     }
 }
@@ -787,7 +755,8 @@ pub async fn timed_allocation(
     let started = tokio::time::Instant::now();
     let carrier = tokio::time::timeout(CONNECT_WAIT + STREAM_WAIT, TurnCarrier::allocate_on(server, options))
         .await
-        .map_err(|_| "TURN allocation timed out".to_owned())??;
+        .map_err(|_| "TURN allocation timed out".to_owned())?
+        .map_err(|failure| failure.to_string())?;
     let elapsed = started.elapsed();
     let relayed = carrier.relayed;
     drop(carrier);
@@ -808,44 +777,6 @@ fn servers_in_order(servers: &[IceServer]) -> Vec<TurnServer> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// lossy-3 lost 2 dials in 20 (lan_roundtrip, before): the server's
-    /// answer to the Allocate was lost, the client's retransmit met the
-    /// allocation that answer made, the server said 437, and the dial had
-    /// no relay. A fresh socket's allocation must come up instead.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_lost_allocate_answer_still_allocates() {
-        let turn = crate::testing::TestTurn::start().await;
-        turn.drop_allocate_successes(1);
-        let options = DialOptions {
-            ice_servers: vec![turn.udp_only()],
-            include_loopback: true,
-            ..DialOptions::default()
-        };
-        let started = tokio::time::Instant::now();
-        let carrier =
-            TurnCarrier::allocate(&options).await.expect("a TURN allocation despite the lost answer");
-        assert_eq!(carrier.transport, TurnTransport::Udp);
-        assert!(started.elapsed() < UDP_WAIT, "took {:?}", started.elapsed());
-    }
-
-    /// With UDP blocked and no stream server listed, the allocation gives
-    /// up at NO_STREAM_UDP_WAIT, not after the turn crate's 7 sends (7.8 s).
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_blocked_udp_allocation_with_no_stream_server_gives_up_at_its_bound() {
-        let turn = crate::testing::TestTurn::start().await;
-        turn.set_udp_blocked(true);
-        let options = DialOptions {
-            ice_servers: vec![turn.udp_only()],
-            include_loopback: true,
-            ..DialOptions::default()
-        };
-        let started = tokio::time::Instant::now();
-        assert!(TurnCarrier::allocate(&options).await.is_none());
-        let elapsed = started.elapsed();
-        assert!(elapsed >= NO_STREAM_UDP_WAIT - Duration::from_millis(50), "took {elapsed:?}");
-        assert!(elapsed < NO_STREAM_UDP_WAIT + Duration::from_millis(500), "took {elapsed:?}");
-    }
 
     fn ice(urls: &[&str]) -> Vec<IceServer> {
         vec![IceServer {
@@ -887,6 +818,76 @@ mod tests {
         // No credentials, no TURN.
         let bare = vec![IceServer { urls: vec!["turn:t.example".into()], username: None, credential: None }];
         assert_eq!(turn_servers(&bare), (None, None));
+    }
+
+    /// TURN over TLS alone (UDP blocked), leaving this device as `egress` says.
+    fn tls_only(turn: &crate::testing::TestTurn, egress: crate::egress::Egress) -> DialOptions {
+        DialOptions {
+            ice_servers: vec![turn.ice.clone()],
+            block_udp: true,
+            include_loopback: true,
+            egress,
+            ..DialOptions::default()
+        }
+    }
+
+    /// A company network that inspects TLS re-signs the TURN server's
+    /// certificate with its own root, which an MDM profile installed and the
+    /// OS trusts. TURN over TLS takes it (the OS trust store), and still
+    /// refuses it where the OS does not trust that root.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn turn_over_tls_trusts_a_company_root_the_os_trusts() {
+        use crate::egress::{Egress, TlsTrust};
+        let ca = crate::testing::TestCa::new();
+        let turn = crate::testing::TestTurn::start_signed_by(&ca).await;
+        let trusted = Egress { trust: TlsTrust::SystemWith(ca.roots()), ..Egress::default() };
+        let carrier = TurnCarrier::allocate(&tls_only(&turn, trusted))
+            .await
+            .expect("TURN over TLS through the company's TLS inspection, its root trusted by the OS");
+        assert_eq!(carrier.transport, TurnTransport::Tls);
+        drop(carrier);
+        // The OS does not trust that root: refused.
+        assert!(TurnCarrier::allocate(&tls_only(&turn, Egress::default())).await.is_none());
+        // The web PKI bundled in the app alone refuses it even where the OS
+        // trusts it: what the link did before.
+        let bundled = Egress { trust: TlsTrust::Bundled, ..Egress::default() };
+        assert!(TurnCarrier::allocate(&tls_only(&turn, bundled)).await.is_none());
+        // The refused handshakes never finished on the server's side.
+        assert_eq!(turn.stream_connections(), 1);
+    }
+
+    /// A network whose only way out is its proxy: TURN over TLS goes through
+    /// it, an HTTP proxy with `CONNECT` (with and without Basic sign-in) or a
+    /// SOCKS5 one, and never around it ("Proxy only").
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn turn_over_tls_goes_through_the_proxy() {
+        use crate::egress::{Egress, Hop, ProxyConfig, ProxyServer};
+        use crate::testing::{ProxyAuth, TestProxy, TestSocks5, TestTurn};
+        let turn = TestTurn::start().await;
+        for auth in [ProxyAuth::None, ProxyAuth::Basic("ann".into(), "s3cret".into())] {
+            let proxy = TestProxy::start(auth.clone()).await;
+            let egress = Egress { proxy: proxy.config(), require_proxy: true, ..Egress::default() };
+            let options =
+                DialOptions { turn_tls_roots: Some(Arc::clone(&turn.roots)), ..tls_only(&turn, egress) };
+            let carrier = TurnCarrier::allocate(&options)
+                .await
+                .unwrap_or_else(|| panic!("no TURN over TLS through the proxy ({auth:?})"));
+            assert_eq!(carrier.transport, TurnTransport::Tls);
+            assert_eq!(proxy.tunnels(), vec![turn.tls_address()], "{auth:?}");
+            assert_eq!(proxy.refused(), 0, "{auth:?}");
+        }
+        let socks = TestSocks5::start(Some(("ann", "s3cret"))).await;
+        let server = ProxyServer::new("127.0.0.1", socks.port).with_credentials("ann", "s3cret");
+        let egress = Egress {
+            proxy: ProxyConfig::Fixed(vec![Hop::Socks5(server)]),
+            require_proxy: true,
+            ..Egress::default()
+        };
+        let options =
+            DialOptions { turn_tls_roots: Some(Arc::clone(&turn.roots)), ..tls_only(&turn, egress) };
+        let carrier = TurnCarrier::allocate(&options).await.expect("TURN over TLS through the SOCKS proxy");
+        assert_eq!(carrier.transport, TurnTransport::Tls);
+        assert_eq!(socks.tunnels(), vec![turn.tls_address()]);
     }
 
     #[test]

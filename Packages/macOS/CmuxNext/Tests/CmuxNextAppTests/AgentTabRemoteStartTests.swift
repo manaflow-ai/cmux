@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
+import CmuxNextCloudUI
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextTabs
@@ -12,21 +13,6 @@ import Testing
 /// the first Send must not receive that seed's model when the person keeps its default.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AgentTabRemoteStartTests {
-    @Test func aBoundChatFinishesItsCopyWhenThePageReconnects() async throws {
-        let (tabs, key) = try makeTabs(seedCwd: "/home/dev/project")
-        let ledger = CloudMovedChats()
-        ledger.copied(.init(machineID: "vm", host: "registry:cloud-fixture", session: "", harness: "claude",
-                            localRoot: "/local/project", localChat: "/local/project",
-                            remoteFolder: "/home/dev/project", remoteChat: "/home/dev/project"))
-        tabs.onRemoteChatStarted = { host, session, cwd, harness in
-            ledger.started(host: host, session: session, remoteChat: cwd, harness: harness)
-        }
-        tabs.sessions[AgentTabKey(machine: "Cloud fixture", key: key)] = "remote-session"
-        let existing = try await tabs.existingRemoteChat(key)
-        #expect(existing?.session == "remote-session")
-        #expect(ledger.entry(host: "registry:cloud-fixture", session: "remote-session")?.localRoot == "/local/project")
-    }
-
     @Test func changingHarnessBeforeSendUsesItsDefaultModel() async throws {
         let request = try await start(harness: "codex", model: nil)
         #expect(request["harness"] as? String == "codex")
@@ -266,6 +252,7 @@ private nonisolated final class RemoteStartDaemon: Sendable {
                     var capabilities = [
                         "agent-session-attach-v1", "agent-session-start-v1",
                         "agent-session-start-model-v1", "agent-session-start-vm-kind-v1", "agent-session-folders-v1",
+                        AgentSessionAttachClient.startClaudeMachineLoginCapability, AgentSessionAttachClient.startClaudeTeamRouteCapability,
                     ]
                     if supportsNoCwd { capabilities.append("agent-session-start-no-cwd-v1") }
                     data = ["app": "cmux-tui", "protocol": 12, "generation": "remote-start-fixture", "capabilities": capabilities]

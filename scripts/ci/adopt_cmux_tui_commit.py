@@ -143,11 +143,31 @@ def adopt(
         if name in binaries and binaries[name] != digest:
             raise AdoptError(f"{tree}/source.json and {manifest_url} disagree on {name}")
 
+    # RFD 0200: a tree a lane published holds x86_64 Linux only; the trunk run that adopted it built aarch64 Linux
+    # and attested it in completion-linux-aarch64.json (completion.json and completion-linux.json are write-once).
+    # Those binaries live under the tree, not under the publisher's commit prefix, and join the manifest here.
+    addon: dict[str, str] = {}
+    try:
+        marker = _json(f"{tree}/completion-linux-aarch64.json", fetch)
+    except NotPublished:
+        marker = {}
+    if marker:
+        if marker.get("key") != tree_key or not isinstance(marker.get("binaries"), dict):
+            raise AdoptError(f"{tree}/completion-linux-aarch64.json names key {marker.get('key')!r}")
+        for name, digest in marker["binaries"].items():
+            if not BINARY_NAME.fullmatch(name) or not isinstance(digest, str) or not HEX64.fullmatch(digest):
+                raise AdoptError(f"{tree}/completion-linux-aarch64.json has a malformed entry {name!r}")
+            if name in binaries and binaries[name] != digest:
+                raise AdoptError(f"{tree}/completion-linux-aarch64.json and {manifest_url} disagree on {name}")
+            if name not in binaries:
+                addon[name] = digest
+    binaries = {**binaries, **addon}
+
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as staging_name:
         staging = Path(staging_name)
         for name, digest in sorted(binaries.items()):
-            url = f"{BASE}/{publisher}/{name}"
+            url = f"{tree}/{name}" if name in addon else f"{BASE}/{publisher}/{name}"
             data = fetch(url)
             actual = hashlib.sha256(data).hexdigest()
             if actual != digest:

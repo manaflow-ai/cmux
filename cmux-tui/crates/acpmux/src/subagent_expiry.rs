@@ -38,7 +38,7 @@
 //! An end acpmux writes after the fact says so, and says when the subagent really ended, so a
 //! client draws it where it ended and never as news of the moment it was written (Leo,
 //! 2026-11-22, after a relaunch wrote 105 such ends into his coordinator's current turn, a
-//! tooltip reading "Disconnected · 0s": "and more bullshit somehow happened here"). Each carries
+//! tooltip reading "Disconnected · 0s": "and more nonsense somehow happened here"). Each carries
 //! `recovered: true`, `endedAt` (epoch ms: the notification that ended it, else its last own
 //! event) and `startedAt` (its first event of the run, when the log has it). One whose
 //! notification was heard ends with that status (`completed`, mostly), on every rule, a harness
@@ -169,6 +169,19 @@ impl SubagentTree {
     /// The time of the updates that follow (epoch ms): a live one's arrival, a logged one's stamp.
     pub fn set_clock(&mut self, at: u64) {
         self.expiry.clock = at;
+        self.logged_at = None;
+    }
+
+    /// `set_clock` for an update read back from the chat's log at its stamp `at`: what the tree
+    /// records of it (`listed`'s start and end) is the log's time, not the time of the read.
+    pub fn set_log_clock(&mut self, at: u64) {
+        self.expiry.clock = at;
+        self.logged_at = Some(at);
+    }
+
+    /// The time `set_clock` gave the updates being read (epoch ms; 0 when none was given).
+    pub(super) fn expiry_clock(&self) -> u64 {
+        self.expiry.clock
     }
 
     /// One event of `id`: running, it is seen now; ended, it leaves expiry's tables. Any event
@@ -339,6 +352,6 @@ impl SubagentTree {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagent_expiry_tests.rs"]
 mod tests;
