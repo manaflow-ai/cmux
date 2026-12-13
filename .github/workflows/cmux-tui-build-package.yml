@@ -523,6 +523,23 @@ jobs:
         shell: bash
         run: ls -la dist
 
+      # COLD_DARWIN_REROUTE's crowd half, read before this leg's restores: on a crowded owned host they ran 17 min
+      # (Zig cache, cargo, workspace delta; two hit their step timeout) before the late check below spilled anyway
+      # (cmux-tui-artifacts run 49073368658, load 242.9 on 128 cores, 2026-12-13). The late check stays: load can rise.
+      - name: Hand a crowded owned macOS leg to the warm route
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
+        run: |
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict, before its restores; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
+
       # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
       # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
       # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
