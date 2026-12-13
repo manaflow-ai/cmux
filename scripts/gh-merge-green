@@ -746,9 +746,19 @@ rest_changed_files() {
   fi
   cat "$cache"
 }
+# A host whose CPU and disk are not for git work carries a one-line marker naming why
+# (${XDG_CONFIG_HOME:-~/.config}/gh-merge-green/no-local-git). 2026-12-13: a merged-tree fetch on the owner's own
+# Mac ran at 91% CPU while that machine was saturated. There, nothing fetches, clones or archives: the
+# merged-tree checks refuse and point to a fleet checkout.
+no_local_git_reason() {
+  local marker="${XDG_CONFIG_HOME:-$HOME/.config}/gh-merge-green/no-local-git"
+  [ -f "$marker" ] || return 1
+  head -n 1 "$marker" | grep . || echo 'marked no-local-git'
+}
 git_patches() {
   local repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" remote
   [ -n "$repo_dir" ] || return 1
+  no_local_git_reason >/dev/null && return 1
   if ! git -C "$repo_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
     remote=$(git -C "$repo_dir" remote -v | awk '$2 ~ /github.com[/:]manaflow-ai\/cmux([.]git)?/ {print $1; exit}')
     [ -n "$remote" ] || return 1
@@ -1527,7 +1537,7 @@ merged_head_checks() {
   # no CmuxNext Swift or webviews file changed; the fast gate passes it for a PR
   # touching a protected gate path.
   local force="${1:-0}"
-  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path
+  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path no_local_git_why
   local swift_changed=0 web_changed=0
   local -a swift_file_args=()
   # The god-file checker supports repeatable --file arguments. Restrict the
@@ -1548,6 +1558,11 @@ merged_head_checks() {
     refuse \
       "not merged: $ref is from an untrusted fork, and its merged-head checks would run its code here" \
       "review that code, then rerun with --trust-fork-head $sha; only teamleaderleo/cmux is owner-trusted"
+  fi
+  if no_local_git_why=$(no_local_git_reason); then
+    refuse \
+      "not merged: the merged-tree checks of $ref fetch and archive git, and this host does no git work ($no_local_git_why)" \
+      "run it from a wt checkout on a fleet host: reach HOST 'cd CHECKOUT && GH_MERGE_GREEN_REPO_DIR=\$PWD gh-merge-green $ref --sha $sha ...'"
   fi
   repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
   if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
