@@ -194,3 +194,62 @@ fn file_uri_decoder_handles_escape_boundaries_and_rejects_nonlocal_paths() {
         assert_eq!(file_uri_path(uri).as_deref(), expected, "{uri}");
     }
 }
+
+#[test]
+fn recent_cutoff_uses_parsed_millisecond_ties() {
+    let first = "2026-10-01 10:00:00.123100Z";
+    let second = "2026-10-01 10:00:00.123900Z";
+    assert_eq!(parse_rfc3339_ms(first), parse_rfc3339_ms(second));
+    let root = store(&[
+        ("a-first", "First", "", 1, first, "[]", 0),
+        ("z-second", "Second", "", 1, second, "[]", 0),
+    ]);
+    let result = entries(root.path());
+    let ids: Vec<_> = result.iter().map(|entry| entry.session_id.as_str()).collect();
+    assert_eq!(ids, ["a-first", "z-second"]);
+}
+
+#[test]
+fn malformed_old_summary_does_not_block_listing_or_wal_refresh() {
+    use crate::{ChatIndex, ChatRoot, RootSource};
+
+    let root = store(&[("old", "Old", "", 1, "2026-09-01 10:00:00Z", "[]", 0)]);
+    let conn = Connection::open(root.path().join(DB)).unwrap();
+    conn.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    conn.execute(
+        "UPDATE conversation_summaries SET step_count = 'invalid' WHERE conversation_id = 'old'",
+        [],
+    )
+    .unwrap();
+    for n in 0..RECENT {
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris)
+             VALUES (?1, 'Recent chat', 1, '2026-10-01 10:00:00Z', '[]')",
+            [format!("recent-{n:04}")],
+        ).unwrap();
+    }
+    let initial = read_store(root.path()).unwrap();
+    assert_eq!(initial.len(), RECENT);
+    assert!(initial.iter().all(|entry| entry.session_id != "old"));
+    let mut index = ChatIndex::new(vec![ChatRoot {
+        harness: AdapterKind::Antigravity,
+        path: root.path().to_path_buf(),
+        real_path: root.path().canonicalize().unwrap(),
+        source: RootSource::Default,
+        aliases: Vec::new(),
+        accounts: Vec::new(),
+    }]);
+    index.rescan_all();
+    assert_eq!(index.chats().len(), RECENT);
+    let wal = root.path().join("conversation_summaries.db-wal");
+    conn.execute("UPDATE conversation_summaries SET title = 'Updated recent chat' WHERE conversation_id = 'recent-0000'", []).unwrap();
+    index.paths_changed(std::slice::from_ref(&wal));
+    let refreshed =
+        index.chats().iter().find(|chat| chat.entry.session_id == "recent-0000").unwrap();
+    assert_eq!(refreshed.entry.title.as_deref(), Some("Updated recent chat"));
+    let before = index.chats().to_vec();
+    conn.execute("UPDATE conversation_summaries SET last_modified_time = '2026-11-01 10:00:00Z' WHERE conversation_id = 'old'", []).unwrap();
+    assert!(read_store(root.path()).is_err(), "a selected malformed row must still fail the scan");
+    index.paths_changed(&[wal]);
+    assert_eq!(index.chats(), before);
+}
