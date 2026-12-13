@@ -66,8 +66,25 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         for look in Look.allCases {
             keepShortChiefTranscript(look: look)
             run(surface: "chief", look: look, demo: "chief-open", field: "conversation.composer.text",
-                extra: ["-cmux-mobile-chief-long-history"])
+                extra: ["-cmux-mobile-chief-long-history"] + Self.appIndicator)
         }
+    }
+
+    /// The app keeps a developer switch a launch named, so the launch that wants the app's own
+    /// indicator names it too.
+    static let appIndicator = ["-devswitch.conversation.knob", "app"]
+
+    /// The same with the system's indicator (`devswitch.conversation.knob` at `system`): the
+    /// app's own and UIKit's run on one track.
+    @MainActor
+    func testChiefSystemThumbRunsFromHeaderToComposer() {
+        for look in Look.allCases {
+            keepShortChiefTranscript(look: look)
+            run(surface: "chief", look: look, demo: "chief-open", field: "conversation.composer.text",
+                extra: ["-cmux-mobile-chief-long-history", "-devswitch.conversation.knob", "system"])
+        }
+        // The switch back where it ships, for whatever test runs next on this simulator.
+        launch(look: .light, demo: "chief-open", extra: Self.appIndicator).terminate()
     }
 
     /// Opens Chief with its short history and leaves it in the background, so the phone keeps those
