@@ -253,10 +253,7 @@ test("a local project detail exposes its saved worktree setup beside Cloud envir
 
 test("a repo-linked environment does not attach a same-name project from another GitHub owner", async () => {
   const page = await open((provider) => {
-    provider.cloudEnvironments.environments = [
-      { ...mockTeamEnvironment, repo: "acme/web" },
-      mockDefaultEnvironment,
-    ];
+    provider.cloudEnvironments.environments = [{ ...mockTeamEnvironment, repo: "acme/web" }, mockDefaultEnvironment];
     provider.worktreeProjects = [
       {
         path: "/Users/you/src/web",
