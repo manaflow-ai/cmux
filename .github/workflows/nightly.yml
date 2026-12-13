@@ -8161,17 +8161,23 @@ jobs:
         uses: *a-upload
         with: *w-rows
 
-  nightly-next-deltas:
-    needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2]
+  # RFD 0217, the signer only signs: the post-feed deltas in three jobs. The keyless half (the feed check, the DMG
+  # read, BinaryDelta) runs on the nightly build pool; the signer only signs what it hands over; a Linux job uploads.
+  nightly-next-deltas-prebuild:
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    needs: [decide, nightly-next-one, nightly-next-variant-from-r2]
     if: "!cancelled() && needs.nightly-next-one.outputs.deltas == 'true' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true'"
     continue-on-error: true
-    environment: ${{ needs.decide.outputs.environment }}
-    runs-on: *next-signer-runner
+    runs-on: *shared-runs-on-10
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
-    env:
+    outputs:
+      handed: ${{ steps.deltas-handoff.outcome == 'success' }}
+    env: &next-deltas-env
       BASH_ENV: /dev/null
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
@@ -8186,11 +8192,12 @@ jobs:
       NIGHTLY_DMG_RELEASE: ${{ needs.nightly-next-one.outputs.deltas_dmg_release }}
       NIGHTLY_APPCAST: ${{ needs.nightly-next-one.outputs.deltas_appcast }}
       SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
+      DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
       PUBLISH_TOOLING: ${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts
     steps:
-      - *hold-the-whole-mac
       - *github-token-for-git
-      - name: Checkout the build ref's scripts
+      - &next-deltas-build-ref
+        name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -8199,13 +8206,97 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
-      - name: Checkout publication tooling at the workflow commit
+      - &next-deltas-tooling
+        name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
+      - name: Skip when the feed already offers this build's deltas
+        id: deltas-needed
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
+      - name: Select Xcode for nightly-next deltas
+        if: &deltas-needed steps.deltas-needed.outputs.needed == 'true'
+        working-directory: .nightly-next-deltas
+        run: ./scripts/select-ci-xcode.sh
+      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
+      # selection (tests/test_nightly_job_sdkroot.py).
+      - name: Select the SDK of the selected Xcode
+        if: *deltas-needed
+        shell: bash
+        run: *select-configured-macos-sdk
+      - name: Isolate the downloaded artifact
+        if: *deltas-needed
+        id: delta-input
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
+      - name: Read the build's DMG from the feed
+        if: *deltas-needed
+        id: feed-dmg
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-feed.sh"
+      - name: Download the build's DMG
+        if: steps.deltas-needed.outputs.needed == 'true' && steps.feed-dmg.outcome != 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cmux-nightly-variant-arm64
+          path: ${{ steps.delta-input.outputs.path }}
+      - name: Stage only the expected DMG
+        if: *deltas-needed
+        working-directory: .nightly-next-deltas
+        env:
+          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
+        run: |
+          set -euo pipefail
+          case "$NIGHTLY_DMG_IMMUTABLE" in */*|.*|-*) exit 1;; *.dmg) ;; *) exit 1;; esac
+          input="$DELTA_INPUT/$NIGHTLY_DMG_IMMUTABLE"
+          test -f "$input" && test ! -L "$input"
+          cp "$input" "$NIGHTLY_DMG_IMMUTABLE"
+      - name: Build the deltas without the key
+        if: *deltas-needed
+        id: deltas-prebuild
+        timeout-minutes: 20
+        working-directory: .nightly-next-deltas
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-prebuild-handoff.sh"
+      - name: Hand the signer the DMG, its bases and the deltas
+        if: steps.deltas-prebuild.outputs.deltas > 0
+        id: deltas-handoff
+        uses: *a-upload
+        with:
+          name: nightly-next-deltas-prebuilt
+          path: ${{ runner.temp }}/nightly-next-deltas-handoff
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+      - &next-deltas-remove
+        name: Remove this job's checkout, DMG and deltas
+        if: always()
+        run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
+
+  nightly-next-deltas:
+    needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-deltas-prebuild]
+    if: "!cancelled() && needs.nightly-next-deltas-prebuild.outputs.handed == 'true'"
+    continue-on-error: true
+    environment: ${{ needs.decide.outputs.environment }}
+    runs-on: *next-signer-runner
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      signed: ${{ steps.deltas-build.outputs.signed }}
+    env: *next-deltas-env
+    steps:
+      - *hold-the-whole-mac
+      - *github-token-for-git
+      - *next-deltas-build-ref
+      - *next-deltas-tooling
       - name: Claim the whole Mac for signing
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
@@ -8216,39 +8307,11 @@ jobs:
       - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
-      - name: Point the deltas job at the keyless prebuild
-        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
-      - name: Isolate the downloaded artifact
-        id: delta-input
-        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
-      # Why: 2026-12-11-rfd-0265-github-zero-cut-b.md
-      - name: Read the build's DMG from R2
-        id: r2-dmg
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          AWS_ACCESS_KEY_ID: *next-r2-access-key
-          AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
-          R2_ENDPOINT: *next-r2-endpoint
-          DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
-          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-r2.sh"
-      - name: Download the build's DMG
-        if: steps.r2-dmg.outcome != 'success'
+      - name: Download the prebuilt deltas
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: cmux-nightly-variant-arm64
-          path: ${{ steps.delta-input.outputs.path }}
-      - name: Stage only the expected DMG
-        working-directory: .nightly-next-deltas
-        env:
-          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
-        run: |
-          set -euo pipefail
-          case "$NIGHTLY_DMG_IMMUTABLE" in */*|.*|-*) exit 1;; *.dmg) ;; *) exit 1;; esac
-          input="$DELTA_INPUT/$NIGHTLY_DMG_IMMUTABLE"
-          test -f "$input" && test ! -L "$input"
-          cp "$input" "$NIGHTLY_DMG_IMMUTABLE"
+          name: nightly-next-deltas-prebuilt
+          path: ${{ runner.temp }}/nightly-next-deltas-handoff
       - name: Refuse stray processes before secrets (deltas)
         id: deltas-stray
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
@@ -8260,10 +8323,42 @@ jobs:
           NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
           NEXT_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_NEXT_PRIVATE_KEY }}
           SPARKLE_CHANNEL: ${{ vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next' }}
-        run: |
-          set -euo pipefail
-          [ -e "$NIGHTLY_DMG_RELEASE" ] || ln "$NIGHTLY_DMG_IMMUTABLE" "$NIGHTLY_DMG_RELEASE"
-          bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh after-feed
+          TMPDIR: ${{ runner.temp }}
+          HANDOFF: ${{ runner.temp }}/nightly-next-deltas-handoff
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-sign-handoff.sh"
+      - name: Hand out the signed deltas
+        if: steps.deltas-build.outputs.signed == 'true'
+        uses: *a-upload
+        with:
+          name: nightly-next-deltas-signed
+          path: .nightly-next-deltas/nightly-deltas
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+      - name: Wipe this job's credentials and temp files
+        if: always()
+        working-directory: .nightly-next-deltas
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
+      - *next-deltas-remove
+
+  nightly-next-deltas-publish:
+    needs: [decide, nightly-next-one, nightly-next-deltas]
+    if: "!cancelled() && needs.nightly-next-deltas.outputs.signed == 'true'"
+    continue-on-error: true
+    environment: ${{ needs.decide.outputs.environment }}
+    runs-on: *need-secret-runner
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env: *next-deltas-env
+    steps:
+      - *next-deltas-tooling
+      - name: Download the signed deltas
+        uses: *a-download
+        with:
+          name: nightly-next-deltas-signed
+          path: .nightly-next-deltas/nightly-deltas
       - name: Upload the deltas and give the live item its deltas
         id: deltas-upload
         timeout-minutes: 10
@@ -8285,13 +8380,6 @@ jobs:
         env:
           BUILD: ${{ needs.nightly-next-one.outputs.build }}
         run: set -o pipefail; python3 "$PUBLISH_TOOLING/ci/nightly_next_delta_check.py" check --feed-url "$NIGHTLY_NEXT_FEED_BASE/appcast-arm64.xml" --build "$BUILD" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Wipe this job's credentials and temp files
-        if: always()
-        working-directory: .nightly-next-deltas
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
-      - name: Remove this job's checkout, DMG and deltas
-        if: always()
-        run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"
 
   # Why: wake-nightly-next-tick.md
   wake-nightly-next-tick:
