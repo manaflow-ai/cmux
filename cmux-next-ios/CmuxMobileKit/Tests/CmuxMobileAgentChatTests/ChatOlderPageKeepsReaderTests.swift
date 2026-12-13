@@ -65,6 +65,25 @@ import UIKit
         var fromBottom: CGFloat {
             scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom - scroll.contentOffset.y
         }
+
+        var layout: ChatTranscriptLayout { scroll.collectionViewLayout as! ChatTranscriptLayout }
+
+        /// The first row of a turn under the top of what the reader sees (never the session line,
+        /// which goes to the chat's first turn when a page lands).
+        var readersRow: String? {
+            var y = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            for _ in 0 ..< 4 {
+                guard let row = layout.firstRow(below: y) else { return nil }
+                if row.id != "session-start" { return row.id }
+                y = row.top + (layout.height(of: row.id) ?? 0) + 0.5
+            }
+            return nil
+        }
+
+        /// Where `row` is on screen: points below the top of the scroll view.
+        func onScreen(_ row: String) -> CGFloat? {
+            layout.top(of: row).map { $0 - scroll.contentOffset.y }
+        }
     }
 
     /// The chat's newest turns `first ..< 200`, with older ones elsewhere, the reader dragged to
@@ -126,7 +145,8 @@ import UIKit
             chat.store.apply(.historyLoading(true))
             await chat.frames(20)
         }
-        let rested = chat.fromBottom
+        let row = try #require(chat.readersRow)
+        let rested = try #require(chat.onScreen(row))
         let height = chat.scroll.contentSize.height
         // Pages of 24 turns, newest first, down to the chat's first turn.
         var next = 179
@@ -143,19 +163,23 @@ import UIKit
         }
         page()
         var worst: CGFloat = 0
-        var worstAt = 0
+        // Each change on the way: frame, the row's place, the offset, the content's height, the room before the rows, the rows.
+        var trace: [String] = []
+        var was = ""
         for frame in 0 ..< 240 {
             await chat.frames()
-            let moved = abs(chat.fromBottom - rested)
-            if moved > worst {
-                worst = moved
-                worstAt = frame
-            }
+            let y = chat.onScreen(row)
+            worst = max(worst, abs((y ?? .infinity) - rested))
+            let now = String(format: "y %.0f off %.0f h %.0f room %.0f rows %d", Double(y ?? -1), Double(chat.scroll.contentOffset.y),
+                             Double(chat.scroll.contentSize.height), Double(chat.layout.room.before), chat.layout.items.count)
+            if now != was, trace.count < 14 { trace.append("f\(frame) \(now)") }
+            was = now
         }
+        let said = String(format: "rested y %.0f; ", Double(rested)) + trace.joined(separator: " | ")
         try #require(chat.scroll.contentSize.height > height + 4000, "a page went in: \(height) -> \(chat.scroll.contentSize.height)")
-        #expect(abs(chat.fromBottom - rested) < 2,
-                "the reader rests \(chat.fromBottom - rested) pt from where they were (\(chat.store.turns.count) turns held, \(chat.source.asks) asks)")
-        #expect(worst < 2, "the reader's rows moved \(worst) pt at frame \(worstAt)")
+        let y = try #require(chat.onScreen(row), "the reader's row left the list")
+        #expect(abs(y - rested) < 2, "the reader's row rests \(y - rested) pt from where it was (\(chat.store.turns.count) turns held, \(chat.source.asks) asks): \(said)")
+        #expect(worst < 2, "the reader's row was \(worst) pt from its place on the way: \(said)")
         #expect(!chat.controller.surface.following)
     }
 }
