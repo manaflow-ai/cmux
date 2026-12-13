@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49073804980",
+  "recorded_at": "2026-12-13T06:05:22Z",
+  "reason": "cmux-tui 3dd2966658ca changes the image's cmux-tui (pinned 517c076832f7)",
+  "dry_run": false,
+  "cmux_tui": "3dd2966658ca679b1e350c23f05b19497ee500ab",
+  "fixes": [
+    {
+      "sha": "d15c4b53550a768fec6cc3da49122c292756ff6f",
+      "mergedAt": "2026-12-13T04:57:26Z",
+      "subject": "acpmux: keep bulk broker streams off the ping circuit (#81996)"
+    },
+    {
+      "sha": "039583d127f588b510e0e95230ed34ab45df71ca",
+      "mergedAt": "2026-12-13T04:54:12Z",
+      "subject": "acpmux: a daemon started from any user unit gets its own scope, so a timer's memory cap never stalls the carrier (#81921)"
+    },
+    {
+      "sha": "e7c31d7d81d52059b791a24bcd2fa990ae27e28f",
+      "mergedAt": "2026-12-13T04:53:55Z",
+      "subject": "fix(acpmux): forward question class to remote daemon (#81980)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T06:05:22Z",
+    "snapshot_id": "sh-a8c526fc42e842c0b9fb00c79c7d69d8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49073804980): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7e74f550bbb07da979b0896eb6e1bb9007f68489",
+    "image": "cloud-native-auto-3dd29666-49073804980-1",
+    "revision": "ci-49073804980-1",
+    "at": "2026-12-13T06:05:22Z"
+  },
+  "rolled_back": false
+}
