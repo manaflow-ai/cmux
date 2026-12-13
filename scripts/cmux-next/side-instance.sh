@@ -143,6 +143,8 @@ mkdir -p "$root"; root="$(cd "$root" && pwd -P)"
 buddy="${SIDE_INSTANCE_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
 # shellcheck source=lib/adhoc-seal.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/adhoc-seal.sh"
+# shellcheck source=lib/tailnet-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/tailnet-guard.sh"
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift
 [[ "$cmd" == -h || "$cmd" == --help ]] && usage
@@ -825,6 +827,9 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    # A fleet step never launches a bundle with a Network Extension: one deleted a host's Tailscale VPN
+    # configuration (lib/tailnet-guard.sh).
+    cmux_fleet_launch_guard "$app" || exit 1
     # On a Mac with a memory budget for agents' apps (leo-workspace tools/mac_budget.py, linked as mac-budget on
     # Leo's laptop), an agent's copy waits its turn while agents already hold the budget or the Mac is short of
     # memory, and is recorded with its owner and a deadline so the budget's reaper quits it once its owner ends.
