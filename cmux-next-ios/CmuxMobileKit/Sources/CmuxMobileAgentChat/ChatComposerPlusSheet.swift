@@ -75,7 +75,8 @@ struct ComposerPlusSheet: View {
                 }
                 if !commands.isEmpty {
                     VStack(alignment: .leading, spacing: CmuxBrand.Space.s) {
-                        Text("COMMANDS")
+                        Text("Commands")
+                            .textCase(.uppercase)
                             .font(CmuxBrand.Typeface.label)
                             .tracking(CmuxBrand.Typeface.labelTracking)
                             .foregroundStyle(CmuxBrand.Palette.ink2.color)
