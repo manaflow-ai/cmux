@@ -93,8 +93,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fleet-test-compile
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   plan:
     name: fleet test-compile plan

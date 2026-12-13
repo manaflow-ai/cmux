@@ -58,8 +58,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: signing-keychain-macos
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The triggers above are wide for bash32-syntax (any scripts/ci change can
   # break macOS /bin/bash 3.2), and that job runs on Linux. The real import
