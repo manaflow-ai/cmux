@@ -235,6 +235,10 @@ struct PageFactory {
         var devicesJSONCache: (revision: Int, value: CmuxNextSettings.JSONValue)?
         provider.devicesState = {
             let revision = devices.stateRevision
+            guard devices.isWatching else {
+                devicesJSONCache = nil
+                return (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null
+            }
             if let devicesJSONCache, devicesJSONCache.revision == revision { return devicesJSONCache.value }
             let value = (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null
             devicesJSONCache = (revision, value)

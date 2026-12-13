@@ -55,6 +55,7 @@ public final class MacScreenDevicesSettings {
     @ObservationIgnored private var auditWatch: Task<Void, Never>?
     @ObservationIgnored private var stateWatch: Task<Void, Never>?
     @ObservationIgnored private var cachedState: State?
+    public private(set) var isWatching = false
     public private(set) var stateRevision = 0
 
     public init(pages: MacScreenPages) {
@@ -72,6 +73,8 @@ public final class MacScreenDevicesSettings {
     public func beginWatching() {
         watchers += 1
         guard watchers == 1 else { return }
+        isWatching = true
+        stateRevision &+= 1
         cacheState()
         stateWatch = Task { [weak self] in
             for await _ in ObservationStream { [weak self] in
@@ -95,6 +98,8 @@ public final class MacScreenDevicesSettings {
     public func endWatching() {
         watchers = max(0, watchers - 1)
         guard watchers == 0 else { return }
+        isWatching = false
+        stateRevision &+= 1
         stateWatch?.cancel()
         stateWatch = nil
         cachedState = nil
@@ -288,8 +293,11 @@ public final class MacScreenDevicesSettings {
         _ = hub.status
         _ = hub.connection
         _ = hub.devices
+        _ = hub.permissions
         _ = hub.devicesListed
         _ = hub.devicesListError
+        _ = hub.deviceName
+        _ = hub.identity
         _ = hub.relays
         _ = hub.agentsMayShare
         _ = hub.audit

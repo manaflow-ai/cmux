@@ -1010,9 +1010,11 @@ struct MacScreenDevicesSettingsTests {
         pages.hubConfigured = false
         let settings = MacScreenDevicesSettings(pages: pages)
 
+        #expect(!settings.isWatching)
         settings.beginWatching()
         var watching = true
         defer { if watching { settings.endWatching() } }
+        #expect(settings.isWatching)
         let initialRevision = settings.stateRevision
         let initialState = settings.state
         for _ in 0..<20 { _ = settings.state }
@@ -1029,6 +1031,7 @@ struct MacScreenDevicesSettingsTests {
 
         settings.endWatching()
         watching = false
+        #expect(!settings.isWatching)
         let stoppedRevision = settings.stateRevision
         pages.hubConfigured = false
         #expect(settings.stateRevision == stoppedRevision)
