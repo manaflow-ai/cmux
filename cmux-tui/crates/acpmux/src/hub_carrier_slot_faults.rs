@@ -66,6 +66,16 @@ impl SlotFaults {
         })
     }
 
+    /// A circuit that came in over `via` joined: the slot carries circuits in, so the refusals
+    /// before it (a dialer hanging up mid-handshake says the same "relay circuit became
+    /// unavailable (peer-disconnected)") never drop it. Only a slot no circuit joins for
+    /// [`FAULTS_TO_REREGISTER`] refusals in a row is registered again.
+    pub(crate) fn joined(&self, via: &str) {
+        if let Some(host) = host_of(via) {
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).remove(&host);
+        }
+    }
+
     /// Forget `relay`'s refusals (its registration starts again).
     pub(crate) fn clear(&self, relay: &str) {
         if let Some(host) = host_of(relay) {
