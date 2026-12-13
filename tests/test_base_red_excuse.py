@@ -1212,15 +1212,42 @@ class ListReadsNameTheirFields(unittest.TestCase):
     def test_status_and_history_are_projected_and_other_reads_stay_whole(self):
         for route in (f"repos/{REPO}/commits/abc/status", f"repos/{REPO}/commits/abc/status?per_page=100",
                       f"repos/{REPO}/commits?sha=feat-cmux-next&per_page=10",
-                      f"repos/{REPO}/actions/runs/5/attempts/2/jobs?per_page=30&page=1"):
+                      f"repos/{REPO}/actions/runs/5/attempts/2/jobs?per_page=30&page=1",
+                      f"repos/{REPO}/compare/a...b?per_page=1"):
             self.assertIsNotNone(excuse.projection(route), route)
         for route in (f"repos/{REPO}/actions/jobs/5", f"repos/{REPO}/actions/runs/5",
-                      f"repos/{REPO}/compare/a...b?per_page=1", f"repos/{REPO}/commits/abc/check-runs?per_page=100",
+                      f"repos/{REPO}/compare/a...b", f"repos/{REPO}/commits/abc/check-runs?per_page=100",
                       f"repos/{REPO}/actions/runs/5/artifacts?per_page=100"):
             self.assertIsNone(excuse.projection(route), route)
         github, asked = self.reader(['{"workflow_id": 7}'])
         self.assertEqual(github.json(f"repos/{REPO}/actions/runs/5"), {"workflow_id": 7})
         self.assertEqual(asked, [["api", f"repos/{REPO}/actions/runs/5"]])
+
+    def test_a_one_page_compare_projection_keeps_what_its_readers_read(self):
+        # Leo, 2026-12-10: "stop relying on github": named fields let the host's git mirror answer it
+        import shutil
+        import types
+        if shutil.which("jq") is None:
+            self.skipTest("jq is not on PATH")
+        base, head, merge_base = "a" * 40, "b" * 40, "c" * 40
+        route = f"repos/{REPO}/compare/{base}...{head}?per_page=1"
+        doc = {"status": "diverged", "ahead_by": 2, "behind_by": 3, "total_commits": 2, "url": "u",
+               "base_commit": {"sha": base, "commit": {"message": "m"}},
+               "merge_base_commit": {"sha": merge_base, "commit": {"committer": {"date": "2026-12-10T10:56:53Z"}}},
+               "commits": [{"sha": head}], "files": [{"filename": "a"}]}
+        out = json.loads(subprocess.run(["jq", "-c", excuse.projection(route)], input=json.dumps(doc), text=True,
+                                        capture_output=True, check=True).stdout)
+        github, asked = self.reader([json.dumps(out)])
+        evidence = excuse.Evidence(REPO, base, github)
+        with unittest.mock.patch.object(excuse, "stacked_parent", return_value=None):
+            self.assertEqual(evidence.merge_base(head), merge_base)
+            self.assertEqual(evidence.merge_base_time(head), "2026-12-10T10:56:53Z")
+            self.assertEqual(evidence.tip(head), base)
+        self.assertEqual(asked, [["api", route, "--jq", excuse.projection(route)]])
+        self.assertFalse(excuse.shares_commits(REPO, "d" * 40, head, {"e" * 40},
+                                               types.SimpleNamespace(json=lambda _route: out)))
+        self.assertTrue(excuse.shares_commits(REPO, "d" * 40, head, {merge_base},
+                                              types.SimpleNamespace(json=lambda _route: out)))
 
     def test_the_jobs_projection_keeps_every_field_this_script_reads(self):
         import shutil
@@ -18402,6 +18429,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
+            "cmux-tui-linux-bench.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
             "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
@@ -18500,6 +18528,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
+            # Proves the ci-infra overlay action lays one stable scripts/ci and tests revision, so its red reads the action placement.
+            "ci-infra-lay-smoke.yml",
             # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
             "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
@@ -18509,7 +18539,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "workflow-file-lint.yml",
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
-            "nightly-sim.yml"),
+            "nightly-sim.yml",
+            # The ci-infra lay smoke (#81419): path-gated on .github/actions/ci-infra-lay, it lays ci-infra/stable's
+            # scripts/ci and tests and checks both name one commit; a red is that action's or that ref's.
+            "ci-infra-lay-smoke.yml"),
     }
 
     @classmethod

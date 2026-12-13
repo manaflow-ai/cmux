@@ -91,14 +91,14 @@ import Testing
             #expect(store.pane(PaneID(rawValue: 1))?.tabs.map(\.surface) == [SurfaceID(rawValue: 1)])
             #expect(seen.held.isEmpty)
         case .tab:
-            guard case .createTab(let target, _) = intent else {
+            guard case .createTab(let target, _, _) = intent else {
                 Issue.record("\(destination): not a tab intent: \(intent)")
                 return
             }
             #expect(target == PaneID(rawValue: 1))
             #expect(seen.held.isEmpty, "a new tab shows in the chat's pane: nothing to hold out")
         case .moved:
-            guard case .createTab(let target, _) = intent else {
+            guard case .createTab(let target, _, _) = intent else {
                 Issue.record("\(destination): not a tab intent: \(intent)")
                 return
             }
