@@ -399,6 +399,10 @@ path = "tests/test_nightly_overlay_source_outside_workspace.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_overlay_step_finds_its_script.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_overlay_tokenless.py"
 lane = "linux-guard"
 
