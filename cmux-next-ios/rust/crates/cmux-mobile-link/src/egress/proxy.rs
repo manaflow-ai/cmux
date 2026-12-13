@@ -327,6 +327,11 @@ fn cache() -> &'static Cache {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Forget every destination's answer after the network changes.
+pub fn forget() {
+    cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+}
+
 fn cached(key: &CacheKey) -> Option<Vec<Hop>> {
     let cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.get(key).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, hops)| hops.clone())

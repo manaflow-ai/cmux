@@ -559,7 +559,7 @@ async fn open_socket(
     } else {
         tokio_tungstenite::Connector::Plain
     };
-    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+    let (socket, _) = tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
         .await
         .map_err(connect_error)?;
     // After the handshake: the verifier has marked a TLS-inspected host by now.

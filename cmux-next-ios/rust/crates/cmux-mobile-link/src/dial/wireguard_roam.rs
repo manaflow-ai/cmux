@@ -1288,21 +1288,6 @@ pub fn simulate_network_loss(session_id: Option<&str>, dialer: bool) -> usize {
     hit
 }
 
-/// Debug and tests: one side's network (of `session_id`, or of every
-/// session) goes dark or comes back on the same socket and addresses, with
-/// no OS network event ([`Control::Dark`]). Returns how many sessions it hit.
-#[doc(hidden)]
-pub fn simulate_blackout(session_id: Option<&str>, dialer: bool, dark: bool) -> usize {
-    let mut hit = 0;
-    for session in live() {
-        if session.dialer == dialer && session_id.is_none_or(|id| id == session.session_id) {
-            let _ = session.control.send(Control::Dark(dark));
-            hit += 1;
-        }
-    }
-    hit
-}
-
 /// Debug and tests: the TCP or TLS stream of one side's TURN allocation
 /// (of `session_id`, or of every session) dies, as when a middlebox resets
 /// it. The session takes a new allocation. Returns how many sessions it hit.
