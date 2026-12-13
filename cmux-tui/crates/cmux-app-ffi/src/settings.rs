@@ -86,11 +86,7 @@ pub unsafe extern "C" fn cmux_settings_call(
     };
     let boxed = reply.into_boxed_slice();
     let len = boxed.len();
-    let ptr = if len == 0 {
-        std::ptr::null_mut()
-    } else {
-        Box::into_raw(boxed).cast::<u8>()
-    };
+    let ptr = if len == 0 { std::ptr::null_mut() } else { Box::into_raw(boxed).cast::<u8>() };
     // SAFETY: `out` is writable per the contract.
     unsafe { out.write(CmuxSettingsBytes { ptr, len }) };
     CMUX_SETTINGS_OK
