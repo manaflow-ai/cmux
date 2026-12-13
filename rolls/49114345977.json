@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49114345977",
+  "recorded_at": "2026-12-13T13:27:56Z",
+  "reason": "cmux-tui f5a33b62e50b changes the image's cmux-tui (pinned 2bf511e2c581)",
+  "dry_run": false,
+  "cmux_tui": "f5a33b62e50bfc970d8cdb36e7fbd028fe822392",
+  "fixes": [
+    {
+      "sha": "812bcaf8cf2b9da8c8a4cb6527922d102118adac",
+      "mergedAt": "2026-12-13T12:48:35Z",
+      "subject": "acpmux tests: chat folders outside the daemon home; per-case Claude homes (#82144)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T13:27:56Z",
+    "snapshot_id": "sh-1478f812b1b64e5b917e9c40f0916f30",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49114345977): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "44a45e2be4346ee4eb1259117ae5d8ff3bcf95f6",
+    "image": "cloud-native-auto-f5a33b62-49114345977-1",
+    "revision": "ci-49114345977-1",
+    "at": "2026-12-13T13:27:56Z"
+  },
+  "rolled_back": false
+}
