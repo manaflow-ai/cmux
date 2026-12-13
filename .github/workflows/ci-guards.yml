@@ -679,6 +679,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_bundle_matrix.py
 
+      # Replays the web bundle publish build's sparse checkout in a worktree and checks the wasm crate and every
+      # cargo workspace member are on disk (run 48499994555: the crate was outside the sparse set).
+      - name: Validate the web bundle publish sparse checkout carries the wasm build's inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_web_bundle_publish_sparse_replay.sh
+
       - name: Validate the What's New gallery heal
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_whats_new_gallery_heal.py
@@ -808,6 +814,7 @@ jobs:
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
+          python3 tests/test_nightly_overlay_step_finds_its_script.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2430,6 +2437,7 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_infra_lay_checkout_sparse.py
           python3 tests/test_ci_infra_overlay_fetch_environment.py
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
@@ -2555,6 +2563,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
+          python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
