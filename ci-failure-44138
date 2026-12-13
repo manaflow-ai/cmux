@@ -1,0 +1,24 @@
+[
+ {
+  "package": "app",
+  "sha": "50ff45e89a0c72418d2274f819411d86b58a95e6",
+  "toolchain_id": "swift-6.3.3-cmux+Xcode_26.6/736c824e5bb154f0",
+  "inputs_hash": "0e632fea9a7bb4d3572cab62ba7a4ff139130f7454f8e1e7ed4f3c52420cbeef",
+  "ok": false,
+  "seconds": 408.9,
+  "log_url": "http://100.89.225.106:18765/v1/jobs/log?id=1e79443a382385c78697df73",
+  "targets": [],
+  "recipe_version": 2
+ },
+ {
+  "package": "cmux-tui",
+  "sha": "50ff45e89a0c72418d2274f819411d86b58a95e6",
+  "toolchain_id": "swift-6.3.3-cmux+Xcode_26.6/736c824e5bb154f0",
+  "inputs_hash": "e1e6bb85977f4d0f081ace3eef6e16673289a9b5b347cfcb009b0515a45e470f",
+  "ok": false,
+  "seconds": 479.1,
+  "log_url": "http://100.89.225.106:18765/v1/jobs/log?id=1e79443a382385c78697df73",
+  "targets": [],
+  "recipe_version": 2
+ }
+]
