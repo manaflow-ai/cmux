@@ -552,6 +552,7 @@ impl Hub {
         };
         let (idle_cutoff, closed_cutoff) = (cutoff_of(idle), cutoff_of(closed));
         let hosted = Self::live_host_sessions();
+        let rehydrated = self.rehydrate_evicted_for_maintenance();
         let mut sessions = self.sessions();
         sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
@@ -567,6 +568,9 @@ impl Hub {
             }
             if self.rehydrated_lately(&session) {
                 continue;
+            }
+            if rehydrated.contains(&session.id) && !self.session_log_loaded(&session) {
+                self.load_session_log(&session);
             }
             let cutoff = if matches!(session.meta().status, SessionStatus::Closed) {
                 closed_cutoff
@@ -590,6 +594,8 @@ impl Hub {
                 after_bytes += preview.bytes_after;
             }
         }
+        drop(sessions);
+        self.evict_maintenance_rehydrates(&rehydrated);
         if archived > 0 {
             tracing::info!("cold archive: {archived} idle chats, {before} bytes to {after_bytes}");
         }

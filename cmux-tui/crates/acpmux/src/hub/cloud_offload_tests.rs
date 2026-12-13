@@ -16,7 +16,7 @@ const DAY: u64 = 86_400_000;
 fn chat(store: &dyn crate::store::Store, id: &str, updated_at: u64) {
     let meta = json!({
         "schema": crate::store::META_SCHEMA, "id": id, "name": format!("chat {id}"),
-        "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1,
+        "harness": "claude", "cwd": "/tmp", "status": "closed", "createdAt": 1,
         "updatedAt": updated_at, "lastSeq": 1, "eventCount": 1,
     });
     store.save(&serde_json::from_value(meta).unwrap()).unwrap();
@@ -56,7 +56,7 @@ async fn only_old_archived_chats_past_the_newest_are_offloadable() {
     let now = now_ms();
     {
         let store = crate::store::open(&cfg.store, &root.0).unwrap();
-        chat(&*store, "cold-old", now - 40 * DAY);
+        chat(&*store, "cold-old", now - 35 * DAY);
         chat(&*store, "warm-old", now - 40 * DAY);
         // The newest KEEP_NEWEST chats stay local whatever their age.
         for n in 0..KEEP_NEWEST {
@@ -69,14 +69,18 @@ async fn only_old_archived_chats_past_the_newest_are_offloadable() {
     hub.cold_archive_request(cold.clone(), true).await.unwrap();
     let newest_cold = hub.resolve("new-0").unwrap();
     hub.cold_archive_request(newest_cold, true).await.unwrap();
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+    assert_eq!(hub.evict_now_for_test("new-0"), None, "newest chat leaves memory");
+    assert!(hub.evicted_row_for_test("new-0").is_some(), "newest chat is evicted");
     let report = hub
         .history_offload_now(HistoryOffloadRequest { dry_run: true, older_than_days: Some(14) })
         .await
         .unwrap();
     assert_eq!(report["wouldOffload"], 1, "{report}");
     assert_eq!(report["chats"][0]["sessionId"], "cold-old");
-    assert_eq!(report["skipped"]["not archived"], KEEP_NEWEST as u64, "{report}");
+    assert_eq!(report["skipped"]["not archived"], (KEEP_NEWEST - 1) as u64, "{report}");
     assert_eq!(report["skipped"]["newest"], 1, "{report}");
+    assert!(hub.evicted_row_for_test("new-0").is_some(), "dry run evicts it again");
     // With no cloud history set up, a real pass offloads nothing and loses nothing.
     let report = hub
         .history_offload_now(HistoryOffloadRequest { dry_run: false, older_than_days: Some(14) })
