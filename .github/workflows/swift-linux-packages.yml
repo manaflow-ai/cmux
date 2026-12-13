@@ -82,8 +82,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: swift-linux-packages
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Which groups a pull request's change can fail (scripts/ci/swift_linux_reach.py): a group runs when the
   # diff touches one of its packages or a package one of them reaches through `.package(path:)`, and the
