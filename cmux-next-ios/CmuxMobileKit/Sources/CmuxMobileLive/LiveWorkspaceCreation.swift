@@ -855,7 +855,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         guard let surface = sync.tree?.surfaces[tab.id] else {
             throw WorkspaceCreationError("The Mac doesn't list this tab")
         }
-        let terminals = sync.tree?.terminalsEndedByClosing([tab.id]) ?? []
+        let terminals = await terminalsEnded(byClosing: [tab.id], on: client)
         do {
             try WorkspaceSync.check(await client.request("close-surface", params: ["surface": surface]))
             await end(terminals, on: client)
@@ -863,6 +863,25 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
         }
+    }
+
+    /// The terminals to end when `tabs` close together: those the list names
+    /// (`DaemonTree.terminalsEndedByClosing`), and for a tab whose row names none (the second slim
+    /// row, `list-workspaces-slim-v2`) the one the Mac says it shows, asked by the tab before it
+    /// closes (`resolve-terminal {tab}`, `terminal-by-tab-v1`). A daemon without that capability, a
+    /// refusal or no answer ends none: the daemon reaps a terminal no tab shows after its grace.
+    func terminalsEnded(byClosing tabs: [String], on client: DaemonClient) async -> [DaemonTree.TerminalRef] {
+        guard let tree = sync.tree else { return [] }
+        var ended = tree.terminalsEndedByClosing(tabs)
+        guard sync.daemonCapabilities?.contains(WorkspaceSync.terminalByTabCapability) == true else { return ended }
+        let closing = Set(tabs.compactMap { tree.terminalTabs[$0] })
+        for resource in tabs.compactMap({ tree.terminalTabs[$0] }) {
+            guard let reply = try? await client.request("resolve-terminal", params: ["tab": resource]),
+                  let terminal = DaemonTree.terminalEnded(byClosing: closing, resolved: reply),
+                  !ended.contains(where: { $0.id == terminal.id }) else { continue }
+            ended.append(terminal)
+        }
+        return ended
     }
 
     /// `close-terminal` for each terminal a phone close ended (`terminalsEndedByClosing`),
@@ -1199,7 +1218,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             // The phone has no undo: each member's terminal ends, as a tab close ends it (A2).
             let id = try group(of: tab)
             let members = workspace.tabs.filter { $0.group?.id == id }.map(\.id)
-            let terminals = sync.tree?.terminalsEndedByClosing(members) ?? []
+            let terminals = await terminalsEnded(byClosing: members, on: client)
             do {
                 try WorkspaceSync.check(await client.request("close-tab-group", params: ["group": id]))
                 await end(terminals, on: client)

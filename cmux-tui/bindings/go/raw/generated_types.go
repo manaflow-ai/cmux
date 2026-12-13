@@ -10257,6 +10257,7 @@ type ResolveTerminalResult struct {
 	ScreenID            *string                        `json:"screen_id,omitempty"`
 	Surface             RequiredNullable[ID]           `json:"-"`
 	TabID               *string                        `json:"tab_id,omitempty"`
+	Tabs                *[]string                      `json:"tabs,omitempty"`
 	TerminalID          string                         `json:"terminal_id"`
 	TerminalIncarnation RequiredNullable[string]       `json:"-"`
 	TerminalResourceID  *string                        `json:"terminal_resource_id,omitempty"`
@@ -10331,6 +10332,7 @@ func (value *ResolveTerminalResult) UnmarshalJSON(data []byte) error {
 		ScreenID            optionalNonNullJSON[string]    `json:"screen_id"`
 		Surface             RequiredNullable[ID]           `json:"surface"`
 		TabID               optionalNonNullJSON[string]    `json:"tab_id"`
+		Tabs                optionalNonNullJSON[[]string]  `json:"tabs"`
 		TerminalID          *string                        `json:"terminal_id"`
 		TerminalIncarnation RequiredNullable[string]       `json:"terminal_incarnation"`
 		TerminalResourceID  optionalNonNullJSON[string]    `json:"terminal_resource_id"`
@@ -10384,6 +10386,12 @@ func (value *ResolveTerminalResult) UnmarshalJSON(data []byte) error {
 	}
 	if fields.TabID.set {
 		decoded.TabID = &fields.TabID.value
+	}
+	if fields.Tabs.null {
+		return fmt.Errorf("decode ResolveTerminalResult: non-nullable field tabs is null")
+	}
+	if fields.Tabs.set {
+		decoded.Tabs = &fields.Tabs.value
 	}
 	if fields.TerminalID == nil {
 		return fmt.Errorf("decode ResolveTerminalResult: required field terminal_id is missing or null")

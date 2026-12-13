@@ -543,3 +543,59 @@ fn without_lazy_start_a_never_shown_shell_starts_at_once() {
     let terminal_id = tab_named(&harness, "fresh")["terminal_id"].as_str().unwrap().to_string();
     assert!(host_of(&harness, &terminal_id));
 }
+
+/// `terminal-by-tab-v1`: a client that read the list while the shell was parked holds the tab's
+/// `tab_resource_id` and no terminal id (`list-workspaces-slim-v2`). Asking by the tab starts
+/// nothing and names the tab's slot; after the shell's first need the same ask names the
+/// running terminal on that slot, and a close by the tab ends it.
+#[test]
+fn a_parked_tab_is_resolved_and_closed_by_its_tab_id() {
+    let _exclusive = exclusive_process_test();
+    let mut harness = lazy_harness("lazy-by-tab");
+    let session = rebooted_session(&mut harness);
+    wait_for_respawn(&harness, &session.front.0, &session.front.1);
+    let parked = wait_for_parked(&harness, "lazy");
+    let (lazy_id, lazy_incarnation, _) = &session.lazy;
+    let surface = parked["surface"].as_u64().expect("the parked tab has a surface id");
+    let tab = parked["tab_resource_id"].as_str().expect("the parked tab has a tab id").to_string();
+    assert!(parked["terminal_id"].is_null(), "a parked row names no terminal: {parked}");
+
+    let by_tab = |harness: &RecoveryHarness| {
+        request_response(&harness.socket, serde_json::json!({"cmd":"resolve-terminal","tab":tab}))
+    };
+    let before = by_tab(&harness);
+    eprintln!("BY-TAB parked reply={before}");
+    if before["ok"] == true {
+        assert_eq!(before["data"]["surface"], surface, "{before}");
+        assert_ne!(before["data"]["lifecycle"], "running", "{before}");
+    } else {
+        assert_eq!(before["error"], "terminal_not_started", "{before}");
+    }
+    assert_eq!(respawn_count(&harness, lazy_id), 0, "asking by the tab started the shell");
+    assert!(!host_of(&harness, lazy_id), "asking by the tab started a host");
+
+    // The list is not read again: the shell starts (its first need) after it was read.
+    request(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":surface}));
+    let incarnation = wait_for_respawn(&harness, lazy_id, lazy_incarnation);
+    let after = by_tab(&harness);
+    assert_eq!(after["ok"], true, "{after}");
+    let after = &after["data"];
+    assert_eq!(after["surface"], surface, "{after}");
+    assert_eq!(after["terminal_id"], lazy_id.as_str(), "{after}");
+    assert_eq!(after["terminal_incarnation"], incarnation.as_str(), "{after}");
+    assert_eq!(after["lifecycle"], "running", "{after}");
+    assert_eq!(after["tabs"], serde_json::json!([tab]), "{after}");
+
+    let closed =
+        request_response(&harness.socket, serde_json::json!({"cmd":"close-terminal","tab":tab}));
+    assert_eq!(closed["ok"], true, "{closed}");
+    assert_eq!(closed["data"]["terminal_id"], lazy_id.as_str(), "{closed}");
+    let gone = request_response(
+        &harness.socket,
+        serde_json::json!({"cmd":"resolve-terminal","terminal_id":lazy_id}),
+    );
+    assert!(
+        gone["ok"] == false || gone["data"]["lifecycle"] != "running",
+        "the tab's terminal still runs: {gone}"
+    );
+}

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+inline constexpr std::string_view kProtocolIrSha256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -1780,7 +1780,8 @@ struct CloseTerminalRequest {
     Field<std::uint64_t> expected_revision{};
     Field<std::string> mutation_id{};
     Field<std::string> origin{};
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     Field<std::string> terminal_incarnation{};
     friend bool operator==(const CloseTerminalRequest&, const CloseTerminalRequest&) = default;
 };
@@ -5340,7 +5341,8 @@ struct ResizedEvent {
 };
 
 struct ResolveTerminalRequest {
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     friend bool operator==(const ResolveTerminalRequest&, const ResolveTerminalRequest&) = default;
 };
 
@@ -5354,6 +5356,7 @@ struct ResolveTerminalResult {
     std::optional<std::string> screen_id{};
     std::optional<Id> surface{};
     std::optional<std::string> tab_id{};
+    std::optional<std::vector<std::string>> tabs{};
     std::string terminal_id{};
     std::optional<std::string> terminal_incarnation{};
     std::optional<std::string> terminal_resource_id{};

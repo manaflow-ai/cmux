@@ -111,8 +111,8 @@ class GeneratedClientMixin:
     def close_tabs(self, surfaces: List[TabRef], *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('close-tabs', CloseTabsRequest(surfaces=surfaces, close_sizing=close_sizing, end_terminals=end_terminals, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, reason=reason, transaction=transaction))
 
-    def close_terminal(self, terminal_id: str, *, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, terminal_incarnation: Union[str, None, MissingType] = MISSING) -> CloseTerminalResult:
-        return self._invoke_command('close-terminal', CloseTerminalRequest(terminal_id=terminal_id, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, terminal_incarnation=terminal_incarnation))
+    def close_terminal(self, *, terminal_id: Union[str, None, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, tab: Union[str, None, MissingType] = MISSING, terminal_incarnation: Union[str, None, MissingType] = MISSING) -> CloseTerminalResult:
+        return self._invoke_command('close-terminal', CloseTerminalRequest(terminal_id=terminal_id, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, tab=tab, terminal_incarnation=terminal_incarnation))
 
     def close_workspace(self, workspace: Union[Id, None, MissingType] = MISSING, *, key: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, if_empty: Union[bool, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, report_closed_ids: Union[bool, MissingType] = MISSING) -> WorkspaceMutationResult:
         return self._invoke_command('close-workspace', CloseWorkspaceRequest(workspace=workspace, key=key, expected_revision=expected_revision, expected_generation=expected_generation, origin=origin, mutation_id=mutation_id, end_terminals=end_terminals, if_empty=if_empty, reason=reason, report_closed_ids=report_closed_ids))
@@ -708,8 +708,8 @@ class GeneratedClientMixin:
     def resize_surface(self, surface: Id, cols: int, rows: int) -> ResizeSurfaceResult:
         return self._invoke_command('resize-surface', ResizeSurfaceRequest(surface=surface, cols=cols, rows=rows))
 
-    def resolve_terminal(self, terminal_id: str) -> ResolveTerminalResult:
-        return self._invoke_command('resolve-terminal', ResolveTerminalRequest(terminal_id=terminal_id))
+    def resolve_terminal(self, *, terminal_id: Union[str, None, MissingType] = MISSING, tab: Union[str, None, MissingType] = MISSING) -> ResolveTerminalResult:
+        return self._invoke_command('resolve-terminal', ResolveTerminalRequest(terminal_id=terminal_id, tab=tab))
 
     def restart_tab(self, surface: TabRef) -> JsonValue:
         return self._invoke_command('restart-tab', RestartTabRequest(surface=surface))

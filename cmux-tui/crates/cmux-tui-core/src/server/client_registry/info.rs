@@ -168,13 +168,16 @@ impl ClientRegistry {
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
                 |name: &str| record.capabilities.iter().any(|capability| capability == name);
             record.writer.set_row_shape(
-                if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
+                if declared(super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY) {
+                    super::super::tree_json::RowShape::Slim2
+                } else if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
                     super::super::tree_json::RowShape::Slim
                 } else if declared(super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY) {
                     super::super::tree_json::RowShape::OmitEmpty

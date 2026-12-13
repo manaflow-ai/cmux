@@ -96,6 +96,16 @@ print("CAP phone set-client-info", ph.call("set-client-info", name="iPhone", kin
 page = ph.call("list-workspaces", limit=80, snapshot=True)
 d = page["data"]; cur = {"epoch": d.get("epoch"), "seq": d.get("seq")}
 print("CAP snapshot first page: rows %d bytes %d cursor %s next %s" % (len(d.get("workspaces", [])), ph.last, cur, d.get("next")))
+# A second phone reads the second slim row (`list-workspaces-slim-v2`): no terminal identity in
+# the row, a parked tab read as the tab it becomes.
+ph2 = Conn(sock)
+print("CAP v2 phone set-client-info", ph2.call("set-client-info", name="iPhone", kind="ios", capabilities=caps + ["list-workspaces-slim-v2"]).get("ok"))
+page2 = ph2.call("list-workspaces", limit=80, snapshot=True)
+d2 = page2["data"]; cur2 = {"epoch": d2.get("epoch"), "seq": d2.get("seq")}
+print("CAP v2 snapshot first page: rows %d bytes %d" % (len(d2.get("workspaces", [])), ph2.last))
+def size(w): return len(json.dumps(w, separators=(",", ":")))
+def first_tab(w): return w["screens"][0]["panes"][0]["tabs"][0]
+parked1 = {w["id"]: w for w in d.get("workspaces", [])}; parked2 = {w["id"]: w for w in d2.get("workspaces", [])}
 idle = ph.call("list-workspaces", since=cur, limit=80)
 print("CAP catch-up with nothing started: bytes %d rows %d" % (ph.last, len(idle["data"].get("changed") or [])))
 pre = tree(c)
@@ -140,4 +150,34 @@ if got:
         weight(scr, ["id", "active_pane", "zoomed_pane", "layout", "columns"]),
         weight(pns, ["id", "resource_id", "active_tab", "focused_at"]),
         sum(len(json.dumps(w, separators=(",", ":"))) for w in got) / len(got)))
+up2 = ph2.call("list-workspaces", since=cur2, limit=80)
+ud2 = up2.get("data", {}); got2 = ud2.get("changed") or ud2.get("workspaces") or []
+print("CAP v2 catch-up since the snapshot: ok %s bytes %d rows %d since_stale %s" % (up2.get("ok"), ph2.last, len(got2), ud2.get("since_stale")))
+# One row before and after its lazy start, as each reader gets it (a fresh first page each).
+started = {w["id"] for w in third}
+for label, extra, parked in (("v1", [], parked1), ("v2", ["list-workspaces-slim-v2"], parked2)):
+    f = Conn(sock); f.call("set-client-info", name="iPhone", kind="ios", capabilities=caps + extra)
+    now = {w["id"]: w for w in f.call("list-workspaces", limit=80, snapshot=True)["data"].get("workspaces", [])}
+    both = [i for i in parked if i in now and i in started]
+    still = [i for i in parked if i in now and i not in started]
+    if not both: print("CAP", label, "no started row on the first page"); continue
+    avg = lambda ids, rows: sum(size(rows[i]) for i in ids) / max(len(ids), 1)
+    print("CAP %s row bytes: parked %.0f -> started %.0f over %d rows (rows that differ %d); never started %.0f -> %.0f over %d rows (differ %d)" % (
+        label, avg(both, parked), avg(both, now), len(both), sum(parked[i] != now[i] for i in both),
+        avg(still, parked), avg(still, now), len(still), sum(parked[i] != now[i] for i in still)))
+    i = both[0]
+    print("CAP %s tab parked : %s" % (label, json.dumps(first_tab(parked[i]), separators=(",", ":"))))
+    print("CAP %s tab started: %s" % (label, json.dumps(first_tab(now[i]), separators=(",", ":"))))
+# `terminal-by-tab-v1`: the v2 reader's tab id finds the terminal that started after its list.
+tab = first_tab(parked2[[i for i in parked2 if i in started][0]]) if any(i in started for i in parked2) else None
+if tab:
+    r = ph2.call("resolve-terminal", tab=tab["tab_resource_id"]); rd = r.get("data") or {}
+    print("CAP resolve-terminal by tab: ok %s surface %s (row's %s) lifecycle %s terminal_id %s tabs %s error %s" % (
+        r.get("ok"), rd.get("surface"), tab.get("surface"), rd.get("lifecycle"), bool(rd.get("terminal_id")), rd.get("tabs"), r.get("error")))
+    never = [parked2[i] for i in parked2 if i not in started]
+    if never:
+        n = ph2.call("resolve-terminal", tab=first_tab(never[0])["tab_resource_id"]); nd = n.get("data") or {}
+        print("CAP resolve-terminal by tab, shell not started: ok %s surface %s lifecycle %s error %s" % (n.get("ok"), nd.get("surface"), nd.get("lifecycle"), n.get("error")))
+    x = ph2.call("close-terminal", tab=tab["tab_resource_id"]); xd = x.get("data") or {}
+    print("CAP close-terminal by tab: ok %s closed %s same terminal %s error %s" % (x.get("ok"), xd.get("closed"), xd.get("terminal_id") == rd.get("terminal_id"), x.get("error")))
 os.kill(p.pid, signal.SIGKILL)

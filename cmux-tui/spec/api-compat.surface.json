@@ -14083,9 +14083,13 @@
         "ty": "string",
         "nullable": true
       },
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       },
       "/terminal_incarnation": {
         "ty": "string",
@@ -17987,9 +17991,13 @@
       }
     },
     "request:resolve-terminal": {
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       }
     },
     "request:restart-tab": {
@@ -28274,6 +28282,12 @@
         "nullable": true
       },
       "/data/tab_id": {
+        "ty": "string"
+      },
+      "/data/tabs": {
+        "ty": "array"
+      },
+      "/data/tabs/*": {
         "ty": "string"
       },
       "/data/terminal_id": {

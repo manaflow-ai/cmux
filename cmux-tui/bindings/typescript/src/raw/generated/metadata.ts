@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b" as const;
+export const SDK_IR_SHA256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -546,7 +546,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 9,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "tab": {
+        "since": 12,
+        "capability": "terminal-by-tab-v1"
+      }
+    },
     "stream": null,
     "constraints": []
   },
@@ -2963,7 +2968,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 9,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "tab": {
+        "since": 12,
+        "capability": "terminal-by-tab-v1"
+      }
+    },
     "stream": null,
     "constraints": []
   },
@@ -11321,6 +11331,19 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "string"
+        }
+      },
+      "tabs": {
+        "capability": "terminal-by-tab-v1",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "items": {
+            "kind": "scalar",
+            "name": "string"
+          },
+          "kind": "array"
         }
       },
       "terminal_id": {
@@ -19782,7 +19805,8 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "constraints": [
-        "origin and mutation_id are either both present or both absent."
+        "origin and mutation_id are either both present or both absent.",
+        "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
       ],
       "fields": {
         "expected_generation": {
@@ -19824,9 +19848,27 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "string"
           }
         },
+        "tab": {
+          "capability": "terminal-by-tab-v1",
+          "constraints": [
+            {
+              "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1",
+              "pattern": "^tab_[0-9a-f]{32}$"
+            }
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "terminal_id": {
-          "nullable": false,
-          "presence": "required",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
           "type": {
             "kind": "scalar",
             "name": "string"
@@ -29926,7 +29968,27 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
   "resolve-terminal": {
     "request": {
       "additional_properties": false,
+      "constraints": [
+        "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
+      ],
       "fields": {
+        "tab": {
+          "capability": "terminal-by-tab-v1",
+          "constraints": [
+            {
+              "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1",
+              "pattern": "^tab_[0-9a-f]{32}$"
+            }
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "terminal_id": {
           "constraints": [
             {
@@ -29934,8 +29996,9 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
               "pattern": "^(term_)?[0-9a-f]{32}$"
             }
           ],
-          "nullable": false,
-          "presence": "required",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
           "type": {
             "kind": "scalar",
             "name": "string"

@@ -8988,6 +8988,11 @@ Result<Json> Codec<ResolveTerminalResult>::encode(const ResolveTerminalResult& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("tab_id", std::move(encoded).value());
     }
+    if (value.tabs) {
+        auto encoded = encode_value(*value.tabs);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("tabs", std::move(encoded).value());
+    }
     auto encoded_terminal_id = encode_value(value.terminal_id);
     if (!encoded_terminal_id) return std::move(encoded_terminal_id).error();
     object.emplace("terminal_id", std::move(encoded_terminal_id).value());
@@ -9103,6 +9108,12 @@ Result<ResolveTerminalResult> Codec<ResolveTerminalResult>::decode(const Json& v
         auto decoded = decode_value<std::string>(*field_tab_id);
         if (!decoded) return std::move(decoded).error();
         result.tab_id = std::move(decoded).value();
+    }
+    const Json* field_tabs = value.find("tabs");
+    if (field_tabs) {
+        auto decoded = decode_value<std::vector<std::string>>(*field_tabs);
+        if (!decoded) return std::move(decoded).error();
+        result.tabs = std::move(decoded).value();
     }
     const Json* field_terminal_id = value.find("terminal_id");
     if (!field_terminal_id) {
@@ -21604,9 +21615,16 @@ Result<Json> Codec<CloseTerminalRequest>::encode(const CloseTerminalRequest& val
         if (!encoded) return std::move(encoded).error();
         object.emplace("origin", std::move(encoded).value());
     }
-    auto encoded_terminal_id = encode_value(value.terminal_id);
-    if (!encoded_terminal_id) return std::move(encoded_terminal_id).error();
-    object.emplace("terminal_id", std::move(encoded_terminal_id).value());
+    if (!value.tab.is_absent()) {
+        auto encoded = encode_value(value.tab);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("tab", std::move(encoded).value());
+    }
+    if (!value.terminal_id.is_absent()) {
+        auto encoded = encode_value(value.terminal_id);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("terminal_id", std::move(encoded).value());
+    }
     if (!value.terminal_incarnation.is_absent()) {
         auto encoded = encode_value(value.terminal_incarnation);
         if (!encoded) return std::move(encoded).error();
@@ -21662,14 +21680,25 @@ Result<CloseTerminalRequest> Codec<CloseTerminalRequest>::decode(const Json& val
             result.origin = Field<std::string>(std::move(decoded).value());
         }
     }
-    const Json* field_terminal_id = value.find("terminal_id");
-    if (!field_terminal_id) {
-        return make_error(ErrorCode::decode, "missing required field 'terminal_id'");
+    const Json* field_tab = value.find("tab");
+    if (field_tab) {
+        if (field_tab->is_null()) {
+            result.tab = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_tab);
+            if (!decoded) return std::move(decoded).error();
+            result.tab = Field<std::string>(std::move(decoded).value());
+        }
     }
+    const Json* field_terminal_id = value.find("terminal_id");
     if (field_terminal_id) {
-        auto decoded = decode_value<std::string>(*field_terminal_id);
-        if (!decoded) return std::move(decoded).error();
-        result.terminal_id = std::move(decoded).value();
+        if (field_terminal_id->is_null()) {
+            result.terminal_id = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_terminal_id);
+            if (!decoded) return std::move(decoded).error();
+            result.terminal_id = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_terminal_incarnation = value.find("terminal_incarnation");
     if (field_terminal_incarnation) {
@@ -35662,9 +35691,16 @@ Result<ResizeSurfaceRequest> Codec<ResizeSurfaceRequest>::decode(const Json& val
 Result<Json> Codec<ResolveTerminalRequest>::encode(const ResolveTerminalRequest& value) {
     (void)value;
     Json::Object object;
-    auto encoded_terminal_id = encode_value(value.terminal_id);
-    if (!encoded_terminal_id) return std::move(encoded_terminal_id).error();
-    object.emplace("terminal_id", std::move(encoded_terminal_id).value());
+    if (!value.tab.is_absent()) {
+        auto encoded = encode_value(value.tab);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("tab", std::move(encoded).value());
+    }
+    if (!value.terminal_id.is_absent()) {
+        auto encoded = encode_value(value.terminal_id);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("terminal_id", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -35672,14 +35708,25 @@ Result<ResolveTerminalRequest> Codec<ResolveTerminalRequest>::decode(const Json&
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     ResolveTerminalRequest result{};
-    const Json* field_terminal_id = value.find("terminal_id");
-    if (!field_terminal_id) {
-        return make_error(ErrorCode::decode, "missing required field 'terminal_id'");
+    const Json* field_tab = value.find("tab");
+    if (field_tab) {
+        if (field_tab->is_null()) {
+            result.tab = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_tab);
+            if (!decoded) return std::move(decoded).error();
+            result.tab = Field<std::string>(std::move(decoded).value());
+        }
     }
+    const Json* field_terminal_id = value.find("terminal_id");
     if (field_terminal_id) {
-        auto decoded = decode_value<std::string>(*field_terminal_id);
-        if (!decoded) return std::move(decoded).error();
-        result.terminal_id = std::move(decoded).value();
+        if (field_terminal_id->is_null()) {
+            result.terminal_id = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_terminal_id);
+            if (!decoded) return std::move(decoded).error();
+            result.terminal_id = Field<std::string>(std::move(decoded).value());
+        }
     }
     return result;
 }
@@ -50983,6 +51030,9 @@ constexpr std::array<CommandFieldRequirement, 2> kCommand32FieldRequirements{{
     {"close_sizing", 0U, "close-sizing-policy-v1"},
     {"reason", 0U, "close-reason-v1"},
 }};
+constexpr std::array<CommandFieldRequirement, 1> kCommand33FieldRequirements{{
+    {"tab", 12U, "terminal-by-tab-v1"},
+}};
 constexpr std::array<CommandFieldRequirement, 8> kCommand34FieldRequirements{{
     {"end_terminals", 12U, "batch-close-v1"},
     {"expected_generation", 7U, ""},
@@ -51139,6 +51189,9 @@ constexpr std::array<CommandFieldRequirement, 2> kCommand230FieldRequirements{{
     {"identity", 12U, "shared-sizing-v1"},
     {"view", 12U, "shared-sizing-v1"},
 }};
+constexpr std::array<CommandFieldRequirement, 1> kCommand232FieldRequirements{{
+    {"tab", 12U, "terminal-by-tab-v1"},
+}};
 constexpr std::array<CommandFieldRequirement, 1> kCommand234FieldRequirements{{
     {"key", 9U, ""},
 }};
@@ -51270,7 +51323,7 @@ constexpr std::array<CommandMetadata, 319> kCommands{{
     {"close-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand30FieldRequirements)},
     {"close-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand31FieldRequirements)},
     {"close-tabs", "control", 12U, "batch-close-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand32FieldRequirements)},
-    {"close-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"close-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand33FieldRequirements)},
     {"close-workspace", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand34FieldRequirements)},
     {"cloud-attachment-link", "local-admin", 12U, "cloud-attachments-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"cloud-attachment-read", "local-admin", 12U, "cloud-attachments-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -51469,7 +51522,7 @@ constexpr std::array<CommandMetadata, 319> kCommands{{
     {"report-focus", "control", 12U, "client-focus-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"resize-attached-view", "frontend", 10U, "view-attachment-lease-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand230FieldRequirements)},
     {"resize-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"resolve-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"resolve-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand232FieldRequirements)},
     {"restart-tab", "control", 12U, "tab-restart-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"run", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand234FieldRequirements)},
     {"save-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},

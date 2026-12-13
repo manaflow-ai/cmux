@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
+IR_SHA256 = '73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360'
 
 
 @dataclass(frozen=True)
@@ -493,6 +493,7 @@ COMMANDS = {
             'expected_revision': CommandFieldMetadata(None, None),
             'mutation_id': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
             'terminal_incarnation': CommandFieldMetadata(None, None),
         },
@@ -3168,6 +3169,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
         },
     ),

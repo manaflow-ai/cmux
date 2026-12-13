@@ -195,7 +195,7 @@ pub(super) struct MessageWriter {
     /// a follow (server/message_writer/long_connection.rs).
     pub(super) long: Arc<long_connection::LongGate>,
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
-    /// 0 whole, 1 without empty fields, 2 slim.
+    /// 0 whole, 1 without empty fields, 2 slim, 3 the second slim row.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
     /// The `list-workspaces` snapshot this connection took last (`list-workspaces-snapshot-v1`,
     /// server/list_workspaces_snapshot.rs): its next one replaces it. It outlives the
@@ -212,6 +212,7 @@ impl MessageWriter {
     /// The shape of this connection's `list-workspaces` rows (server/list_workspaces_page.rs).
     pub(super) fn row_shape(&self) -> super::tree_json::RowShape {
         match self.row_shape.load(Ordering::Acquire) {
+            3 => super::tree_json::RowShape::Slim2,
             2 => super::tree_json::RowShape::Slim,
             1 => super::tree_json::RowShape::OmitEmpty,
             _ => super::tree_json::RowShape::Full,
@@ -233,6 +234,7 @@ impl MessageWriter {
             super::tree_json::RowShape::Full => 0,
             super::tree_json::RowShape::OmitEmpty => 1,
             super::tree_json::RowShape::Slim => 2,
+            super::tree_json::RowShape::Slim2 => 3,
         };
         self.row_shape.store(value, Ordering::Release);
     }

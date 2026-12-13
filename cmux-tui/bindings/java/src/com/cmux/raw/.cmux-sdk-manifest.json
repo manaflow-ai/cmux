@@ -512,8 +512,8 @@
     },
     {
       "path": "CloseTerminalRequest.java",
-      "sha256": "30578b547046e5a669fa0a38ca79d26b15b0e7d840aa24cb4da6d85d9083bf8b",
-      "size": 6112
+      "sha256": "f8489b12451dc541c9e23455e992c615f3dc0bc64fedb87837bca48961150159",
+      "size": 6626
     },
     {
       "path": "CloseTerminalResult.java",
@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
-      "size": 89714
+      "sha256": "a2f4bb266275dd54446d854895c0f4c558a7c190a9ff6c042555be547ea427a6",
+      "size": 89860
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
+      "sha256": "5b50bfda4216216a155d38ad147e2ede2cf80cee06b970a9820eb780b514fa46",
       "size": 8753
     },
     {
@@ -2682,13 +2682,13 @@
     },
     {
       "path": "ResolveTerminalRequest.java",
-      "sha256": "8e131b51b3498c3fde261c7c3ede00d6e02064077034b58baf71456dbb991da4",
-      "size": 2150
+      "sha256": "adeb53be377b426ff0a33a4f765bf10a430626fced6c34d4d6b7a55b23181376",
+      "size": 2666
     },
     {
       "path": "ResolveTerminalResult.java",
-      "sha256": "9921ae32c0b5d28561049237c148d90ff740bd7be027f1aa4b0a1032865c190a",
-      "size": 12610
+      "sha256": "0d96f3b70f36920b5dd549c83830c641febf16d6bfeb1a6633800bba13716991",
+      "size": 13288
     },
     {
       "path": "ResourceSelectors.java",
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

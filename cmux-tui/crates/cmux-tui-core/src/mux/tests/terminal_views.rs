@@ -270,6 +270,39 @@ fn resolve_terminal_accepts_the_public_id_of_a_detached_terminal() {
     assert_eq!(resolved.surface, None);
 }
 
+#[cfg(unix)]
+/// A phone that reads the second slim row (`list-workspaces-slim-v2`) holds no terminal id: it
+/// names a tab's terminal by the tab (`terminal-by-tab-v1`). The tab resolves to its own slot,
+/// its terminal, and every tab that shows that terminal.
+#[test]
+fn a_tab_resolves_to_its_slot_its_terminal_and_the_tabs_that_show_it() {
+    let mux = test_mux();
+    let source = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let tab_of = |surface: SurfaceId| {
+        mux.with_state(|state| state.resource_indexes.tab_ids[&surface].as_str().to_string())
+    };
+    let tab = tab_of(source.id);
+    let public_id = source.terminal_public_id().cloned().unwrap();
+    let alone = mux.terminal_of_tab(&tab).expect("the tab shows a terminal");
+    assert_eq!(alone.surface, source.id);
+    assert_eq!(alone.terminal, public_id.as_str());
+    assert_eq!(alone.tabs, [tab.clone()]);
+
+    let projected = projected_terminal_view(&mux, &source);
+    let second = tab_of(projected.id);
+    let shared = mux.terminal_of_tab(&second).expect("the second view's tab");
+    assert_eq!(shared.surface, projected.id);
+    assert_eq!(shared.terminal, public_id.as_str());
+    let mut tabs = shared.tabs.clone();
+    tabs.sort();
+    let mut both = vec![tab, second];
+    both.sort();
+    assert_eq!(tabs, both, "both tabs show it");
+
+    assert_eq!(mux.terminal_of_tab(&format!("tab_{:032x}", 0xdead_u64)), None, "an unknown tab");
+    assert_eq!(mux.terminal_of_tab("not a tab id"), None);
+}
+
 #[test]
 fn hosted_terminal_exit_atomically_detaches_every_projected_view() {
     let mux = test_mux();

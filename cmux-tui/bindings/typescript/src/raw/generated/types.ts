@@ -1109,6 +1109,7 @@ export type ResolveTerminalResult = {
   "screen_id"?: string;
   "surface": (Id) | null;
   "tab_id"?: string;
+  "tabs"?: Array<string>;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
   "terminal_resource_id"?: string;

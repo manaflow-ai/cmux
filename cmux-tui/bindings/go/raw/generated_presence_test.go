@@ -5099,6 +5099,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "tab_id", true, "\"value\"")
 	})
+	t.Run("ResolveTerminalResult.Tabs", func(t *testing.T) {
+		var missing ResolveTerminalResult
+		if err := json.Unmarshal([]byte("{\"exit\":null,\"generation\":\"value\",\"launch_spec\":{\"value\":true},\"lifecycle\":\"launching\",\"registry_id\":\"value\",\"surface\":null,\"terminal_id\":\"value\",\"terminal_incarnation\":null,\"terminal_revision\":1,\"workspace_key\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Tabs != nil {
+			t.Fatal("Tabs did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "tabs", false, "")
+		var nullValue ResolveTerminalResult
+		if err := json.Unmarshal([]byte("{\"exit\":null,\"generation\":\"value\",\"launch_spec\":{\"value\":true},\"lifecycle\":\"launching\",\"registry_id\":\"value\",\"surface\":null,\"terminal_id\":\"value\",\"terminal_incarnation\":null,\"terminal_revision\":1,\"workspace_key\":\"value\",\"tabs\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field tabs accepted null")
+		}
+		var presentValue ResolveTerminalResult
+		if err := json.Unmarshal([]byte("{\"exit\":null,\"generation\":\"value\",\"launch_spec\":{\"value\":true},\"lifecycle\":\"launching\",\"registry_id\":\"value\",\"surface\":null,\"terminal_id\":\"value\",\"terminal_incarnation\":null,\"terminal_revision\":1,\"workspace_key\":\"value\",\"tabs\":[]}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Tabs == nil {
+			t.Fatal("Tabs lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "tabs", true, "[]")
+	})
 	t.Run("ResolveTerminalResult.TerminalIncarnation", func(t *testing.T) {
 		var missing ResolveTerminalResult
 		if err := json.Unmarshal([]byte("{\"exit\":null,\"generation\":\"value\",\"launch_spec\":{\"value\":true},\"lifecycle\":\"launching\",\"registry_id\":\"value\",\"surface\":null,\"terminal_id\":\"value\",\"terminal_revision\":1,\"workspace_key\":\"value\"}"), &missing); err == nil {
@@ -13969,7 +13991,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 	})
 	t.Run("CloseTerminalRequest.ExpectedGeneration", func(t *testing.T) {
 		var missing CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &missing); err != nil {
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
 			t.Fatal(err)
 		}
 		if !missing.ExpectedGeneration.IsAbsent() {
@@ -13977,7 +13999,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, missing, "expected_generation", false, "")
 		var nullValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"expected_generation\":null}"), &nullValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"expected_generation\":null}"), &nullValue); err != nil {
 			t.Fatal(err)
 		}
 		if !nullValue.ExpectedGeneration.IsNull() {
@@ -13985,7 +14007,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, nullValue, "expected_generation", true, "null")
 		var presentValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"expected_generation\":\"value\"}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"expected_generation\":\"value\"}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := presentValue.ExpectedGeneration.Get(); !ok {
@@ -13995,7 +14017,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 	})
 	t.Run("CloseTerminalRequest.ExpectedRevision", func(t *testing.T) {
 		var missing CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &missing); err != nil {
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
 			t.Fatal(err)
 		}
 		if !missing.ExpectedRevision.IsAbsent() {
@@ -14003,7 +14025,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, missing, "expected_revision", false, "")
 		var nullValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"expected_revision\":null}"), &nullValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"expected_revision\":null}"), &nullValue); err != nil {
 			t.Fatal(err)
 		}
 		if !nullValue.ExpectedRevision.IsNull() {
@@ -14011,7 +14033,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, nullValue, "expected_revision", true, "null")
 		var presentValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"expected_revision\":1}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"expected_revision\":1}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := presentValue.ExpectedRevision.Get(); !ok {
@@ -14021,7 +14043,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 	})
 	t.Run("CloseTerminalRequest.MutationID", func(t *testing.T) {
 		var missing CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &missing); err != nil {
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
 			t.Fatal(err)
 		}
 		if !missing.MutationID.IsAbsent() {
@@ -14029,7 +14051,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, missing, "mutation_id", false, "")
 		var nullValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"mutation_id\":null}"), &nullValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"mutation_id\":null}"), &nullValue); err != nil {
 			t.Fatal(err)
 		}
 		if !nullValue.MutationID.IsNull() {
@@ -14037,7 +14059,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, nullValue, "mutation_id", true, "null")
 		var presentValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"mutation_id\":\"value\"}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"mutation_id\":\"value\"}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := presentValue.MutationID.Get(); !ok {
@@ -14047,7 +14069,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 	})
 	t.Run("CloseTerminalRequest.Origin", func(t *testing.T) {
 		var missing CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &missing); err != nil {
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
 			t.Fatal(err)
 		}
 		if !missing.Origin.IsAbsent() {
@@ -14055,7 +14077,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, missing, "origin", false, "")
 		var nullValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"origin\":null}"), &nullValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"origin\":null}"), &nullValue); err != nil {
 			t.Fatal(err)
 		}
 		if !nullValue.Origin.IsNull() {
@@ -14063,7 +14085,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, nullValue, "origin", true, "null")
 		var presentValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"origin\":\"value\"}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"origin\":\"value\"}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := presentValue.Origin.Get(); !ok {
@@ -14071,9 +14093,61 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
 	})
+	t.Run("CloseTerminalRequest.Tab", func(t *testing.T) {
+		var missing CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Tab.IsAbsent() {
+			t.Fatal("Tab did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "tab", false, "")
+		var nullValue CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{\"tab\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Tab.IsNull() {
+			t.Fatal("Tab did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "tab", true, "null")
+		var presentValue CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{\"tab\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Tab.Get(); !ok {
+			t.Fatal("Tab did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "tab", true, "\"value\"")
+	})
+	t.Run("CloseTerminalRequest.TerminalID", func(t *testing.T) {
+		var missing CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue CloseTerminalRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
+	})
 	t.Run("CloseTerminalRequest.TerminalIncarnation", func(t *testing.T) {
 		var missing CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &missing); err != nil {
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
 			t.Fatal(err)
 		}
 		if !missing.TerminalIncarnation.IsAbsent() {
@@ -14081,7 +14155,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, missing, "terminal_incarnation", false, "")
 		var nullValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"terminal_incarnation\":null}"), &nullValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"terminal_incarnation\":null}"), &nullValue); err != nil {
 			t.Fatal(err)
 		}
 		if !nullValue.TerminalIncarnation.IsNull() {
@@ -14089,7 +14163,7 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, nullValue, "terminal_incarnation", true, "null")
 		var presentValue CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\",\"terminal_incarnation\":\"value\"}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"terminal_incarnation\":\"value\"}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := presentValue.TerminalIncarnation.Get(); !ok {
@@ -14200,6 +14274,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Origin did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
+	})
+	t.Run("CloseTerminalOptions.Tab", func(t *testing.T) {
+		var missing CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Tab.IsAbsent() {
+			t.Fatal("Tab did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "tab", false, "")
+		var nullValue CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{\"tab\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Tab.IsNull() {
+			t.Fatal("Tab did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "tab", true, "null")
+		var presentValue CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{\"tab\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Tab.Get(); !ok {
+			t.Fatal("Tab did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "tab", true, "\"value\"")
+	})
+	t.Run("CloseTerminalOptions.TerminalID", func(t *testing.T) {
+		var missing CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue CloseTerminalOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
 	})
 	t.Run("CloseTerminalOptions.TerminalIncarnation", func(t *testing.T) {
 		var missing CloseTerminalOptions
@@ -36903,6 +37029,110 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "view", true, "\"value\"")
 	})
+	t.Run("ResolveTerminalRequest.Tab", func(t *testing.T) {
+		var missing ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Tab.IsAbsent() {
+			t.Fatal("Tab did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "tab", false, "")
+		var nullValue ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{\"tab\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Tab.IsNull() {
+			t.Fatal("Tab did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "tab", true, "null")
+		var presentValue ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{\"tab\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Tab.Get(); !ok {
+			t.Fatal("Tab did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "tab", true, "\"value\"")
+	})
+	t.Run("ResolveTerminalRequest.TerminalID", func(t *testing.T) {
+		var missing ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue ResolveTerminalRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
+	})
+	t.Run("ResolveTerminalOptions.Tab", func(t *testing.T) {
+		var missing ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Tab.IsAbsent() {
+			t.Fatal("Tab did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "tab", false, "")
+		var nullValue ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{\"tab\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Tab.IsNull() {
+			t.Fatal("Tab did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "tab", true, "null")
+		var presentValue ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{\"tab\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Tab.Get(); !ok {
+			t.Fatal("Tab did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "tab", true, "\"value\"")
+	})
+	t.Run("ResolveTerminalOptions.TerminalID", func(t *testing.T) {
+		var missing ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue ResolveTerminalOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
+	})
 	t.Run("RunRequest.Argv", func(t *testing.T) {
 		var missing RunRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -55804,12 +56034,6 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field surfaces decoded successfully")
 		}
 	})
-	t.Run("CloseTerminalRequest.TerminalID", func(t *testing.T) {
-		var decoded CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
-			t.Fatal("missing required field terminal_id decoded successfully")
-		}
-	})
 	t.Run("CloudAttachmentLinkRequest.Conversation", func(t *testing.T) {
 		var decoded CloudAttachmentLinkRequest
 		if err := json.Unmarshal([]byte("{\"hash\":\"value\"}"), &decoded); err == nil {
@@ -57842,12 +58066,6 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 		var decoded ResizeSurfaceRequest
 		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1}"), &decoded); err == nil {
 			t.Fatal("missing required field surface decoded successfully")
-		}
-	})
-	t.Run("ResolveTerminalRequest.TerminalID", func(t *testing.T) {
-		var decoded ResolveTerminalRequest
-		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
-			t.Fatal("missing required field terminal_id decoded successfully")
 		}
 	})
 	t.Run("RestartTabRequest.Surface", func(t *testing.T) {
@@ -65191,12 +65409,6 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field surfaces accepted null")
 		}
 	})
-	t.Run("CloseTerminalRequest.TerminalID", func(t *testing.T) {
-		var decoded CloseTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field terminal_id accepted null")
-		}
-	})
 	t.Run("CloudAttachmentLinkRequest.Conversation", func(t *testing.T) {
 		var decoded CloudAttachmentLinkRequest
 		if err := json.Unmarshal([]byte("{\"conversation\":null,\"hash\":\"value\"}"), &decoded); err == nil {
@@ -67127,12 +67339,6 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded ResizeSurfaceRequest
 		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field surface accepted null")
-		}
-	})
-	t.Run("ResolveTerminalRequest.TerminalID", func(t *testing.T) {
-		var decoded ResolveTerminalRequest
-		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &decoded); err == nil {
-			t.Fatal("required non-nullable field terminal_id accepted null")
 		}
 	})
 	t.Run("RestartTabRequest.Surface", func(t *testing.T) {
@@ -71755,12 +71961,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2025
-	generatedOptionalNullableFieldCount    = 1402
+	generatedFieldShapeCount               = 2034
+	generatedOptionalNullableFieldCount    = 1410
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 442
-	generatedRequiredFieldCount            = 1685
-	generatedRequiredNonnullableFieldCount = 1504
+	generatedOptionalNonnullableFieldCount = 443
+	generatedRequiredFieldCount            = 1683
+	generatedRequiredNonnullableFieldCount = 1502
 	generatedConstrainedFieldCount         = 149
 	generatedEncodedConstrainedFieldCount  = 149
 )

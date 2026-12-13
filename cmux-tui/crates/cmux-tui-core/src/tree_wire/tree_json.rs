@@ -363,13 +363,16 @@ pub(crate) fn workspaces_json_at(
 /// The shape of the `list-workspaces` rows a connection reads (server/list_workspaces_page.rs):
 /// the whole row, the row without its empty fields (`list-workspaces-omit-empty-v1`), or the slim
 /// row (`list-workspaces-slim-v1`): without its empty fields and without the fields no phone
-/// reads (`slim_fields`). Tree deltas are always the whole shape.
+/// reads (`slim_fields`), or the second slim row (`list-workspaces-slim-v2`, [`slim2_fields`]):
+/// also without each terminal's identity, and with a parked tab as the tab it becomes. Tree
+/// deltas are always the whole shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RowShape {
     #[default]
     Full,
     OmitEmpty,
     Slim,
+    Slim2,
 }
 
 impl RowShape {
@@ -379,6 +382,10 @@ impl RowShape {
             Self::OmitEmpty => omit_empty_fields(workspace),
             Self::Slim => {
                 slim_fields(workspace);
+                omit_empty_fields(workspace);
+            }
+            Self::Slim2 => {
+                slim2_fields(workspace);
                 omit_empty_fields(workspace);
             }
         }
@@ -448,6 +455,16 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
             }
         }
     }
+}
+
+/// Not written yet: the second slim row is the first.
+pub(crate) fn slim2_fields(workspace: &mut Value) {
+    slim_fields(workspace);
+}
+
+/// Not written yet: the first slim row's digest.
+pub(crate) fn slim2_digest(workspace: &Value) -> u64 {
+    slim_digest(workspace)
 }
 
 /// A digest of the fields of `workspace` (a whole `list-workspaces` row) that its slim row keeps

@@ -6096,6 +6096,19 @@
      "nullable": false,
      "since": 12,
      "capability": "terminal-public-ids-v1"
+    },
+    "tabs": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "scalar",
+       "name": "string"
+      }
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "terminal-by-tab-v1"
     }
    },
    "additional_properties": false
@@ -6708,7 +6721,7 @@
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+     "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
     },
     "state": {
      "type": {
@@ -15112,17 +15125,38 @@
        "kind": "scalar",
        "name": "string"
       },
-      "presence": "required",
-      "nullable": false,
+      "presence": "optional",
+      "nullable": true,
       "constraints": [
        {
         "pattern": "^(term_)?[0-9a-f]{32}$",
         "format": "terminal host id (UUIDv4 hex without dashes) or public term_ resource id"
        }
-      ]
+      ],
+      "default": null
+     },
+     "tab": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       {
+        "pattern": "^tab_[0-9a-f]{32}$",
+        "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1"
+       }
+      ],
+      "since": 12,
+      "capability": "terminal-by-tab-v1"
      }
     },
-    "additional_properties": false
+    "additional_properties": false,
+    "constraints": [
+     "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
+    ]
    },
    "result": {
     "kind": "ref",
@@ -15143,8 +15177,26 @@
        "kind": "scalar",
        "name": "string"
       },
-      "presence": "required",
-      "nullable": false
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "tab": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       {
+        "pattern": "^tab_[0-9a-f]{32}$",
+        "format": "public tab resource id (tab_resource_id); needs capability terminal-by-tab-v1"
+       }
+      ],
+      "since": 12,
+      "capability": "terminal-by-tab-v1"
      },
      "terminal_incarnation": {
       "type": {
@@ -15197,7 +15249,8 @@
     },
     "additional_properties": false,
     "constraints": [
-     "origin and mutation_id are either both present or both absent."
+     "origin and mutation_id are either both present or both absent.",
+     "Exactly one of terminal_id or tab is present; tab needs capability terminal-by-tab-v1."
     ]
    },
    "result": {
@@ -31591,7 +31644,7 @@
       "presence": "optional",
       "nullable": false,
       "since": 12,
-      "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+      "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
      },
      "state": {
       "type": {

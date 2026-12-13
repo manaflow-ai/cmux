@@ -1588,6 +1588,7 @@ class ResolveTerminalResult:
     pane_id: Union[str, MissingType] = field(default=MISSING)
     screen_id: Union[str, MissingType] = field(default=MISSING)
     tab_id: Union[str, MissingType] = field(default=MISSING)
+    tabs: Union[List[str], MissingType] = field(default=MISSING)
     terminal_resource_id: Union[str, MissingType] = field(default=MISSING)
     workspace_id: Union[str, MissingType] = field(default=MISSING)
 
@@ -3115,11 +3116,12 @@ class CloseTabsRequest:
 @dataclass(frozen=True)
 class CloseTerminalRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-terminal/request'
-    terminal_id: str
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
     expected_generation: Union[str, None, MissingType] = field(default=MISSING)
     expected_revision: Union[int, None, MissingType] = field(default=MISSING)
     mutation_id: Union[str, None, MissingType] = field(default=MISSING)
     origin: Union[str, None, MissingType] = field(default=MISSING)
+    tab: Union[str, None, MissingType] = field(default=MISSING)
     terminal_incarnation: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -5194,7 +5196,8 @@ class ResizeSurfaceRequest:
 @dataclass(frozen=True)
 class ResolveTerminalRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/resolve-terminal/request'
-    terminal_id: str
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+    tab: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)

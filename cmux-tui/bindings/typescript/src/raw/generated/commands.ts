@@ -370,7 +370,8 @@ export interface CloseTerminalRequest extends CmuxRequestBase {
   "expected_revision"?: (bigint) | null;
   "mutation_id"?: (string) | null;
   "origin"?: (string) | null;
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
 }
 
@@ -2440,7 +2441,8 @@ export interface ResizeSurfaceRequest extends CmuxRequestBase {
 /** Protocol v9; authority: control. */
 export interface ResolveTerminalRequest extends CmuxRequestBase {
   cmd: "resolve-terminal";
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
 }
 
 /** Protocol v12; authority: control. */

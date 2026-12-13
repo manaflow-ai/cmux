@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -2111,6 +2111,7 @@ pub const ResolveTerminalResult = struct {
     screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
     tab_id: ?[]const u8 = null,
+    tabs: ?[]const []const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
     terminal_resource_id: ?[]const u8 = null,
@@ -2122,6 +2123,7 @@ pub const ResolveTerminalResult = struct {
         "pane_id",
         "screen_id",
         "tab_id",
+        "tabs",
         "terminal_resource_id",
         "workspace_id",
     };
@@ -5028,7 +5030,8 @@ pub const CloseTerminalRequest = struct {
     expected_revision: wire.Field(u64) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
     origin: wire.Field([]const u8) = .absent,
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
 };
 
@@ -5040,6 +5043,9 @@ pub fn closeTerminal(client: anytype, request: CloseTerminalRequest) !wire.Decod
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );
@@ -9776,7 +9782,8 @@ pub fn resizeSurface(client: anytype, request: ResizeSurfaceRequest) !wire.Decod
 }
 
 pub const ResolveTerminalRequest = struct {
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
 };
 
 pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.Decoded(ResolveTerminalResult) {
@@ -9787,6 +9794,9 @@ pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.D
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );

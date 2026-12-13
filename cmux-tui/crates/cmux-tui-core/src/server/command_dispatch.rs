@@ -404,10 +404,11 @@ fn dispatch_command(
         Command::MintTerminalRendererByTerminal { terminal, ttl_ms } => {
             cmd_terminals::mint_terminal_renderer_by_terminal(mux, client, terminal, ttl_ms)
         }
-        Command::ResolveTerminal { terminal_id } => {
-            cmd_terminals::resolve_terminal(mux, terminal_id)
+        Command::ResolveTerminal { terminal_id, tab } => {
+            cmd_terminals::resolve_terminal(mux, terminal_id, tab)
         }
-        Command::CloseTerminal { terminal_id, terminal_incarnation, mutation } => {
+        Command::CloseTerminal { terminal_id, tab, terminal_incarnation, mutation } => {
+            let terminal_id = cmd_terminals::terminal_named(mux, terminal_id, tab)?;
             cmd_terminals::close_terminal(mux, client, terminal_id, terminal_incarnation, mutation)
         }
         Command::SetTerminalIdlePolicy { surface, terminal_id, idle_close_seconds } => {

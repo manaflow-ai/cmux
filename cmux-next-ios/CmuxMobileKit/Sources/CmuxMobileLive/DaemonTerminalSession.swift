@@ -59,6 +59,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public private(set) var surface: Int
     /// The Mac terminal's durable id (`terminal_id`, `term_…`), when known.
     public let terminalID: String?
+    /// The tab's durable id (`tab_resource_id`) when the Mac's list names no terminal for it (the
+    /// second slim row, `list-workspaces-slim-v2`): a reattach asks where the tab is by it.
+    public let tabResourceID: String?
     public private(set) var programName: String
     public private(set) var isAlternateScreen = false
     /// The Mac terminal's rows (`vt-state`, `resized`), else the size asked for.
@@ -363,6 +366,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public init(
         surface: Int,
         terminalID: String? = nil,
+        tabResourceID: String? = nil,
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
         clock: any Clock<Duration> = ContinuousClock(),
@@ -371,6 +375,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.tabResourceID = terminalID == nil ? tabResourceID : nil
         self.clock = clock
         instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
@@ -735,6 +740,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         case unknown
     }
 
+    /// What `resolve-terminal` is asked with: the terminal's id, else the tab's.
+    nonisolated static func resolveParams(terminalID: String?, tabResourceID: String?) -> [String: String]? {
+        if let terminalID { return ["terminal_id": terminalID] }
+        return nil
+    }
+
     static func resolved(_ reply: Data) -> Resolved {
         guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return .unknown }
         if object["ok"] as? Bool == false || object["error"] != nil {
@@ -891,12 +902,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // daemon that restarted numbers its surfaces again, and the old
             // number may now name another terminal (defect 2 of
             // verify/transport-verify-20261019.md).
-            if let terminalID, everAttached || attachRetries > 0 {
-                let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
+            // By the terminal's id, else by the tab (a list that names no terminal; a daemon
+            // without `terminal-by-tab-v1` refuses the field: `.unknown`, attach by number).
+            if let named = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID), everAttached || attachRetries > 0 {
+                let reply = try await client.request("resolve-terminal", params: named)
                 guard self.client === client else { return }
                 switch Self.resolved(reply) {
                 case .surface(let moved) where moved != surface:
-                    log.notice("surface \(self.surface, privacy: .public): terminal \(terminalID, privacy: .public) is now surface \(moved, privacy: .public)")
+                    log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) is now surface \(moved, privacy: .public)")
                     surface = moved
                     lineParser = DaemonTerminalEventParser(surface: moved)
                 case .exited(let code):
@@ -2177,9 +2190,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Whether a session attaches again on a new link: its surface is still
     /// listed, or its terminal is (on another surface after the Mac's daemon
     /// restarted; the reattach finds it by id). Before the tree is known, yes.
-    nonisolated public static func shouldReattach(surface: Int, terminalID: String?, tree: DaemonTree?) -> Bool {
+    nonisolated public static func shouldReattach(surface: Int, terminalID: String?, tabResourceID: String? = nil, tree: DaemonTree?) -> Bool {
         guard let tree else { return true }
         if tree.surfaces.values.contains(surface) { return true }
+        if let tabResourceID, tree.terminalTabs.values.contains(tabResourceID) { return true }
         guard let terminalID else { return false }
         return tree.terminals.values.contains { $0.resourceID == terminalID || $0.id == terminalID }
     }

@@ -1801,7 +1801,9 @@ public final class WorkspaceSync {
     nonisolated static func listCapabilities(_ defaults: UserDefaults = .standard) -> [String] {
         var words: [String] = []
         if defaults.string(forKey: "devswitch.workspaces.omitEmpty") != "off" { words.append(omitEmptyCapability) }
-        if defaults.string(forKey: "devswitch.workspaces.slim") != "off" { words.append(slimRowsCapability) }
+        let slim = defaults.string(forKey: "devswitch.workspaces.slim")
+        if slim != "off" { words.append(slimRowsCapability) }
+        // Both: a daemon that knows the second answers it, an older one the first.
         return words
     }
 
@@ -1815,6 +1817,14 @@ public final class WorkspaceSync {
     /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
     /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
     nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
+    /// The second slim row (cmux-tui `tree_json::slim2_fields`): the slim row without each terminal's identity
+    /// (`terminal_id`, `terminal_incarnation`, `terminal_resource_id`), `short_id` and `content_resource_id`, and with
+    /// a parked tab as the tab it becomes. A terminal the Mac starts lazily changes no row of it (after a daemon
+    /// restart those rows were 249 KB of catch-up for 1,002 workspaces). The phone names a tab's terminal by the
+    /// tab instead (`DaemonTree.terminalTabs`, `terminalByTabCapability`).
+    nonisolated static let slimRowsV2Capability = "list-workspaces-slim-v2"
+    /// The daemon's capability for `resolve-terminal {tab}`: where a tab is now and the terminal it shows.
+    nonisolated static let terminalByTabCapability = "terminal-by-tab-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"

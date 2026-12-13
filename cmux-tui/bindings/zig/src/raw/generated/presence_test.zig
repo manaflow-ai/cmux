@@ -302,6 +302,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "pane_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "screen_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "tab_id");
+    try expectExplicitNullRejected(protocol.ResolveTerminalResult, "tabs");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "terminal_resource_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "workspace_id");
     try expectExplicitNullRejected(protocol.RunResult, "pane_id");

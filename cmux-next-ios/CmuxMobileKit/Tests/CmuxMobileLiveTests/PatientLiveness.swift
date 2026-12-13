@@ -23,6 +23,7 @@ extension DaemonTerminalSession {
     static func patient(
         surface: Int,
         terminalID: String? = nil,
+        tabResourceID: String? = nil,
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
         clock: any Clock<Duration> = ContinuousClock(),
@@ -30,7 +31,7 @@ extension DaemonTerminalSession {
         openInput: (@Sendable () async throws -> DaemonClient)? = nil
     ) -> DaemonTerminalSession {
         let session = DaemonTerminalSession(
-            surface: surface, terminalID: terminalID, programName: programName,
+            surface: surface, terminalID: terminalID, tabResourceID: tabResourceID, programName: programName,
             clientInfo: clientInfo, clock: clock, open: open, openInput: openInput)
         session.livenessSendWait = patientLiveness
         session.livenessQuietWait = patientLiveness

@@ -96,7 +96,7 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
     public func closePane(_ pane: Int, in workspace: Workspace) async throws {
         let client = try self.client(for: pane, in: workspace)
         let tabs = (sync.tree?.tabPlaces ?? [:]).filter { $0.value.pane == pane }.map(\.key)
-        let terminals = sync.tree?.terminalsEndedByClosing(tabs) ?? []
+        let terminals = await terminalsEnded(byClosing: tabs, on: client)
         do {
             try WorkspaceSync.check(await client.request("close-pane", params: ["pane": pane]))
             await end(terminals, on: client)

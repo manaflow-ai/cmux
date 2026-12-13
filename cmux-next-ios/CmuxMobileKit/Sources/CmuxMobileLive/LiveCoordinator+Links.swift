@@ -389,7 +389,8 @@ extension LiveCoordinator {
         let tree = session.workspaces.tree
         for terminal in session.terminals {
             guard let terminalSession = terminal.session,
-                  DaemonTerminalSession.shouldReattach(surface: terminalSession.surface, terminalID: terminalSession.terminalID, tree: tree)
+                  DaemonTerminalSession.shouldReattach(surface: terminalSession.surface, terminalID: terminalSession.terminalID,
+                                                       tabResourceID: terminalSession.tabResourceID, tree: tree)
             else { continue }
             terminalSession.reconnect()
         }
@@ -1259,7 +1260,8 @@ extension LiveCoordinator {
             let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }
-        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: open, openInput: { [weak self] in
+        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, tabResourceID: owner.tree?.terminalTabs[tabID],
+                                             programName: program, clientInfo: info, open: open, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
             // can overtake `auth`: it opens only once pairing passed (review m6).
             guard let self, let owner = await self.session(macID: macID) else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }

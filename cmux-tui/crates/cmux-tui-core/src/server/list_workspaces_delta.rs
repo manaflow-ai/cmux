@@ -74,7 +74,7 @@ pub(super) fn list_workspaces_reply_delta_within(
         || super::list_workspaces_reply(mux),
         since,
         limit,
-        limit && shape == crate::tree_wire::tree_json::RowShape::Slim,
+        if limit { shape } else { crate::tree_wire::tree_json::RowShape::Full },
     )?;
     if limit {
         for row in reply.get_mut("changed").and_then(Value::as_array_mut).into_iter().flatten() {
