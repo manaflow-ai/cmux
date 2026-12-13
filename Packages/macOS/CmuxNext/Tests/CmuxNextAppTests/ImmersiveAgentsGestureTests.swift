@@ -15,7 +15,7 @@ import Testing
 
     private func agentsStage() -> (MockOnboardingServices, OnboardingHandoffRouter, ImmersiveOnboardingPageProvider) {
         let services = MockOnboardingServices()
-        let state = ImmersiveOnboardingState(model: OnboardingModel(services: services, step: .agents), host: nil, showDevBar: false)
+        let state = ImmersiveOnboardingState(model: OnboardingModel(services: services, step: .agents), host: nil)
         state.stage = .agents
         return (services, state.model.handoff, ImmersiveOnboardingPageProvider(state: state, surface: .overlay))
     }
