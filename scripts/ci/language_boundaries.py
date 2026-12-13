@@ -419,6 +419,12 @@ def _is_app(entry: dict, login_key: str) -> bool:
     return bool(entry.get("app")) or entry.get("type") != "User" or str(entry.get(login_key) or "").endswith("[bot]")
 
 
+def is_teammate(author: str | None, author_type: str | None) -> bool:
+    """A human teammate's own pull request is not held by the approval labels."""
+    return (author_type == "User" and bool(author) and author.casefold() != LEO.casefold()
+            and not author.casefold().endswith("[bot]"))
+
+
 def leo_approval(labels: list[str], events: list[dict], notes: list[dict]) -> tuple[bool, str]:
     """(approved, why). events: the PR's issue events ({event, label, actor, type, app}), oldest first. notes: its
     comments and reviews ({user, type, body, app, source}); a note with source `review` never approves."""
@@ -470,10 +476,13 @@ REACT_RULE = ("Lawrence, relayed by Leo (2026-11-11): \"also let's not move stuf
 
 
 def check(areas: list[Area], records: list[Record], labels: list[str], events: list[dict], notes: list[dict],
-          expected_files: int | None = None, port: ReactPort | None = None) -> tuple[int, list[str]]:
+          expected_files: int | None = None, port: ReactPort | None = None, author: str | None = None,
+          author_type: str | None = None) -> tuple[int, list[str]]:
     """(exit code, annotation lines). PORT is the manifest's `[[react_port]]` table (None: no React-port rule)."""
     approved, why = leo_approval(labels, events, notes)
+    teammate = is_teammate(author, author_type)
     paths = {r.path for r in records}
+    self_change = any(r.path in SELF_PATHS or r.old in SELF_PATHS for r in records)
     if expected_files is not None and len(records) < expected_files and not approved:
         return 1, [f"::error::The changed-file listing has {len(records)} files but the pull request changes "
                    f"{expected_files}; a boundary change may be past its end.",
@@ -489,6 +498,8 @@ def check(areas: list[Area], records: list[Record], labels: list[str], events: l
                           f"add {port.label} ({port_why}).", f"::error::{REACT_RULE}"]
     port_failed = any(line.startswith("::error::") for line in port_lines)
     found = violations(areas, records)
+    if teammate and not self_change:
+        return 0, [f"::notice::{author}'s own pull request passes without language-boundary labels."]
     if not found:
         if port_failed:
             return 1, port_lines + [f"next: talk to Lawrence or Leo, then they add {port.label}"]
@@ -518,6 +529,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--labels-json", default="[]", help="the pull request's label names, a JSON list")
     parser.add_argument("--events", type=Path, default=None, help="issue events, JSON lines {event,label,actor,type,app}")
     parser.add_argument("--notes", type=Path, default=None, help="comments and reviews, JSON lines {user,type,body,app,source}")
+    parser.add_argument("--author", default=None, help="the pull request author's login")
+    parser.add_argument("--author-type", default=None, help="the pull request author's GitHub account type")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--expected-files", type=int, default=None, help="the pull request's changed_files")
     args = parser.parse_args(argv)
@@ -537,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::Could not read the pull request's files, labels or history: {exc}")
         print("next: re-run this check; nothing was decided")
         return 3
-    code, lines = check(areas, records, labels, events, notes, args.expected_files, port)
+    code, lines = check(areas, records, labels, events, notes, args.expected_files, port, args.author, args.author_type)
     for line in lines:
         print(line)
     return code
