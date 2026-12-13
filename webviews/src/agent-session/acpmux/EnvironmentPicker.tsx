@@ -128,7 +128,7 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
       saved={undefined}
       runMode={undefined}
       offload={undefined}
-      moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind)}
+      moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind, false)}
       cloudDevices={false}
       cloudLastSeenAt={undefined}
       cloudOff

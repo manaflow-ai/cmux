@@ -13,12 +13,15 @@ import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
 import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 import { cloudReleaseAllowsMove, type HeaderMoveTargetKind } from "../header/headerState";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
-/// Cloud transfer actions are temporarily unavailable in every direction.
-export function offloadsOf(_moves: readonly string[]): OffloadKind[] {
-  return [];
+/// With cmux Cloud off by release flag there are no Cloud transfer directions.
+export function offloadsOf(moves: readonly string[]): OffloadKind[] {
+  return (["move", "bringBack"] as const).filter(
+    (kind) => releaseFlagOn("cloudRelease") && moves.includes(CONNECT_ACTIONS[kind]),
+  );
 }
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -36,7 +39,7 @@ export function sessionMachineMoves(
       : () => undefined;
   return {
     move: (kind) => {
-      if (!cloudReleaseAllowsMove(kind === "move" ? "local" : "cloud", kind === "move" ? "cloud" : "local")) {
+      if (!releaseFlagOn("cloudRelease")) {
         say?.(
           translate("composer.offloadNotRun", {
             action: translate(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
@@ -59,7 +62,7 @@ export function sessionMachineMoves(
       );
     },
     moveTo: (machine, targetKind) => {
-      if (!cloudReleaseAllowsMove(chatKind, targetKind)) {
+      if (!cloudReleaseAllowsMove(chatKind, targetKind, releaseFlagOn("cloudRelease"))) {
         say?.(translate("composer.offloadNotRun", { action: translate("composer.moveToMenu") }));
         return;
       }

@@ -4956,7 +4956,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       translate("composer.offloadNotRun", {
         action: translate(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
       });
-    if (!cloudReleaseAllowsMove(kind === "move" ? "local" : "cloud", kind === "move" ? "cloud" : "local")) {
+    if (!releaseFlagOn("cloudRelease")) {
       notices.transient(notRunText());
       return;
     }
@@ -4992,7 +4992,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     }
     const chatKind = chatMachineOf(snapshot.summary, undefined, snapshot.peerKinds, chatPlace(snapshot)).kind;
-    if (!cloudReleaseAllowsMove(chatKind, targetKind)) {
+    if (!cloudReleaseAllowsMove(chatKind, targetKind, releaseFlagOn("cloudRelease"))) {
       notices.transient(notRunText());
       return;
     }
@@ -9901,6 +9901,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const visibleMoveTargets = moveTargetsForCloudRelease(
     moveTargets,
     chatMachineOf(snapshot.summary, undefined, snapshot.peerKinds, chatPlace(snapshot)).kind,
+    cloudRelease,
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
