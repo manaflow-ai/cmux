@@ -614,6 +614,32 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
+        Command::Render { session, file, title } => {
+            let html = if file == "-" {
+                let mut buf = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+                buf
+            } else {
+                std::fs::read_to_string(&file)?
+            };
+            let client = connect(true).await?;
+            let id = crate::resolve::control_id(&client, &session).await?;
+            let mut params = json!({"sessionId": id, "html": html});
+            if let (Some(title), Some(obj)) = (&title, params.as_object_mut()) {
+                obj.insert("title".into(), json!(title));
+            }
+            let v = client.request("_acpmux/render_post", params).await?;
+            if json_out {
+                print_json(&v);
+            } else {
+                println!(
+                    "posted a {} byte page into {}",
+                    v["bytes"].as_u64().unwrap_or_default(),
+                    v["sessionId"].as_str().unwrap_or(&id)
+                );
+            }
+            Ok(())
+        }
         Command::Icon { session, icon } => {
             let client = connect(true).await?;
             let id = crate::resolve::control_id(&client, &session).await?;

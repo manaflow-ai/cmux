@@ -23911,6 +23911,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/render_post": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/report": {
       "/*untyped*": {
         "ty": "json",
@@ -40085,6 +40091,12 @@
       }
     },
     "response:_acpmux/rename": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/render_post": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

@@ -1251,6 +1251,9 @@
     "remote-pipe-v1": [
       "method:_acpmux/remote.pipe"
     ],
+    "render-post-v1": [
+      "method:_acpmux/render_post"
+    ],
     "send-fanout-v1": [
       "method:_acpmux/send_fanout"
     ],
