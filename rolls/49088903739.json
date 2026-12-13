@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49088903739",
+  "recorded_at": "2026-12-13T08:58:53Z",
+  "reason": "cmux-tui 2e62434c44a7 changes the image's cmux-tui (pinned 88a7d958b2d3)",
+  "dry_run": false,
+  "cmux_tui": "2e62434c44a712e70fcf6e0378691d9d4e96e3a9",
+  "fixes": [
+    {
+      "sha": "2e62434c44a712e70fcf6e0378691d9d4e96e3a9",
+      "mergedAt": "2026-12-13T08:27:06Z",
+      "subject": "cmux-next: provide scoped remote dogfood path for cmux-cua (#81889)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T08:58:53Z",
+    "snapshot_id": "sh-4b4c53f6869b4b239f11e0b802bec175",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49088903739): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a26ab01c568682892347322c0e9e0a1ce131b9f6",
+    "image": "cloud-native-auto-2e62434c-49088903739-1",
+    "revision": "ci-49088903739-1",
+    "at": "2026-12-13T08:58:53Z"
+  },
+  "rolled_back": false
+}
