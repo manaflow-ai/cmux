@@ -3,7 +3,8 @@ import CmuxNextWakeupsTestSupport
 import Testing
 
 /// A quit step never holds a quit (slow quit, 2026-10-20): a step that hangs costs the quit its limit,
-/// and the save steps run in their order, the window saves stopping right after the windows step.
+/// the browser records and window records save in that order, the window saves stopping right after the
+/// windows step, and the remaining saves run beside each other.
 @MainActor
 @Suite struct QuitStepLimiterTests {
     @Test func aStepThatEndsInTimeIsMarkedAsEnded() async {
@@ -48,20 +49,47 @@ import Testing
         )
     }
 
-    /// Review of #22919 at c0756ab: the person's own data saves first (browser records, the window
-    /// records, the sidebar, Home's drafts and unsent sends, the chat composers), the launch pictures
-    /// after them; the window saves stop right after the windows step. Cloud's network work starts
-    /// first and runs beside them, so it never delays a save.
+    /// Review of #22919 at c0756ab: the browser records and the window records save first; the window
+    /// saves stop right after the windows step. Cloud's network work starts first and runs beside them,
+    /// so it never delays a save. Every other save step runs after the window saves stopped.
     @Test func theSaveStepsRunInOrderAndStopTheWindowSavesAfterTheWindowsStep() async {
         var order: [String] = []
         var marks: [String] = []
         let limiter = QuitStepLimiter(mark: { marks.append($0) }, clock: ManualClock())
         await Self.steps({ order.append($0) }).run(limiter)
         #expect(order.contains("cloud"))
-        #expect(order.filter { $0 != "cloud" } == ["browser_records", "windows", "stop_saving_windows", "sidebar", "home_cache",
-                                                   "agent_composers", "terminal_frames", "agent_images", "remote_snapshots"])
-        #expect(marks == ["quit.browser_records", "quit.windows", "quit.sidebar", "quit.home_cache", "quit.agent_composers",
-                          "quit.terminal_frames", "quit.agent_images", "quit.remote_snapshots", "quit.cloud"])
+        let saves = order.filter { $0 != "cloud" }
+        let beside: Set = ["sidebar", "home_cache", "agent_composers", "terminal_frames", "agent_images", "remote_snapshots"]
+        #expect(Array(saves.prefix(3)) == ["browser_records", "windows", "stop_saving_windows"])
+        #expect(Set(saves.dropFirst(3)) == beside && saves.count == 9)
+        #expect(Array(marks.prefix(2)) == ["quit.browser_records", "quit.windows"])
+        #expect(Set(marks.dropFirst(2).dropLast()) == Set(beside.map { "quit.\($0)" }) && marks.count == 9)
+        #expect(marks.last == "quit.cloud")
+    }
+
+    /// The saves after the windows step run beside each other: one that hangs holds none of the others,
+    /// and the quit waits for it only up to its own limit, not the sum of the limits.
+    @Test func aHungSaveAfterTheWindowsStepHoldsNoOtherSave() async throws {
+        let clock = ManualClock()
+        let reached = Reached()
+        var marks: [String] = []
+        let limiter = QuitStepLimiter(mark: { marks.append($0) }, clock: clock)
+        let (release, releaser) = AsyncStream<Void>.makeStream()
+        let steps = QuitSaveSteps(
+            remoteSnapshots: { reached.saw("remote_snapshots") }, agentComposers: { reached.saw("agent_composers") },
+            agentImages: { reached.saw("agent_images") }, terminalFrames: { reached.saw("terminal_frames") },
+            browserRecords: {}, windows: {}, stopSavingWindows: {},
+            sidebar: { for await _ in release { break } }, homeCache: { reached.saw("home_cache") }, cloud: {})
+        let run = Task { @MainActor in await steps.run(limiter) }
+        // No time passes: the steps after the hung sidebar save still run.
+        await reached.wait(for: "remote_snapshots")
+        await reached.wait(for: "home_cache")
+        try await clock.waitForSleeper()
+        clock.advance(by: .milliseconds(300)) // the sidebar's own limit
+        await run.value
+        #expect(marks.contains("quit.sidebar.limit"))
+        #expect(marks.contains("quit.remote_snapshots") && marks.contains("quit.agent_composers"))
+        releaser.finish()
     }
 
     /// Review of #22919 at c0756ab, finding 1: Cloud's quit work (the Codex broker's stop and the
