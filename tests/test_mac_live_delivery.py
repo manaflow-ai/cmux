@@ -56,8 +56,12 @@ class MacLiveDelivery(unittest.TestCase):
                               "needs.publish.result": published,
                               "needs.verify-publish.result": published,
                               "needs.adopt-commit-manifest.result": "success" if adopted else "skipped",
-                              "needs.adopt-commit-manifest.outputs.state": adopted}
+                              "needs.adopt-commit-manifest.outputs.state": adopted,
+                              # A push has no inputs and a normal dispatch leaves rc_dry at its '' default.
+                              "inputs.rc_dry": ""}
                     self.assertEqual(Context(values)(_Parser(condition).parse()), {True})
+                    # The RC Intel dry run (rc_dry=intel, #82147) publishes no Mac live file.
+                    self.assertEqual(Context({**values, "inputs.rc_dry": "intel"})(_Parser(condition).parse()), {False})
                     # A lane branch never runs this workflow on push (the trigger excludes it); a dispatch there
                     # is its PR head's on-request build and publishes the head's own per-commit file.
                     values["github.ref"] = "refs/heads/lane/some-pr"
