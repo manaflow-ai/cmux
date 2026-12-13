@@ -1,5 +1,5 @@
 """A job that runs ci-infra-lay or ci-infra-stable (RFD 0284) checks the action out
-first, in every sparse checkout before it: the host-mirror one (`./.github/actions/mirror-checkout` with `sparse`)
+first, in every sparse checkout of the workspace: the host-mirror one (`./.github/actions/mirror-checkout` with `sparse`)
 as well as the actions/checkout fallback (`sparse-checkout`). Only the fallback listed it after cmux#82176, so on a
 host whose mirror served the checkout the lay step failed "Can't find 'action.yml' ... under
 .github/actions/ci-infra-lay" (feat-cmux-next cmux-tui artifacts run 49098525601: tree-owner-wait,
@@ -7,6 +7,7 @@ adopt-commit-manifest, verify-cdn-publication)."""
 
 from __future__ import annotations
 
+import posixpath
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,14 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 LAY = ".github/actions/ci-infra-lay"
 STABLE = ".github/actions/ci-infra-stable"
+
+
+def workspace_checkout(step: dict) -> bool:
+    uses = str(step.get("uses", ""))
+    path = str((step.get("with") or {}).get("path") or ".")
+    return (uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@")) and (
+        posixpath.normpath(path) == "." or "${{" in path
+    )
 
 
 def _covers(spec: str, action: str) -> bool:
@@ -38,6 +47,8 @@ def missing_lay_paths(workflows: dict[str, dict], action: str) -> list[str]:
                 uses, given = step.get("uses", ""), step.get("with") or {}
                 if uses == "./" + action:
                     break
+                if not workspace_checkout(step):
+                    continue
                 spec = None
                 if uses == "./.github/actions/mirror-checkout":
                     spec = given.get("sparse")
@@ -67,7 +78,7 @@ def ungated_lays(workflows: dict[str, dict]) -> list[str]:
                         if shared and not any(g in own for g in shared):
                             bad.append(f"{wf}: {name}: step {step.get('name') or uses}")
                     break
-                if uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@"):
+                if workspace_checkout(step):
                     checkouts.append(step)
     return bad
 
@@ -120,6 +131,9 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
             {"uses": "./" + LAY},
         ]}
         self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": job}}})), 1)
+        job["steps"].insert(2, {"uses": "actions/checkout@abc", "with": {"path": "built"}})
+        self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": job}}})), 1)
+        job["steps"].pop(2)
         job["steps"][2]["if"] = gate
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
         cond = "vars.X != 0 && (startsWith(runner.name, b) || runner.environment == h)"
@@ -151,6 +165,9 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
                 job["steps"][0]["with"]["sparse"] += action + "\n"
                 self.assertEqual(missing_lay_paths(workflows, action), [])
                 job["steps"][0]["with"]["sparse"] = ".github/actions/\n"
+                self.assertEqual(missing_lay_paths(workflows, action), [])
+                job["steps"].insert(2, {"uses": "actions/checkout@abc",
+                                        "with": {"path": "built", "sparse-checkout": "project.yml"}})
                 self.assertEqual(missing_lay_paths(workflows, action), [])
 
 

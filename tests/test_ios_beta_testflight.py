@@ -8,7 +8,7 @@ What these hold (Aziz, 2026-12-06: "ensure that it only runs on trigger by us si
 each RC goes to the team first, then that same build goes public):
 
 - both workflows run only on workflow_dispatch (their push trigger only registers them), every job skips
-  otherwise, and a `guard` job that every other job needs runs first: an admin or a maintainer, never a bot;
+  otherwise, and only the keyless public script fetch can precede the `guard` that requires a maintainer or admin;
 - the build workflow never reaches the public: no public choice, no external group, no Beta App Review;
 - the promotion never archives, signs or uploads, and refuses a build that is not processed and in the team's group;
 - project.yml's Beta configuration is cmux β's identity (bundle, name, profiles), AppStore's build otherwise;
@@ -39,6 +39,7 @@ SPEC.loader.exec_module(b)
 
 BUILD_WORKFLOW = ROOT / ".github/workflows/ios-beta-testflight.yml"
 PROMOTE_WORKFLOW = ROOT / ".github/workflows/ios-beta-promote.yml"
+OVERLAY_JOB = "ci-infra-overlay"
 NOW = dt.datetime(2026, 12, 6, 4, 15, 0, tzinfo=dt.timezone.utc)
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -75,12 +76,20 @@ class Workflows(unittest.TestCase):
         self.assertEqual(doc["on"]["push"], {"branches": ["rc/cnx-ios-builder"]}, path.name)
         jobs = doc["jobs"]
         self.assertIn("guard", jobs, path.name)
-        self.assertNotIn("needs", jobs["guard"], f"{path.name}: the guard runs first")
+        self.assertEqual(jobs["guard"]["needs"], OVERLAY_JOB, f"{path.name}: only the public fetch precedes the guard")
+        overlay = jobs[OVERLAY_JOB]
+        self.assertEqual(overlay, {
+            "if": "${{ " + jobs["guard"]["if"] + " }}",
+            "uses": "./.github/workflows/ci-infra-overlay.yml",
+            "with": {"name": path.stem, "public": True},
+        }, f"{path.name}: the pre-guard job only fetches public CI scripts")
         for name, job in jobs.items():
             condition = str(job.get("if", ""))
             self.assertIn("github.event_name == 'workflow_dispatch'", condition, f"{path.name}:{name} runs on push")
             self.assertIn("github.ref == 'refs/heads/rc/cnx-ios-builder'", condition, f"{path.name}:{name}")
             self.assertNotIn("always()", condition, f"{path.name}:{name}")
+            if name == OVERLAY_JOB:
+                continue  # The reusable workflow bounds its own jobs.
             if name != "guard":
                 needs = job.get("needs")
                 needs = [needs] if isinstance(needs, str) else needs or []
@@ -128,7 +137,7 @@ class Workflows(unittest.TestCase):
         # before that check is the repository's cmux-bot App key, minting a read-only token for the check itself.
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
-                steps = job["steps"]
+                steps = job.get("steps", []) if name == OVERLAY_JOB else job["steps"]
                 secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
                 if "environment" not in job:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
@@ -154,7 +163,7 @@ class Workflows(unittest.TestCase):
         # Run 47609659356's guard stopped on the repository's spent GITHUB_TOKEN quota.
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
-                steps = job["steps"]
+                steps = job.get("steps", []) if name == OVERLAY_JOB else job["steps"]
                 for index, step in enumerate(steps):
                     if is_mint(step):
                         self.assertTrue(step["continue-on-error"], f"{path.name}:{name}: a failed mint falls back")
@@ -210,11 +219,18 @@ class Workflows(unittest.TestCase):
     def test_promotion_never_builds_and_refuses_before_it_changes_anything(self):
         doc = load(PROMOTE_WORKFLOW)
         self.assertEqual(set(doc["on"]["workflow_dispatch"]["inputs"]), {"build_number", "what_to_test"})
-        self.assertEqual(set(doc["jobs"]), {"guard", "promote"})
+        self.assertEqual(set(doc["jobs"]), {OVERLAY_JOB, "guard", "promote"})
         text = PROMOTE_WORKFLOW.read_text()
         for word in ("testflight-build.sh", "xcodebuild", "asc_ensure_signing", "IOS_DISTRIBUTION_CERTIFICATE",
-                     "upload-artifact", "download-artifact", "codesign"):
+                     "upload-artifact", "codesign"):
             self.assertNotIn(word, text)
+        for name in ("guard", "promote"):
+            downloads = [s["with"] for s in doc["jobs"][name]["steps"]
+                         if s.get("uses", "").startswith("actions/download-artifact@")]
+            self.assertEqual(downloads, [
+                {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": ".ci-pool-mint/scripts/ci"},
+                {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"},
+            ], f"{name}: promotion only downloads CI scripts")
         promote = doc["jobs"]["promote"]
         self.assertEqual(promote["environment"], "release")
         step = next(s for s in promote["steps"] if "promote" in str(s.get("run", "")))
