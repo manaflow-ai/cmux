@@ -18,6 +18,7 @@ jobs:
     # gates' reserved one-job JIT label, which reads no repository variable and
     # names no owned host; a fork's own copy gets GitHub-hosted.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -36,12 +37,14 @@ jobs:
       # Gate JIT VMs and the owned one-job runners report self-hosted. The
       # owned ones (<box>-oc-<n> containers, <box>-el-<n> elastic runners)
       # take one job and are gone after it. Refuse any other runner, and any
-      # persistent owned host (glaeda).
-      - name: Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
+      # persistent owned host (glaeda), except the controller's disposable-container slots,
+      # whose names are cmux-ctl-<host>-ctl-linux-<slot> and whose container
+      # hook starts a fresh container for every job.
+      - name: Require GitHub-hosted, Blacksmith, gate JIT, one-job container or persistent controller runner
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-') && !(startsWith(runner.name, 'cmux-ctl-') && contains(runner.name, '-ctl-linux-'))) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
-          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
+          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT, one-job container or persistent controller runner"
           exit 1
 
       - name: Verify trusted checkout
