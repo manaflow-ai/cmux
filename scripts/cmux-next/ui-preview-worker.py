@@ -813,9 +813,11 @@ class Gallery:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
-        if not (self.tree / GITHUB_REFS_ARTIFACT).exists():
-            run([self.worker.bun(), GITHUB_REFS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
-                timeout=INSTALL_SECONDS, what="gen-github-refs-wasm")
+        # The output is ignored and survives branch checkouts. Always ask the generator to validate its source key so
+        # a module made for the previous checkout cannot poison touched.ts; a current module takes the generator's
+        # fast path without compiling.
+        run([self.worker.bun(), GITHUB_REFS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
+            timeout=INSTALL_SECONDS, what="gen-github-refs-wasm")
         return ran
 
     def strings_digest(self) -> str:

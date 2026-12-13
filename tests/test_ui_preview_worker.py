@@ -1954,7 +1954,8 @@ class StringsTests(unittest.TestCase):
                 self.assertFalse(g.install())  # a new catalog, same lockfile: gen-strings only
             finally:
                 w.run = real
-            self.assertEqual(calls, ["install", w.STRINGS_GENERATOR])
+            self.assertEqual(calls, ["install", w.GITHUB_REFS_GENERATOR, w.GITHUB_REFS_GENERATOR,
+                                     w.STRINGS_GENERATOR, w.GITHUB_REFS_GENERATOR])
 
 
 if __name__ == "__main__":
