@@ -31,6 +31,11 @@ const OPENERS: &[(&str, &str)] = &[
         "credential.mint in the cmux.protocol/2 envelope; an older daemon only means the \
          agent starts with no credential, as with no daemon",
     ),
+    (
+        "agent/session_tmp.rs",
+        "names CMUX_TUI_SOCKET only to see that an agent runs under a cmux daemon; its one \
+         connect probes the cmux app's browser host socket (#81506), never the daemon's",
+    ),
 ];
 
 /// The files under `src/` (relative, `/`-separated) that name the daemon's
@@ -72,7 +77,7 @@ fn sources(root: &Path) -> Vec<(String, String)> {
 /// outside the shared path.
 #[test]
 fn only_the_shared_path_opens_the_cmux_daemon_socket() {
-    let tree = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
     assert!(tree.len() > 100, "read acpmux's sources ({} files)", tree.len());
     let stray = unlisted(&tree);
     assert!(

@@ -142,9 +142,19 @@ fn upstream_of(git: &str, repo: &Path, git_dir: &Path) -> Value {
         .output();
     match out {
         // 0: found; 1: no such keys (no upstream). Anything else: unknown, so not shared.
+        // Only what the upstream is goes in the key, never the branch's own name: git prints
+        // `branch.agent3.merge refs/heads/main`, and ten agents' branches tracking one upstream
+        // (`git worktree add -b agentN ... origin/main`) write the same FETCH_HEAD, so they must
+        // share one fetch. With the name in the key each had its own and every fetch ran, one at
+        // a time under the repository's lock (80 of 80 reads, ten deep in a queue, at 75 ms RTT).
         Ok(o) if o.status.code() == Some(0) || o.status.code() == Some(1) => {
-            let mut lines: Vec<String> =
-                String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect();
+            let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| match l.split_once(' ') {
+                    Some((k, v)) => format!("{} {v}", k.rsplit('.').next().unwrap_or(k)),
+                    None => l.rsplit('.').next().unwrap_or(l).to_owned(),
+                })
+                .collect();
             lines.sort();
             json!(lines)
         }

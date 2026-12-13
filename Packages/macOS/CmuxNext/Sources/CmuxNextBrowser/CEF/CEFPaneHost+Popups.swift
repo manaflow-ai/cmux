@@ -33,9 +33,7 @@ extension CEFPaneHost {
         // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
         tab.webAuthnRefused = opener?.webAuthnRefused ?? false
         tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
-        // Opened by a page: past a new tab's first paint (PageBackground), and
-        // Chromium, not us, drives its document, so its page area is its own.
-        tab.reachedFirstRealPage(settled: true)
+        tab.adoptPageBackground()
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
         // Chromium made the popup this window's active tab. Show the opener
@@ -86,6 +84,9 @@ extension CEFPaneHost {
         var openers: [CEFPaneHost] = []
         for tab in tabs where tab.awaitsWindowMove { // a copy: a tab that goes home leaves `tabs`
             guard let browser = tab.browserID else { continue }
+            // Moving a painted WebContents can expose its old frame before the
+            // destination host gets a chance to apply its own backdrop.
+            tab.applyPageBackground(to: browser)
             #if DEBUG || CMUX_BENCH_HOOKS
             let moved = runtime.benchMarks.span("cef.tab_move") { shim.tabMoveToWindow(browser, anchor, -1) }
             #else

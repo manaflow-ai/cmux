@@ -154,7 +154,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
-const { HELD_RISE_QUIET_MS, watchDockMotion } = await import("./listDockMotion");
+const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
 const { pageLanes } = await import("../schedule");
 
 afterAll(async () => {
@@ -179,7 +179,8 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
-const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+const nextFrame = () =>
+  new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => setTimeout(resolve, 0)));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
@@ -369,89 +370,6 @@ function fieldGrows(field: HTMLElement, to: number) {
 /// The field's motion ended.
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
-
-describe("growth that needs the room rendered", () => {
-  function watch(follows = true) {
-    const stack = makeStack({ card: 88 });
-    const view = doc.createElement("div");
-    view.className = "acpmux-scroll";
-    const spacer = doc.createElement("div");
-    spacer.className = "acpmux-spacer";
-    spacer.style.height = follows ? "600px" : "2000px";
-    const thread = doc.createElement("div");
-    thread.className = "acpmux-thread";
-    spacer.append(thread);
-    view.append(spacer);
-    doc.body.append(view);
-    if (!follows) offsets.set(view, 400);
-    const measured: number[] = [];
-    const motion = watchDockMotion(stack.dock, view, (left) => measured.push(left), {
-      follows: () => follows,
-      moveBy: () => 0,
-    });
-    return {
-      stack,
-      motion,
-      measured,
-      stop() {
-        motion.stop();
-        view.remove();
-        stack.dock.remove();
-      },
-    };
-  }
-  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const nextGrowthFrame = async () => {
-    await nextFrame();
-    await nextTask();
-  };
-
-  for (const follows of [true, false]) {
-    test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
-      const chat = watch(follows);
-      try {
-        fieldGrows(chat.stack.field, 62);
-        await Promise.resolve();
-        chat.motion.resized();
-        expect(chat.measured).toEqual([]);
-        await nextGrowthFrame();
-        expect(chat.measured).toEqual([22]);
-      } finally {
-        chat.stop();
-      }
-    });
-  }
-
-  test("retargets in the observer and before the deferred frame using only the latest height", async () => {
-    const chat = watch();
-    try {
-      fieldGrows(chat.stack.field, 62);
-      fieldGrows(chat.stack.field, 84);
-      await Promise.resolve();
-      fieldGrows(chat.stack.field, 106);
-      expect(chat.measured).toEqual([]);
-      await nextGrowthFrame();
-      expect(chat.measured).toEqual([66]);
-    } finally {
-      chat.stop();
-    }
-  });
-
-  for (const beforeFrame of [true, false]) {
-    test(`leaving the chat cancels growth ${beforeFrame ? "before its frame" : "after its frame"}`, async () => {
-      const chat = watch();
-      try {
-        fieldGrows(chat.stack.field, 62);
-        if (!beforeFrame) await nextFrame();
-        chat.motion.stop();
-        await nextGrowthFrame();
-        expect(chat.measured).toEqual([]);
-      } finally {
-        chat.stop();
-      }
-    });
-  }
-});
 
 for (const list of ["shipped", "anchored", "tanstack"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {

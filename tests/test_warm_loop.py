@@ -718,3 +718,63 @@ class OntoBaseFromAnotherLane(OntoBaseLanePushes):
         fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
         self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
         self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
+
+
+class PatchName(unittest.TestCase):
+    def test_a_path_with_a_space_names_the_patch(self):
+        line = ("patch.py: /Users/cmux/Library/Application Support/cmux-side/warm-b/live-code/"
+                "patch-1796977689460217000-74565.dylib lookup_s=0.1 compile_s=20 link_s=1 place_s=0 total_s=31.03")
+        self.assertEqual(loop.patch_name(line), "patch-1796977689460217000-74565")
+
+    def test_a_plain_path(self):
+        self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
+
+
+class TreeStore(unittest.TestCase):
+    def test_build_env_names_the_host_tree_store(self):
+        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CMUX_TUI_TREE_STORE", None)
+            env = loop.build_env(p, {"slot": "a", "cores": 4})
+        self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
+
+
+class DaemonsByTree(OntoBaseLanePushes):
+    def test_same_cmux_tui_tree_keeps_the_daemons_without_asking(self):
+        Path(self.co, "cmux-tui").mkdir()
+        self.commit("cmux-tui/lib.rs", "fn a() {}")
+        a = self.git("rev-parse", "HEAD")
+        self.commit("swift.txt", "x")
+        b = self.git("rev-parse", "HEAD")
+        self.assertEqual(loop.tui_tree(self.p, a), loop.tui_tree(self.p, b))
+        state = {"daemons": "artifact", "daemons_tree": loop.tui_tree(self.p, a)}
+        with mock.patch.object(loop, "_resolve_daemons", side_effect=AssertionError("asked")):
+            self.assertEqual(loop.resolve_daemons(self.p, state), "artifact")
+        self.commit("cmux-tui/lib.rs", "fn b() {}")
+        with mock.patch.object(loop, "_resolve_daemons", return_value="local") as asked:
+            self.assertEqual(loop.resolve_daemons(self.p, state), "local")
+        asked.assert_called_once()
+        self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
+
+
+class DevBuildReceipt(unittest.TestCase):
+    def test_annotation_preserves_total_and_marks_healthy_target(self):
+        out = loop.annotate_dev_build_receipt({"ok": True, "total_s": 42.5})
+        self.assertEqual(out["total_s"], 42.5)
+        self.assertEqual(out["edit_to_running_s"], 42.5)
+        self.assertEqual(out["edit_to_running_target_s"], 300.0)
+        self.assertTrue(out["edit_to_running_target_met"])
+        self.assertEqual(out["owner"], "Prism")
+
+    def test_annotation_marks_failed_or_over_target_results(self):
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": False, "total_s": 42.5})[
+            "edit_to_running_target_met"])
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
+            "edit_to_running_target_met"])

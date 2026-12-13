@@ -29,7 +29,7 @@ fn app(config: &Path, sid: &str, started_at: u64) -> std::process::Child {
 }
 
 fn hub(config: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -253,4 +253,18 @@ async fn a_live_app_reopens_its_closed_chat_unless_stopped_this_run() {
         child.wait().unwrap();
     }
     let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn workspace_roster_forgets_a_bridged_terminal_when_its_process_exits() {
+    let id = "workspace-roster-bridged-test";
+    let driver = (42, Some(100));
+    let mut state = Followed::default();
+    state.procs.insert(driver);
+    state.placement = Some((driver, "ws".into(), "tab".into()));
+    followed().insert(id.into(), state);
+    assert_eq!(placement(id), Some(("ws".into(), "tab".into())));
+    followed().get_mut(id).unwrap().procs.remove(&driver);
+    assert_eq!(placement(id), None);
+    followed().remove(id);
 }

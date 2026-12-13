@@ -126,17 +126,6 @@ public struct CloudOwnerAPIClient: Sendable {
         return (holds.instance, holds.proof)
     }
 
-    /// `cloud.owner.fork_run` (`POST /v1/workspaces/{workspace}/fork-runs`, 180 s): snapshots the source machine now and
-    /// creates one durable child for each requested harness. The platform intentionally has no checkpoint argument;
-    /// transcript cut is performed by the child acpmux after it is ready.
-    public func forkRun(workspace: String, clientKey: String, sourceMachine: String, session: String,
-                        harnesses: [String]) async throws -> [ForkRunChild] {
-        struct Run: Decodable { var children: [ForkRunChild] }
-        let args: [String: any Sendable] = ["verb": "start", "workspace": workspace, "clientKey": clientKey,
-                                            "sourceMachine": sourceMachine, "session": session, "harnesses": harnesses]
-        let data = try await daemon("owner.fork_run", args, timeout: Self.bound(.seconds(180)))
-        return try CloudMachineRules().answer(data, as: Run.self, context: "cloud.owner.fork_run").children
-    }
 }
 
 /// The Slack integration's calls (Settings' Slack page): cmux-cloud-api's `owner.slack` and `owner.slack_awake`
