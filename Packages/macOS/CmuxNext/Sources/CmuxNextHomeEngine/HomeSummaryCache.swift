@@ -11,7 +11,7 @@ import CmuxNextDaemon
 /// inbox read keeps only the conversations it lists, so the cache holds at most one row per
 /// conversation of the newest read and the single heads seen since.
 nonisolated final class HomeSummaryCache: Sendable {
-    private struct Entry {
+    private struct Entry: Equatable {
         var head: CmuxNextDaemon.ConversationSummary
         var chiefName: String
         var row: CmuxHomeCore.ConversationSummary
@@ -20,6 +20,7 @@ nonisolated final class HomeSummaryCache: Sendable {
     private struct State {
         var rows: [String: Entry] = [:]
         var bridgeCalls = 0
+        var revision: UInt64 = 0
     }
 
     private let state = Mutex(State())
@@ -44,7 +45,7 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// (same Chief name) make no Rust call; conversations the read no longer lists are dropped.
     func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
         let chief = chiefName()
-        let known = state.withLock { $0.rows }
+        let (known, revision) = state.withLock { ($0.rows, $0.revision) }
         var next: [String: Entry] = [:]
         next.reserveCapacity(heads.count)
         var crossed = 0
@@ -59,8 +60,22 @@ nonisolated final class HomeSummaryCache: Sendable {
             return row
         }
         state.withLock {
-            $0.rows = next
+            if $0.revision == revision {
+                $0.rows = next
+            } else {
+                for (id, entry) in next {
+                    if $0.rows[id] == known[id] {
+                        $0.rows[id] = entry
+                    }
+                }
+                for id in known.keys where !next.keys.contains(id) {
+                    if $0.rows[id] == known[id] {
+                        $0.rows.removeValue(forKey: id)
+                    }
+                }
+            }
             $0.bridgeCalls += crossed
+            $0.revision &+= 1
         }
         return rows
     }
@@ -75,6 +90,7 @@ nonisolated final class HomeSummaryCache: Sendable {
         state.withLock {
             $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
             $0.bridgeCalls += 1
+            $0.revision &+= 1
         }
         return row
     }
