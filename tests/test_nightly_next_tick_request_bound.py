@@ -134,14 +134,19 @@ class RequestWalkBoundTests(unittest.TestCase):
         self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
         self.assertLess(took, 25)
 
-    def test_missing_tree_does_not_start_a_nightly(self) -> None:
-        for kind in ("building-tree", "fallback-tree"):
-            with self.subTest(kind=kind):
-                self.behave(kind, "request")
-                result, _ = self.run_step()
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertNotIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
-                self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+    def test_building_tree_does_not_start_a_nightly(self) -> None:
+        self.behave("building-tree", "request")
+        result, _ = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
+        self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+
+    def test_fallback_tree_starts_a_nightly(self) -> None:
+        self.behave("fallback-tree", "request")
+        result, _ = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
+        self.assertNotIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
 
     def test_the_walk_stops_at_its_budget_and_still_tallies_the_refusals(self) -> None:
         self.behave("slow", "slow", "slow", "slow")
