@@ -77,6 +77,7 @@ beforeEach(async () => {
   setStartModeSource(undefined);
   dom.window.localStorage.clear();
   resetStartModesForTests();
+  (await import("../src/agent-session/acpmux/chipMemory")).forgetLevelPicksForTests();
 });
 
 afterEach(async () => {
@@ -180,7 +181,10 @@ const chips = () =>
   );
 
 test("a new chat paints its last effort and its kept start mode on the first frame, and its session keeps them in place", async () => {
-  // An earlier chat on this harness reported its chips.
+  // An earlier chat on this harness, where the person picked High, reported its chips. Only a level
+  // the person picked is kept for the next chat, never one a session reports (chipMemory.ts, #65411).
+  const { noteLevelPicked } = await import("../src/agent-session/acpmux/chipMemory");
+  noteLevelPicked("claude", "local", "high");
   await render(reported("earlier"));
   const earlier = chips();
   expect(earlier.map((chip) => chip.kind)).toEqual(["effort", "mode"]);

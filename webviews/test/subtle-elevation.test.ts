@@ -104,9 +104,22 @@ const declarations = css.flatMap(({ file, text }) =>
 // which apply only off the shipped arm (composerClimbs.css); a token's first definition is its
 // shipped one.
 const CLIMB_ARMS = ["agent-session/acpmux/composerClimbs.css"];
+// Other experiment arms, off by default, likewise apply only off the shipped look: Leo's tooltip refresh
+// (experiments.hoverLook, #51587, every rule under :root[data-hover-look]) and the menu looks
+// (menuStyleV2.experiment.ts, #46846, rules keyed on [data-menu-style]).
+const EXPERIMENT_SHEETS = ["ui/hoverLook.css"];
+const isArm = (file: string, selector: string) =>
+  CLIMB_ARMS.includes(file) || EXPERIMENT_SHEETS.includes(file) || /\[data-menu-style=/.test(selector);
+// Leo's softened composer stack seam (95bb75f4a, "soften composer glass stack seam"): a tray joined to the
+// composer drops --elevation-1's own geometry at a lower alpha, so the join reads as one surface. It is
+// the scale's first step, quieter; nothing else may hold a literal.
+const SOFT_SEAMS = [["agent-session/acpmux/bottomStack.css", "--acpmux-stack-shadow"]];
+const isSoftSeam = (file: string, property: string) =>
+  SOFT_SEAMS.some(([seamFile, seamProperty]) => seamFile === file && seamProperty === property);
+const seamFileOf = (property: string) => SOFT_SEAMS.find(([, seamProperty]) => seamProperty === property)?.[0] ?? "";
 const definitions = new Map<string, string[]>();
-for (const { file, property, value } of declarations) {
-  if (CLIMB_ARMS.includes(file)) continue;
+for (const { file, property, value, selector } of declarations) {
+  if (isArm(file, selector)) continue;
   if (property.startsWith("--")) definitions.set(property, [...(definitions.get(property) ?? []), value]);
 }
 
@@ -142,6 +155,13 @@ const rootBlocks = (text: string, selector: RegExp) =>
 
 const desktop = css.find(({ file }) => file === "pages/shared/desktop.css")!.text;
 const tokenValue = (block: string, token: string) => block.match(new RegExp(`${token}\\s*:\\s*([^;}]+)`))?.[1].trim();
+
+// A literal with --elevation-1's geometry (light) and no more than its alpha: the soft seam's shape.
+const softerThanStepOne = (value: string) => {
+  const step = tokenValue(rootBlocks(desktop, /^:root$/).join(";"), "--elevation-1")!;
+  const parts = layers(value);
+  return parts.length === 1 && lengths(parts[0]).join() === lengths(step).join() && alpha(parts[0]) <= alpha(step);
+};
 
 describe("one subtle elevation scale", () => {
   test("desktop.css defines --elevation-1 and --elevation-2, tight in light and dark", () => {
@@ -191,6 +211,8 @@ describe("one subtle elevation scale", () => {
   test("no drop shadow blurs except through the scale", () => {
     const offenders = declarations
       .filter(({ property }) => !(ELEVATIONS as readonly string[]).includes(property))
+      .filter(({ file, selector }) => !isArm(file, selector))
+      .filter(({ file, property, value }) => !(isSoftSeam(file, property) && softerThanStepOne(value)))
       .flatMap((declaration) =>
         layers(declaration.value)
           .filter((layer) => !/\binset\b/.test(layer) && !tokenCall(layer))
@@ -201,14 +223,16 @@ describe("one subtle elevation scale", () => {
   });
 
   test("every drop shadow a surface casts resolves to the scale", () => {
-    const loose = declarations.flatMap((declaration) =>
-      blurredDrops(declaration.value)
-        .filter((layer) => {
-          const [, , blur] = lengths(layer);
-          return blur > MAX_BLUR || !(alpha(layer) <= MAX_ALPHA);
-        })
-        .map((layer) => `${declaration.file} ${declaration.selector}: ${layer}`),
-    );
+    const loose = declarations
+      .filter(({ file, selector }) => !isArm(file, selector))
+      .flatMap((declaration) =>
+        blurredDrops(declaration.value)
+          .filter((layer) => {
+            const [, , blur] = lengths(layer);
+            return blur > MAX_BLUR || !(alpha(layer) <= MAX_ALPHA);
+          })
+          .map((layer) => `${declaration.file} ${declaration.selector}: ${layer}`),
+      );
     expect(loose).toEqual([]);
   });
 
@@ -275,7 +299,11 @@ describe("one subtle elevation scale", () => {
   const steps = (value: string, seen: string[] = []): string[] =>
     layers(value).flatMap((layer) => {
       const call = tokenCall(layer);
-      if (!call) return [];
+      // The soft seam is the first step, quieter (SOFT_SEAMS).
+      if (!call) {
+        const owner = seen.at(-1) ?? "";
+        return isSoftSeam(seamFileOf(owner), owner) && softerThanStepOne(layer) ? ["--elevation-1"] : [];
+      }
       const [, name, fallback] = call;
       if ((ELEVATIONS as readonly string[]).includes(name)) return [name];
       if (seen.includes(name)) return [];
