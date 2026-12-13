@@ -1,0 +1,3 @@
+ci-step ios-verify-82463-e556d464b5c9aaf134ced2fd381df21dac9d9306-test-sim1of2-c85f2981431c505fa3c35c4e473a2e44: scripts/ci/cmux-next-ios-sim.sh test only=CmuxMobileTerminalTests/KeyBarLayoutTests,CmuxMobileChiefTests/ChiefAIConsentTests ui=AppReviewGateUITests,TerminalPasteKeyUITests,ChatMacLookUITests,ReviewDemoUITests video slim at e556d464b5c9aaf134ced2fd381df21dac9d9306: exit 1
+ci-step ios-verify-82463-e556d464b5c9aaf134ced2fd381df21dac9d9306-test-sim1of2-c85f2981431c505fa3c35c4e473a2e44 exited 1
+ci-step ios-verify-82463-e556d464b5c9aaf134ced2fd381df21dac9d9306-test-sim1of2-c85f2981431c505fa3c35c4e473a2e44 exited -1 (terminated by signal killed)
