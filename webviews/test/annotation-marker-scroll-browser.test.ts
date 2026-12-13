@@ -47,10 +47,31 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
   // with the words.
   const annotate = (page: Page) =>
     page.evaluate(async () => {
-      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      // Painted frames, not wall-clock time: `until` waits for its state, `settled` for the scroller and
+      // every finite animation to hold still over three painted frames.
+      const until = async (ready: () => unknown) => {
+        for (let frame = 0; frame < 300 && !ready(); frame += 1) await window.cmuxPaintFrame();
+      };
+      const settled = async () => {
+        const moving = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            );
+        let last = "";
+        for (let held = 0, frame = 0; held < 3 && frame < 300; frame += 1) {
+          await window.cmuxPaintFrame();
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+          const now = `${scroller?.scrollTop}:${scroller?.scrollHeight}`;
+          held = now === last && !moving() ? held + 1 : 0;
+          last = now;
+        }
+      };
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-      await wait(500);
+      await settled();
       const box = scroller.getBoundingClientRect();
       const mid = box.top + box.height * 0.45;
       const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
@@ -68,13 +89,13 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       document.getSelection()!.removeAllRanges();
       document.getSelection()!.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
-      await wait(300);
+      await until(() => document.querySelector(".cv-annotation-toolbar__button"));
       const button = document.querySelector<HTMLElement>(".cv-annotation-toolbar__button");
       if (!button) return "no toolbar";
       button.click();
-      await wait(300);
+      await settled();
       row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-      await wait(300);
+      await settled();
       const rects = Array.from(range.getClientRects()).filter((rect) => rect.width && rect.height);
       const rowBox = row.getBoundingClientRect();
       const dot = document.createElement("div");
@@ -88,7 +109,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       });
       row.appendChild(dot);
       document.getSelection()!.removeAllRanges();
-      await wait(300);
+      await until(() => document.querySelector(".cv-annotation-marker"));
       return document.querySelector(".cv-annotation-marker") ? "ok" : "no marker";
     });
 
@@ -106,7 +127,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
           watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
           const from = scroller.scrollTop;
           scroller.scrollTop = from + by;
-          requestAnimationFrame(() => {
+          void window.cmuxPaintFrame().then(() => {
             const marker = document.querySelector(".cv-annotation-marker")!.getBoundingClientRect();
             const dot = document.getElementById("annotation-scroll-ref")!.getBoundingClientRect();
             watch.disconnect();
@@ -124,10 +145,31 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
   // near the middle, its toolbar shown, and a reference dot in the row where the toolbar's bottom centre sits.
   const select = (page: Page) =>
     page.evaluate(async () => {
-      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      // Painted frames, not wall-clock time: `until` waits for its state, `settled` for the scroller and
+      // every finite animation to hold still over three painted frames.
+      const until = async (ready: () => unknown) => {
+        for (let frame = 0; frame < 300 && !ready(); frame += 1) await window.cmuxPaintFrame();
+      };
+      const settled = async () => {
+        const moving = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            );
+        let last = "";
+        for (let held = 0, frame = 0; held < 3 && frame < 300; frame += 1) {
+          await window.cmuxPaintFrame();
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+          const now = `${scroller?.scrollTop}:${scroller?.scrollHeight}`;
+          held = now === last && !moving() ? held + 1 : 0;
+          last = now;
+        }
+      };
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-      await wait(500);
+      await settled();
       const box = scroller.getBoundingClientRect();
       const mid = box.top + box.height * 0.45;
       const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
@@ -145,7 +187,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       document.getSelection()!.removeAllRanges();
       document.getSelection()!.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
-      await wait(300);
+      await until(() => document.querySelector(".cv-annotation-toolbar"));
       const toolbar = document.querySelector<HTMLElement>(".cv-annotation-toolbar");
       if (!toolbar) return "no toolbar";
       const own = toolbar.getBoundingClientRect();
@@ -160,7 +202,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
         top: `${own.bottom - rowBox.top - 3}px`,
       });
       row.appendChild(dot);
-      await wait(100);
+      await window.cmuxPaintFrame();
       return "ok";
     });
 
@@ -177,7 +219,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
           watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
           const from = scroller.scrollTop;
           scroller.scrollTop = from + by;
-          requestAnimationFrame(() => {
+          void window.cmuxPaintFrame().then(() => {
             const own = document.querySelector(".cv-annotation-toolbar")!.getBoundingClientRect();
             const dot = document.getElementById("annotation-toolbar-ref")!.getBoundingClientRect();
             watch.disconnect();

@@ -145,8 +145,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   changes:
     # Into feat-cmux-next, skip a label event for a label no job here reads
@@ -348,6 +347,26 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
+      # The facts head_tier.py reads about a fixed commit (its runs, check runs, statuses and land status, once settled)
+      # are kept per head between jobs: a rerun, the next workflow's `changes` job and the next head of this pull
+      # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
+      # them from here instead of the job token's shared hour, which ran dry 2026-12-10 11:21Z..12:03Z (the nightly's
+      # 403): about 8 calls a job on 117 jobs, 940 calls in 20 minutes. The diffs it compares are read with git.
+      # The folder is a same-tree receipt (tests/test_ci_no_run_scoped_cache_keys.py): JSON answers about fixed
+      # commits, read again only by this pull request's reruns and later heads, 9 kB median and 38 kB at most in
+      # the 100 entries saved 2026-12-12 13:46Z..2026-12-13 06:40Z (1.2 MB together), so it cannot crowd the 10 GB
+      # store. One relative path for the save and the restore: the cache version hashes it.
+      - name: Restore the previous heads' facts
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/head-tier-facts
+          key: head-tier-facts-v1-${{ github.event.pull_request.head.sha }}
+          restore-keys: |
+            head-tier-facts-v1-
+
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
       # outputs read it; marking the pull request ready runs the full tier on the same head.
@@ -355,6 +374,7 @@ jobs:
         id: tier
         continue-on-error: true
         env:
+          HEAD_TIER_FACT_DIR: ${{ github.workspace }}/.same-tree/head-tier-facts
           CI_DRAFT_CHEAP_TIER: ${{ vars.CI_DRAFT_CHEAP_TIER || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).
@@ -695,6 +715,14 @@ jobs:
                 git show "$trusted_base:scripts/cmux-next/web-bundle-key.py" \
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
+              fi
+              # The router imports its scripts/ci siblings (ci_process_tree's
+              # bounded process runs). A base without one keeps the router
+              # that does not import it.
+              if [ "$trusted_ok" = true ]; then
+                git show "$trusted_base:scripts/ci/ci_process_tree.py" \
+                  > "$trusted_root/scripts/ci/ci_process_tree.py" 2>/dev/null \
+                  || rm -f "$trusted_root/scripts/ci/ci_process_tree.py"
               fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2
@@ -1739,6 +1767,14 @@ jobs:
 
       - name: Download the pinned GhosttyKit
         run: ./scripts/download-prebuilt-ghosttykit.sh
+
+      # reload.sh builds the web bundles with the bun webviews/package.json pins; a pool Mac's runner PATH has
+      # none (tests/test_ci_web_bundle_builders_set_up_bun.py).
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
 
       - name: Build and package the production-authenticated app
         id: artifact

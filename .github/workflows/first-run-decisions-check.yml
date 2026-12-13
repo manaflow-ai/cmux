@@ -54,11 +54,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_FIRST_RUN_DECISIONS_CHECK || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-run-decisions-check
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   app-fleet:
@@ -247,6 +247,7 @@ jobs:
             scripts/ci/pr_status.py
             .gitmodules
             scripts/ci/job_deadline.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
