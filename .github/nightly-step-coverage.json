@@ -1142,7 +1142,7 @@
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
         "Detach the final DMG": {
-          "plumbing": true
+          "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
         }
       },
       "republish-nightly-next": {
@@ -3173,6 +3173,9 @@
         },
         "Finish the bundle size budget before the stray-process check": {
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
+        },
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
       "published-build": {
