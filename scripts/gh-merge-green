@@ -1565,14 +1565,20 @@ merged_head_checks() {
       "run it from a wt checkout on a fleet host: reach HOST 'cd CHECKOUT && GH_MERGE_GREEN_REPO_DIR=\$PWD gh-merge-green $ref --sha $sha ...'"
   fi
   repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
+  # Refs keyed by pull request: parallel runs in one checkout each wrote refs/gh-merge-green/head (2026-12-13).
+  # git's own error is kept: three refusals that day read "cannot fetch" with its reason sent to /dev/null.
+  fetch_err=$(mktemp)
   if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
-      "+refs/heads/$base:refs/gh-merge-green/base" "+refs/pull/$num/head:refs/gh-merge-green/head" 2>/dev/null; then
+      "+refs/heads/$base:refs/gh-merge-green/$num/base" "+refs/pull/$num/head:refs/gh-merge-green/$num/head" 2>"$fetch_err"; then
+    fetch_why=$(grep -v -e 'forced update' -e 'show-forced-updates' -e 'showForcedUpdates' "$fetch_err" | grep -v '^[[:space:]]*$' | tail -n 3 | tr '\n' ' ')
+    rm -f "$fetch_err"
     refuse \
-      "not merged: cannot fetch $base and $ref to check the merged head" \
+      "not merged: cannot fetch $base and $ref to check the merged head${fetch_why:+ (git: ${fetch_why% })}" \
       'run gh-merge-green from its cmux checkout with network access, or set GH_MERGE_GREEN_REPO_DIR to a cmux clone'
   fi
-  base_sha=$(git -C "$repo_dir" rev-parse refs/gh-merge-green/base)
-  head_sha=$(git -C "$repo_dir" rev-parse refs/gh-merge-green/head)
+  rm -f "$fetch_err"
+  base_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/base")
+  head_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/head")
   if [ "$head_sha" != "$sha" ]; then
     refuse \
       "not merged: $ref moved to $head_sha while checking $sha" \
