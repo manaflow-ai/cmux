@@ -112,6 +112,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -2527,16 +2528,26 @@ def unshipped_edit_key(tree: Path) -> str | None:
     return pointed_web_key(tree, base)
 
 
-def tree_web_key(tree: Path) -> str | None:
+CHEAP_UNREAD = object()
+
+
+def published_tree_key(tree: Path) -> str | None:
+    """TREE's published key from CI's pointers alone (head_web_key, then unshipped_edit_key): a few git reads and
+    one bounded round of fetches, never a hash of the tree. None when neither pointer names it."""
+    return head_web_key(tree) or unshipped_edit_key(tree)
+
+
+def tree_web_key(tree: Path, cheap: object = CHEAP_UNREAD) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
     every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
     A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
     pointer is written only after the bundles are. A tree that differs from its last published bundle-input commit
-    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key)."""
+    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key). CHEAP: what
+    published_tree_key already read for TREE (WebPrefetch), so it is not read twice."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
-    published = head_web_key(tree) or unshipped_edit_key(tree)
+    published = published_tree_key(tree) if cheap is CHEAP_UNREAD else cheap
     if published:
         return published
     key = tree_source_key(tree, script)
@@ -2545,18 +2556,158 @@ def tree_web_key(tree: Path) -> str | None:
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
+WEB_KEY = re.compile(r"[0-9a-f]{64}")
+WEB_ARCHIVE = re.compile(r"web-bundles-[0-9a-f]{64}\.tar\.gz")
+FETCH_TRIES = 3
+
+
+def bundle_archive_module():
+    """web-bundle-archive.py, loaded once: its unpack refuses a member outside the destination or not a file."""
+    spec = importlib.util.spec_from_file_location("web_bundle_archive", HERE / "web-bundle-archive.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def fetch_bundles(key: str) -> Path:
     """The published bundles of KEY, unpacked once into the cache: a key names its inputs' content, so a later
-    try of the same web takes them with no download."""
+    try of the same web takes them with no download. Fetched in this process, as fetch-web-bundles.sh does
+    (manifest, archive checked against its sha256, web-bundle-archive.py unpack), with no bash, curl, shasum or
+    python started: those spawns were about 1 s of the 1.85-5.1 s fetch-web-bundles.sh took for one 22 MB key on
+    cmux34 (2026-12-13), whose archive itself downloads in 0.3-0.7 s (team-dev-build-swap row of hq probe run
+    49038764636: apply 3.4 s)."""
     bundles = cache_dir() / "web-bundles" / key
     if (bundles / ".manifest.json").is_file():
         return bundles
+    if not WEB_KEY.fullmatch(key):
+        raise LookError(f"fetch bundles: bad key {key[:80]!r}")
+    if bundles.exists():
+        raise LookError(f"fetch bundles: refusing to replace {bundles} (not a directory a fetch wrote)")
     bundles.parent.mkdir(parents=True, exist_ok=True)
-    done = subprocess.run([str(HERE / "fetch-web-bundles.sh"), "--key", key, "--out", str(bundles)],
-                          capture_output=True, text=True, timeout=APPLY_SECONDS)
-    if done.returncode != 0:
-        raise LookError(f"fetch-web-bundles.sh --key {key[:12]}: {why_failed(done.stderr, 300)}")
+    base = f"{WEB_BASE}/{key}"
+    manifest_bytes = fetch_bytes(f"{base}/manifest.json", key, timeout=60)
+    try:
+        manifest = json.loads(manifest_bytes)
+    except ValueError as error:
+        raise LookError(f"fetch bundles {key[:12]}: manifest is not JSON: {error}") from None
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        raise LookError(f"fetch bundles {key[:12]}: manifest schema is not 1")
+    archive, sha = manifest.get("archive"), manifest.get("sha256")
+    if manifest.get("key") != key:
+        raise LookError(f"fetch bundles: manifest names key {str(manifest.get('key'))[:80]}, not {key}")
+    if not (isinstance(archive, str) and WEB_ARCHIVE.fullmatch(archive) and isinstance(sha, str)
+            and WEB_KEY.fullmatch(sha)):
+        raise LookError(f"fetch bundles {key[:12]}: bad manifest entry {str(archive)[:100]} {str(sha)[:80]}")
+    stage = Path(tempfile.mkdtemp(prefix=".web-bundles.", dir=bundles.parent))
+    try:
+        packed = stage.parent / f"{stage.name}.tar.gz"
+        try:
+            actual = download_hashed(f"{base}/{archive}", packed)
+            if actual != sha:
+                raise LookError(f"fetch bundles: {archive} has sha256 {actual}, the manifest says {sha}")
+            try:
+                bundle_archive_module().unpack(str(packed), str(stage))
+            except SystemExit as refused:
+                raise LookError(f"fetch bundles {key[:12]}: {refused}") from None
+        finally:
+            packed.unlink(missing_ok=True)
+        (stage / ".manifest.json").write_bytes(manifest_bytes)
+        try:
+            stage.rename(bundles)
+        except OSError:
+            # Another try fetched the same key first: its bundles are these bytes (a key names its content).
+            if not (bundles / ".manifest.json").is_file():
+                raise
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     return bundles
+
+
+def fetch_bytes(url: str, key: str, timeout: float) -> bytes:
+    """URL's body, tried FETCH_TRIES times; a 404 says CI published no bundles for KEY."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise LookError(f"fetch bundles: no bundle published for key {key} ({url}: HTTP 404)") from None
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: {url} failed: {last}")
+
+
+def download_hashed(url: str, out: Path) -> str:
+    """URL streamed into OUT, hashed as it arrives (no second read of the archive): its sha256."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        digest = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=60) as answer, open(out, "wb") as sink:
+                for chunk in iter(lambda: answer.read(1 << 20), b""):
+                    digest.update(chunk)
+                    sink.write(chunk)
+            return digest.hexdigest()
+        except urllib.error.HTTPError as error:
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: archive download failed: {last}")
+
+
+class WebPrefetch:
+    """A run's web, looked up and fetched beside its plan and side phases: the checkout's published key from CI's
+    pointers (published_tree_key) and that key's bundles (fetch_bundles), in a thread started before the plan. The
+    apply then waits only for what is left. In the team-dev-build-swap row of hq probe run 49038764636 the apply
+    of a landed web-only commit took 3.4 s, the key and the fetch in turn after a 0.7 s plan (2026-12-12)."""
+
+    def __init__(self, tree: Path | None):
+        self.tree = tree
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.error: BaseException | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.thread = None
+        if tree is not None:
+            self.thread = threading.Thread(target=self._run, name="web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        began = time.monotonic()
+        try:
+            self.key = published_tree_key(self.tree)
+            self.steps_ms["key"] = round((time.monotonic() - began) * 1000)
+            if self.key:
+                fetched = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - fetched) * 1000)
+        except BaseException as error:  # noqa: BLE001 - kept for the apply, which fetches again
+            self.error = error
+
+    def take(self, tree: Path | None) -> "WebPrefetch | None":
+        """This prefetch, once done, when it read TREE; else None (the apply reads the key itself)."""
+        if self.thread is None or tree is None or Path(tree).resolve() != Path(self.tree).resolve():
+            return None
+        waited = time.monotonic()
+        self.thread.join(APPLY_SECONDS)
+        self.steps_ms["waited"] = round((time.monotonic() - waited) * 1000)
+        return None if self.thread.is_alive() else self
+
+
+def prefetch_source_tree(source: str) -> Path | None:
+    """The checkout a `dir:` source names, for WebPrefetch; None for any other source or a path git can't place."""
+    try:
+        return resolve_tree({}, source)
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
 
 
 def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
@@ -2604,7 +2755,8 @@ def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | No
 
 
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None,
+              prefetch: WebPrefetch | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -2621,14 +2773,32 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
         applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
+    # PREFETCH (a run's): the key and bundles a thread read beside the plan (WebPrefetch); steps_ms says where the
+    # apply's time went (key, fetch, install; waited: for the prefetch).
+    steps: dict[str, int] = {}
+    ready = prefetch.take(src_tree) if prefetch is not None and not settle else None
+    if ready is not None:
+        steps.update(ready.steps_ms)
+    clock = time.monotonic()
     if src_tree is None:
         key = published_web_key(repo, planned)
+    elif settle:
+        key = None
+    elif ready is not None and ready.error is None:
+        key = tree_web_key(src_tree, cheap=ready.key)
     else:
-        key = None if settle else tree_web_key(src_tree)
+        key = tree_web_key(src_tree)
+    if ready is None or ready.error is not None or key != ready.key:
+        steps["key"] = round((time.monotonic() - clock) * 1000)
     if not settle and src_tree is not None:
         side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
-        bundles = fetch_bundles(key)
+        clock = time.monotonic()
+        if ready is not None and ready.key == key and ready.bundles is not None:
+            bundles = ready.bundles
+        else:
+            bundles = fetch_bundles(key)
+            steps["fetch"] = round((time.monotonic() - clock) * 1000)
         if page_log is not None:
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
@@ -2638,11 +2808,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             if served.returncode != 0:
                 raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
             bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
+        clock = time.monotonic()
         done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
-        applied = {"how": "published bundles", "key": key}
+        steps["install"] = round((time.monotonic() - clock) * 1000)
+        applied = {"how": "published bundles", "key": key, "steps_ms": steps}
         if page_log is not None:
             applied["page_log"] = page_log.url
         if not settle and src_tree is not None and tree:
@@ -4226,6 +4398,8 @@ def command_run(args) -> int:
               "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
     scratch = None
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
+    # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
+    prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
     try:
         with phases("plan"):
             if args.pick:
@@ -4332,7 +4506,7 @@ def command_run(args) -> int:
                 if built_app is None and "web" in planned["layers"]:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
-                                                         kept=kept)
+                                                         kept=kept, prefetch=prefetch)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
