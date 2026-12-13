@@ -1436,8 +1436,11 @@ public final class WorkspaceSync {
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
         let reader = listPages(for: client)
         do {
+            // The bind shows this list and then refreshes: that refresh asks what changed while the
+            // pages were read (`catchUpLater`), so the rows are not held back for it.
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
-                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
+                                                       resume: resume, macID: macID, window: Self.listWindow,
+                                                       catchUpLater: true, saved: saved,
                                                        firstRows: firstRows, request: reader.page)
             await endListPages(reader.lane)
             return whole

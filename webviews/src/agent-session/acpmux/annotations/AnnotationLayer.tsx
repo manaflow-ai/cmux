@@ -5,6 +5,7 @@
 import { useT, type StringKey } from "../i18n";
 import { readAttachments } from "../attachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
+import { COMPOSER_LABELS } from "../composerModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import {
   AnnotationOverlay,
@@ -26,6 +27,8 @@ import {
   beginAnnotationRead,
   type AttachmentRefusal,
   type ResponseAnnotation,
+  numberedAnnotations,
+  useAnnotationNumberVersion,
 } from "./annotationModel";
 import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
 import { useViewerAnnotationBridge } from "./viewerAnnotationBridge";
@@ -50,6 +53,8 @@ const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidat
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {
   const t = useT();
   const draft = useAnnotationDraft(sessionId);
+  useAnnotationNumberVersion();
+  const numberedDraft = { ...draft, annotations: numberedAnnotations(draft.annotations, sessionId) };
   useViewerAnnotationBridge(sessionId, draft);
   const labels: AnnotationLabels = {
     addToChat: t("annotation.addToChat"),
@@ -69,7 +74,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
-    draft,
+    draft: numberedDraft,
     add: (candidate) => void addAnnotation(session, candidate.text, candidate.source),
     setComment: (id, comment) => setAnnotationComment(session, id, comment),
     remove: (id) => removeAnnotation(session, id),
