@@ -93,11 +93,11 @@ NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-hot-verify.yml": ("rust", "request"),
 }
 
-# The overlay's public scripts fetch (every PR check waits on it, about 35 a minute): while the gate switch names a
-# Blacksmith label it takes the 2 vCPU pool, else the gate/overflow route. Never the owned lane hosts: they serve about
-# 6 jobs a minute, and cmux#79859 sending every first attempt there queued 2,052 of these on 2026-12-12.
-NS_SMALL_SWITCH = re.compile(r"\|\|\s*startsWith\(vars\.CI_GATE_LINUX, 'blacksmith-'\)\s*&&\s*"
-                             r"fromJSON\(vars\.RUNNER_POOLS \|\| '\{\}'\)\.linux_owned_small\s*\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*"
+# The overlay's public scripts fetch (every PR check waits on it, about 35 a minute) takes the gate/overflow route.
+# Never the owned lane hosts: they serve about 6 jobs a minute, and cmux#79859 sending every first attempt there
+# queued 2,052 of these on 2026-12-12. It no longer reads RUNNER_POOLS.linux_owned_small while the gate switch names a
+# Blacksmith label: that read sat outside the switch tail (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
+NS_SMALL_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*"
                              r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {
     "ci-infra-overlay.yml": ("fetch-public",),
@@ -143,7 +143,7 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     self.assertNotIn("cmux-lane-host-linux", runs_on, f"{name}: job {job} runs about 35 times a "
                                      "minute; the lane hosts serve about 6 (2,052 queued on 2026-12-12)")
                     self.assertRegex(runs_on, NS_SMALL_SWITCH, f"{name}: job {job} must end its runs-on on the "
-                                     "Blacksmith-small / gate / overflow tail")
+                                     "gate / overflow tail")
 
     def test_listed_gate_jobs_read_the_gate_switch(self) -> None:
         for name, jobs in NS_GATE_JOBS.items():
