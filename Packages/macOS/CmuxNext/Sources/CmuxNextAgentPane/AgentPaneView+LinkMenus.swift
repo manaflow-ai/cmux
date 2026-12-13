@@ -65,7 +65,7 @@ extension AgentPaneView {
     public static func debugOpenClickedLink(_ url: URL) -> Bool {
         let gestures = AgentPaneUserGestures()
         gestures.record(click: true)
-        return AgentPaneNavigation.openOutside(url, gestures: gestures, open: { routedOpenURL($0, []) })
+        return AgentPaneNavigation.openOutside(url, gestures: gestures) { routedOpenURL($0, []) }
     }
 }
 #endif

@@ -1,4 +1,3 @@
-import CmuxNextPages
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -19,42 +18,17 @@ struct AgentPaneAppLinkTests {
         #expect(AgentPaneNavigation.decision(for: script, source: source, userClicked: true) == .cancel)
     }
 
-    @Test func anAppLinkGoesToTheAppOpenerWithItsSourceOnlyAfterAGesture() {
+    @Test func anAppLinkGoesToTheAppOpenerOnlyWithAGesture() {
         let gestures = AgentPaneUserGestures()
-        var external: [URL] = []
-        var app: [URL] = []
-        var clicks: [LinkRouter.Click] = []
-        func openApp(_ url: URL, _ click: LinkRouter.Click) -> Bool {
-            app.append(url)
-            clicks.append(click)
-            return true
-        }
-
-        #expect(!AgentPaneNavigation.openOutside(workspace, gestures: gestures, sourceTab: "source-tab",
-                                                 open: { external.append($0) }, openApp: openApp))
+        var system: [URL] = [], app: [URL] = []
+        #expect(!AgentPaneNavigation.openOutside(workspace, gestures: gestures, open: { system.append($0) },
+                                                 openApp: { app.append($0); return true }))
         #expect(app.isEmpty, "a link opened with no gesture")
         gestures.record(click: true)
-        #expect(AgentPaneNavigation.openOutside(workspace, gestures: gestures, sourceTab: "source-tab",
-                                                open: { external.append($0) }, openApp: openApp))
+        #expect(AgentPaneNavigation.openOutside(workspace, gestures: gestures, open: { system.append($0) },
+                                                openApp: { app.append($0); return true }))
         #expect(app == [workspace])
-        #expect(clicks == [.init(source: "source-tab")])
-        #expect(external.isEmpty, "an app link went to the generic opener")
-    }
-
-    @Test func aRejectedAppLinkSpendsTheGestureAndNeverFallsBack() {
-        let gestures = AgentPaneUserGestures()
-        var external: [URL] = []
-        var attempted: [URL] = []
-        gestures.record(click: true)
-
-        #expect(!AgentPaneNavigation.openOutside(workspace, gestures: gestures, sourceTab: "source-tab",
-                                                 open: { external.append($0) }, openApp: { url, _ in
-                                                     attempted.append(url)
-                                                     return false
-                                                 }))
-        #expect(attempted == [workspace])
-        #expect(external.isEmpty)
-        #expect(!gestures.isAvailable)
+        #expect(system.isEmpty, "an app link went to the system")
     }
 
     @Test func onlyCmuxSchemesWithAKnownHostAreAppLinks() {

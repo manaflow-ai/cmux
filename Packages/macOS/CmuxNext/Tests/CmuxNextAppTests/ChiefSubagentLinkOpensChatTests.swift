@@ -53,7 +53,7 @@ struct ChiefSubagentLinkOpensChatTests {
         }
     }
 
-    @Test func aSubagentLinkInAnUnfocusedChatOpensBesideThatChat() async throws {
+    @Test func aSubagentLinkWithASourceTabOpensBesideThatTab() async throws {
         let homes = try Self.homes()
         defer { try? FileManager.default.removeItem(at: homes.base) }
         let chiefHost = ChiefHome.tabHost(muxHome: homes.app)
@@ -67,7 +67,7 @@ struct ChiefSubagentLinkOpensChatTests {
             let tabs = services.agentTabs
             let chat = try await tabs.open(in: source.pane.handle, of: source.daemon).value()
             try await PinnedPageTests.until({ source.currentTabKey == chat.key && tabs.existingView(chat.key) != nil })
-            let view = try #require(tabs.existingView(chat.key))
+            services.linkOpener.placement = { .splitRight }
 
             #expect(services.registry.perform("splitDown", invocation: ActionInvocation(origin: .user)))
             try await PinnedPageTests.until({
@@ -75,12 +75,8 @@ struct ChiefSubagentLinkOpensChatTests {
                 return focused.pane.tabs.contains { !ProvisionalTab.isProvisional(surface: $0.surface) }
             }, report: { "the second pane did not take focus" })
 
-            // Other app suites may bind these shared routers while this test awaits its split.
             Self.ownChiefSidebar(services)
-            services.terminalDelegate.services = services
-            try #require(services.linkOpener.source(containing: view) === source)
-            view.model.transport.gestures.record(click: true)
-            #expect(view.openOutside(link, modifiers: []))
+            #expect(CmuxAppLinks.open(link, services: services, click: .init(source: chat.key)))
 
             try await PinnedPageTests.until({
                 guard let opened = tabs.tab(showing: session, host: chiefHost),

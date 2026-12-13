@@ -40,7 +40,8 @@ extension AgentPaneView {
         }
         page.onOpenExternal = { [weak self, weak page] url in
             guard let self else { return }
-            self.openOutside(url, modifiers: page?.externalLinkModifiers ?? [])
+            let modifiers = page?.externalLinkModifiers ?? []
+            _ = AgentPaneNavigation.openOutside(url, gestures: self.model.transport.gestures) { self.openURL($0, modifiers) }
         }
         page.onNavigate = { [weak self] navigation in
             guard let self else { return .cancel }

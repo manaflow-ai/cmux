@@ -5,7 +5,7 @@ import WebKit
 
 /// Keeps the web view on its page (`AgentPaneSource`): the main frame shows only the page
 /// document. A clicked http(s) link, or a cmux app link (opened in the app), opens outside the pane after a real user gesture
-/// (``openOutside(_:gestures:sourceTab:open:openApp:)``); a frame inside the page may show a loopback web page
+/// (``openOutside(_:gestures:open:)``); a frame inside the page may show a loopback web page
 /// (`URL.isAgentPanePreview`) or the render frame (a render card, `AgentPaneRenderFrame`); every
 /// other navigation is cancelled.
 final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
@@ -28,7 +28,8 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         case .allow:
             decisionHandler(.allow)
         case .openOutside(let url):
-            view.openOutside(url, modifiers: action.modifierFlags)
+            let modifiers = action.modifierFlags
+            _ = Self.openOutside(url, gestures: view.model.transport.gestures) { view.openURL($0, modifiers) }
             decisionHandler(.cancel)
         case .cancel:
             decisionHandler(.cancel)

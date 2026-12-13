@@ -1,4 +1,3 @@
-import AppKit
 import CmuxNextPages
 import Foundation
 
@@ -28,28 +27,18 @@ extension AgentPaneNavigation {
     /// which page script cannot record), so WebKit's link-activated flag is never the only proof.
     /// True when it opened.
     /// A cmux app link (``isCmuxAppLink(_:)``) spends the gesture too and goes to `openApp`, the
-    /// app's own `link.open` (``LinkRouter/appLink``), with the tab that contained the link.
-    @MainActor static func openOutside(_ url: URL, gestures: AgentPaneUserGestures,
-                                       sourceTab: @autoclosure () -> String? = nil, open: (URL) -> Void,
-                                       openApp: (URL, LinkRouter.Click) -> Bool = { LinkRouter.shared.appLink($0, $1) }) -> Bool {
+    /// app's own `link.open` (``LinkRouter/appLink``), never to the system.
+    @MainActor static func openOutside(_ url: URL, gestures: AgentPaneUserGestures, open: (URL) -> Void,
+                                       openApp: (URL) -> Bool = { LinkRouter.shared.appLink($0, .init()) }) -> Bool {
         if isCmuxAppLink(url) {
             guard gestures.consume() else { return false }
-            return openApp(url, .init(source: sourceTab()))
+            return openApp(url)
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               url.user == nil, url.password == nil, url.host?.isEmpty == false,
               gestures.consume() else { return false }
         open(url)
         return true
-    }
-}
-
-extension AgentPaneView {
-    /// The shared click path for both web hosts and the context menu.
-    @discardableResult
-    func openOutside(_ url: URL, modifiers: NSEvent.ModifierFlags) -> Bool {
-        AgentPaneNavigation.openOutside(url, gestures: model.transport.gestures, sourceTab: LinkRouter.shared.sourceTab(self),
-                                        open: { openURL($0, modifiers) })
     }
 }
 

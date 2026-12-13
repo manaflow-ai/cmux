@@ -22,7 +22,7 @@ struct AgentPanePopupPickGestureTests {
         AgentPaneView.recordPick(gestures, sources: EventSourceProcesses(), event: try event(sourcePID: 0))
         var opened: [URL] = []
         let link = try #require(URL(string: "cmux://settings/machines/cloud.defaultMachineSize"))
-        #expect(AgentPaneNavigation.openOutside(link, gestures: gestures, open: { _ in }, openApp: { url, _ in opened.append(url); return true }))
+        #expect(AgentPaneNavigation.openOutside(link, gestures: gestures, open: { _ in }, openApp: { opened.append($0); return true }))
         #expect(opened == [link])
     }
 
