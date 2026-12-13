@@ -37,6 +37,9 @@
 #                              CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, pinned to
 #                              CMUX_NEXT_TOOL_PACKS_BASE_URL (default
 #                              https://files-next.cmux.com/tool-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS_TOOLS  space-separated tool names to split (default: tool-packs.py's
+#                              DEFAULT_TOOLS); NIGHTLY passes cmux-cloud-v2-bridge so the iPhone
+#                              host stays inside the app
 #   CMUX_SIGN_MODE             "all" (default) or "main-only" (re-seal only the
 #                              main bundle, keeping every nested signature).
 #
@@ -243,7 +246,8 @@ if [[ "$SIGN_MODE" == "all" ]]; then
       echo "==> moving tools few people use into tool packs"
       python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
         "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
-        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}"
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
     fi
   fi
 fi
