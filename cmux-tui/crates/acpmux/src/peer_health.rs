@@ -91,6 +91,8 @@ pub(crate) fn trim(v: Value) -> Value {
         "liveSessions",
         "pressure",
         "pressureAgeMs",
+        "progressSessions",
+        "progressAgeMs",
         // Auto chat placement weighs a peer's lid, battery and network (`host_power.rs`).
         "power",
         "network",
@@ -142,10 +144,15 @@ pub(crate) fn wire(v: &Value) -> Value {
             out.insert("load".into(), Value::Array(load));
         }
     }
-    for key in ["cpus", "liveSessions"] {
+    for key in ["cpus", "liveSessions", "progressSessions"] {
         if let Some(n) = v.get(key).filter(|x| x.as_u64().is_some_and(|n| n <= 1_000_000)) {
             out.insert(key.into(), n.clone());
         }
+    }
+    if let Some(age) =
+        v.get("progressAgeMs").filter(|x| x.as_u64().is_some_and(|n| n <= 31 * 24 * 60 * 60 * 1000))
+    {
+        out.insert("progressAgeMs".into(), age.clone());
     }
     let mut pressure = serde_json::Map::new();
     if let Some(ok) = v.pointer("/pressure/ok").filter(|x| x.is_boolean()) {

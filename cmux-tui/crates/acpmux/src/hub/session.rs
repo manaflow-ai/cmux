@@ -508,6 +508,9 @@ pub struct Session {
     /// The seq of the last record that shows the agent doing work: a tool call that is not
     /// messaging, or a file write (`agent_pairs.rs` `progress_record`). 0: none since load.
     pub(super) last_progress: AtomicU64,
+    /// Unix milliseconds of the last record that shows the agent doing work. 0 means that this
+    /// session has not emitted a progress record since it was loaded.
+    pub(super) last_progress_at: AtomicU64,
     /// How many signs of its model at work the agent sent (what it says or does, its
     /// requests, its harness's model lines; not its own bookkeeping, `tap.rs`
     /// `from_the_model`); a turn that hears none is silent (`silent_turn.rs`).
@@ -943,8 +946,12 @@ impl Session {
     pub(crate) fn has_pending_permissions(&self) -> bool {
         !self.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
     }
-    pub(super) fn status(&self) -> SessionStatus {
+    pub(crate) fn status(&self) -> SessionStatus {
         self.meta.lock().unwrap().status
+    }
+
+    pub(crate) fn last_progress_at(&self) -> u64 {
+        self.last_progress_at.load(Ordering::SeqCst)
     }
 }
 /// How many prompt ids' kept messages a session remembers (`Session::kept_messages`).

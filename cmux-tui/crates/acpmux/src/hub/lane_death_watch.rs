@@ -122,6 +122,7 @@ impl Hub {
         let rows = self.remote_sessions.snapshot();
         let values: Vec<(String, String, Value)> =
             rows.iter().map(|(key, r)| (key.clone(), r.peer.clone(), r.summary.value())).collect();
+        let values = self.annotate_no_progress(values, now_ms);
         let notices = watch.pass(
             values.iter().map(|(k, h, v)| (k.as_str(), h.as_str(), v)),
             now_ms,
@@ -166,6 +167,41 @@ impl Hub {
         }
         let retry = left.then(|| now_ms + TICK.as_millis() as u64);
         due.into_iter().chain(retry).min()
+    }
+
+    fn annotate_no_progress(
+        &self,
+        values: Vec<(String, String, Value)>,
+        now_ms: u64,
+    ) -> Vec<(String, String, Value)> {
+        values
+            .into_iter()
+            .map(|(key, host, mut row)| {
+                if row["status"] == "running"
+                    && row.get("stuckSince").and_then(Value::as_u64).is_none()
+                    && let Some((at, health)) = self.latest_health(&host)
+                    && let Some(since) =
+                        crate::lane_death_watch::no_progress_since(&health, at, now_ms, GRACE_MS)
+                {
+                    row["stuckReason"] = json!("host_no_progress");
+                    row["stuckSince"] = json!(since);
+                }
+                (key, host, row)
+            })
+            .collect()
+    }
+
+    fn latest_health(&self, host: &str) -> Option<(u64, Value)> {
+        let direct = self.peer_by_name(host).map(|p| p.summary()).and_then(|r| {
+            let at = r.get("healthAt").and_then(Value::as_u64)?;
+            let health = r.get("health").filter(|h| !h.is_null())?;
+            Some((at, health.clone()))
+        });
+        let hub = self.mesh_book_last_health(host);
+        match (direct, hub) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
 
     /// `notices` without the deaths of lanes whose machine answers a second route.
@@ -217,18 +253,7 @@ impl Hub {
     /// (`lane_death_watch::overloaded_why`).
     fn overloaded_not_dead(&self, notices: &mut [Notice]) {
         for n in notices.iter_mut().filter(|n| n.dead.host_down) {
-            let direct = self.peer_by_name(&n.host).map(|p| p.summary()).and_then(|r| {
-                let at = r.get("healthAt").and_then(Value::as_u64)?;
-                let health = r.get("health").filter(|h| !h.is_null())?;
-                Some((at, health.clone()))
-            });
-            let hub = self.mesh_book_last_health(&n.host);
-            // The newer of the two readings.
-            let last = match (direct, hub) {
-                (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
-                (a, b) => a.or(b),
-            };
-            n.overloaded = last.and_then(|(at, health)| {
+            n.overloaded = self.latest_health(&n.host).and_then(|(at, health)| {
                 crate::lane_death_watch::overloaded_why(&health, Some(at))
             });
         }

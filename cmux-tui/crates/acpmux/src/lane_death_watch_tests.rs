@@ -22,6 +22,45 @@ fn dead_reads_like_lane_deaths() {
 }
 
 #[test]
+fn fresh_host_no_progress_starts_the_existing_death_route() {
+    let health = json!({"progressSessions": 2, "progressAgeMs": 11 * MIN});
+    let since = no_progress_since(&health, NOW, NOW, GRACE_MS).expect("stale active turns");
+    assert_eq!(since, NOW - 11 * MIN);
+
+    let row = json!({"name": "lane-a", "status": "running", "stuckSince": since,
+                     "tags": {"spawnedBy": "coord"}});
+    let mut watch = Watch::default();
+    let notices = watch.pass([("k", "vm-1", &row)], NOW, GRACE_MS, |_| true, |_| false);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].route, Route::Restart { number: 1 });
+}
+
+#[test]
+fn no_progress_is_unknown_without_a_fresh_non_overloaded_signal() {
+    let active = json!({"progressSessions": 2, "progressAgeMs": 9 * MIN});
+    assert!(no_progress_since(&active, NOW, NOW, GRACE_MS).is_none());
+    assert!(no_progress_since(&json!({"progressSessions": 2}), NOW, NOW, GRACE_MS).is_none());
+    assert!(
+        no_progress_since(
+            &json!({"progressSessions": 2, "progressAgeMs": 11 * MIN}),
+            NOW - 11 * MIN,
+            NOW,
+            GRACE_MS,
+        )
+        .is_none()
+    );
+    assert!(
+        no_progress_since(
+            &json!({"cpus": 4, "load": [4.0], "progressSessions": 2, "progressAgeMs": 11 * MIN}),
+            NOW,
+            NOW,
+            GRACE_MS,
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn an_unreachable_row_does_not_say_its_machine_is_down() {
     let row = json!({"status": "unreachable", "lastSeen": NOW - 11 * MIN});
     let dead = dead_why(&row, NOW, GRACE_MS).expect("past the grace");
