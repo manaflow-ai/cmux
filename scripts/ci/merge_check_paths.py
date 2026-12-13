@@ -169,7 +169,11 @@ class Api:
             fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
             if fetch.returncode != 0:
                 return False, f"git fetch of {branch} failed: {(fetch.stderr or fetch.stdout).strip()[:200]}"
-            if self._git("cat-file", "-e", f"{ref}:{CHECK_PATHS}").returncode != 0:
+            # ls-tree tells a path the tree lacks (empty output) from git failing to read the tree (nonzero).
+            tree = self._git("ls-tree", "--name-only", ref, "--", CHECK_PATHS)
+            if tree.returncode != 0:
+                return False, f"git ls-tree of {branch} failed: {(tree.stderr or tree.stdout).strip()[:200]}"
+            if not tree.stdout.strip():
                 return True, None
             show = self._git("show", f"{ref}:{CHECK_PATHS}")
         except (OSError, subprocess.TimeoutExpired) as error:
