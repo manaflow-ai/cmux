@@ -4,11 +4,11 @@ import Foundation
 import CmuxMobileLinkFFI
 #endif
 
-/// Whether a Chief conversation on screen is also read on the link's chat lane
-/// (`devswitch.link.chiefFocus` = `on`). Off unless set.
+/// Whether a Chief conversation on screen is also read on the link's chat lane. On unless
+/// `devswitch.link.chiefFocus` is `off`.
 public enum ChiefFocusRouting {
     public static let key = "devswitch.link.chiefFocus"
-    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
+    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) != "off" }
 }
 
 /// The second `chief` channel of a conversation, open only while the conversation is on screen:
