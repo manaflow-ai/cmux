@@ -87,7 +87,8 @@ fn a_program_outside_any_session_carries_its_name_as_the_relay_record() {
 
 /// cmuxterm-hq#17418: `class: question` to 9 sessions reached only through the relay sent 0
 /// of 9 ("cannot carry --class"). The class now goes as the text's first line, the sender's
-/// row says so, and a send with no class (or result) is the text it always was.
+/// row says so, and a send with no class is the text it always was. A result goes as
+/// `[result]`: left off, the receiver filed it as an FYI that never woke an idle chat.
 #[test]
 fn a_class_the_relay_cannot_carry_goes_as_the_first_line() {
     let request = |class: Option<&str>| {
@@ -99,9 +100,15 @@ fn a_class_the_relay_cannot_carry_goes_as_the_first_line() {
     assert_eq!(sent.inline, Some(PromptClass::Question));
     let sent = carried(&request(Some("blocker")), "host-b/lane-a").unwrap();
     assert!(sent.body.starts_with("[block]\n\n"), "{}", sent.body);
-    for class in [None, Some("result"), Some("action")] {
-        let sent = carried(&request(class), "host-b/lane-a").unwrap();
-        assert_eq!((sent.body.as_str(), sent.inline), ("ship it?", None), "{class:?}");
+    let sent = carried(&request(None), "host-b/lane-a").unwrap();
+    assert_eq!((sent.body.as_str(), sent.inline), ("ship it?", None));
+    for class in ["result", "action"] {
+        let sent = carried(&request(Some(class)), "host-b/lane-a").unwrap();
+        assert_eq!(
+            (sent.body.as_str(), sent.inline),
+            ("[result]\n\nship it?", Some(PromptClass::Result)),
+            "{class}"
+        );
     }
     let mut row = json!({"status": "queued"});
     class_note(&mut row, Some(PromptClass::Question), false);
