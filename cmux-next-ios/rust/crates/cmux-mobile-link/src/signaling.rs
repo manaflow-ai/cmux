@@ -546,7 +546,7 @@ async fn open_socket(
     let (tcp, via) = crate::egress::connect_tcp(&host, port, secure, &egress)
         .await
         .map_err(|error| SignalingError::Connect(error.to_string()))?;
-    if let crate::egress::Via::Proxy(hop) = via {
+    if let crate::egress::Via::Proxy(ref hop) = via {
         tracing::info!(%hop, host, "signaling through the proxy");
     }
     // Nagle off: offers, answers and candidates are small messages sent in
