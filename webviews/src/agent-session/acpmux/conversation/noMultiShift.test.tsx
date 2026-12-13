@@ -175,6 +175,8 @@ describe("disclosure collapse single-step motion", () => {
 
 describe("VirtualTranscript multi-shift handoff and dock guards", () => {
   const source = readFileSync(new URL("../VirtualTranscript.tsx", import.meta.url), "utf8");
+  const dockSource = readFileSync(new URL("../list/listDockMotion.ts", import.meta.url), "utf8");
+  const tanStackSource = readFileSync(new URL("../list/TanStackTranscript.tsx", import.meta.url), "utf8");
 
   test("startBottomStack cancels active rowFlip and rowFlip effect yields to bottomStackFold", () => {
     const startBlock = source.slice(
@@ -194,6 +196,16 @@ describe("VirtualTranscript multi-shift handoff and dock guards", () => {
     expect(settleBlock).toContain("hasDockMotion.current()");
     expect(settleBlock).toContain("threadTransaction(rows).active()");
     expect(settleBlock).toContain("freezeGrowthRise.current()");
+  });
+
+  test("TanStack disclosure freezes dock motion before stopping follow", () => {
+    const freezeBlock = dockSource.slice(
+      dockSource.indexOf("const freeze = () => {"),
+      dockSource.indexOf("dock.addEventListener(FIELD_GROWTH_EVENT", dockSource.indexOf("const freeze = () => {")),
+    );
+    expect(freezeBlock.indexOf("takeRoom();")).toBeLessThan(freezeBlock.indexOf("release(false);"));
+    expect(freezeBlock).toContain("list?.moveBy(drawnY(rows) - before)");
+    expect(tanStackSource).toContain("stack.freeze();\n        stopFollowing();");
   });
 
   test("giveHeldRoomBack defers while a disclosure fold is active", () => {

@@ -20,6 +20,9 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The bench workers come from a fixture fleet registry (perf-cron.py bench_workers), never from the module.
+os.environ["FLEET_REGISTRY"] = os.path.join(HERE, "fixtures", "perf-cron-fleet-registry.json")
+os.environ.pop("PERF_CRON_BENCH_WORKERS", None)
 spec = importlib.util.spec_from_file_location("perf_cron", os.path.join(HERE, "..", "perf-cron.py"))
 cron = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cron)

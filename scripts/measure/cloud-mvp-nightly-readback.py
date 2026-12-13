@@ -115,9 +115,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
         # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        # Else the app's FileManager home: CFFIXED_USER_HOME when set, the account's home otherwise. Never HOME:
+        # Foundation ignores it, so a fleet step's HOME (which `open` hands the copy) held a session the copy
+        # never read, and its device hub never started (screen-share-vs-pair app=nightly: signed_in false).
         state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        fixed_home = env.get("CFFIXED_USER_HOME", "").strip()
         home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
-            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+            fixed_home if fixed_home.startswith("/") else pwd.getpwuid(os.getuid()).pw_dir
         )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
                                     home)

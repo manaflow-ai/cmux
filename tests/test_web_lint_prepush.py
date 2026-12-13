@@ -3283,4 +3283,6 @@ class BloblessMirrorRefTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    import unittest_shard
+
+    unittest_shard.main()

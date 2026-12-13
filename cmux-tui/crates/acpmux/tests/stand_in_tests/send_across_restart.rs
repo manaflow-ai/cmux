@@ -19,6 +19,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// Every `send` notes itself on the connection it sends over, beside the send and never
+/// waited on (`src/send_fanout.rs`, `cli/run/standard.rs` `note_fanout`): a fixture that
+/// stands in for the daemon answers it as a daemon does.
+const SEND_FANOUT: &str = "_acpmux/send_fanout";
+
+/// The daemon's answer to a send's fan-out note when no other send of the prompt went out
+/// within the window (`send_fanout::handle`).
+static NO_FANOUT: std::sync::LazyLock<serde_json::Value> =
+    std::sync::LazyLock::new(|| json!({"fanout": null}));
+
 fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-sar-{tag}-{}", std::process::id()));
@@ -407,9 +417,12 @@ fn failed_reconnect_keeps_the_generated_prompt_recovery_identity() {
     let session_id = sessions["sessions"][0]["sessionId"].clone();
 
     // Refuse only the replacement's attempt to open its log, using an unsafe
-    // link in this test's private home; the direct child logs to stderr, so
-    // no existing log needs changing. This makes reconnect fail immediately.
+    // link in this test's private home. This makes reconnect fail immediately.
+    // The direct child's discarded stderr is adopted into daemon.log
+    // (`daemon.rs` `log_cap::adopt_discarded_output`): it keeps the file it
+    // opened, and the link takes the name.
     let log = dir.join("daemon.log");
+    let _ = fs::remove_file(&log);
     std::os::unix::fs::symlink(dir.join("outside"), &log).unwrap();
     daemon.stop();
     let sent = send.wait_with_output().unwrap();
@@ -547,6 +560,7 @@ fn no_wait_lost_acceptance_keeps_the_generated_recovery_identity() {
             let result = match msg["method"].as_str().unwrap() {
                 "initialize" => json!({}),
                 "_acpmux/info" => json!({"sessionId": "lane"}),
+                SEND_FANOUT => NO_FANOUT.clone(),
                 other => panic!("unexpected request {other}"),
             };
             writeln!(stream, "{}", json!({"jsonrpc":"2.0", "id": id, "result": result})).unwrap();
@@ -753,6 +767,7 @@ async fn assert_full_call_deadline(phase: &'static str, mode: &'static str) {
                             continue;
                         }
                         "session/prompt" => json!({"stopReason":"end_turn"}),
+                        SEND_FANOUT => NO_FANOUT.clone(),
                         "_acpmux/permission_respond" => {
                             // Hold this response while continuing to read: a timeout
                             // must still deliver cancellation for the caller's turn.
@@ -905,6 +920,7 @@ async fn restart_wire_case(phase: &'static str, quiet: bool) -> (Output, usize, 
                             }
                             json!({"stopReason":"end_turn","_meta":{"acpmux":{"turnId":"turn"}}})
                         }
+                        SEND_FANOUT => NO_FANOUT.clone(),
                         other => panic!("unexpected wire request: {other}"),
                     };
                     let response = match error {
