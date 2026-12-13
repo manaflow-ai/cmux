@@ -8,6 +8,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
+import { Tooltip } from "../ui/Tooltip";
 import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
@@ -1076,13 +1077,15 @@ function AttachmentChip({
     [file.kind, file.mimeType, file.data],
   );
   return (
-    <span className="cv-annotation-editor__file" title={file.name}>
+    <span className="cv-annotation-editor__file">
       {thumb ? (
         <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
       ) : (
         <Icon name="composer.attach" size={14} />
       )}
-      <span className="cv-annotation-editor__file-name">{file.name}</span>
+      <Tooltip label={file.name}>
+        <span className="cv-annotation-editor__file-name">{file.name}</span>
+      </Tooltip>
       <Button
         bare
         className="cv-annotation-editor__file-remove"

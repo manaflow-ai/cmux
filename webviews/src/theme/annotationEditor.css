@@ -1,0 +1,5 @@
+.cv-annotation-layer .cv-annotation-editor.ui-surface {
+  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
+  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
+  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
+}

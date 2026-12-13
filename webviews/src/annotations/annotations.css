@@ -164,16 +164,6 @@
   --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
 }
-/* The composer's material (Leo, 2026-12-12: "the annotation text boxes are styled differently from the
-   composer/other elements in the chat ui. it needs to be themed the same way."): its fill, ring and
-   drop (composerStates.css), which the transcript's scroller carries, since the editor is drawn in it
-   (AnnotationOverlay). A page with no composer keeps the card role's. (0,3,0) outranks the role's
-   values on the same element (surface.css). */
-.cv-annotation-layer .cv-annotation-editor.ui-surface {
-  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
-  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
-  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
-}
 /* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
    compositor moves it with the words and the marker as the chat scrolls (Leo, 2026-12-12: "please fix
    the annotation text box so that it ALSO has the fix for following the scroll like the annotation
@@ -308,11 +298,11 @@
 }
 .cv-annotation-editor__body > .cv-annotation-editor__attach {
   position: absolute;
-  right: calc(8px + 28px + 4px);
+  right: calc(var(--ds-space-fixed-2) + var(--ds-control-row) + var(--ds-space-fixed-1));
   bottom: 8px;
 }
 .cv-annotation-editor[data-attaches] .cv-annotation-editor__field:not([data-mode="edit"]) {
-  right: calc(8px + 28px + 4px + 28px + 8px);
+  right: calc(2 * (var(--ds-space-fixed-2) + var(--ds-control-row)) + var(--ds-space-fixed-1));
 }
 .cv-annotation-editor__attach:hover {
   background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
@@ -338,7 +328,7 @@
   max-width: 160px;
   align-items: center;
   gap: 4px;
-  padding: 0 2px 0 4px;
+  padding: 0 var(--grid-half-step) 0 var(--ds-space-fixed-1);
   box-sizing: border-box;
   border-radius: 8px;
   background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
