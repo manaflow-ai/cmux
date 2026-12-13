@@ -189,7 +189,9 @@ class TestRcTuiReuseInspect(unittest.TestCase):
                 uploader=Path("unused"), endpoint_url="https://r2.invalid", bucket="cmux-binaries", sha=self.RC_SHA
             )
         self.assertEqual(detected["supplement"], expected)
-        self.assertEqual(detected["manifest_name"], "manifest-universal.json" if complete else "manifest.json")
+        self.assertEqual(detected["manifest_name"], "manifest-universal.json" if store else "manifest.json")
+        prefixes = [url.split("/")[3] for url in store]
+        self.assertEqual(detected.get("repair_prefixes", "").split(), [] if complete else prefixes)
 
     def test_skip_requires_every_universal_prefix_and_intel_target(self) -> None:
         for name in ("manifest.json", "manifest-universal.json"):
@@ -253,6 +255,62 @@ sys.exit(2)
 """,
         )
         return uploader
+
+    def test_cancelled_after_tui_repairs_both_relays_without_replacing_tui(self) -> None:
+        commit = "a" * 40
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]
+        commands = {step.get("name"): step.get("run") for step in steps}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bucket = root / "r2"
+            uploader = self._make_fake_uploader(root, bucket)
+            _write_exec(root / "git", '#!/bin/sh\ncase "$1" in rev-parse) echo "$GITHUB_SHA";; show) echo 2026-12-11T08:00:00Z;; *) exit 1;; esac\n')
+            _write_exec(root / "curl", "#!/bin/sh\nexit 22\n")
+            _write_exec(root / "scripts/ci/ensure-gh-attestation.sh", 'gh_waiting_out_rate_limit() { echo "$3" >> verified; }\n')
+            (root / "scripts/ci/upload-r2-object.py").symlink_to(uploader)
+            (root / "scripts/cmux-next").symlink_to(ROOT / "scripts/cmux-next")
+            original = bucket / "cmux-tui" / commit
+            original.mkdir(parents=True)
+            base = next(iter(_make_prefix_manifests(commit, rc_tui_reuse.BASE_TARGETS).values()))
+            (original / "manifest.json").write_text(json.dumps(base))
+            for name in base["binaries"]:
+                (original / name).write_bytes(f"{commit}:{name}".encode())
+            for url, manifest in _make_prefix_manifests(commit, rc_tui_reuse.ALL_TARGETS).items():
+                directory = root / "assets" / url.split("/")[3]
+                directory.mkdir(parents=True)
+                names = manifest.get("binaries") or [entry["chatmux-relay"]["name"] for entry in manifest["artifacts"].values()]
+                for name in names:
+                    (directory / name).write_bytes(b"fresh build")
+
+            mode = rc_tui_reuse.detect_supplement_r2(uploader=uploader, endpoint_url="fake", bucket="fake", sha=commit)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp, R2_ENDPOINT="fake",
+                       GITHUB_SHA=commit, GITHUB_RUN_ID="42", GITHUB_SERVER_URL="https://github.com",
+                       GITHUB_REPOSITORY="manaflow-ai/cmux", SIGNER="fixture", CMUX_TUI_DARWIN_X86_64="1",
+                       RC_BUILD_MODE="full", RC_REUSE_COMMIT="", RC_REUSE_MANIFEST="manifest.json",
+                       RC_REUSE_X86_COMMIT="", RC_SUPPLEMENT=mode["supplement"], CMUX_R2_ADOPT_WAIT_SECONDS="0",
+                       RC_REPAIR_PREFIXES=mode["repair_prefixes"], MANIFEST_FILENAME=mode["manifest_name"])
+            for step in ("Fetch reused targets from R2 and verify source attestations", "Build manifest and checksums", "Upload to R2"):
+                result = subprocess.run(["bash", "-c", commands[step]], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, f"{step}: {result.stderr} {result.stdout[-500:]}")
+            self.assertIn("base-cmux-tui-manifest.json", (root / "verified").read_text())
+            self.assertEqual(json.loads((original / "manifest.json").read_text()), base)
+            for name, digest in base["binaries"].items():
+                self.assertEqual(_sha((original / name).read_bytes()), digest)
+            for prefix in rc_tui_reuse.PREFIXES:
+                directory = bucket / prefix / commit
+                published = json.loads((directory / "manifest-universal.json").read_text())
+                for name, digest in published.get("binaries", {}).items():
+                    self.assertEqual(_sha((directory / name).read_bytes()), digest)
+                for artifacts in published.get("artifacts", {}).values():
+                    for item in artifacts.values():
+                        self.assertEqual(_sha((directory / item["name"]).read_bytes()), item["sha256"])
+
+            def read_back(url):
+                path = bucket / url.removeprefix("https://files.cmux.com/").split("?", 1)[0]
+                return json.loads(path.read_text()) if path.is_file() else None
+
+            rerun = rc_tui_reuse.inspect_rc_reuse(tree_key="", sha=commit, tree_ready=False, fetch_json=read_back)
+            self.assertEqual(rerun["rc_build_mode"], "skip")
 
     def test_fetch_reused_and_detect_supplement_and_universal_marker(self) -> None:
         base_commit = "a" * 40
