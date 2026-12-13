@@ -164,8 +164,11 @@ const live = (status: "failed" | "completed"): AcpmuxRow[] => [
   }),
 ];
 
-const topOf = (host: Element, id: string) =>
-  px(host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`)?.style.top);
+const topOf = (host: Element, id: string) => {
+  const node = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`);
+  expect(node).toBeTruthy();
+  return px(node!.style.top);
+};
 const gapUnder = (host: Element) => topOf(host, "end-live") - (topOf(host, "a-live") + ROW_HEIGHT);
 
 async function mount(id: string, rows: AcpmuxRow[]) {

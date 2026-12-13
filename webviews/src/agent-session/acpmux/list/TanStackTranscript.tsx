@@ -798,7 +798,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
 
-  // The gap under each measured row, by row id, as its cached size holds it (`measureRowElement`):
+  // The gap under each measured row, by its key (`getRowKey`: chat and row id), as its cached size holds it (`measureRowElement`):
   // TanStack Virtual keeps the row's box plus that gap as one size, so a gap that changes while the
   // box keeps its height is re-measured (the re-gap effect below).
   const [measuredGaps] = useState(() => new Map<string, number>());
@@ -829,10 +829,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
       const measuredId = element.getAttribute("data-row-id");
-      if (measuredId !== null) measuredGaps.set(measuredId, gapBelow);
+      if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
       return body + gapBelow;
     },
-    [estimate.heights, estimateGaps, measuredGaps],
+    [estimate.heights, estimateGaps, measuredGaps, sessionId],
   );
 
   const estimateRowSize = useCallback(
@@ -1151,18 +1151,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     for (const item of virtualItems) {
       const id = rows[item.index]?.id;
       if (id === undefined) continue;
-      const had = measuredGaps.get(id);
+      const had = measuredGaps.get(`${sessionId ?? ""}:${id}`);
       const want = item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0;
       if (had === undefined || had === want) continue;
-      const node = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`);
-      if (node) virtualApi.remeasureElement(node);
+      const node = host.querySelector<HTMLElement>(`.acpmux-row[data-index="${item.index}"]`);
+      if (node && node.getAttribute("data-row-id") === id) virtualApi.remeasureElement(node);
     }
     // Ids of rows long gone: keep the map near the mounted window.
     if (measuredGaps.size > Math.max(512, virtualItems.length * 8)) {
-      const mounted = new Set(virtualItems.map((item) => rows[item.index]?.id));
-      for (const id of measuredGaps.keys()) if (!mounted.has(id)) measuredGaps.delete(id);
+      const mounted = new Set(virtualItems.map((item) => `${sessionId ?? ""}:${rows[item.index]?.id}`));
+      for (const key of measuredGaps.keys()) if (!mounted.has(key)) measuredGaps.delete(key);
     }
-  }, [rows, estimateGaps, virtualItems, measuredGaps, virtualApi]);
+  }, [rows, estimateGaps, virtualItems, measuredGaps, virtualApi, sessionId]);
 
   const currentAnchor = useCallback((): ScrollAnchor | null => {
     const el = scroller.current;
