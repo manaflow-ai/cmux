@@ -73,6 +73,16 @@ enum ChatIndicatorMode: String {
 final class ChatListLength {
     static let switchName = ChatIndicatorMode.switchName
 
+    /// `chat.roomEdge` at `glide` (`CMUX_MOBILE_CHAT_ROOM_EDGE` says it for one launch): a pull past
+    /// the rows held, let go in the room, comes back on a spring (`holdFlingAtRows`).
+    static var glidesBack: Bool {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_ROOM_EDGE"] { return asked == "glide" }
+        return DevSwitch.chatRoomEdge.current() == "glide"
+        #else
+        return false
+        #endif
+    }
     /// A turn's height until turns were measured: a prompt and a short answer.
     static let guess: CGFloat = 400
     /// Turns in the list before their mean is taken.
@@ -196,6 +206,9 @@ extension ChatTranscriptList {
             if store.seek(toHeld: place) {
                 seekLands = true
                 ChatPerfSignal.count("chat.seeks")
+                #if DEBUG
+                ChatShiftRecorder.cause("seek", readerAsked: true)
+                #endif
                 return true
             }
         } else if room.after > 0, view.minY > rowsEnd + page {
@@ -204,6 +217,9 @@ extension ChatTranscriptList {
                 if store.seek(toHeld: store.turnsOnDisk + store.shownTurns.count + into) {
                     seekLands = true
                     ChatPerfSignal.count("chat.seeks")
+                    #if DEBUG
+                    ChatShiftRecorder.cause("seek", readerAsked: true)
+                    #endif
                     return true
                 }
             } else {
@@ -220,18 +236,63 @@ extension ChatTranscriptList {
     /// A fling stops at the end of the rows held, as it does on a list as long as its turns: the
     /// pages read ahead of it go in as it comes, and one it outran is waited for there, never in
     /// empty room. Only a finger (on the indicator, or dragging the page) and a jump go into the room.
+    ///
+    /// A fling that arrives at the rows' end is a frame's travel past it, and is put back before
+    /// that frame is drawn. A finger that pulled the page into the room and let go is as far past
+    /// as it pulled: put back the same way, the page slid with the finger, showed the empty room
+    /// (up to 506 pt of it) and was back where it began one frame after the finger lifted (Aziz's
+    /// recording of 2026-12-09 21:42, at 72.7 s). With `chat.roomEdge` at `glide` such a pull comes
+    /// back on a spring, as a rubber band lets go (`fingerLetGo`).
     func holdFlingAtRows() {
         guard length != nil, collectionView.isDecelerating, !collectionView.isTracking else { return }
-        let room = layout.room
-        guard room.before > 0 || room.after > 0 else { return }
         let offset = collectionView.contentOffset.y
+        guard let edge = rowsEdge(past: offset) else { return }
+        #if DEBUG
+        if collectionView.endingFling { return }
+        ChatShiftRecorder.cause(String(format: "flinghold %.0f", Double(edge - offset)))
+        if collectionView.letGoInRoom { return glideBack(to: edge) }
+        #endif
+        UIView.performWithoutAnimation { collectionView.contentOffset.y = edge }
+    }
+
+    /// The offset that puts the rows held back at the screen's edge, when `offset` is past them in
+    /// the room kept before or after them.
+    private func rowsEdge(past offset: CGFloat) -> CGFloat? {
+        let room = layout.room
+        guard room.before > 0 || room.after > 0 else { return nil }
         let top = room.before - collectionView.adjustedContentInset.top
         let bottom = layout.contentHeight - room.after - collectionView.bounds.height + collectionView.adjustedContentInset.bottom
-        if room.before > 0, offset < top - 0.5 {
-            UIView.performWithoutAnimation { collectionView.contentOffset.y = top }
-        } else if room.after > 0, bottom > top, offset > bottom + 0.5 {
-            UIView.performWithoutAnimation { collectionView.contentOffset.y = bottom }
+        if room.before > 0, offset < top - 0.5 { return top }
+        if room.after > 0, bottom > top, offset > bottom + 0.5 { return bottom }
+        return nil
+    }
+
+    #if DEBUG
+    /// The finger let go of the page (`scrollViewDidEndDragging`). In the room, with `chat.roomEdge`
+    /// at `glide`: the rows come back on a spring, at once when the page stands still, else from the
+    /// glide's first step (`holdFlingAtRows`). Without it a page let go at rest stays in the room.
+    /// Reduce Motion keeps the step in one frame.
+    func fingerLetGo(willDecelerate: Bool) {
+        collectionView.letGoInRoom = false
+        guard length != nil, ChatListLength.glidesBack, !ChatStreamPace.reducesMotion,
+              let edge = rowsEdge(past: collectionView.contentOffset.y) else { return }
+        if willDecelerate { collectionView.letGoInRoom = true } else { glideBack(to: edge) }
+    }
+
+    /// Called with animations off (a write of the list's own, inside `performWithoutAnimation`), the
+    /// rows are back in that frame, as without the switch.
+    private func glideBack(to edge: CGFloat) {
+        collectionView.letGoInRoom = false
+        collectionView.endFling()
+        ChatShiftRecorder.cause("glideback")
+        UIView.animate(springDuration: 0.4, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.collectionView.contentOffset.y = edge
+        } completion: { [weak self] _ in
+            // Where the glide this took the place of would have ended: the list spills and trims as it does then.
+            guard let self, !self.collectionView.isTracking, !self.collectionView.isDecelerating else { return }
+            self.scrollViewDidEndDecelerating(self.collectionView)
         }
     }
+    #endif
 }
 #endif
