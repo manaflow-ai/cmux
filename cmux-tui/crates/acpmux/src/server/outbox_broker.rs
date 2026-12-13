@@ -124,7 +124,8 @@ pub(super) async fn hand_over(hub: &Arc<Hub>, d: &Delivery) -> Broker {
     if !hub.outbox.update_saved(&d.id, |x| x.broker_maybe = true) {
         return Broker::NotSent("the outbox could not be saved before the send relay".into());
     }
-    let from = RelayMetadata::new(sender(hub, d), None, None);
+    let class = crate::prompt_class::declared(&d.request).ok().flatten();
+    let from = RelayMetadata::new(sender(hub, d), None, class);
     let target = d.target.clone();
     let ran = tokio::task::spawn_blocking(move || {
         let deadline = Some(tokio::time::Instant::now() + SEND_DEADLINE);

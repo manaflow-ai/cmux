@@ -10,6 +10,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import type { AcpmuxRow } from "../model";
+import { actTurn, until } from "../../../../test/support/until";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -580,9 +581,7 @@ for (const list of LISTS) {
           old("r1", "assistant", "First reply"),
           old("p2", "user", "Second"),
         ]);
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
+        await until(() => view.node("r1") !== null, actTurn);
         const inRow = view.node("r1")!.firstElementChild ?? view.node("r1")!;
         for (const opening of [true, false]) {
           const event = new dom.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, {
