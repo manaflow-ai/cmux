@@ -6801,7 +6801,7 @@ jobs:
       needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
     runs-on: *nightly-jit-runs-on
     environment: *nightly-source-admission-environment
-    timeout-minutes: 3
+    timeout-minutes: 6
     continue-on-error: true
     permissions:
       contents: read
