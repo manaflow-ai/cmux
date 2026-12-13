@@ -280,7 +280,6 @@ for t in \
   tests/test_mac_live_delivery.py \
   tests/test_needs_verdict.py \
   tests/test_new_red_only.py \
-  tests/test_next_batch.py \
   tests/test_next_line.py \
   tests/test_nightly_build_src_worktree_prune.py \
   tests/test_nightly_builder.py \

@@ -324,8 +324,8 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("high", "the risk gate itself", (
         ".github/CODEOWNERS", ".github/workflows/risk-tier.yml", ".github/workflows/risk-tier-tests.yml",
         "scripts/ci/risk_tier.py",
-        # What refuses a red `risk evidence`: gh-merge-green, and next-autoland's batch lander.
-        "scripts/gh-merge-green", "scripts/ci/next_batch.py", ".github/workflows/cmux-next-batch.yml",
+        # What refuses a red `risk evidence`: gh-merge-green.
+        "scripts/gh-merge-green",
     )),
     ("low", "docs, plans or skills", (
         "*.md", "*.mdx", "docs/*", "skills/*", "plans/*", "LICENSE*",

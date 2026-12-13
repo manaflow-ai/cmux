@@ -115,13 +115,6 @@
   "cmux-cloud-cli.yml": {
    "test": "reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree"
   },
-  "cmux-next-batch.yml": {
-   "debounce": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.pull_request.head.ref, github.event.pull_request.number), not only the tree; checks out feat-cmux-next, not the run's commit",
-   "batch": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree",
-   "regen": "checks out ${{ inputs.sha }}, not the run's commit",
-   "regen-linux": "checks out ${{ inputs.sha }}, not the run's commit",
-   "build": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
-  },
   "cmux-next-car-guards.yml": {
    "plan": "its outputs feed later jobs; a skipped run leaves them empty; needed by linux, mac: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.head.sha, github.event.pull_request.number), not only the tree; checks out ${{ inputs.head || github.event.pull_request.head.sha }}, not the run's commit",
    "linux": "its outputs feed later jobs; a skipped run leaves them empty; checks out ${{ needs.plan.outputs.head }}, not the run's commit",
