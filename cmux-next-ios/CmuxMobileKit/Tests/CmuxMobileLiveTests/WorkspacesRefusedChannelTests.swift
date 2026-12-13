@@ -126,6 +126,10 @@ import Testing
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        // Only the kept link is silent from here: the redial's link answers its own probes (with every link silent
+        // the redial never landed, step 3b61cfc6f1c1: "phase connecting(wireGuard, attempt: 1)").
+        rig.dialer.silence(only: first)
+        rig.dialer.silent = false
         rig.dialer.releaseDials()
         // The kept link stays silent until the redial's link has replaced it. A redial that lands waits for the kept
         // link to settle (`LinkController.standbySettle`, on the clock), and a kept link that answers meanwhile wins
@@ -144,7 +148,7 @@ import Testing
             try await lost.letWokenTasksRun()
         }
         try await waitFor(rig, "the redial's link in place of the silent one") { replaced() }
-        rig.dialer.silent = false
+        rig.dialer.silence(only: nil)
         try await waitFor(rig, "the redial's link served, its dial-step open refused, a new loop running") {
             guard let next = rig.session.servedLink, next !== first else { return false }
             return rig.dialer.daemonOpens(on: next) >= 1 && rig.store.workspacesRefusalNow("m1") == .notAnswering

@@ -187,6 +187,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var pagedWorkspaces = 0
         var pagesAfter: [Int] = []
         var silent = false
+        var silentLink: ObjectIdentifier?
         var holdsDials = false
         var heldOpens: [CheckedContinuation<Void, Never>] = []
         var heldDials: [CheckedContinuation<Void, Never>] = []
@@ -309,6 +310,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         dials.forEach { $0.resume() }
     }
 
+    /// This one link stops answering probes; the links dialed after it answer (a link the Mac no longer serves,
+    /// beside its redial). nil: every link answers again, unless ``silent``.
+    func silence(only link: (any MacLink)?) { locked { $0.silentLink = link.map { ObjectIdentifier($0) } } }
+    fileprivate func isSilent(_ link: Link) -> Bool { locked { $0.silent || $0.silentLink == ObjectIdentifier(link) } }
     /// Everything held goes on (the end of a test).
     func releaseAll() {
         holdsDaemon = false
@@ -331,7 +336,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             return try await dialer.openDaemon(on: self)
         }
         func ping() async throws -> UInt32 {
-            if dialer?.silent == true { throw LinkError(code: "timeout", message: "no pong") }
+            if dialer?.isSilent(self) == true { throw LinkError(code: "timeout", message: "no pong") }
             return try await inner.ping()
         }
         func close() async { await inner.close() }

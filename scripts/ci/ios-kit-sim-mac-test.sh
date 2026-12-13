@@ -96,7 +96,9 @@ print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(count
 ' || echo "::warning::could not read the result bundle"
 # A runner that crashed fails every test it had not finished with one line, "Crash: xctest at <symbol>": print the
 # crash report's message and crashed thread, which name the test and the reason. Empty when nothing crashed.
-if xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-sim.xcresult" --compact 2>/dev/null | grep -Eq 'Crash: |crashed with signal'; then
+# (Read into a variable: under pipefail, `grep -q` ending the pipe early failed it and nothing was printed, step 3b61cfc6f1c1.)
+crashes="$(xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-sim.xcresult" --compact 2>/dev/null | grep -Eo 'Crash: |crashed with signal' | sort -u || true)"
+if [[ -n "$crashes" ]]; then
   python3 -I "$here/ios_kit_crash_report.py" "$(( SECONDS - started ))" "$RUNNER_TEMP/ios-sim.xcresult" || true
 fi
 # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
