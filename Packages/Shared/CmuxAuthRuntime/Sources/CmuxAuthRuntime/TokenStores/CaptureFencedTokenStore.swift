@@ -1,4 +1,5 @@
 import Foundation
+public import StackAuth
 
 /// A process-local write fence used by protected capture cleanup. The wrapped
 /// Stack store remains the owner of persistence; once frozen, late callbacks
@@ -11,9 +12,16 @@ public actor CaptureFencedTokenStore: StackAuthTokenStoreProtocol {
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var freezeWaiters: [CheckedContinuation<Void, Never>] = []
     private let admissionClosed: (@Sendable () -> Void)?
+    /// The cross-process lock every process holding this session takes around a refresh exchange; nil for a
+    /// store no other process reads (memory, a capture).
+    private let refreshLock: SessionRefreshLock?
 
-    public init(base: any StackAuthTokenStoreProtocol) {
+    /// - Parameters:
+    ///   - base: The store that owns persistence.
+    ///   - refreshLock: Shared with every other process that reads `base`'s backing (``SessionRefreshLock``).
+    public init(base: any StackAuthTokenStoreProtocol, refreshLock: SessionRefreshLock? = nil) {
         self.base = base
+        self.refreshLock = refreshLock
         admissionClosed = nil
     }
 
@@ -21,6 +29,7 @@ public actor CaptureFencedTokenStore: StackAuthTokenStoreProtocol {
     /// new operations are refused and before the existing operations drain.
     init(base: any StackAuthTokenStoreProtocol, admissionClosed: @escaping @Sendable () -> Void) {
         self.base = base
+        self.refreshLock = nil
         self.admissionClosed = admissionClosed
     }
     public func getStoredAccessToken() async -> String? {
@@ -60,6 +69,9 @@ public actor CaptureFencedTokenStore: StackAuthTokenStoreProtocol {
     public func tokenReadFailureCount() async -> UInt64 {
         await base.tokenReadFailureCount()
     }
+    public func reloadFromBacking() async {
+        await base.reloadFromBacking()
+    }
     public func freezeForCapture() async {
         if frozen { return }
         if freezing {
@@ -98,5 +110,20 @@ public actor CaptureFencedTokenStore: StackAuthTokenStoreProtocol {
     private func waitForWriters() async {
         guard activeWriters > 0 else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
+    }
+}
+
+extension CaptureFencedTokenStore: CrossProcessRefreshingTokenStore {
+    /// One process refreshes this session at a time (``SessionRefreshLock``); the store re-reads its backing
+    /// first, so the exchange sees a token another process stored while this one waited.
+    public func withCrossProcessRefreshLock(
+        _ exchange: @escaping @Sendable () async -> CrossProcessRefreshOutcome
+    ) async -> CrossProcessRefreshOutcome {
+        guard let refreshLock else { return await exchange() }
+        let base = base
+        return await refreshLock.withLock {
+            await base.reloadFromBacking()
+            return await exchange()
+        }
     }
 }

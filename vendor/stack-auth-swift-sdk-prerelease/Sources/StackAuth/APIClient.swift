@@ -422,17 +422,30 @@ actor APIClient {
         "invalid_client", "invalid_request", "unauthorized_client", "unsupported_grant_type", "invalid_scope",
     ]
 
+    /// Stack `code` values that say the request itself was malformed (its body, its schema, its
+    /// access type), so the server never judged the refresh token. A proxy or a client bug that
+    /// mangles the exchange gets these, and the session is still good.
+    static let malformedRequestCodes: Set<String> = [
+        "SCHEMA_ERROR", "BODY_PARSING_ERROR", "ALL_OVERLOADS_FAILED", "INVALID_CONTENT_TYPE",
+    ]
+
     /// Whether a refresh answer means the refresh token will never work again, so the stored
     /// session may be deleted: a 400 or 401 whose body is about the token (`invalid_grant`, a
-    /// Stack `REFRESH_TOKEN_*` code) or gives no readable reason (the old behaviour). A 400 or
+    /// Stack `REFRESH_TOKEN_*` code, or an OAuth error this list does not know). A body that is
+    /// not JSON (empty, an HTML page) is not Stack's answer but a proxy's or an edge's, so it keeps
+    /// the session: a sign-out there is for good, and the next refresh that reaches Stack gets its
+    /// real verdict (2026-12-03, a NIGHTLY signed out with no cmux sign-out). A 400 or
     /// 401 that blames the client (`clientRefreshErrors`, or a Stack code about the project,
-    /// client or key) keeps the session: that is a bug in the build, which a fix forward
-    /// repairs only if the sessions are still there.
+    /// client, key or access type) or the request's shape (`malformedRequestCodes`: Stack never
+    /// read the token) keeps the session: that is a bug in the build or in something on the path,
+    /// which a fix forward repairs only if the sessions are still there (I29 matrix, 2026-12-04:
+    /// an exchange whose body was lost on the way got `SCHEMA_ERROR` and signed the app out).
     static func refreshRejectionRevokesSession(statusCode: Int, body: Data) -> Bool {
         guard statusCode == 400 || statusCode == 401 else { return false }
-        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return true }
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
         if let code = (json["code"] as? String)?.uppercased(), !code.contains("REFRESH_TOKEN"),
-           ["PROJECT", "CLIENT", "PUBLISHABLE", "API_KEY"].contains(where: code.contains) {
+           malformedRequestCodes.contains(code)
+            || ["PROJECT", "CLIENT", "PUBLISHABLE", "API_KEY", "ACCESS_TYPE"].contains(where: code.contains) {
             return false
         }
         if let error = json["error"] as? String, clientRefreshErrors.contains(error) { return false }
@@ -657,7 +670,7 @@ actor APIClient {
         let result = await refreshCoordinator.resolve(
             store: store, refreshToken: refresh, accessToken: observedAccess,
             clock: refreshClock, timeoutNanoseconds: refreshTimeoutNanoseconds
-        ) { await self.refreshRespectingRateLimit(refreshToken: refresh) }
+        ) { await self.refreshExchange(store: store, refresh: refresh, observedAccess: observedAccess) }
         let storedRefresh = await store.getStoredRefreshToken()
         guard !Task.isCancelled else {
             return TokenPair(refreshToken: nil, accessToken: nil, refreshFailure: .cancelled)
@@ -676,6 +689,32 @@ actor APIClient {
             return TokenPair(refreshToken: refresh, accessToken: observedAccess)
         }
         return result
+    }
+
+    /// One refresh exchange of `refresh`. A store other processes share runs it under its cross-process lock:
+    /// when another process refreshed this session while this one waited, its stored access token is taken
+    /// and no second exchange is made; a new access token is stored before the lock is released, so the
+    /// process that waits next reads it.
+    private func refreshExchange(store: any TokenStoreProtocol, refresh: String, observedAccess: String?) async -> RefreshOutcome {
+        guard let shared = store as? any CrossProcessRefreshingTokenStore else {
+            return await refreshRespectingRateLimit(refreshToken: refresh)
+        }
+        let answer = await shared.withCrossProcessRefreshLock {
+            if await store.getStoredRefreshToken() == refresh,
+               let stored = await store.getStoredAccessToken(), stored != observedAccess, !isTokenExpired(stored) {
+                return CrossProcessRefreshOutcome(outcome: .success(accessToken: stored))
+            }
+            // Another process stored another session meanwhile: no exchange of the old one.
+            guard await store.getStoredRefreshToken() == refresh else {
+                return CrossProcessRefreshOutcome(outcome: .transientFailure)
+            }
+            let outcome = await self.refreshRespectingRateLimit(refreshToken: refresh)
+            if case .success(let access) = outcome {
+                await store.compareAndSet(compareRefreshToken: refresh, newRefreshToken: refresh, newAccessToken: access)
+            }
+            return CrossProcessRefreshOutcome(outcome: outcome)
+        }
+        return answer.outcome
     }
 
     /// Get access token, refreshing if needed. Convenience wrapper around getOrFetchLikelyValidTokens.
