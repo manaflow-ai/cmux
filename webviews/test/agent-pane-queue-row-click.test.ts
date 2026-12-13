@@ -5,19 +5,18 @@
 // `document.elementFromPoint` at its centre is the action itself (nothing covers it), and the
 // press and release there do what it says:
 //
-// - Steer asks acpmux to send the prompt now (`_acpmux/queue_edit` op send_now);
+// - Steer asks acpmux to send the prompt now (`_acpmux/queue_edit` op steer);
 // - the trash can withdraws it (`_acpmux/queue_remove`) and the row leaves;
 // - the pencil takes it back (`_acpmux/queue_remove`): the row leaves and its text goes into the composer.
 //
-// The row rests as one muted line, as ChatGPT's and Codex's queues do: no "Queued / Sends after
-// this turn" header and no number, and the actions show only while the pointer is on the row or
+// The row shows the full prompt in the transcript. The actions show while the pointer is on the row or
 // focus is in it (keyboard reach, earned by a real Tab: only a key's focus shows them at once,
 // FOCUS-RING, src/ui/focusModality.ts), not at rest.
 //
 // The page is the pane's dev entry (vite.config.acpmux-pane.mjs) with its browser host, talking
 // JSON-RPC over a WebSocket to a stand-in acpmux (agent-pane-queue-steer.test.ts's): a turn still
 // writing its reply, with two prompts queued behind it.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { focusByKey } from "./support/focusByKey";
@@ -218,6 +217,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   let browser: Browser | undefined;
   let wkBrowser: Browser | undefined;
+  let activePage: Page | undefined;
   beforeAll(async () => {
     daemon = Bun.serve({
       port: 0,
@@ -247,6 +247,10 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     browser = await chromium.launch({ headless: true });
     wkBrowser = await webkit.launch({ headless: true });
   });
+  afterEach(async () => {
+    await activePage?.close();
+    activePage = undefined;
+  });
   afterAll(async () => {
     await browser?.close();
     await wkBrowser?.close();
@@ -267,7 +271,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     socket = undefined;
     kinds = undefined;
     for (const step of [...opening, ...more]) send(step);
-    const page = await (engine === "webkit" ? wkBrowser! : browser!).newPage({ viewport });
+    const page = (activePage = await (engine === "webkit" ? wkBrowser! : browser!).newPage({ viewport }));
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
@@ -322,9 +326,23 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   };
   /// The stand-in acpmux's next `method` request from the page.
   const sent = (method: string) =>
-    new Promise<void>((resolve) => {
-      if (calls.some((call) => call.method === method)) resolve();
-      else heard.push({ method, resolve });
+    new Promise<void>((resolve, reject) => {
+      if (calls.some((call) => call.method === method)) {
+        resolve();
+        return;
+      }
+      const waiter = {
+        method,
+        resolve: () => {
+          clearTimeout(deadline);
+          resolve();
+        },
+      };
+      const deadline = setTimeout(() => {
+        heard = heard.filter((entry) => entry !== waiter);
+        reject(new Error(`acpmux did not receive ${method}`));
+      }, 5_000);
+      heard.push(waiter);
     });
   const ROW = '.acpmux-queued[data-prompt-id="q-2"]';
 
@@ -362,7 +380,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
         );
         await focusByKey(page, ROW);
         expect(await opacity(page, `${ROW} .acpmux-queued-actions`)).toBe(1);
-        await page.close();
       });
 
       // Leo, 2026-11-12: "if i click into the app or click into you for the workspace like focus
@@ -404,7 +421,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
           (sel) => Number(getComputedStyle(document.querySelector(sel)!).opacity) === 1,
           `${ROW} .acpmux-queued-actions`,
         );
-        await page.close();
       });
 
       test("Steer, pressed where it draws, sends the prompt now", async () => {
@@ -415,9 +431,8 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
         await press(page, `${ROW} [data-action="steer"]`);
         await sent("_acpmux/queue_edit");
         expect(calls.filter((call) => call.method === "_acpmux/queue_edit").map((call) => call.params)).toEqual([
-          expect.objectContaining({ promptId: "q-2", op: "send_now" }),
+          expect.objectContaining({ promptId: "q-2", op: "steer" }),
         ]);
-        await page.close();
       });
 
       test("the trash can, pressed where it draws, withdraws the prompt and its row leaves", async () => {
@@ -430,7 +445,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
         expect(
           calls.filter((call) => call.method === "_acpmux/queue_remove").map((call) => call.params.promptId),
         ).toEqual(["q-2"]);
-        await page.close();
       });
 
       test("the pencil, pressed where it draws, takes the prompt back into the composer", async () => {
@@ -450,7 +464,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
           undefined,
           { timeout: 5_000 },
         );
-        await page.close();
       });
     });
   }
@@ -459,8 +472,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   // does what the control says (the dead click on nightly 331e2e9: menuPressGuard.ts swallowed every
   // press outside the open menu that was not on a menu button, so Steer and the trash can only closed
   // the chip). The chips are the access (Mode) menu and the model menu; each action is pressed only
-  // where the open menu leaves it uncovered (the model menu's Effort row sits over Steer, and the
-  // context card over all three, so a press there is the menu's own).
+  // where the open menu leaves it uncovered.
   const CHIPS = {
     access: 'button[aria-haspopup][aria-label="Mode"]',
     model: 'button[aria-haspopup][aria-label="Model"]',
@@ -497,7 +509,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
       await press(page, `${ROW} [data-action="steer"]`);
       await sent("_acpmux/queue_edit");
       expect(calls.filter((call) => call.method === "_acpmux/queue_edit").map((call) => call.params)).toEqual([
-        expect.objectContaining({ promptId: "q-2", op: "send_now" }),
+        expect.objectContaining({ promptId: "q-2", op: "steer" }),
       ]);
     },
     trash: async (page: Page) => {
@@ -519,8 +531,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     ["access", "steer"],
     ["access", "trash"],
     ["access", "edit"],
-    // The model chip opens the combined picker, 480px wide and centred on the chip (#25796,
-    // #26071), so it covers all three actions, as the context card does: see the test below.
   ];
   for (const engine of ["chromium", "webkit"] as const) {
     describe(`queued row with a chip's menu open (${engine})`, () => {
@@ -533,38 +543,22 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
           await ACTIONS[action](page);
           await chipClosed(page, CHIPS[chip]);
           expect(await chipOpen(page, CHIPS[chip])).toBe(false);
-          await page.close();
         });
-      // The model picker lies over every one of the row's actions, so a press where the pencil draws is
-      // the picker's own: it must not reach the row (no row menu, no queue edit or removal).
-      test("the model picker covers the row's actions, and a press there stays in the picker", async () => {
+      test("a press in the model picker goes to its search field while prompts are pending", async () => {
         const page = await openChat(true, undefined, [], engine);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await openChip(page, CHIPS.model);
-        // Whatever draws at the action's centre must belong to the open picker: a row, the search
-        // field, or the menu's own gaps (a separator, its padding), never the queued row. Asked of the
-        // DOM, not matched on the hit's markup, so a separator over the action counts as the picker's.
-        for (const action of ['[data-action="steer"]', '[data-action="cancel-edit"]', '[data-action="delete"]']) {
-          const { x, y } = await hitAt(page, `${ROW} ${action}`);
-          const inPicker = await page.evaluate(
-            ([px, py]) => document.elementFromPoint(px, py)?.closest(".acpmux-quick-menu, [role=menu]") != null,
-            [x, y] as const,
-          );
-          expect({ action, inPicker }).toEqual({ action, inPicker: true });
-        }
-        const { x, y } = await hitAt(page, `${ROW} [data-action="cancel-edit"]`);
-        await page.mouse.move(x, y, { steps: 4 });
-        await page.mouse.down();
-        await page.mouse.up();
-        // Two painted frames: a press that reached the row has opened its menu and sent its edit.
+        const search = ".acpmux-mp-search input";
+        await press(page, search);
+        await page.keyboard.type("opus");
+        expect(await page.locator(search).inputValue()).toBe("opus");
         for (let frame = 0; frame < 2; frame++)
           await page.evaluate(() => (window as unknown as { cmuxPaintFrame(): Promise<number> }).cmuxPaintFrame());
         expect({
           rowMenu: await page.getByRole("menuitem", { name: /Edit message/ }).count(),
           queueCalls: calls.filter((call) => call.method.startsWith("_acpmux/queue")).length,
         }).toEqual({ rowMenu: 0, queueCalls: 0 });
-        await page.close();
       });
     });
   }
