@@ -236,6 +236,19 @@ impl HubCarrier {
             .insert(daemon.to_owned(), address);
     }
 
+    /// Forget a failed direct path to `daemon`: its route is up again.
+    pub(crate) fn clear_direct_miss(&self, daemon: &str) {
+        self.direct.misses.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
+    }
+
+    /// Drop `daemon`'s route when it is still `address` (a forward that ended).
+    pub(crate) fn remove_direct_route(&self, daemon: &str, address: SocketAddr) {
+        let mut routes = self.direct.routes.lock().unwrap_or_else(|e| e.into_inner());
+        if routes.get(daemon) == Some(&address) {
+            routes.remove(daemon);
+        }
+    }
+
     /// How many kept direct circuits to `daemon` are open now.
     pub fn kept_direct_circuits(&self, daemon: &str) -> usize {
         self.direct.kept.live(daemon).len()
