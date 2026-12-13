@@ -2422,6 +2422,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_base_verdict_cadence.py
           python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
@@ -2436,6 +2437,7 @@ jobs:
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
@@ -2461,6 +2463,7 @@ jobs:
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
+          python3 tests/test_ci_tip_compile_forced_base.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
@@ -2483,6 +2486,7 @@ jobs:
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
+          python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
@@ -2504,6 +2508,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
           python3 tests/test_nightly_sparse_checkout_scripts.py
+          python3 tests/test_nightly_standalone_signer_builds_app.py
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
@@ -3598,7 +3603,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_light_jobs_not_xl.py
 
-      # .github/nightly-step-coverage.json: every step only the nightly runs
+      # .github/nightly-step-coverage.d/ (one file per step): every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
       - name: Validate every nightly step has a pull request counterpart
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
