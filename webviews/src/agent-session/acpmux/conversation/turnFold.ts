@@ -75,6 +75,13 @@ export type TurnFold = {
   startAt: number;
   /// `startRows`' indexes by id, made the first time a row needs one.
   startIndex?: Map<string, number>;
+  /// The line's drawn top at the toggle, and how far the first pass found it drawn from there. A close at
+  /// the very end shrinks the content under the view's end: the offset clamps and the line is drawn lower
+  /// by what closed, which the hold cannot keep, while the rows under it stay on their pixels. Each row
+  /// starts that much higher against the line, so it plays from where it was drawn on screen
+  /// (ask-ae2b2a8a50: read against the line alone, they jumped down 22 to 48 px and slid back).
+  lineTop?: number;
+  shift?: number;
   /// Every row element below the line the fold has drawn, while it is mounted.
   moving: Map<HTMLElement, Moving>;
   /// The drawn copy of a row that left the mounted rows mid-fold, by row id.
@@ -284,7 +291,9 @@ export function startTurnFold(
   const at = indexOfRow(placed, id);
   if (at < 0) return undefined;
   const moving = new Map<HTMLElement, Moving>();
+  let lineTop: number | undefined;
   for (const row of mountedRows(thread)) {
+    if (row.index === at) lineTop = row.node.getBoundingClientRect().top;
     if (row.index <= at || placed.idAt(row.index) !== row.id) continue;
     const top = topAt(placed, row.index) - topAt(placed, at);
     moving.set(row.node, { id: row.id, top, delta: 0, reveal: false, animations: [] });
@@ -302,6 +311,7 @@ export function startTurnFold(
     until: now + lead + ms + FOLD_SETTLE_MS,
     startRows: "geometry" in placed ? placed : { ...placed, tops: Float64Array.from(placed.tops as ArrayLike<number>) },
     startAt: at,
+    lineTop,
     moving,
     copies: new Map(),
     animations: new Set(),
@@ -396,6 +406,12 @@ export function playTurnFold(
   const rows = all.filter((row) => row.index > at && placed.idAt(row.index) === row.id);
   const mounted = new Set(all.map((row) => row.node));
   const mountedIds = new Set(rows.map((row) => row.id));
+  if (fold.shift === undefined) {
+    const line = all.find((row) => row.index === at)?.node;
+    fold.shift = line && fold.lineTop !== undefined ? line.getBoundingClientRect().top - fold.lineTop : 0;
+    if (Math.abs(fold.shift) < 0.5) fold.shift = 0;
+  }
+  const shift = fold.shift;
   for (const row of rows) {
     // The row is drawn again: its copy goes.
     const copy = fold.copies.get(row.id);
@@ -407,7 +423,7 @@ export function playTurnFold(
     const top = topAt(placed, row.index) - topAt(placed, at);
     const from = startTop(fold, row.id);
     const reveal = from === undefined && fold.opening;
-    const delta = from === undefined ? 0 : from - top;
+    const delta = from === undefined ? 0 : from - top - shift;
     const last = fold.moving.get(row.node);
     if (last && Math.abs(last.delta - delta) < 0.5 && last.reveal === reveal) {
       last.top = top;

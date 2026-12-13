@@ -6,7 +6,12 @@
 //
 // Offsets are read against the anchor row (the toggle's own row), so a scroll write that keeps the
 // anchor on its pixel (the fold hold, foldAnchor.ts) is no move of the rows under it: only the
-// anchor's change of height is.
+// anchor's change of height is. A close at the very end is the one the hold cannot keep: the content
+// gets shorter than the view's end, the scroll offset clamps, and the anchor is drawn lower by what
+// closed while the rows under it stay on their pixels. The first play takes that away from where the
+// rows start, so they play from where they were drawn on screen (ask-ae2b2a8a50: read against the
+// anchor alone, the rows under a close at the bottom jumped down by what closed, 96 px for a call's
+// output, then slid back up).
 //
 // A placement during the motion (the row measured again, a stream's growth) plays the row from where
 // it is drawn now to its newer place, inside what is left of the same clock: never a second clock,
@@ -25,6 +30,8 @@ export type RowFlip = {
   rows: Map<HTMLElement, { target: number; move?: Animation }>;
   until: number;
   easing: string;
+  /// The anchor's drawn top when the flip was read, until the first play has compared it.
+  anchorTop?: number;
 };
 
 /// Whether motion is off for this page (Reduce Motion or the host's switch).
@@ -49,7 +56,13 @@ export function captureRowFlip(
   options: { now: number; ms: number; easing: string },
 ): RowFlip | undefined {
   if (!(options.ms > 0) || typeof anchor.animate !== "function" || reducedMotion()) return undefined;
-  const flip: RowFlip = { anchor, rows: new Map(), until: options.now + options.ms, easing: options.easing };
+  const flip: RowFlip = {
+    anchor,
+    rows: new Map(),
+    until: options.now + options.ms,
+    easing: options.easing,
+    anchorTop: anchor.getBoundingClientRect().top,
+  };
   for (const row of rows) if (row !== anchor) flip.rows.set(row, { target: placedOffset(row, anchor) });
   return flip.rows.size ? flip : undefined;
 }
@@ -63,16 +76,28 @@ export function playRowFlip(flip: RowFlip, now: number): boolean {
   const left = flip.until - now;
   if (left <= 0 || !flip.anchor.isConnected) return false;
   for (const [row, state] of flip.rows) {
-    if (!row.isConnected) {
-      state.move?.cancel();
-      flip.rows.delete(row);
-      continue;
-    }
-    const target = placedOffset(row, flip.anchor);
-    if (Math.abs(target - state.target) < 0.5) continue;
+    if (row.isConnected) continue;
+    state.move?.cancel();
+    flip.rows.delete(row);
+  }
+  const targets = new Map<HTMLElement, number>();
+  for (const row of flip.rows.keys()) targets.set(row, placedOffset(row, flip.anchor));
+  // A pass before the toggle's rows are placed (Chromium places them a pass later than WebKit) moves
+  // nothing and keeps the anchor's reading for the pass that places them.
+  let placed = false;
+  for (const [row, state] of flip.rows) if (Math.abs(targets.get(row)! - state.target) >= 0.5) placed = true;
+  if (!placed) return true;
+  // How far the anchor is drawn from where it was read: a scroll the hold could not keep (a clamp at the
+  // view's end) moved it, never the rows under it. Only the pass that places the rows reads it; later
+  // ones play on.
+  const shift = flip.anchorTop === undefined ? 0 : flip.anchor.getBoundingClientRect().top - flip.anchorTop;
+  flip.anchorTop = undefined;
+  for (const [row, state] of flip.rows) {
+    const target = targets.get(row)!;
+    if (Math.abs(target - state.target) < 0.5 && Math.abs(shift) < 0.5) continue;
     // By now the row's box sits at its new place: where it was drawn is its old place plus the part
-    // of its motion still playing (the box's offset past its placed top).
-    const drawn = state.target + (drawnOffset(row, flip.anchor) - target);
+    // of its motion still playing (the box's offset past its placed top), less how far the anchor moved.
+    const drawn = state.target + (drawnOffset(row, flip.anchor) - target) - shift;
     state.move?.cancel();
     state.move = undefined;
     state.target = target;

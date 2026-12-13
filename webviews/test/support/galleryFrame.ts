@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import type { ViteDevServer } from "vite";
 import { galleryFiles, SRC } from "../../scripts/gallery/entries";
 
@@ -63,6 +63,31 @@ export function dynamicImportFailed(message: string | null | undefined): boolean
   return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(
     message ?? "",
   );
+}
+
+/**
+ * Opens `url` (a `galleryFrame` path on `base`) on `page` and waits for its stage to mount. A stage
+ * whose dynamic import failed loads again, at most twice: the browser keeps a failed module fetch for
+ * the document's life, and on a busy worker the dev server's answer to one (a transform cut short, the
+ * optimizer's 504) is gone on the next load. A module that is really broken fails every load, and its
+ * message is thrown. Any other mount error is thrown at once, not waited out to the timeout.
+ */
+export async function openGalleryStage(page: Page, url: string, { timeout = 90_000 } = {}): Promise<void> {
+  const deadline = Date.now() + timeout;
+  for (let attempt = 0; ; attempt++) {
+    if (attempt === 0) await page.goto(url);
+    else await page.reload();
+    await page.waitForFunction(() => document.documentElement.dataset.galleryReady, undefined, {
+      timeout: Math.max(1, deadline - Date.now()),
+    });
+    const [ready, message] = await page.evaluate(() => [
+      document.documentElement.dataset.galleryReady,
+      document.body.textContent,
+    ]);
+    if (ready !== "error") return;
+    if (attempt >= 2 || !dynamicImportFailed(message) || Date.now() >= deadline)
+      throw new Error(`openGalleryStage: ${url}: ${message}`);
+  }
 }
 
 /** A goto that has not committed in this long is stuck on its page: the load starts again on a new one. */
@@ -172,6 +197,7 @@ export async function warmGalleryFrame(
       try {
         let ready: string | undefined;
         let message: string | null = null;
+        let importRetries = 0;
         // Vite's dependency optimizer can reload the page while it bundles a new dependency, during
         // the navigation or after it, or leave the stage importing a module it has since replaced
         // (a reload it sends, or its 504 Outdated Optimize Dep); each starts the load again, within
@@ -198,7 +224,10 @@ export async function warmGalleryFrame(
             // settle, so the reload it sends for that is counted before deciding.
             const importFailed = ready === "error" && dynamicImportFailed(message);
             if (typeof server !== "string" && (ready !== "error" || importFailed)) await optimizerSettled(server, left);
-            raced = ready === "error" && outdatedOptimizeDep(message);
+            // A failed dynamic import with no reload sent loads again on a fresh page once: the browser
+            // tells no status for it (the optimizer's 504 and a transform cut short on a busy worker read
+            // the same), and a module that is really broken fails the second load too.
+            raced = ready === "error" && (outdatedOptimizeDep(message) || (importFailed && importRetries++ < 1));
             // A reload since this load began (the optimizer's own signal), or Vite's 504 for a
             // stale optimized dependency: load again. Any other mount error fails below at once.
             if (reloadsSent(server) === sent && !raced) break;
