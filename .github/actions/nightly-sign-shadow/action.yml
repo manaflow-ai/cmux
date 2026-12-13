@@ -92,7 +92,12 @@ runs:
         if [[ -z "$id" ]]; then say "### Signer shadow parity: not run (no submitted step in $receipt)"; exit 0; fi
         [[ -d "$LIVE_APP" ]] || { say "### Signer shadow parity: not run (no live signed app at $LIVE_APP)"; exit 0; }
         log="$RUNNER_TEMP/signer-shadow.log"
-        "$CMUX_CI_CLIENT" wait "$id" --deadline "$DEADLINE" --full-log "$log"
+        client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+        if ! [[ -x "$client" ]]; then
+          say "### Signer shadow parity: not run (no build-fleet client on $RUNNER_NAME)"
+          exit 0
+        fi
+        "$client" wait "$id" --deadline "$DEADLINE" --full-log "$log"
         rc=$?
         case "$rc" in
           0) ;;
