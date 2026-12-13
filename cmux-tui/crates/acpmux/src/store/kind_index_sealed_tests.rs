@@ -2,7 +2,7 @@
 //! back the very bytes, whole or by window.
 
 use super::*;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::SeekFrom;
 
 /// Lines of every length a copy holds: none, short ones, and one longer than a chunk.
 fn lines() -> Vec<u8> {

@@ -14,7 +14,7 @@
 //! cleanups that automatically go".
 
 use super::*;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{Seek as _, SeekFrom};
 
 /// A compressed copy's schema; a plain copy's is `SCHEMA`.
 pub(super) const SCHEMA_ZST: &str = "acpmux.kind-index.v6.zst";

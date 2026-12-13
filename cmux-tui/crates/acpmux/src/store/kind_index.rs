@@ -1272,7 +1272,7 @@ impl LocalStore {
         let lines = if compressed {
             // A compressed copy, read whole and decoded: the lines the plain copy held.
             let mut bytes = head;
-            (&mut file).read_to_end(&mut bytes).ok()?;
+            file.read_to_end(&mut bytes).ok()?;
             sealed::lines_of(&bytes, &header)?
         } else {
             // Bytes past the lines the header covers are an addition a crash cut before its

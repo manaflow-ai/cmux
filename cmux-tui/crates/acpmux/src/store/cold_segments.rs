@@ -912,7 +912,7 @@ impl LocalStore {
     /// for a chat with no `cold-segments/`. Refused once the store is sealed.
     pub(super) fn settle_cold_segments(&self, id: &str) -> Result<()> {
         self.settle_cold_files(id)?;
-        if crate::home_fs::try_exists_nofollow(&self.dir(id).join(COLD_DIR))?
+        if crate::home_fs::try_exists_nofollow(self.dir(id).join(COLD_DIR))?
             && let Err(e) = self.seal_cold_copies(id, super::kind_index::SEAL_PER_PASS)
         {
             tracing::debug!(session = %id, "compressing cold segments' kind copies failed: {e:#}");
