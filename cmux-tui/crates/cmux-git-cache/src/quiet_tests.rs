@@ -80,3 +80,17 @@ async fn this_host_reads() {
 fn refresh_is_never_gated_when_the_gate_is_off() {
     assert!(Host::refresh(false).is_ok());
 }
+
+/// F2: a background refresh defers on a busy interactive host, and only there.
+#[test]
+fn a_refresh_defers_when_the_gate_is_on_the_host_is_a_mac_and_it_is_busy() {
+    assert_eq!(Host::refresh_with(true, true, || true), Err("CPU or disk busy".to_string()));
+    assert_eq!(Host::refresh_with(true, true, || false), Ok(()));
+    assert_eq!(Host::refresh_with(false, true, || true), Ok(()), "gate off never defers");
+    assert_eq!(Host::refresh_with(true, false, || true), Ok(()), "a server never defers");
+}
+
+#[test]
+fn a_refresh_on_a_server_never_reads_the_cpu() {
+    assert_eq!(Host::refresh_with(true, false, || panic!("read the CPU on a server")), Ok(()));
+}

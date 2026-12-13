@@ -49,10 +49,17 @@ impl Host {
 
     /// A refresh does not need an idle keyboard. Avoid spawning ioreg for this check.
     pub(crate) fn refresh(gate: bool) -> Result<(), String> {
-        if gate && cfg!(target_os = "macos") {
-            if crate::mirror::busy() {
-                return Err("CPU or disk busy".to_string());
-            }
+        Self::refresh_with(gate, cfg!(target_os = "macos"), crate::mirror::busy)
+    }
+
+    /// `refresh` with the host's kind and its busy reading injected, so a test can drive every case.
+    pub(crate) fn refresh_with(
+        gate: bool,
+        interactive: bool,
+        busy: impl FnOnce() -> bool,
+    ) -> Result<(), String> {
+        if gate && interactive && busy() {
+            return Err("CPU or disk busy".to_string());
         }
         Ok(())
     }

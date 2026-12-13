@@ -1573,17 +1573,23 @@ fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
     cpu_pct >= BUSY_CPU_PCT || iowait_pct >= BUSY_IOWAIT_PCT
 }
 
-/// Whether the CPU or the disk is the short resource right now (false when unreadable, and on the
-/// first call, which only takes the first reading). Never sleeps: it compares with the reading the
-/// previous call kept.
-pub(crate) fn busy() -> bool {
-    use std::sync::Mutex;
-    static LAST: Mutex<Option<(std::time::Instant, crate::cpu::Ticks, bool)>> = Mutex::new(None);
-    let Some(now) = crate::cpu::ticks() else {
+/// How long the very first reading waits for a second one. Without it the first call has nothing to
+/// compare with and says "not busy", so a Mac already pinned starts its first background fetch.
+const BUSY_FIRST_SETTLE: Duration = Duration::from_millis(200);
+
+type BusyState = Option<(std::time::Instant, crate::cpu::Ticks, bool)>;
+
+/// The busy verdict from the kept reading and a new one: a call inside `BUSY_WINDOW` reuses the last
+/// verdict; the first call (nothing kept) reads once more after `settle` so it judges a real span.
+fn busy_step(
+    last: &mut BusyState,
+    at: std::time::Instant,
+    read: &mut dyn FnMut() -> Option<crate::cpu::Ticks>,
+    settle: Duration,
+) -> bool {
+    let Some(now) = read() else {
         return false;
     };
-    let at = std::time::Instant::now();
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match *last {
         Some((then, _, verdict)) if at.duration_since(then) < BUSY_WINDOW => verdict,
         Some((_, ticks, _)) => {
@@ -1592,15 +1598,54 @@ pub(crate) fn busy() -> bool {
             verdict
         }
         None => {
-            *last = Some((at, now, false));
-            false
+            std::thread::sleep(settle);
+            let verdict = read()
+                .and_then(|later| crate::cpu::split(&now, &later))
+                .is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
         }
     }
 }
 
+/// Whether the CPU or the disk is the short resource right now (false when unreadable). Compares with
+/// the reading the previous call kept; the first call takes its own short second reading.
+pub(crate) fn busy() -> bool {
+    use std::sync::Mutex;
+    static LAST: Mutex<BusyState> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    busy_step(&mut last, std::time::Instant::now(), &mut crate::cpu::ticks, BUSY_FIRST_SETTLE)
+}
+
 #[cfg(test)]
 mod busy_tests {
-    use super::is_busy;
+    use super::{BusyState, busy_step, is_busy};
+    use std::time::{Duration, Instant};
+
+    /// F1: the first call must judge a real span, not say "not busy" because it has nothing to compare.
+    #[test]
+    fn the_first_sample_under_existing_load_is_busy() {
+        // idle ticks barely move, user ticks jump: a pinned CPU
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1900, 0, 1100, 5010, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+        assert!(last.is_some(), "the verdict is kept for the next call");
+    }
+
+    #[test]
+    fn the_first_sample_on_an_idle_host_is_not_busy() {
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1010, 0, 1010, 6000, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+    }
+
+    #[test]
+    fn an_unreadable_host_is_never_busy() {
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || None, Duration::ZERO));
+    }
 
     #[test]
     fn cpu_and_disk_are_judged_apart() {
