@@ -336,7 +336,7 @@ struct Carried {
 }
 
 /// `request` as the relay carries it, or the refusal for what it cannot carry: an attachment. A
-/// class other than result goes as the text's first line, and a `--supersede` key is dropped.
+/// declared class goes as the text's first line, and a `--supersede` key is dropped.
 fn carried(request: &Value, target: &str) -> Result<Carried, RpcError> {
     let mut texts: Vec<&str> = Vec::new();
     // These refusals never say "no session": `acpmux send` turns any error with those words into
@@ -363,8 +363,12 @@ fn carried(request: &Value, target: &str) -> Result<Carried, RpcError> {
     // Nor a class (`prompt_class.rs`): the hub's message has no field for it, so a block, a
     // question or an FYI goes with its class as the first line of the text the receiver reads
     // (`[question]`), and the sender's row says so (`classInline`). Before, it was refused, and
-    // 0 of 9 sends of one batch went (cmuxterm-hq#17418).
-    let inline = crate::prompt_class::declared(request)?.filter(|c| *c != PromptClass::Result);
+    // 0 of 9 sends of one batch went (cmuxterm-hq#17418). A result goes as `[result]` too: the
+    // receiving inbox files a message with no class as an FYI (`hub/inbox.rs`
+    // `default_notice_class`), and an FYI never wakes an idle chat, so a `--class result` send
+    // that left the line off reached an idle lane as an FYI and sat unread (2026-12-13: six
+    // dispatches "delivered", no reply for 25+ minutes).
+    let inline = crate::prompt_class::declared(request)?;
     if let Some(class) = inline {
         texts.insert(0, class_line(class));
     }
