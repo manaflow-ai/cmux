@@ -402,15 +402,46 @@ def failed_jobs(api: Callable[[str], object], repo: str, run_id: int) -> set[str
     return {leaf(j["name"]) for j in jobs if j.get("conclusion") in RED}
 
 
-def judge_pr(repo: str, number: int, at: str | None, pace: float, workflows: dict[str, str] | None = None) -> Verdict:
-    api = lambda p: gh_api(p, pace)  # noqa: E731
-    pr = api(f"repos/{repo}/pulls/{number}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def pr_files(api: Callable[[str], object], repo: str, number: int, head: str, base: str) -> list[dict]:
+    """The pull request's changed files, read once per head commit. The files of one head on one base commit never
+    change, yet each pass re-read every candidate's list (52 of run 49176584180's 294 charged reads), and an ETag
+    kept from an earlier job never came back 304 there (not_modified=0: each job asks with a new token). The list
+    is kept in QUALIFIER_ETAG_DIR under the head and base shas, so a moved head or base reads it again."""
+    store = os.environ.get(ETAG_DIR_ENV, "")
+    kept = None
+    if store and FULL_SHA.fullmatch(head) and FULL_SHA.fullmatch(base):
+        key = hashlib.sha256(f"{repo}#{number}@{base}...{head}".encode("utf-8")).hexdigest()
+        kept = Path(store) / f"files-{key}.json"
+        if kept.is_file():
+            try:
+                value = json.loads(kept.read_text(encoding="utf-8"))
+                os.utime(kept)  # still in use: the workflow's age prune keeps it
+                READS["kept"] = READS.get("kept", 0) + 1
+                return value
+            except (OSError, ValueError):
+                pass  # unreadable: read it again below
     files: list[dict] = []
     for page in range(1, 4):
         got = api(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}")
         files += got
         if len(got) < 100:
             break
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps(files), encoding="utf-8")
+        except OSError:
+            pass  # unkept: one full read next pass, nothing else
+    return files
+
+
+def judge_pr(repo: str, number: int, at: str | None, pace: float, workflows: dict[str, str] | None = None) -> Verdict:
+    api = lambda p: gh_api(p, pace)  # noqa: E731
+    pr = api(f"repos/{repo}/pulls/{number}")
+    files = pr_files(api, repo, number, pr["head"]["sha"], str((pr.get("base") or {}).get("sha") or ""))
     if at:  # a replay of a merged pull request: judge it as it stood when it was open
         pr = {**pr, "state": "open"}
     # Rules 1, 2, 4 and 5 need no CI reads: a pull request that fails them is answered without the evidence reads.
