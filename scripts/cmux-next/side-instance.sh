@@ -290,15 +290,25 @@ clear_state() {
     if [[ -e "$path" ]]; then rm -rf "${path:?}"; fi
   fi
   # cmux/builds: the same roots of a build from before NEXT's own folder (cmux-next/builds).
-  for path in "$HOME/Library/Application Support/cmux-next/builds/$key" "$HOME/.acpmux/builds/$key" \
-    "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.cmux/chief/$key" "$HOME/.cmux/chief/$key@"* \
-    "$HOME/Library/Application Support/cmux-next/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
-    "$HOME/Library/Application Support/cmux/builds/$bundle" \
-    "$HOME/.cmux/chief/$bundle" "$HOME/.cmux/chief/$bundle@"* "$HOME/Library/Preferences/$bundle.plist" \
-    "$HOME/Library/Caches/$bundle" "$HOME/Library/HTTPStorages/$bundle" "$HOME/Library/WebKit/$bundle" \
-    "$HOME/Library/Saved Application State/$bundle.savedState" "$HOME/Library/Application Support/$bundle" \
-    "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
-    if [[ -e "$path" ]]; then rm -rf "$path"; fi
+  # Under HOME and, when HOME is not the account's (a fleet step), the account's home as well: the app's Foundation
+  # home follows CFFIXED_USER_HOME, never HOME, so a copy launched from a step keeps its data (and a token store a
+  # driver staged for it) under the account's home.
+  local base homes=("$HOME") account
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+  if [[ -n "$account" && "$(cd "$account" 2>/dev/null && pwd -P)" != "$(cd "$HOME" 2>/dev/null && pwd -P)" ]]; then
+    homes+=("$account")
+  fi
+  for base in "${homes[@]}"; do
+    for path in "$base/Library/Application Support/cmux-next/builds/$key" "$base/.acpmux/builds/$key" \
+      "$base/Library/Application Support/cmux/builds/$key" "$base/.cmux/chief/$key" "$base/.cmux/chief/$key@"* \
+      "$base/Library/Application Support/cmux-next/builds/$bundle" "$base/.acpmux/builds/$bundle" \
+      "$base/Library/Application Support/cmux/builds/$bundle" \
+      "$base/.cmux/chief/$bundle" "$base/.cmux/chief/$bundle@"* "$base/Library/Preferences/$bundle.plist" \
+      "$base/Library/Caches/$bundle" "$base/Library/HTTPStorages/$bundle" "$base/Library/WebKit/$bundle" \
+      "$base/Library/Saved Application State/$bundle.savedState" "$base/Library/Application Support/$bundle" \
+      "$base/Library/Application Support/cmux-next/$bundle" "$base/Library/Application Support/cmux/$bundle"; do
+      if [[ -e "$path" ]]; then rm -rf "$path"; fi
+    done
   done
 }
 

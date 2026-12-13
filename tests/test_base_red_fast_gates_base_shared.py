@@ -130,5 +130,31 @@ class TestedBaseIsTheComparison(unittest.TestCase):
         self.assertEqual(evidence.queries, ["created=%3C%3D2026-12-13T03%3A37%3A57Z"])
 
 
+class AFixAtTheTestedBaseWins(unittest.TestCase):
+    """cmux#82052's review F1: a red the base already fixed by the tested base is never excused by an older commit's run.
+    A green fast gates run of another PR at a commit nearer the tested base than the red's commit shows the base had
+    fixed it there."""
+
+    def test_a_green_at_the_tested_base_drops_an_older_commits_red(self):
+        green = dispatch(49062400000, TESTED, 81920, "2026-12-13T03:37:00Z", "success")
+        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
+        self.assertIsNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
+                                                        FakeEvidence([PR_RUN, OTHER_PR_RUN, green])))
+
+    def test_a_green_older_than_the_red_changes_nothing(self):
+        older_green = dispatch(49062300000, OLDER[0], 81900, "2026-12-13T03:30:00Z", "success")
+        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
+        said = excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
+                                             FakeEvidence([PR_RUN, OTHER_PR_RUN, older_green]))
+        self.assertIsNotNone(said)
+        self.assertIn("run 49062377998", said)
+
+    def test_the_prs_own_earlier_green_is_no_base_fix(self):
+        own_green = dispatch(49061144844, TESTED, 81947, "2026-12-13T03:22:01Z", "success")
+        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
+        self.assertIsNotNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
+                                                           FakeEvidence([PR_RUN, OTHER_PR_RUN, own_green])))
+
+
 if __name__ == "__main__":
     unittest.main()

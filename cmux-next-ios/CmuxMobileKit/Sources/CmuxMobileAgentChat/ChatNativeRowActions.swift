@@ -27,6 +27,14 @@ enum ChatNativeRowActions {
                 toggleDisclosure(context.foldHold, key: key, in: disclosures) { disclosures.set(key, !open) }
             }
             return
+        case .steer:
+            // The steered message's bubble folds as the prompt's does (`devswitch.chat.nativeKinds`).
+            actions.hit = { hit in
+                guard case .toggle(let key) = hit else { return }
+                let open = disclosures.isOpen(key) ?? false
+                toggleDisclosure(context.foldHold, key: key, in: disclosures) { disclosures.set(key, !open) }
+            }
+            return
         case .tool(let call):
             let openFile = context.openFile
             actions.selectionMenu = { _ in

@@ -792,6 +792,30 @@ export function turnViewFrom(
     // A turn paged in without its prompt ends on acpmux's bare summary, with no answer: give its footer
     // the reply and turn to copy that `shapeTurn` gives once the prompt pages in, so paging the prompt in
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
+    const end = out.findIndex((row) => row.kind === "turnSummary");
+    const turnId = out[end]?.turnId;
+    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.foldId !== undefined)) {
+      const anchor: AcpmuxRow = {
+        id: `row-${turnId}`,
+        turnId,
+        version: 1,
+        at: out[0]!.at,
+        kind: "user",
+      };
+      const body = shapeTurn(
+        anchor,
+        out.slice(0, end + 1),
+        expanded,
+        expanded.has(turnHeaderId(anchor.id)),
+        false,
+        end === rows.length - 1,
+        false,
+        false,
+        clockOffset,
+        agentFamily,
+      );
+      out = [...body, ...out.slice(end + 1)];
+    }
     out = foldBackgroundRuns(foldBackgroundTurns(withTailAnswers(out, NO_ENDED_BACKGROUND), expanded), expanded);
     lead = index;
     starts = [];
