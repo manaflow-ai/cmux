@@ -427,9 +427,21 @@ jobs:
       # failed ("API rate limit exceeded for installation", run 45657671903, 2026-11-25 16:47Z) under
       # continue-on-error, so the run read green, cmux/land-tier stayed `pending` from the cheap tier at a head the
       # full tier had run on, and its land waited on it: 29 of 119 cmux lands waiting on running checks at 17:50Z.
+      - name: Mint the land tier status token
+        id: land-status-token
+        if: ${{ steps.route.outputs.land_status != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - name: Mint the router status token
         id: router-status-token
-        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_BOT_APP_ID != '' && (steps.route.outputs.land_status != '' || steps.route.outputs.ios_status != '' || steps.route.outputs.ui_status != '') }}
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_BOT_APP_ID != '' && (steps.route.outputs.ios_status != '' || steps.route.outputs.ui_status != '') }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -449,7 +461,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         env:
-          APP_TOKEN: ${{ steps.router-status-token.outputs.token }}
+          APP_TOKEN: ${{ steps.land-status-token.outputs.token }}
           # The CI pool Apps' tokens (quota-goblin, each its own installation hour; the key home sets them every 15
           # minutes), between the App and the job token. 2026-11-26 15:00-19:00Z the post spent 61 s of a 72 s
           # median router job asleep with cmux-bot and the job token both refused for their spent hour (job
