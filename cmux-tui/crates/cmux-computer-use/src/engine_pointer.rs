@@ -94,7 +94,7 @@ impl Engine {
             point => point,
         };
         if let PointerTarget::Point { point, .. } = &target {
-            self.glide(ctx, *point);
+            self.glide(ctx, point);
         }
         let out =
             self.desktop.move_pointer(&target, delivery).map_err(|e| ToolOutput::desktop(&e))?;
