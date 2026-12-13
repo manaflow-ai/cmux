@@ -104,6 +104,41 @@ import Testing
         #expect(asks.all == every, "scrolling up asked the Mac for nothing")
     }
 
+    /// History that arrives after a move (acpmux `adopt_history`) rewrites the log under the pages
+    /// kept: its notice reaches the open chat live, and from then no kept page is shown. The
+    /// reader's next older page is read from the Mac, until the next attach says the log's stamp.
+    @Test func historyThatArrivesAfterAMoveIsNeverReadFromThePagesKeptBeforeIt() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+        let asks = Open.Attaches()
+        let (hub, source) = try await Self.opened(Self.fakeAcpmux(asks: asks, stamp: 0), cache: cache)
+        defer { withExtendedLifetime((hub, source)) {} }
+        var events = source.events().makeAsyncIterator()
+        guard case .batch = try #require(await events.next()) else {
+            Issue.record("the chat did not open on its newest page")
+            return
+        }
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "tab1"))
+        let version = ChatPagesVersion(sessionID: "s1", stamp: 0, shape: AcpmuxSessionSource.pagesShape(hub))
+        let anchor = (Self.turns - 2) * 5 + 1
+        var whole = false
+        while !whole {
+            whole = await cache.next(key, version: version, from: anchor) == .whole
+            if !whole { try? await Task.sleep(for: .milliseconds(5)) } // test: polls the disk; the suite's time limit bounds it
+        }
+        let askedAhead = asks.all.count
+
+        let notice = #"{"sessionId":"s1","seq":\#(Self.turns * 5 + 1),"at":9,"dir":"mux","kind":"host_notice","msg":{"text":"Earlier history arrived.","source":"move"}}"#
+        source.receive(record: try #require(JSONValue(jsonData: Data(notice.utf8))))
+
+        source.loadEarlierHistory()
+        let page = try #require(await Self.nextOlderPage(&events))
+        #expect(page.turns == ["t36", "t37"])
+        #expect(asks.all.count > askedAhead, "the page came from the Mac, not from the pages kept before the move")
+        #expect(asks.all.dropFirst(askedAhead).first == anchor)
+    }
+
     /// A relaunch (a new hub and source on the same folder): nothing on disk is read again.
     @Test func aRelaunchReadsNothingAgain() async throws {
         let directory = Self.folder()
