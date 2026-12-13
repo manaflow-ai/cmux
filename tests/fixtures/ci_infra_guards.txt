@@ -402,7 +402,6 @@ tests/test_cmux_tui_stranded_owner_sweep.py
 tests/test_cmux_tui_tree_handoff.py
 tests/test_cmux_tui_tree_key_memo.py
 tests/test_cmux_tui_tree_key_verb.py
-tests/test_cmux_tui_tree_loop_completion_gate.py
 tests/test_cmux_tui_tree_request_rechecks_after_wait.py
 tests/test_cmux_tui_tree_request_rerun.py
 tests/test_cmux_tui_tree_request_same_key_neighbour.py
