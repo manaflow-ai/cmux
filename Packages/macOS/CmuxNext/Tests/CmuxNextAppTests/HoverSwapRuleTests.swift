@@ -4,6 +4,55 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
+@MainActor
+enum HoverSwapTestSupport {
+    static func drawnAlpha(_ view: NSView, below root: NSView) -> CGFloat {
+        var alpha: CGFloat = 1
+        var current: NSView? = view
+        while let view = current {
+            if view.isHidden { return 0 }
+            let layerOpacity = view.layer.map { CGFloat(($0.presentation() ?? $0).opacity) } ?? view.alphaValue
+            alpha *= min(view.alphaValue, layerOpacity)
+            if view === root { break }
+            current = view.superview
+        }
+        return alpha
+    }
+
+    static func violations(in root: NSView, owner: HoverSwap) -> [String] {
+        var groups: [NSView] = []
+        func collectGroups(_ view: NSView) {
+            if owner.isGroup(view) { groups.append(view) }
+            view.subviews.forEach(collectGroups)
+        }
+        collectGroups(root)
+
+        func drawn(_ view: NSView, below group: NSView) -> Bool {
+            !view.isHidden && view.frame.width > 0 && view.frame.height > 0 && drawnAlpha(view, below: group) > 0.01
+        }
+
+        var found: [String] = []
+        for group in groups {
+            var actions: [NSView] = [], marks: [NSView] = []
+            func collect(_ view: NSView) {
+                switch owner.role(of: view) {
+                case .action?: actions.append(view)
+                case .mark?: marks.append(view)
+                case nil: break
+                }
+                for subview in view.subviews where !owner.isGroup(subview) { collect(subview) }
+            }
+            collect(group)
+            let shownActions = actions.filter { drawn($0, below: group) }
+            guard !shownActions.isEmpty else { continue }
+            for mark in marks where drawn(mark, below: group) {
+                found.append("\(type(of: group)): \(type(of: mark)) draws beside \(shownActions.map { "\(type(of: $0))" })")
+            }
+        }
+        return found
+    }
+}
+
 /// Leo 2026-11-22, on his NIGHTLY (a blue dot with the ✕ drawn over it): "not sure why this issue isn't fixed yet in
 /// this nightly. the dot shouldnt show up when i hover; the cross should be there instead. liekwise with the other
 /// icons. ive already said this".
@@ -50,7 +99,8 @@ struct HoverSwapRuleTests {
 
                 Self.hover(row, true)
                 try #require(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "\(spot) \(marks): no ✕ on the hovered row")
-                #expect(HoverSwap.violations(in: row).isEmpty, "\(spot), \(style), \(marks): \(HoverSwap.violations(in: row))")
+                #expect(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap).isEmpty,
+                        "\(spot), \(style), \(marks): \(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap))")
                 #expect(SidebarHoverReplacesMarksTests.statusMarksDrawn(in: row).isEmpty,
                         "\(spot), \(style), \(marks): \(SidebarHoverReplacesMarksTests.statusMarksDrawn(in: row)) draw beside the ✕")
 
@@ -73,7 +123,8 @@ struct HoverSwapRuleTests {
         Self.hover(header, false)
         try #require(!badge.isHidden && badge.alphaValue > 0, "the header draws no unread count at rest")
         Self.hover(header, true)
-        #expect(HoverSwap.violations(in: header).isEmpty, "\(HoverSwap.violations(in: header))")
+        #expect(HoverSwapTestSupport.violations(in: header, owner: header.hoverSwap).isEmpty,
+                "\(HoverSwapTestSupport.violations(in: header, owner: header.hoverSwap))")
         #expect(badge.alphaValue == 0, "the unread count draws beside the header's actions")
         Self.hover(header, false)
         #expect(badge.alphaValue == 1, "the unread count did not come back after the hover")
@@ -86,13 +137,14 @@ struct HoverSwapRuleTests {
         let action = NSView(frame: NSRect(x: 170, y: 6, width: 16, height: 16))
         let mark = NSView(frame: NSRect(x: 174, y: 10, width: 8, height: 8))
         [action, mark].forEach(group.addSubview)
-        HoverSwap.tag([action], .action, in: group)
-        HoverSwap.tag([mark], .mark, in: group)
-        #expect(HoverSwap.violations(in: group).count == 1)
-        HoverSwap.hide([mark])
-        #expect(HoverSwap.violations(in: group).isEmpty)
+        let owner = HoverSwap()
+        owner.tag([action], .action, in: group)
+        owner.tag([mark], .mark, in: group)
+        #expect(HoverSwapTestSupport.violations(in: group, owner: owner).count == 1)
+        owner.hide([mark])
+        #expect(HoverSwapTestSupport.violations(in: group, owner: owner).isEmpty)
         mark.alphaValue = 1
         action.isHidden = true
-        #expect(HoverSwap.violations(in: group).isEmpty)
+        #expect(HoverSwapTestSupport.violations(in: group, owner: owner).isEmpty)
     }
 }

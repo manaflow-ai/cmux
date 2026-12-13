@@ -185,7 +185,7 @@ extension WorkspaceRowView {
         let markReplacesStatus = !agentMark.isHidden && agentMarkVariant == .replacesStatus
         activity.isHidden = markReplacesStatus
         // An agent mark that stands in for the status is a mark the hover actions replace; beside the title it is not.
-        if (HoverSwap.role(of: agentMark) == .mark) != markReplacesStatus { HoverSwap.tag([agentMark], markReplacesStatus ? .mark : nil, in: self) }
+        hoverSwap.tag([agentMark], markReplacesStatus ? .mark : nil, in: self)
         // `experiments.agentBadges`: the status pill owns the column in the status mark's place, and every row keeps
         // the widest pill's slot while the pills are on, so no title moves as a pill comes, changes or goes.
         let pillEdge = layoutAgentBadges(rowWidth: b.width, cy: cy, full: full)
