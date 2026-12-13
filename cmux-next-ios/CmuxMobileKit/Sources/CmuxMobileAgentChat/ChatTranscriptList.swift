@@ -1979,7 +1979,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // page on the way, and the jump goes on to the Mac's from there (`readOlderForTop`).
         // A chosen jump route (`devswitch.chat.jumpTop` not `pages`) waits for the chat's first
         // page instead (`showFirstPage`, `waitForFirstPage`), so it takes no seek here.
-        guard !ChatJumpTop.swaps, !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
+        guard !ChatJumpTop.swaps(for: store), !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
               store.turnsOnDisk > 2 * Self.seekPageTurns, store.seek(toHeld: 0) else { return false }
         seekLands = true
         placeSeeks = true
@@ -2032,7 +2032,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     private func readFirstPageAheadOnce() {
         guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
-        let swaps = swapsThisOpen ?? ChatJumpTop.swaps
+        let swaps = swapsThisOpen ?? ChatJumpTop.swaps(for: store)
         swapsThisOpen = swaps
         guard swaps else { return }
         #if DEBUG

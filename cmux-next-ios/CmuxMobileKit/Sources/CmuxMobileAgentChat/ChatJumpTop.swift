@@ -31,5 +31,10 @@ enum ChatJumpTop {
     }
 
     static var swaps: Bool { route != .pages }
+
+    /// One chat's route: its store's own (`AgentChatStore.jumpRoute`, a test's chat, which must not
+    /// set the process-wide switch under chats opened beside it), else ``route``.
+    @MainActor static func route(for store: AgentChatStore) -> Route { store.jumpRoute ?? route }
+    @MainActor static func swaps(for store: AgentChatStore) -> Bool { route(for: store) != .pages }
 }
 #endif

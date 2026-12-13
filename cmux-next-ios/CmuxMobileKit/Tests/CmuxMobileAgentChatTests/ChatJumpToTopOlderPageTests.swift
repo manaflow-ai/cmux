@@ -98,10 +98,12 @@ import UIKit
         }
     }
 
-    /// Turns 60 to 119 of a chat whose first 60 are still on the Mac, many screens tall.
-    func chat() async throws -> Chat {
+    /// Turns 60 to 119 of a chat whose first 60 are still on the Mac, many screens tall. `route`:
+    /// this chat's Jump to top route (`ChatJumpTop`); nil: the default, through each older page.
+    func chat(route: ChatJumpTop.Route? = nil) async throws -> Chat {
         let source = Paging()
         let store = AgentChatStore(source: source)
+        store.jumpRoute = route
         store.nextFrame = nil
         store.apply(.earlierHistory(true))
         store.apply(.batch((60..<120).flatMap { SmoothChatTests.turn($0) }))
@@ -128,8 +130,9 @@ import UIKit
         for _ in 0 ..< 400 where !done() { await chat.frames() }
     }
 
+    /// The `swap` route (`devswitch.chat.jumpTop`, #81703); `pages` stays every build's default.
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
-        let chat = try await chat()
+        let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
         // Not read ahead yet: the jump asks for the first page, and for no older page.
         chat.controller.scrollTranscript(toTop: true, animated: false)
@@ -163,7 +166,7 @@ import UIKit
     /// older page goes in above the reader as before, and the first page is still kept, so the
     /// next jump to the top shows it at once.
     @Test func aJumpToTheNewestRowLeavesTheFirstPageAndTheNextJumpHasIt() async throws {
-        let chat = try await chat()
+        let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
         chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))
         chat.controller.scrollTranscript(toTop: true, animated: false)

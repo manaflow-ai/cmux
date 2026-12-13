@@ -406,6 +406,11 @@ public final class AgentChatStore {
     /// it a view update later: an event in between made the composer of a chat that had just opened
     /// collapse on its spring, and the rows rode the stack down with it (`ChatStackStill`).
     @ObservationIgnored private(set) var openedOnHistory = false
+    #if os(iOS)
+    /// This chat's Jump to top route when set (a test's chat); nil: the switch or the Internal
+    /// choice (`ChatJumpTop.route(for:)`).
+    @ObservationIgnored var jumpRoute: ChatJumpTop.Route?
+    #endif
     #if DEBUG
     /// The event that ended `lastChangeWasReplay` (the motion log's line for the composer's collapse).
     @ObservationIgnored private(set) var replayEndedBy = ""
@@ -1411,7 +1416,7 @@ public final class AgentChatStore {
             refreshEarlierHistory()
             // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
             // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
-            if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
+            if earlier, readsFirstPageAtOpen { readFirstPageAhead() }
         case .historyLoading(let loading):
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
@@ -2203,12 +2208,12 @@ public final class AgentChatStore {
 
     /// Whether the first page is asked for when the chat's newest page arrives: a chosen jump route
     /// (`ChatJumpTop.swaps`), and not the bench's jump before any first page (`CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`).
-    private static var readsFirstPageAtOpen: Bool {
+    private var readsFirstPageAtOpen: Bool {
         #if os(iOS)
         #if DEBUG
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return false }
         #endif
-        return ChatJumpTop.swaps
+        return ChatJumpTop.swaps(for: self)
         #else
         return false
         #endif
