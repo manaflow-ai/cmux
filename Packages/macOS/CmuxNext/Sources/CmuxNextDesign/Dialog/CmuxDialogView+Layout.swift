@@ -3,12 +3,24 @@ import AppKit
 extension CmuxDialogView {
     /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
     /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
-    /// shown until they scroll).
-    static func cutHeight(_ font: NSFont, spacing: CGFloat) -> CGFloat {
-        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        let pitch = line + spacing
-        let whole = max(floor((CmuxDialogMetrics.linesMaxHeight - line / 2) / pitch), 1)
-        return whole * pitch + line / 2
+    /// shown until they scroll). `heights` are the lines' own heights, top to bottom, `spacing` the gap between two: a
+    /// pitch from a font's default line height drifts off the labels' real one, a pixel a line, and a wrapped line is
+    /// two lines tall, so the box ended on a line's edge (no line cut, 2026-12-13).
+    /// A message that fits whole under the bound (one scrolled for its length in characters) gets the bound, so the box
+    /// fits it and cuts none.
+    static func cutHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
+        let bound = CmuxDialogMetrics.linesMaxHeight
+        let whole = heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0))
+        if whole <= bound { return bound }
+        var top: CGFloat = 0
+        var cut = (heights.first ?? 0) / 2
+        for height in heights {
+            let middle = top + height / 2
+            if middle > bound { break }
+            cut = middle
+            top += height + spacing
+        }
+        return cut
     }
 
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the
