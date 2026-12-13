@@ -123,11 +123,11 @@ path = "tests/test_nightly_helpers_beside_release_build.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+path = "tests/test_nightly_helpers_gitignore_on_disk.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_helpers_gitignore_on_disk.py"
+path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
 lane = "linux-guard"
 
 [[test]]
