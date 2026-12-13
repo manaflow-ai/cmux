@@ -48,11 +48,10 @@ final class SearchTabUITests: XCTestCase {
         sleep(1)
         attach(app, "search-results-keyboard-\(name)")
 
-        // An agent chat's task found the row: it says which.
+        // A waiting agent's task found the row: its status line shows the task, once.
         field.clearAndType("transport")
         XCTAssertTrue(app.buttons["search.row.ws-cmux"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Refactor transport layer"].exists || app.buttons["search.row.ws-cmux"].label.contains("transport"),
-                      "the matched chat line")
+        XCTAssertTrue(app.buttons["search.row.ws-cmux"].label.contains("Refactor transport layer"), "the row says why it matched")
         sleep(1)
         attach(app, "search-chat-match-\(name)")
 
@@ -72,13 +71,18 @@ final class SearchTabUITests: XCTestCase {
         sleep(1)
         attach(app, "search-results-no-keyboard-\(name)")
 
-        // A result opens on Workspaces.
+        // A result opens its workspace, on the Workspaces tab: the search gives way to its page (a
+        // workspace's page hides the bar).
         app.buttons["search.row.ws-cmux"].tap()
-        XCTAssertTrue(bar.buttons["Workspaces"].waitForSelection(timeout: 10), "Workspaces is selected")
+        XCTAssertTrue(app.buttons["search.row.ws-cmux"].waitForNonExistence(timeout: 10), "the workspace opens")
         sleep(2)
         attach(app, "search-opened-\(name)")
+        let back = app.navigationBars.buttons["BackButton"].exists ? app.navigationBars.buttons["BackButton"] : app.buttons["Back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "a way back from the workspace\n\(app.debugDescription)")
+        back.tap()
+        XCTAssertTrue(bar.buttons["Workspaces"].waitForSelection(timeout: 10), "back on the Workspaces list")
 
-        // Back to Search: the query is still there, focused again.
+        // Back to Search: the query is still there.
         app.searchTab.tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.searchFields.firstMatch.value as? String, "cmux", "the query stays")

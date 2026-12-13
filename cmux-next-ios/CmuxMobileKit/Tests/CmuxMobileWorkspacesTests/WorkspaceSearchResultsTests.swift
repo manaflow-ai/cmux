@@ -55,6 +55,15 @@ import Testing
         #expect(own.sections.first?.rows.first?.matchedChat == nil)
     }
 
+    @Test func aTaskTheStatusLineShowsNeedsNoChatLine() {
+        // A waiting agent's task is on the row already ("Claude is waiting · Refactor transport layer").
+        let waiting = WorkspaceTab(id: "t1", kind: .agent, title: "Refactor transport layer", agentStatus: .waiting)
+        let results = WorkspaceSearchResults(macs: macs, workspaces: [ws("cmux", waiting: true, tabs: [waiting])], query: "transport")
+        #expect(results.count == 1)
+        #expect(results.sections.first?.kind == .needsYou)
+        #expect(results.sections.first?.rows.first?.matchedChat == nil)
+    }
+
     @Test func noMatchIsEmptyAndSearching() {
         let results = WorkspaceSearchResults(macs: macs, workspaces: [ws("cmux")], query: "zzz")
         #expect(results.isEmpty)

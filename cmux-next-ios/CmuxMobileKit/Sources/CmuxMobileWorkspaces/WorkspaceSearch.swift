@@ -63,7 +63,7 @@ public struct WorkspaceSearchResults: Equatable, Sendable {
             let macName = names[ws.macID]
             return Row(workspace: ws, status: status, macName: namesMacs ? macName : nil,
                        offlineMacName: status == .offline ? macName : nil,
-                       matchedChat: Self.matchedChat(ws, macName: macName, query))
+                       matchedChat: Self.matchedChat(ws, macName: macName, shown: Self.shownTask(ws, status), query))
         }
         var sections: [Section] = []
         func add(_ kind: Kind, _ list: [Workspace]) {
@@ -82,10 +82,19 @@ public struct WorkspaceSearchResults: Equatable, Sendable {
         self.sections = sections
     }
 
-    /// The agent chat title or task `query` matched, when the row's own fields did not.
-    static func matchedChat(_ ws: Workspace, macName: String?, _ query: String) -> String? {
+    /// The agent task the row's status line already shows (`StatusLine`: waiting, working, done).
+    static func shownTask(_ ws: Workspace, _ status: WorkspaceStatus) -> String? {
+        switch status {
+        case .needsYou, .working, .done: ws.agentTab(for: status)?.task
+        default: nil
+        }
+    }
+
+    /// The agent chat title or task `query` matched, when neither the row's own fields nor the task
+    /// its status line shows (`shown`) did.
+    static func matchedChat(_ ws: Workspace, macName: String?, shown: String? = nil, _ query: String) -> String? {
         guard !query.isEmpty else { return nil }
-        let own = [ws.title, ws.branch ?? "", ws.directory, macName ?? ""]
+        let own = [ws.title, ws.branch ?? "", ws.directory, macName ?? "", shown ?? ""]
         guard !own.contains(where: { $0.localizedStandardContains(query) }) else { return nil }
         for tab in ws.tabStubs where tab.isAgent {
             if let title = tab.agentTitle, title.localizedStandardContains(query) { return title }
