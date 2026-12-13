@@ -542,7 +542,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.gate.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -618,7 +618,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.gate.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -805,7 +805,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.gate.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -899,7 +899,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.gate.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1206,7 +1206,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.gate.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1325,7 +1325,7 @@ jobs:
           ref: refs/heads/feat-cmux-next
           fetch-depth: 50
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        if: steps.deploy-mode.outputs.enabled == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

@@ -149,10 +149,33 @@ def body(step) -> str:
     return str(step.get("run", "")) + "\n" + str(w.get("script", ""))
 
 
-def composite_steps(uses: str) -> list[dict]:
-    if not uses.startswith("./.github/actions/"):
+def local_action(uses: str) -> tuple[Path, str] | None:
+    """Return a local composite action's definition and the checkout that owns it.
+
+    A workflow can check out the action into a secondary tree and invoke it as
+    ``./.fleet-client-src/.github/actions/fleet-client``.  The definition in
+    this checkout is the same file, while ``GITHUB_ACTION_PATH`` at runtime is
+    rooted in that secondary tree.
+    """
+    path = uses.split("@", 1)[0]
+    if not path.startswith("./"):
+        return None
+    rel = path.removeprefix("./")
+    d = ROOT / rel
+    owner = "."
+    if "/.github/actions/" in rel and not d.is_dir():
+        owner, action = rel.split("/.github/actions/", 1)
+        d = ROOT / ".github" / "actions" / action
+    elif rel.startswith(".github/actions/"):
+        owner = "."
+    else:
+        return None
+    return d, norm(owner)
+
+
+def composite_steps(d: Path | None) -> list[dict]:
+    if d is None:
         return []
-    d = ROOT / uses.removeprefix("./")
     for name in ("action.yml", "action.yaml"):
         if (d / name).exists():
             doc = yaml.safe_load((d / name).read_text()) or {}
@@ -255,7 +278,7 @@ def guarded(text: str, m: re.Match) -> bool:
     return bool(var and re.search(rf"-[fedx] \"?\$\{{?{var.group(1)}\b", text))
 
 
-def reads(step, cwd: str = ".") -> set[str]:
+def reads(step, cwd: str = ".", action_root: str = ".") -> set[str]:
     """The directories (workspace-relative) whose scripts/ci this step runs: '.' for the workspace root."""
     # Comment lines name scripts for the reader; they run nothing.
     # Comment lines, and echo lines (a message naming cmux-infra's cmux/scripts/ci, changed-tests.yml), run nothing.
@@ -290,7 +313,7 @@ def reads(step, cwd: str = ".") -> set[str]:
             if at is not None:
                 out.add(at)
         elif WORKSPACE.search(token.rstrip("/")):
-            out.add(".")
+            out.add(action_root)
         elif "$" in token:
             continue
         else:
@@ -461,15 +484,19 @@ def findings(name: str, text: str) -> list[str]:
                                    f"step cannot find it; add /{MARKER} to its sparse list")
                 continue
             cwd = norm(step.get("working-directory") or job_cwd)
-            parts = [(step, cwd)]
+            parts = [(step, cwd, ".")]
             uses = str(step.get("uses", ""))
-            if uses.startswith("./.github/actions/"):
-                # A composite action's run steps start in the workspace root.
-                parts += [(s, norm(s.get("working-directory"))) for s in composite_steps(uses) if s.get("run")]
+            action = local_action(uses)
+            if action is not None:
+                # A composite action's run steps start in the workspace root,
+                # but GITHUB_ACTION_PATH points at the checkout that owns it.
+                action_dir, action_root = action
+                parts += [(s, norm(s.get("working-directory")), action_root)
+                          for s in composite_steps(action_dir) if s.get("run")]
             c = cond(step)
             bad = None
-            for part, part_cwd in parts:
-                for at in sorted(reads(part, part_cwd)):
+            for part, part_cwd, action_root in parts:
+                for at in sorted(reads(part, part_cwd, action_root)):
                     if at == "@top":  # the checkout the step's working directory sits in
                         at = max((t for t in checkouts if under(part_cwd, t)), key=len, default=".")
                     owner = max((t for t in checkouts.keys() | other_checkouts if under(at, t)),
@@ -655,6 +682,30 @@ jobs:
             self.assertTrue(executes_directly([{"run": line}]), line)
         fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
         self.assertEqual(findings("nightly.yml", fixed), [])
+
+    def test_nested_local_action_reads_its_checkout(self) -> None:
+        nested_lay = """      - name: Lay the fleet client's ci-stable scripts/ci
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@x
+        with:
+          path: .fleet-client-src/scripts/ci
+"""
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@x
+      - uses: actions/checkout@x
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .fleet-client-src
+""" + nested_lay + """      - uses: ./.fleet-client-src/.github/actions/fleet-client
+        with:
+          controller: https://controller.example
+"""
+        self.assertEqual(findings("w.yml", wf), [])
+        without_nested_lay = wf.replace(nested_lay, "")
+        self.assertTrue(any(".fleet-client-src/scripts/ci" in finding
+                            for finding in findings("w.yml", without_nested_lay)))
 
 
 if __name__ == "__main__":
