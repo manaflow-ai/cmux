@@ -381,7 +381,12 @@ impl DelayWindow {
             scaled.clamp(window / 2.0, window * 2.0)
         };
         self.window = (next as u32).max(MIN_WINDOW);
-        if queueing > self.target() {
+        // At the floor the window cannot shrink for a queue any further, and a round's first
+        // segment meets no queue of this connection's four: half the target says as much
+        // there. (An excess of exactly the floor's target, half the base, would otherwise
+        // hover at the limit and never count six rounds in a row.)
+        let limit = if self.window == MIN_WINDOW { self.target() / 2 } else { self.target() };
+        if queueing > limit {
             self.stuck(rtt);
         } else {
             self.stuck = (0, None);

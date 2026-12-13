@@ -215,6 +215,54 @@ fn a_longer_path_nobody_reports_is_learned_within_a_few_rounds() {
     );
 }
 
+/// A few samples far under the path's round trip on a live connection, then the path as it was:
+/// the real pair's trigger (2026-12-13). Its shaper was reloaded before each upload, which left
+/// the link unshaped for about half a second (2 ms instead of 300 ms); too short for a path
+/// change to be reported, long enough for one sample. That one sample was the base for ten
+/// minutes and the next photo upload took 232 to 251 s. A moment on Wi-Fi or one segment that
+/// beat a queue does the same. However few the low samples, the path is learned again.
+#[test]
+fn a_few_samples_far_under_the_path_do_not_pin_the_window() {
+    let (path, dip) = (Duration::from_millis(300), Duration::from_millis(2));
+    for low_samples in [1usize, 3, 10] {
+        let mut now = Instant::now();
+        let mut seq = 0u32;
+        let mut delay = DelayWindow::default();
+        rounds(&mut delay, &mut now, &mut seq, path, 12);
+        for _ in 0..low_samples {
+            seq = seq.wrapping_add(SEGMENT);
+            delay.departed(seq, SEGMENT, now);
+            now += dip;
+            delay.acked(seq, seq, now);
+        }
+        assert_eq!(delay.base(), Some(dip), "{low_samples} low samples set the base");
+        let since = now;
+        let mut learned = None;
+        for round in 1..=40usize {
+            rounds(&mut delay, &mut now, &mut seq, path, 1);
+            if learned.is_none() && delay.base() == Some(path) {
+                learned = Some((round, now - since));
+            }
+        }
+        let Some((round, took)) = learned else {
+            panic!(
+                "after {low_samples} low samples the path is never learned again: base {:?}, window {}",
+                delay.base(),
+                delay.window
+            );
+        };
+        assert!(
+            took <= Duration::from_secs(5),
+            "after {low_samples} low samples the path took {round} rounds, {took:?}, to learn"
+        );
+        assert!(
+            delay.window > 8 * INITIAL_WINDOW,
+            "after {low_samples} low samples the window grows again: {}",
+            delay.window
+        );
+    }
+}
+
 /// A queue this connection built does drain when its window is cut: the base stays.
 #[test]
 fn a_queue_that_drains_keeps_the_base() {
