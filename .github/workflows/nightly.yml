@@ -7644,7 +7644,7 @@ jobs:
       PUBLISH_TOOLING: *pub-tooling
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
       # The signer left its slot or selected no build: nothing to publish (the steps below skip on it as before).
-      LEFT_SLOT: ${{ needs.nightly-next-one.outputs.source != 'own' && '1' || '' }}
+      LEFT_SLOT: ${{ needs.nightly-next-one.outputs.source == '' && '1' || '' }}
     steps:
       - name: Stop when nightly-next-one did not finish
         if: needs.nightly-next-one.result != 'success'

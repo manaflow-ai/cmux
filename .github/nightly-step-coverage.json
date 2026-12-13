@@ -3103,10 +3103,6 @@
         "Compute Xcode compilation cache key": {
           "plumbing": true
         },
-        "Restore Xcode compilation cache": {
-          "plumbing": true,
-          "note": "local action: restores or saves a cache with actions/cache, WarpBuilds/cache or R2 and reports a receipt; no product check. Re-review this entry if the action gains a check"
-        },
         "Install compilation dependencies": {
           "plumbing": true
         },
@@ -3119,17 +3115,6 @@
         },
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
-        },
-        "Select the GitHub App pool for cmux-tui tree reads": {
-          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
-        },
-        "Prefetch the cmux-tui client while the tree publishes": {
-          "plumbing": true,
-          "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
-        },
-        "Start building in-tree acpmux for the compilation cache": {
-          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
-          "note": "split into a start and a finish step around the other build steps (#56668)"
         },
         "Prepare the OptChat Chief cache key": {
           "plumbing": true,
@@ -3174,30 +3159,12 @@
           "pr": "cmux-next-compile-preflight.yml:web:Build the web bundles (the build NIGHTLY runs)",
           "note": "the same build-web-bundles.sh on the head merged onto the live base, on every tier, landing heads included (cmux#51044's duplicate import stopped this step; the preflight then built on a stale merge base, fixed by merging onto the live base). Not the webviews type check: a type error never stops this build"
         },
-        "Finish building in-tree acpmux for the compilation cache": {
-          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
-          "note": "split into a start and a finish step around the other build steps (#56668)"
-        },
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
-        },
-        "Shadow: capture the fresh unsigned Release manifest": {
-          "nightly_only": "captures the fresh unsigned Release app's per-Mach-O manifest for the fleet signer shadow (RFD 0217) on the one-Mac compile fallback; a pull request signs nothing; continue-on-error"
         },
         "Bundle the OptChat Chief and the iPhone host": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
           "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"
-        },
-        "Read whether the OptChat Chief was rebuilt": {
-          "plumbing": true,
-          "note": "reads the build script's reused/built result so only a rebuilt Chief entry is saved; scripts/cmux-next/tests/optchat-chief-input-cache.test.sh checks the result"
-        },
-        "Save the OptChat Chief cache": {
-          "plumbing": true,
-          "note": "publishes a rebuilt Chief artifact as a new generation of the exact source and environment key"
-        },
-        "Cache the iPhone host for unchanged inputs": {
-          "plumbing": true
         },
         "Mark the kept Release DerivedData built (dedicated nightly-next builder)": {
           "plumbing": true
@@ -3221,6 +3188,13 @@
         }
       },
       "nightly-next-one-publish": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted runners, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
+        "Clean this job's workdir on an owned Mac": {
+          "plumbing": true,
+          "note": "clears a stale workdir before checkout; it checks nothing"
+        },
         "Stop when nightly-next-one did not finish": {
           "plumbing": true
         },
