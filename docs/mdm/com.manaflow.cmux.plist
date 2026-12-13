@@ -12800,7 +12800,6 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
-
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -12813,7 +12812,6 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
-
 		<dict>
 			<key>pfm_default</key>
 			<false/>

@@ -1237,14 +1237,6 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
-        case .output, .alternateScreen, .resetMirror, .detached:
-            // An attach's first event for the screen: its reset goes first.
-            showAttachReset()
-        case .columns, .rows, .historyRowsOmitted, .hybridFrame, .hybridFallback, .streamFellBehind,
-             .sameGridResize, .sizeState:
-            break
-        }
-        switch event {
         case .output(let data):
             #if DEBUG
             if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
@@ -1744,8 +1736,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     log.error("send failed: \(error, privacy: .public)")
                     // A composer paste the daemon refused: the screen gets its text back.
                     pasteWasNotSent(paste)
-                } else if let paste {
-                    pasteNotSent[paste] = nil
+                } else {
+                    if let paste { pasteNotSent[paste] = nil }
+                    // The Mac's terminal took keys the person typed: the screen
+                    // takes its "keys were not sent" notice down.
+                    if typedBytes > 0 { handler?(.inputSent(bytes: typedBytes)) }
                 }
             } catch {
                 if !written { inputWriting = false }
