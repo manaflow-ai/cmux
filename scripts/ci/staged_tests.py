@@ -17,22 +17,35 @@ its own test: it can only match bytes cmux-infra already merged.
       each staged/tests/X whose sha256 equals that commit's (read in REPO, default DIR) or that tree's tests/X, and
       name it. cmux's ci-infra-overlay.yml runs it before it uploads the tests artifact; a rerun's re-resolve runs it
       against the job's own checkout (--git-sha HEAD --git-dir WORKSPACE).
-  staged_tests.py overlay --root DIR --tree DIR
-      Lay a trusted ci-stable checkout's scripts and tests over a land-gate worktree. Keep exact staged matches
-      in that worktree and skip private-only paths when the source is a private cmux-infra checkout.
-  staged_tests.py check --root DIR --tree DIR (--changed PATH... | --changed-file F) [--pr N]
+  staged_tests.py overlay --root DIR --tree DIR [--base REV]
+      Lay a trusted ci-stable checkout's scripts and tests over a land-gate worktree. Keep staged matches (exact, or
+      rebased onto --base, below) in that worktree and skip private-only paths when the source is a private
+      cmux-infra checkout.
+  staged_tests.py check --root DIR --tree DIR (--changed PATH... | --changed-file F) [--pr N] [--base REV]
       Exit 1, naming each changed tests/ or scripts/ci file ci-stable owns with other bytes and not staged (the
-      overlay would replace it), and the exact staging step. `cmux-ci test` runs it on the pull request's diff.
+      overlay would replace it), and the exact one-line staging step. `cmux-ci test` runs it on the pull request's
+      diff. --pr defaults to $CMUX_PR_NUMBER or $PR_NUMBER.
   staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
       (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
-      pushes and opens the cmux-infra pull request. That PR is the review.
+      pushes and opens the cmux-infra pull request. That PR is the review. The version is the file in GitHub's merge
+      of the head onto the base branch (what the land gate runs) when that merge is current, else the head's bytes;
+      either way the commit it was made against is recorded beside it (X.base).
   staged_tests.py promote --cmux DIR [--infra DIR]
       Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop every staged
       copy of X with those bytes; other pull requests' copies of X stay.
 
 Several cmux pull requests may edit the same guarded test: cmux/staged/tests/X is the first copy and each further one
 is cmux/staged/tests/X.pr-N.staged (`stage --pr N`). A tree keeps its tests/X when it equals ANY staged copy.
+
+Staged bytes went stale when the base moved: 2026-12-13, three times in a day (cmux#82119 after #82155 changed
+tests/test_nightly_unsigned_resume.py; cmux#81951 after #81533 changed tests/test_nightly_next_one_job.py, hand-staged
+again in cmux-infra#7014), each a cmux-infra PR and about 45 min of ci-stable publishing. So each staged copy S carries
+S.base, the feat-cmux-next commit B0 it was made against, and with --base B (the land gate's base, trusted: the gate
+chose it, the pull request did not) a tree also keeps tests/X when B0 is an ancestor of B and the clean 3-way merge of
+S onto B's tests/X (`git merge-file B:X B0:X S`) equals the tree's tests/X byte for byte. That admits only reviewed
+bytes: S (cmux-infra review) plus B0..B (feat-cmux-next history). A pull request whose own edit moved after staging
+(cmux#82009) still fails, and check prints the one line that restages it.
 
 Detectors: cmux-infra cmux/test_staged_tests.py, cmux tests/test_ci_changed_tests_lay_copied_tests.py.
 """
@@ -47,11 +60,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
 STAGED = "staged"  # under a ci-infra/stable tree: staged/tests/X; under cmux-infra: cmux/staged/tests/X
+BASE_SUFFIX = ".base"  # staged/tests/X.base: the commit staged/tests/X was made against
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def sha256(data: bytes) -> str:
@@ -66,6 +82,19 @@ def variant_path(rel: str, tag: str) -> str:
     return f"{rel}.{tag}.staged"
 
 
+def base_path(staged: Path) -> Path:
+    return staged.with_name(staged.name + BASE_SUFFIX)
+
+
+def staged_base(staged: Path) -> str | None:
+    """The commit STAGED was made against (its .base file), or None."""
+    companion = base_path(staged)
+    if not companion.is_file() or companion.is_symlink():
+        return None
+    value = companion.read_text(errors="replace").strip()
+    return value if FULL_SHA.fullmatch(value) else None
+
+
 def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
     """{"tests/X": {file: sha256}} for every staged copy of each guarded test under STAGED_ROOT/tests (STAGED_ROOT is
     a `staged` folder): the primary tests/X and any number of tests/X.<tag>.staged copies, one per cmux pull request."""
@@ -74,7 +103,7 @@ def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
     if not base.is_dir():
         return out
     for p in sorted(base.rglob("*")):
-        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts:
+        if p.is_file() and not p.is_symlink() and not p.name.endswith(BASE_SUFFIX) and "__pycache__" not in p.parts:
             rel = str(Path("tests") / p.relative_to(base))
             m = VARIANT.match(rel)
             if m:
@@ -107,12 +136,54 @@ def git_reader(repo: Path, sha: str):
     return read
 
 
-def kept(staged_root: Path, read) -> list[str]:
-    """The tests/X whose bytes (READ(rel)) equal ANY staged copy of it: the run keeps its own file for each."""
+def git_ok(repo: Path, *args: str) -> str | None:
+    p = run_bounded(["git", "-C", str(repo), *args], capture_output=True, timeout=120,
+                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return p.stdout.decode(errors="replace").strip() if p.returncode == 0 else None
+
+
+def resolve_base(tree: Path, rev: str | None) -> str | None:
+    """REV as a full commit sha in TREE's repository, or None."""
+    sha = git_ok(tree, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}") if rev else None
+    return sha if sha and FULL_SHA.fullmatch(sha) else None
+
+
+def merge_file(current: bytes, base: bytes, staged: bytes) -> bytes | None:
+    """`git merge-file` of STAGED's change from BASE onto CURRENT; None on a conflict or an error."""
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [Path(tmp) / name for name in ("current", "base", "staged")]
+        for path, data in zip(paths, (current, base, staged)):
+            path.write_bytes(data)
+        p = run_bounded(["git", "merge-file", "--stdout", *map(str, paths)], capture_output=True, timeout=120)
+        return p.stdout if p.returncode == 0 else None
+
+
+def rebased_match(staged_root: Path, rel: str, data: bytes, tree: Path, base: str) -> Path | None:
+    """The staged copy of REL whose clean 3-way merge onto BASE's REL equals DATA, made against an ancestor of BASE."""
+    current = git_reader(tree, base)(rel)
+    if current is None:
+        return None
+    for staged in staged_copies(staged_root).get(rel, {}):
+        recorded = staged_base(staged)
+        if recorded is None or git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is None:
+            continue
+        old = git_reader(tree, recorded)(rel)
+        if old is not None and merge_file(current, old, staged.read_bytes()) == data:
+            return staged
+    return None
+
+
+def kept(staged_root: Path, read, tree: Path | None = None, base: str | None = None) -> list[str]:
+    """The tests/X whose bytes (READ(rel)) equal ANY staged copy of it: the run keeps its own file for each. With
+    TREE (a git worktree) and BASE (a trusted commit there, the land's base), also those equal to a staged copy
+    rebased onto BASE (rebased_match)."""
     out = []
     for rel, digests in staged_files(staged_root).items():
         data = read(rel)
-        if data is not None and sha256(data) in digests:
+        if data is None:
+            continue
+        if sha256(data) in digests or (tree is not None and base is not None
+                                       and rebased_match(staged_root, rel, data, tree, base) is not None):
             out.append(rel)
     return out
 
@@ -130,7 +201,7 @@ def keep(root: Path, read) -> list[str]:
     return rels
 
 
-def overlay(root: Path, tree: Path) -> None:
+def overlay(root: Path, tree: Path, base: str | None = None) -> None:
     """Lay ci-stable into a fresh worktree without consuming the shared staged copies."""
     if not root.is_absolute() or not all((root / rel).is_dir() for rel in ("scripts/ci", "tests")):
         raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
@@ -138,7 +209,7 @@ def overlay(root: Path, tree: Path) -> None:
     private = root / "infra-only.txt"
     excluded = {line for raw in private.read_text().splitlines()
                 if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
-    matches = set(kept(root / STAGED, tree_reader(tree)))
+    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
     counts = {}
     for section in ("scripts/ci", "tests"):
         count = 0
@@ -157,17 +228,17 @@ def overlay(root: Path, tree: Path) -> None:
             count += 1
         counts[section] = count
     print(f"staged_tests: laid ci-stable overlay ({counts['scripts/ci']} scripts, {counts['tests']} test files); "
-          f"kept {len(matches - excluded)} exact staged matches in the worktree")
+          f"kept {len(matches - excluded)} staged matches in the worktree")
 
 
-def owned_edits(root: Path, tree: Path, changed: list[str]) -> list[tuple[str, str]]:
+def owned_edits(root: Path, tree: Path, changed: list[str], base: str | None = None) -> list[tuple[str, str]]:
     """[(rel, why)] for each CHANGED path the overlay would silently replace in TREE: one ci-stable (ROOT) owns under
     tests/ or scripts/ci/, whose bytes in TREE differ from ci-stable's, unless its exact bytes are staged (the overlay
     keeps those). A path TREE deleted, or ci-stable does not carry, or infra-only.txt leaves out, is not named."""
     private = root / "infra-only.txt"
     excluded = {line for raw in private.read_text().splitlines()
                 if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
-    matches = set(kept(root / STAGED, tree_reader(tree)))
+    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
     read = tree_reader(tree)
     out = []
     for rel in sorted(set(changed)):
@@ -177,7 +248,8 @@ def owned_edits(root: Path, tree: Path, changed: list[str]) -> list[tuple[str, s
         mine = read(rel)
         if mine is None or not src.is_file() or src.is_symlink() or src.read_bytes() == mine:
             continue
-        out.append((rel, "stage" if rel.startswith("tests/") else "infra"))
+        out.append((rel, ("restage" if staged_copies(root / STAGED).get(rel) else "stage")
+                     if rel.startswith("tests/") else "infra"))
     return out
 
 
@@ -185,24 +257,28 @@ def staging_steps(findings: list[tuple[str, str]], pr: str = "PR") -> str:
     """The exact cmux-infra step for each finding of owned_edits (RFD 0284: a cmux pull request cannot bless its own
     test or script; cmux-infra holds the bytes)."""
     lines = []
-    staged = [rel for rel, why in findings if why == "stage"]
+    staged = [rel for rel, why in findings if why in ("stage", "restage")]
     for rel, why in findings:
         if why == "stage":
             lines.append(f"  {rel}: ci-stable's copy replaces yours at land gates and in every cmux job")
+        elif why == "restage":
+            lines.append(f"  {rel}: no staged copy of it is these bytes or merges onto this base to them; if you "
+                         f"staged it, your edit moved after (cmux#82009): restage it")
         else:
             lines.append(f"  {rel}: cmux-infra owns it; your edit is replaced by ci-stable's copy")
     if staged:
-        lines.append(f"to run your tests/ edits, stage them: in a cmux-infra checkout run\n"
+        lines.append(f"to run your tests/ edits, stage them with this one line in a cmux-infra checkout:\n"
                      f"    python3 cmux/scripts/ci/staged_tests.py stage --pr {pr} --open\n"
-                     f"  merge that cmux-infra pull request, wait for ci-stable to carry it (publish_stable), then rerun")
+                     f"  merge that cmux-infra pull request, wait for ci-stable to carry it (publish_stable), "
+                     f"then rerun")
     if len(staged) != len(findings):
         lines.append("scripts/ci files: make the same edit in cmux-infra cmux/scripts/ci/ (a cmux pull request cannot change them)")
     return "\n".join(lines)
 
 
-def check(root: Path, tree: Path, changed: list[str], pr: str = "PR") -> int:
+def check(root: Path, tree: Path, changed: list[str], pr: str = "PR", base: str | None = None) -> int:
     """1 and the exact steps when a changed path would be replaced (owned_edits), else 0."""
-    findings = owned_edits(root, tree, changed)
+    findings = owned_edits(root, tree, changed, base)
     if not findings:
         print(f"staged_tests: none of {len(changed)} changed path(s) is replaced by the ci-stable overlay")
         return 0
@@ -218,9 +294,25 @@ def gh_json(*args: str):
     return json.loads(p.stdout or "null")
 
 
-def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str, dict[str, bytes]]:
-    """(head sha, changed test bytes); with infra, read only guarded tests that differ from its copy."""
-    head = gh_json(f"repos/{repo}/pulls/{pr}")["head"]["sha"]
+def merge_parent(repo: str, details: dict) -> str | None:
+    """The base commit of GitHub's merge of the head onto the base branch, when that merge is current (mergeable and
+    its second parent is the head), else None."""
+    merge, head = details.get("merge_commit_sha"), details["head"]["sha"]
+    if details.get("mergeable") is not True or not merge:
+        return None
+    try:
+        parents = [p["sha"] for p in gh_json(f"repos/{repo}/git/commits/{merge}").get("parents", [])]
+    except SystemExit:
+        return None
+    return parents[0] if len(parents) == 2 and parents[1] == head and FULL_SHA.fullmatch(parents[0]) else None
+
+
+def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str, str | None, dict[str, bytes]]:
+    """(head sha, base sha, changed test bytes); with infra, read only guarded tests that differ from its copy.
+    The bytes are those of GitHub's merge commit (the head merged onto the base branch, what the land gate runs) and
+    the base its first parent when that merge is current; else the head's bytes and the merge base of head and base."""
+    details = gh_json(f"repos/{repo}/pulls/{pr}")
+    head = details["head"]["sha"]
     pages = gh_json("--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100")
     out = {}
     blobs = {}
@@ -238,19 +330,44 @@ def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str
                 oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
                 if oid == f["sha"]:
                     continue
-            oid = f["sha"]
-            if oid not in blobs:
-                blob = gh_json(f"repos/{repo}/git/blobs/{oid}")
-                blobs[oid] = base64.b64decode(blob["content"])
-            out[name] = blobs[oid]
-    return head, out
+            out[name] = f["sha"]
+    if not out:
+        return head, None, {}
+    base = merge_parent(repo, details)
+    if base is not None:
+        merge = details["merge_commit_sha"]
+        try:
+            entries = {name: gh_json(f"repos/{repo}/contents/{name}?ref={merge}") for name in out}
+            if all(e.get("encoding") == "base64" and e.get("sha") for e in entries.values()):
+                out = {name: e["sha"] for name, e in entries.items()}
+            else:
+                base = None
+        except SystemExit:
+            base = None
+    if base is None:
+        base_sha = (details.get("base") or {}).get("sha")
+        try:
+            found = (gh_json(f"repos/{repo}/compare/{base_sha}...{head}")["merge_base_commit"]["sha"]
+                     if base_sha else None)
+        except (SystemExit, KeyError, TypeError):
+            found = None
+        base = found if found and FULL_SHA.fullmatch(found) else None
+    for name, oid in out.items():
+        if oid not in blobs:
+            blob = gh_json(f"repos/{repo}/git/blobs/{oid}")
+            blobs[oid] = base64.b64decode(blob["content"])
+        out[name] = blobs[oid]
+    return head, base, out
 
 
-def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None) -> list[str]:
+def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None, base: str | None = None) -> list[str]:
     """Write each guarded test (one cmux/tests carries) whose PR bytes differ from it to cmux/staged/tests.
     Several pull requests may edit the same test: with PR, bytes already staged for it are left alone, a path with no
     staged copy gets the primary tests/X, and otherwise PR's own tests/X.pr-N.staged (replaced on a restage), so
-    another pull request's copy is never overwritten."""
+    another pull request's copy is never overwritten. BASE, the commit the bytes were made against, goes beside each
+    written copy (tests/X.base); bytes already staged with no base or another base get BASE recorded."""
+    if base is not None and not FULL_SHA.fullmatch(base):
+        raise ValueError(f"staged_tests: not a full commit sha: {base!r}")
     wrote = []
     for rel, data in sorted(versions.items()):
         guarded = infra / "cmux" / rel
@@ -259,12 +376,19 @@ def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None) -> lis
         root = infra / "cmux" / STAGED
         copies = staged_copies(root).get(rel, {})
         dest = root / rel
-        if pr is not None and copies:
-            if sha256(data) in copies.values():
+        same = [f for f, d in copies.items() if d == sha256(data)]
+        if pr is not None and same:
+            if base is None or any(staged_base(f) == base for f in same):
                 continue
+            dest = same[0]
+        elif pr is not None and copies:
             dest = root / variant_path(rel, f"pr-{pr}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
+        if base is not None:
+            base_path(dest).write_text(base + "\n")
+        else:
+            base_path(dest).unlink(missing_ok=True)
         wrote.append(str(dest.relative_to(infra / "cmux" / STAGED)))
     return wrote
 
@@ -282,6 +406,7 @@ def promote(infra: Path, cmux: Path) -> list[str]:
         for f, d in staged_copies(root)[rel].items():
             if d == digest:
                 f.unlink()
+                base_path(f).unlink(missing_ok=True)
         done.append(rel)
     for d in sorted([*(p for p in root.rglob("*") if p.is_dir()), root], reverse=True) if root.is_dir() else []:
         if not any(d.iterdir()):
@@ -307,12 +432,14 @@ def main(argv: list[str] | None = None) -> int:
     o = sub.add_parser("overlay")
     o.add_argument("--root", type=Path, required=True)
     o.add_argument("--tree", type=Path, required=True)
+    o.add_argument("--base", help="the land's base commit (trusted): staged copies rebased onto it are kept too")
     c = sub.add_parser("check")
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--tree", type=Path, required=True)
     c.add_argument("--changed", nargs="*", default=[], help="cmux paths the pull request changed")
     c.add_argument("--changed-file", type=Path, help="a file of changed paths, one per line")
-    c.add_argument("--pr", default="PR")
+    c.add_argument("--pr", default=os.environ.get("CMUX_PR_NUMBER") or os.environ.get("PR_NUMBER") or "PR")
+    c.add_argument("--base", help="the land's base commit (trusted): staged copies rebased onto it are kept too")
     s = sub.add_parser("stage")
     s.add_argument("--pr", type=int, required=True)
     s.add_argument("--repo", default="manaflow-ai/cmux")
@@ -323,11 +450,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--infra", type=Path, default=Path("."))
     a = ap.parse_args(argv)
     if a.cmd == "overlay":
-        overlay(a.root, a.tree)
+        overlay(a.root, a.tree, a.base)
         return 0
     if a.cmd == "check":
         changed = list(a.changed) + (a.changed_file.read_text().split("\n") if a.changed_file else [])
-        return check(a.root, a.tree.resolve(), [c.strip() for c in changed if c.strip()], a.pr)
+        return check(a.root, a.tree.resolve(), [c.strip() for c in changed if c.strip()], a.pr, a.base)
     if a.cmd == "keep":
         read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
         rels = keep(a.root, read)
@@ -342,21 +469,24 @@ def main(argv: list[str] | None = None) -> int:
         done = promote(infra, a.cmux.resolve())
         print(f"staged_tests: promoted {len(done)}: {done}")
         return 0
-    head, versions = pr_test_versions(a.repo, a.pr, infra)
-    wrote = stage(infra, versions, a.pr)
+    head, base, versions = pr_test_versions(a.repo, a.pr, infra)
+    wrote = stage(infra, versions, a.pr, base)
     if not wrote:
         print(f"staged_tests: {a.repo}#{a.pr} changes no guarded test to new bytes; nothing to stage")
         return 0
-    print(f"staged_tests: staged {len(wrote)} test(s) of {a.repo}#{a.pr} at {head[:12]}: {wrote}")
+    print(f"staged_tests: staged {len(wrote)} test(s) of {a.repo}#{a.pr} at {head[:12]} "
+          f"(base {base[:12] if base else 'unrecorded'}): {wrote}")
     if a.open:
         branch = f"stage/cmux-{a.pr}"
         run(["git", "switch", "-C", branch], infra)
-        run(["git", "add", "--", *[f"cmux/{STAGED}/{r}" for r in wrote]], infra)
+        paths = [p for r in wrote for p in (f"cmux/{STAGED}/{r}", f"cmux/{STAGED}/{r}{BASE_SUFFIX}")
+                 if (infra / p).is_file()]
+        run(["git", "add", "--", *paths], infra)
         run(["git", "commit", "-q", "-m", f"cmux/staged: {a.repo}#{a.pr}'s guarded test edits at {head[:12]}"], infra)
         run(["git", "push", "-q", "-u", "origin", branch], infra)
         body = (f"Stages the guarded test edits of {a.repo}#{a.pr} (head {head}), so its own versions run in cmux CI "
-                f"(cmux/scripts/ci/staged_tests.py). Each file is the PR's exact bytes; review it against "
-                f"cmux/tests:\n\n" + "".join(f"- `{r}`\n" for r in wrote))
+                f"(cmux/scripts/ci/staged_tests.py). Each file is the PR's bytes merged onto base "
+                f"{base or 'unrecorded'}; review it against cmux/tests:\n\n" + "".join(f"- `{r}`\n" for r in wrote))
         run(["gh", "pr", "create", "--head", branch, "--title",
              f"cmux/staged: stage {a.repo}#{a.pr}'s guarded test edits", "--body", body], infra)
     return 0

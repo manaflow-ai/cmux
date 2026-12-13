@@ -633,10 +633,13 @@ if [[ "$mode" == land-gates ]]; then
       # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
       # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
       lg_rc=0
-      python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" \
+      # --base: TIP, the gate's own base (never the pull request's); a staged copy rebased onto it by a clean
+      # 3-way merge that equals the tree's file is kept too, so a base edit after staging needs no restage.
+      python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" --base "$1" \
         --changed-file "$lg_dir/changed" || lg_rc=$?
       [[ "$lg_rc" -ne 1 ]] || exit 1
-      python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" || exit 3
+      python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" \
+        --base "$1" || exit 3
     elif [[ -n "$overlay_dir" ]]; then
       mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3
       echo "land-gate checkout: $overlay_count scripts/ci file(s) of this checkout's ci-stable overlay laid over it"

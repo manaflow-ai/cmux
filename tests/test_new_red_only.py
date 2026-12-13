@@ -207,6 +207,19 @@ class WrapperTest(unittest.TestCase):
         rc, out = self.run_pair("FAILED: tests/test_a.py (exit 124)\n", "FAILED: tests/test_a.py (exit 1)\n")
         self.assertEqual(rc, 0, out)
 
+    def test_a_head_timeout_the_base_took_as_long_on_is_the_bases_pace_81535(self):
+        """cmux#81535 (job 151061814772, 2026-12-13): tests/test_cmux_next_route.py was cut at 134.4 s at the head and
+        passed on the base in 145.0 s. The base needed more time than the head's bound gave it; no new red."""
+        base = "==> tests/test_a.py ok in 145.0s\n==> tests/test_b.py FAILED (exit 1) in 3.0s\nFAILED: tests/test_b.py (exit 1)\n"
+        head = ("==> tests/test_a.py FAILED (exit 124) in 134.4s\n==> tests/test_b.py FAILED (exit 1) in 3.1s\n"
+                "FAILED: tests/test_a.py (exit 124)\nFAILED: tests/test_b.py (exit 1)\n")
+        rc, out = self.run_pair(base, head)
+        self.assertEqual(rc, 0, out)
+        # A base that ran the file faster than the head's bound still leaves the cut the change's red.
+        rc, out = self.run_pair(base.replace("145.0s", "20.0s"), head)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("test_a.py", out.split("adds failures the base lacks", 1)[-1])
+
     def test_a_timeout_still_fails_a_file_the_base_passes_or_a_new_id(self):
         rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n",
                                 "FAILED: tests/test_a.py (exit 1)\nFAILED: tests/test_b.py (exit 124)\n")

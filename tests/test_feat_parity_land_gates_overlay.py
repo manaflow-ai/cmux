@@ -98,8 +98,14 @@ raise SystemExit(1)
         git(self.work, "commit", "-qm", "base guard")
         base = git(self.work, "rev-parse", "HEAD")
         git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
-        guard.write_text(guard_source("staged" if staged_on == "candidate" else "unstaged"))
-        git(self.work, "add", "tests")
+        if staged_on is None:
+            # The candidate leaves the guard alone: a pull request's own unstaged guard edit fails staged_tests check
+            # before any gate runs (test_only_base_matches_staged_guard), so only the base's stale bytes are replaced.
+            (self.work / "a.txt").write_text("candidate\n")
+            git(self.work, "add", "a.txt")
+        else:
+            guard.write_text(guard_source("staged" if staged_on == "candidate" else "unstaged"))
+            git(self.work, "add", "tests")
         git(self.work, "commit", "-qm", "candidate guard")
 
         env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="true", CMUX_CI_STABLE_ROOT=str(root))
@@ -129,7 +135,13 @@ raise SystemExit(1)
         self.assert_guard_difference(self.guard_fixture(staged_on="candidate"), "staged", "current")
 
     def test_only_base_matches_staged_guard(self):
-        self.assert_guard_difference(self.guard_fixture(staged_on="base"), "current", "staged")
+        # The candidate edits a staged guard to bytes nobody staged: staged_tests check stops the gate before any run,
+        # naming the one-line restage, instead of silently running ci-stable's copy in place of the edit.
+        got = self.guard_fixture(staged_on="base")
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertIn("tests/guard.py:", got.stdout)
+        self.assertIn("staged_tests.py stage --pr", got.stdout)
+        self.assertNotIn("guard checkout:", got.stdout)
 
     def test_the_overlay_reaches_the_merge_tree(self):
         (self.work / "scripts" / "ci" / "ci_steps.py").write_text('VERSION = "ci-stable"\n' + STEPS)

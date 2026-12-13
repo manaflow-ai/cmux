@@ -93,11 +93,21 @@ new_reds() {
   # and a timeout says nothing more. The test ids inside it are still compared, so a head id the base lacks fails.
   # Why: cmux#81253 (run 48980740060, 2026-12-12) timed out tests/test_cmux_next_checks_workflow.py at 359 s on
   # the head, the base failed the same file with exit 1 in 214 s, and "(exit 124)" read as a new failure.
-  awk 'function file(l) { sub(/ \(exit -?[0-9]+\)$/, "", l); return l }
+  # A file the head's time bound cut (exit 124 or 137 after M s) that the base ran for at least M s, green or red,
+  # is the base's own pace: at the head's bound the base would have been cut too, so it says nothing of the change.
+  # Why: cmux#81535 (job 151061814772, 2026-12-13): tests/test_cmux_next_route.py was cut at 134.4 s at the head
+  # (alone as well) and passed on the base in 145.0 s; "(exit 124)" read as a new failure.
+  local slow
+  slow="$(awk 'function secs(l) { l = $NF; sub(/s$/, "", l); return l + 0 }
+              FILENAME == ARGV[1] { if ($0 ~ /^==> [^ ]+ (ok|FAILED.*) in [0-9.]+s$/) { n = secs($0); if (n > took[$2]) took[$2] = n }; next }
+              $0 ~ /^==> [^ ]+ FAILED \(exit (124|137)\) in [0-9.]+s$/ && ($2 in took) && took[$2] >= secs($0) { print $2 }' "$3" "$1")"
+  awk -v slow="$slow" 'function file(l) { sub(/ \(exit -?[0-9]+\)$/, "", l); return l }
        function cut(l) { return l ~ / \(exit (124|137)\)$/ }
+       BEGIN { n = split(slow, s, "\n"); for (i = 1; i <= n; i++) if (s[i] != "") paced["FAILED " s[i]] = 1 }
        FILENAME == ARGV[1] { have[$0]++; if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/) { based[file($0)] = 1; if (cut($0)) basecut[file($0)] = 1 }; next }
        { if (seen[$0]++ < have[$0]) next
          if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/ && based[file($0)] && (cut($0) || basecut[file($0)])) next
+         if (cut($0) && paced[file($0)]) next
          print "  " $0 }' "$b" "$h"
   rm -f "$h" "$b"
 }

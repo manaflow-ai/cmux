@@ -124,7 +124,9 @@ ITEM_RE = re.compile(r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsa
 # A `use` the module brings a name in with (a `#[cfg(not(unix))] pub use stub::{f, g};` arm).
 USE_RE = re.compile(r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]*);", re.M)
 # A path that starts at the crate, the parent or this module.
-REL_RE = re.compile(r"\b(crate|super|self)\s*::")
+# Literal-led so `re` skips to a `c` or `s` (a leading \b made it try every offset); _rels'
+# _starts_path refuses a match inside or after a word, all the \b refused.
+REL_RE = re.compile(r"(crate|super|self)\s*::")
 WORD_RE = re.compile(r"[A-Za-z_]\w*")
 SEG_RE = re.compile(r"\s*(?:r#)?(\w+)\s*(::)?")
 DECL_BEFORE_RE = re.compile(r"\b(?:fn|mod|struct|enum|trait|type|const|static|union|let|macro_rules!)\s*$")
@@ -207,6 +209,14 @@ def _match_paren(text: str, open_at: int) -> int:
 # ---------------------------------------------------------------- item extents
 
 
+def _after_colons(code: str, at: int) -> bool:
+    """`code[:at].rstrip().endswith("::")`, without copying the text before `at`."""
+    j = at - 1
+    while j >= 0 and code[j].isspace():
+        j -= 1
+    return j >= 1 and code[j] == ":" and code[j - 1] == ":"
+
+
 def item_end(code: str, start: int) -> int:
     """The end of the attribute-led item, field, arm, argument or statement at `start`."""
     level = 0
@@ -262,7 +272,7 @@ def item_end(code: str, start: int) -> int:
             return m.end()
         # A turbofish (`collect::<Result<Vec<_>, _>>()`) is generic arguments wherever it sits, so
         # its commas end nothing, even past the `=` that stops reading `<` as a bracket.
-        if not track_angle and t in ("<", "<<") and code[:m.start()].rstrip().endswith("::"):
+        if not track_angle and t in ("<", "<<") and _after_colons(code, m.start()):
             turbo += 1 if t == "<" else 2
             continue
         if turbo and t in (">", ">>"):
@@ -406,6 +416,10 @@ class Source:
     items: list[tuple[int, str]] | None = None
     uses: list[tuple[int, list[str]]] | None = None
     rels: list[tuple[int, int, str]] | None = None
+    # Each cfg's extent (it does not depend on the cfg's value), and dead_ranges' answers: the
+    # scan asks the same file again per test pass and per unix target.
+    extents: dict[int, tuple[int, int]] = field(default_factory=dict)
+    dead_memo: dict[tuple, list[tuple[int, int]]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str, text: str) -> "Source":
@@ -423,15 +437,20 @@ class Source:
         return bisect.bisect_left(self.lines, pos) + 1
 
     def dead_ranges(self, test: bool, features: set[str], target: tuple = WINDOWS) -> list[tuple[int, int]]:
+        # The targets are module constants of sets, so they key by identity.
+        key = (test, frozenset(features), id(target))
+        memo = self.dead_memo.get(key)
+        if memo is not None:
+            return memo
         ranges: list[tuple[int, int]] = []
         covered_to = -1
         for start, _after, inner, pred in self.cfgs:
             if start < covered_to or eval_cfg(pred, test, features, target):
                 continue
-            if inner:
-                lo, hi = block_of(self.code, start)
-            else:
-                lo, hi = start, item_end(self.code, start)
+            extent = self.extents.get(start)
+            if extent is None:
+                extent = self.extents[start] = block_of(self.code, start) if inner else (start, item_end(self.code, start))
+            lo, hi = extent
             ranges.append((lo, hi))
             covered_to = max(covered_to, hi)
         ranges.sort()
@@ -441,6 +460,7 @@ class Source:
                 merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
             else:
                 merged.append((lo, hi))
+        self.dead_memo[key] = merged
         return merged
 
 

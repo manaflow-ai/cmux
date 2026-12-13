@@ -142,20 +142,23 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
     def test_direct_handoff_seed_uses_the_signer_artifact_identity(self) -> None:
-        producer = self.jobs["nightly-next-prebuild"]
-        steps = producer.get("steps") or []
-        names = [str(step.get("name") or "") for step in steps]
-        upload = names.index("Upload the prebuilt app")
-        retry = names.index("Upload the prebuilt app (retry)")
-        seed = names.index("Seed the direct LAN handoff")
-        self.assertLess(upload, seed)
-        self.assertLess(retry, seed)
-        env = steps[seed].get("env") or {}
-        self.assertIn("steps.up_app.outputs.artifact-id", str(env.get("ARTIFACT_ID")))
-        self.assertIn("steps.up_app_retry.outputs.artifact-id", str(env.get("ARTIFACT_ID")))
-        self.assertIn("steps.up_app.outputs.artifact-digest", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
-        self.assertIn("steps.up_app_retry.outputs.artifact-digest", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
-        self.assertIn("steps.prebuild-pack.outputs.sha256", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
+        for job in ("nightly-next-prebuild", "nightly-next-build"):
+            with self.subTest(job=job):
+                steps = self.jobs[job]["steps"]
+                names = [step.get("name") for step in steps]
+                seed = names.index("Seed the direct LAN handoff")
+                self.assertLess(names.index("Pack the prebuilt app"), seed)
+                self.assertLess(seed, names.index("Upload the prebuilt app"))
+                self.assertLess(seed, names.index("Upload the prebuilt app (retry)"))
+                env = steps[seed]["env"]
+                self.assertEqual(env["ARTIFACT_ID"], "1")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], "${{ steps.prebuild-pack.outputs.sha256 }}")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], env["EXPECTED_SHA256"])
+        signer = next(step for step in self.job["steps"] if step.get("id") == "nightly-product")
+        env = signer["env"]
+        self.assertEqual(env["PREBUILT_APP_ARTIFACT_ID"], "1")
+        self.assertEqual(env["PREBUILT_APP_PROVIDER_DIGEST"], env["PREBUILT_APP_SHA256"])
+
     def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
         resolver = self.jobs["resolve-nightly-cmux-tui-client"]
         self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
