@@ -192,7 +192,7 @@ export type TailGlide = {
   /// Whether a row is drawn away from its place now (a glide playing or held).
   moving(): boolean;
   /// `rested` runs each time the last glide ends (finished, cancelled, or `stop`); the transcript then
-  /// places its mounted rows (VirtualTranscript.tsx `settleMotion`). It may run inside a commit, so
+  /// places its mounted rows (TranscriptView.tsx `settleMotion`). It may run inside a commit, so
   /// it must not render.
   onRest(rested: (() => void) | undefined): void;
 };

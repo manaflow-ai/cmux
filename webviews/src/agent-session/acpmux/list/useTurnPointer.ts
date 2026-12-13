@@ -1,6 +1,6 @@
 // The pointed turn on the anchored list: a turn's footer (TurnFooter) shows for the turn the reader
 // points at, from after its prompt to its footer. The mark is `data-turn-revealed` on the footer's
-// mounted row, written to the node, so a hover renders nothing (VirtualTranscript.tsx `pointAt`,
+// mounted row, written to the node, so a hover renders nothing (TranscriptView.tsx `pointAt`,
 // `markTurns`).
 
 import { useCallback, useLayoutEffect, useRef } from "react";

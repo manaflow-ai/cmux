@@ -1,5 +1,5 @@
 // The reader's page-level input on the anchored list: what the shipped list installs on the scroller,
-// the thread and the page around them (VirtualTranscript.tsx `TranscriptView`), with every move of the
+// the thread and the page around them (TranscriptView.tsx `TranscriptView`), with every move of the
 // view made by the engine.
 // - The wheel over Jump to latest and over the bottom stack's empty room scrolls the list
 //   (wheelPassThrough.ts), and the wheel over the stack's own parts scrolls nothing.
@@ -39,7 +39,7 @@ type InputView = {
 };
 
 /// Tokens a send's commit reads on the scroller and the thread, and the motion gate's on the root
-/// (VirtualTranscript.tsx `SEND_MOTION_TOKENS`).
+/// (TranscriptView.tsx `SEND_MOTION_TOKENS`).
 const SEND_TOKENS = ["--agent-motion-send", "--agent-motion-move", "--agent-motion-in"] as const;
 const GATE_TOKENS = ["--agent-motion-in", "--cmux-motion-stream"] as const;
 /// The inputs besides the wheel that end a notch's glide where it is: the engine stops its glide at

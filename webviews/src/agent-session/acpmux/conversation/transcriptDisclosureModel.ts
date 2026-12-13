@@ -185,7 +185,7 @@ function read(sessionId: string, key: string): boolean | undefined {
 const subscribe = subscribeDisclosure;
 
 export const DisclosureSession = createContext<string>(DEFAULT_SESSION);
-/// The transcript row a disclosure is drawn in (VirtualTranscript.tsx's row frame): a change to it is
+/// The transcript row a disclosure is drawn in (TranscriptView.tsx's row frame): a change to it is
 /// credited to that row in the store (disclosureStore.ts `rowRevision`), which the list's state
 /// signature reads. Undefined outside the transcript (a gallery, a card elsewhere).
 export const DisclosureRow = createContext<string | undefined>(undefined);

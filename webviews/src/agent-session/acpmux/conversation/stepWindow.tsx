@@ -135,7 +135,7 @@ function outerHeight(element: HTMLElement): number {
   );
 }
 
-/// Steps (one per item) holding Find's match in this row, mounted wherever the view is, so the match is drawn, counted in order (a step without one adds none) and scrolled to (RunScroll.tsx `toolId`, VirtualTranscript.tsx `scrollRangeInBoxes`). None without Find.
+/// Steps (one per item) holding Find's match in this row, mounted wherever the view is, so the match is drawn, counted in order (a step without one adds none) and scrolled to (RunScroll.tsx `toolId`, TranscriptView.tsx `scrollRangeInBoxes`). None without Find.
 export function useRevealPins(items: readonly AcpmuxActivity[]): readonly number[] | undefined {
   const reveal = useContext(FindReveal);
   return useMemo(

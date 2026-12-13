@@ -73,10 +73,10 @@ ALLOWED_LISTENERS = {
     "is at the pane (window focus) while the line is on screen; reads no data (#49657)",
     (f"{ACPMUX}/conversation/SinceDivider.tsx", "visibilitychange"): "the New line's dwell clock, as "
     "above (the page shows); reads no data",
-    (f"{ACPMUX}/VirtualTranscript.tsx", "visibilitychange"): "forgets the rows still entering when "
+    (f"{ACPMUX}/TranscriptView.tsx", "visibilitychange"): "forgets the rows still entering when "
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/list/useListArrivals.ts", "visibilitychange"): "forgets the rows still entering when "
-    "the page hides, so they don't replay on return, as VirtualTranscript.tsx does; reads no data",
+    "the page hides, so they don't replay on return, as TranscriptView.tsx does; reads no data",
     (f"{ACPMUX}/list/useListFolds.ts", "visibilitychange"): "settles a fold in flight and removes its "
     "copies as the page hides, so none stays frozen over the rows; reads no data",
     (f"{ACPMUX}/list/TanStackTranscript.tsx", "visibilitychange"): "re-runs deferred cold-open scroll "

@@ -88,7 +88,7 @@ async function toLoadedTop(ctx: PlayContext, arm?: Arm) {
 
 /// The first loaded row (aria-posinset 1) while older history is left to load: the arms draw at its
 /// top edge. Keyed on `data-loads-older`, not the room: the room goes as the reader reaches the loaded
-/// top (VirtualTranscript.tsx `giveRoomNearTop`), the moment these arms are for.
+/// top (TranscriptView.tsx `giveRoomNearTop`), the moment these arms are for.
 const FIRST_ROW = '.acpmux-spacer[data-loads-older] .acpmux-row[aria-posinset="1"]';
 /// The transcript while older history is still left to load.
 const LOADING_OLDER = ".acpmux-scroll:has(.acpmux-spacer[data-loads-older])";

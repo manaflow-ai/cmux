@@ -9402,7 +9402,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 
 /* The `rule` look of a turn the agent ran on its own (gallery agent-pane.turn-after-subagent,
    `data-turn-boundary`): a hairline centred in the turn gap over its first row
-   (VirtualTranscript.tsx `data-opens-turn`). Drawn in the gap the stack already places, so it adds no
+   (TranscriptView.tsx `data-opens-turn`). Drawn in the gap the stack already places, so it adds no
    height and moves no row. The shipped look is the gap and the turn's own footer alone. */
 :root[data-turn-boundary="rule"] .acpmux-row[data-opens-turn]::before {
   content: "";

@@ -1,6 +1,6 @@
 // Keyboard focus and row selection on the anchored list: a roving tab stop over the rows, the arrow
 // keys, Home and End, Shift for a range, Escape, and copy of the selected rows. The rules are the
-// shipped list's (VirtualTranscript.tsx `rowKeyDown`, `focusRow`). The focused row and a range are
+// shipped list's (TranscriptView.tsx `rowKeyDown`, `focusRow`). The focused row and a range are
 // kept as row ids, not nodes: the list mounts a window of rows, and either end can leave it while the
 // reader moves. A row that is not mounted is reached through the engine (`scrollToRow`), then focused
 // once it is drawn.
