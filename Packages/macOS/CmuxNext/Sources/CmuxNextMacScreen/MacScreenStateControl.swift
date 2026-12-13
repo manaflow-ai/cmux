@@ -20,8 +20,9 @@ import CmuxNextSettings
 /// - `started_by`: who started the view without a person's click (the agent session's title or the
 ///   calling app, else `agent`), null for a tab a person opened or one waiting at the Connect card;
 /// - `waits_to_show` (a scope is held until the tab is shown, so nothing was asked of the hub yet);
-/// - `connect_started_at` (ISO 8601, when this session's connect began) and `first_frame_ms`
-///   (from it to the first decoded frame reaching the screen; null until then);
+/// - `connect_started_at` (ISO 8601, when this session's connect began), `first_frame_ms`
+///   (from it to the first decoded frame reaching the screen) and `click_to_first_frame_ms`
+///   (from the person's Connect to that frame; null until then or for an automatic restart);
 /// - `fps`, `target_fps`, `rtt_ms` (latest), `frames_decoded`, `frames_dropped` (frames the other
 ///   Mac numbered that never showed here), `frame` (the stream's pixel size);
 /// - `host_frames` (the frames the host says it sent) and `host_stats_age_ms` (since its last `stats` line;
@@ -227,7 +228,7 @@ extension MacScreenPages {
             "device_id": tab.record.deviceID.map(JSONValue.string) ?? .null,
             "device": .string(tab.title),
             "phase": .null, "connected": false, "has_frame": false,
-            "connect_started_at": .null, "first_frame_ms": .null,
+            "connect_started_at": .null, "first_frame_ms": .null, "click_to_first_frame_ms": .null,
             "state": .string("not_started"), "hub_phase": .null, "scope": .null, "error": .null,
         ]
         guard let pane = tab.pane else { return .object(row) }
@@ -265,6 +266,7 @@ extension MacScreenPages {
         let timings = session.timings
         row["connect_started_at"] = timings.startedAt.map { .string($0.formatted(.iso8601)) } ?? .null
         row["first_frame_ms"] = timings.firstFrameMs.map(JSONValue.number) ?? .null
+        row["click_to_first_frame_ms"] = timings.clickToFirstFrameMs.map(JSONValue.number) ?? .null
         // Connect start to the end of each stage passed (answer, link, frame), on a connected read too.
         row["connect_stage_ms"] = .object(Dictionary(uniqueKeysWithValues: timings.stageMs.map { ($0.key.timingKey, JSONValue.number($0.value)) }))
         let stats = session.stats
