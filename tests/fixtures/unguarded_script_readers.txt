@@ -301,7 +301,6 @@ tests/test_nightly_next_web_bundles_gate.py
 tests/test_nightly_overlay_source_outside_workspace.py
 tests/test_nightly_pr_build.py
 tests/test_nightly_promotion_admission.py
-tests/test_nightly_rc_dry_run.py
 tests/test_nightly_release_notes.py
 tests/test_nightly_sign_shadow_workflow.py
 tests/test_nightly_speed.py

@@ -101,7 +101,6 @@ const { owner, repo } = context.repo;
 const requestedRef = context.ref.startsWith('refs/heads/')
   ? context.ref.replace('refs/heads/', '')
   : 'main';
-const isMainRef = requestedRef === 'main';
 // `rc/<version>` branches publish the RC channel. Any other
 // non-main ref is a branch dogfood run that publishes nothing.
 // `rc-dry/<name>` is the RC build outside rc/** (rc/** is admin-only by ruleset, and only it, main and v* reach the
@@ -121,15 +120,15 @@ if (rcDryInput && rcDryInput !== 'intel') {
 const isRcVersionRef = /^rc\/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/.test(requestedRef);
 const isRcDryRun = requestedRef.startsWith('rc-dry/') || (requestedRef.startsWith('rc/') && !isRcVersionRef)
   || rcDryInput === 'intel';
+if (isRcDryRun && (fastBuild || seedOnly || unsignedResume || republish || loopRetry)) {
+  core.setFailed('An RC dry run must compile both architectures; fast, seed-only, resume, republish and loop retry are incompatible.');
+  return;
+}
 const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun; // RC_DRY: an rc dry run by input
-// `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
-// + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
-// artifacts only): no tag, release, feed or appcast. Leo, 2026-12-10: "make sure it's only for the release
-// candiddate and its workflow an making it good without actually releasing ... make sure we can compile aon
-// intel mac and the stuff is repeatable".
 core.setOutput('rc_dry_run', isRcDryRun ? 'true' : 'false');
 // `nightly-next` publishes the cmux-next track (see the header).
-const isNextRef = requestedRef === 'nightly-next';
+const isMainRef = requestedRef === 'main' && !isRcDryRun;
+const isNextRef = requestedRef === 'nightly-next' && !isRcDryRun;
 const isTrackRef = isMainRef || isNextRef;
 const channel = isRcRef ? 'rc' : 'nightly';
 const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
@@ -518,7 +517,7 @@ core.notice(decisionReason);
 
 const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
 if (isRcDryRun) {
-  core.notice(`RC dry run (${requestedRef}): builds, signs and notarizes the RC variants and publishes nothing.`);
+  core.notice(`RC dry run (${requestedRef}): builds unsigned RC variants and publishes nothing.`);
 }
 const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
 // NIGHTLY_NEXT_WRITER governs publication: a nightly-next run that

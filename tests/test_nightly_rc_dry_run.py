@@ -3,7 +3,7 @@
 
 decide.cjs runs in node with a GitHub stub (every API read fails, as on a first run): an rc/dry/ ref keeps the RC
 track and its three variants (universal + thin arm64 + thin x86_64, both compile slices), so the Intel build is
-compiled, signed and notarized, while should_publish is false (the branch-dogfood publish path: workflow artifacts
+compiled without signing or notarization, while should_publish is false (the branch-dogfood publish path: workflow artifacts
 only, no tag, release, feed or appcast). An rc/<version> ref still publishes, and any other branch stays arm64.
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DECIDE = ROOT / "scripts/ci/nightly-steps/decide.cjs"
@@ -80,6 +81,26 @@ class RcDryRunTests(unittest.TestCase):
         self.assertEqual(d["should_publish"], "false")
         self.assertEqual(d["rc_dry_run"], "true")
         self.assertEqual(d["environment"], "")
+
+    def test_rc_dry_input_overrides_publishing_branches(self) -> None:
+        for branch in ("main", "nightly-next", "rc/v2.0.1"):
+            with self.subTest(branch=branch):
+                outputs = decide(f"refs/heads/{branch}", "workflow_dispatch", rc_dry="intel")
+                self.assertEqual(outputs["track"], "rc")
+                self.assertEqual(outputs["rc_dry_run"], "true")
+                self.assertEqual(outputs["should_build"], "true")
+                self.assertEqual(outputs["should_publish"], "false")
+                self.assertEqual(outputs["environment"], "")
+                self.assertEqual(outputs["compile_archs"], "arm64 x86_64")
+
+    def test_rc_dry_rejects_modes_that_skip_a_fresh_intel_build(self) -> None:
+        for mode in ({"FAST_BUILD": "true"}, {"SEED_ONLY": "true"}, {"LOOP_RETRY": "1"},
+                     {"UNSIGNED_RUN": "123", "UNSIGNED_ATTEMPT": "1"},
+                     {"REPUBLISH_RUN": "123", "REPUBLISH_ATTEMPT": "1"}):
+            with self.subTest(mode=mode), patch.dict(os.environ, mode):
+                outputs = decide("refs/heads/nightly-next", "workflow_dispatch", rc_dry="intel", ok=False)
+                self.assertIn("must compile both architectures", outputs["__failed"])
+                self.assertNotIn("should_publish", outputs)
 
     def test_rc_dry_input_only_counts_on_dispatch_and_known_values(self) -> None:
         d = decide("refs/heads/feat-cmux-next", "push", rc_dry="intel")

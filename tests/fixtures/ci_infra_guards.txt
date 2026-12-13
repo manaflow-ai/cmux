@@ -586,6 +586,7 @@ tests/test_nightly_publication_marker.py
 tests/test_nightly_publish_gates.py
 tests/test_nightly_publish_guard.py
 tests/test_nightly_published_feed_check.py
+tests/test_nightly_rc_dry_run.py
 tests/test_nightly_release_downloads.py
 tests/test_nightly_release_product_reuse.py
 tests/test_nightly_report_cause.py
