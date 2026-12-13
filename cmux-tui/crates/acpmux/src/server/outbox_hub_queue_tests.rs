@@ -835,7 +835,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
     let script = dir.join("broker");
     let body = format!(
         "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
-         n=$(ls \"$d\" | grep -c '^sent-')\n         printf \"%s\\n\" \"${ACPMUX_SEND_CLASS-}\" > \"$d/class-$n.txt\"\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n         printf \"%s\\n\" \"${{ACPMUX_SEND_CLASS-}}\" > \"$d/class-$n.txt\"\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
          echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
         dir = dir.display()
     );
