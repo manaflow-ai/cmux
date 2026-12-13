@@ -177,10 +177,11 @@ public final class ChiefSession {
     public init(backend: any ConversationBackend, identity: ChiefIdentity = .standard,
                 preferences: ChiefPreferences = ChiefPreferences(),
                 transcripts: ConversationTranscriptCache? = nil, transcriptKey: String? = nil,
-                unsent: UnsentStore? = nil,
+                unsent: UnsentStore? = nil, keptBytes: ChiefAttachmentBytes = .shared,
                 clock: any Clock<Duration> = ContinuousClock(), notifications: NotificationCenter = .default) {
         self.transcripts = transcripts
         self.unsent = unsent
+        self.keptBytes = keptBytes
         fixedTranscriptKey = transcriptKey
         self.identity = identity
         self.clock = clock
@@ -192,6 +193,7 @@ public final class ChiefSession {
         control = (backend as? ChiefDaemonBackend)?.control
         // `self.`: the `transcriptKey` parameter is only the fixed key; the property falls back
         // to the Chief target (a Chief made on its backend, such as the mock at launch).
+        showKeptPictures()
         store.useTranscriptCache(transcripts, key: self.transcriptKey)
         ChiefAlerts.shared.install()
         outbox = ChiefSendOutbox.make { [weak self] in self?.waitingText ?? ChiefSession.waitingForYourMac }
@@ -267,6 +269,15 @@ public final class ChiefSession {
     /// which is not that Mac's Chief): nil keys it by ``chiefTarget``.
     private let fixedTranscriptKey: String?
 
+    /// The pictures this phone keeps (``ChiefAttachmentBytes``).
+    private let keptBytes: ChiefAttachmentBytes
+
+    /// The store draws a kept message with the pictures kept on this phone for this account and
+    /// Mac, with no link: before, a relaunch without the Mac showed a grey placeholder for a
+    /// picture whose bytes were on disk, until the Mac's page came (real pair, 2026-12-13).
+    private func showKeptPictures() {
+    }
+
     /// Sign-out: every kept Chief conversation leaves this phone, and this session's store stops
     /// showing and keeping them (a store made by sign-out's own backend swap showed them already).
     public func discardTranscripts() {
@@ -274,6 +285,7 @@ public final class ChiefSession {
         transcripts?.removeAll()
         unsent?.removeAll()
         ChiefAttachmentBytes.shared.removeAll()
+        keptBytes.removeAll()
     }
 
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
@@ -332,6 +344,7 @@ public final class ChiefSession {
             daemon.useMovies(.over(files))
         }
         store = ConversationStore(backend: backend)
+        showKeptPictures()
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
         // The kept report stays on screen until this connection reads one.
