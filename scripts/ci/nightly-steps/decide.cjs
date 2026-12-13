@@ -102,18 +102,16 @@ const requestedRef = context.ref.startsWith('refs/heads/')
   ? context.ref.replace('refs/heads/', '')
   : 'main';
 const isMainRef = requestedRef === 'main';
-// `rc/<version>` branches publish the RC channel. Any other
-// non-main ref is a branch dogfood run that publishes nothing.
-// `rc-dry/<name>` is the RC build outside rc/** (rc/** is admin-only by ruleset, and only it, main and v* reach the
-// release environment): the RC track and variants, never signed, notarized or published. `rc/dry/<name>` stays
-// a publish-nothing RC too.
-const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/');
+// Only versioned RC branches publish the RC channel. Test lanes under rc/**, rc-dry/**, rc/dry/**, and the Intel
+// dispatch from feat-cmux-next all build the RC variants without signing, notarizing, or publishing them.
+const isVersionedRcRef = /^rc\/v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(requestedRef);
+const isRcDryRun = process.env.RC_DRY === 'intel' || requestedRef.startsWith('rc-dry/') ||
+  requestedRef.startsWith('rc/dry/') || requestedRef.startsWith('rc/') && !isVersionedRcRef;
 const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun;
-// `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
-// + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
-// artifacts only): no tag, release, feed or appcast. Leo, 2026-12-10: "make sure it's only for the release
-// candiddate and its workflow an making it good without actually releasing ... make sure we can compile aon
-// intel mac and the stuff is repeatable".
+// RC dry runs keep the RC identity and variants (universal + thin arm64 + thin x86_64), then stop at workflow
+// artifacts: no signing, notarization, tag, release, feed, or appcast. Leo, 2026-12-10: "make sure it's only for
+// the release candiddate and its workflow an making it good without actually releasing ... make sure we can compile
+// aon intel mac and the stuff is repeatable".
 core.setOutput('rc_dry_run', isRcDryRun ? 'true' : 'false');
 // `nightly-next` publishes the cmux-next track (see the header).
 const isNextRef = requestedRef === 'nightly-next';
