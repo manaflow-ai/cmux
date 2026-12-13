@@ -431,7 +431,8 @@ def main():
     _check(fallback["with"]["target_set"] == "${{ needs.darwin-fallback-plan.outputs.target_set }}",
            "the fallback builds only the macOS targets the plan found missing")
     plan_step = next(s for s in plan["steps"] if s.get("id") == "plan")
-    _check(plan_step["env"].get("BUILD_RESULT") == "${{ needs.build.result }}",
+    # The job's env carries it to every step (a step's own env would win).
+    _check(plan_step["env"].get("BUILD_RESULT", (plan.get("env") or {}).get("BUILD_RESULT")) == "${{ needs.build.result }}",
            "the plan's annotation reports the cross build's result")
 
     # 4. publish-tree writes this commit's marker on feat-cmux-next, and only on its first (unix) pass.
