@@ -403,12 +403,21 @@ class Sim:
             for js in run.jobs.values():
                 js.state, js.result, js.why = "done", "cancelled", "the run was cancelled before it started"
         for js in run.jobs.values():
-            if js.state == "running":
-                js.state, js.result, js.end = "done", "cancelled", t
-                js.why = reason
-                self._release_runner(js)
-                if js.group:
-                    self._release(js.group)
+            if js.state not in ("running", "waiting"):
+                continue
+            # A pending concurrency waiter is not the holder. Remove its own
+            # queue entry, but never release another run's active claim.
+            if js.group:
+                g = self.groups.get(js.group)
+                if g:
+                    g["pending"][:] = [p for p in g["pending"]
+                                       if not (isinstance(p, tuple) and p[0] is run and p[1] is js)]
+                    holder = g.get("holder")
+                    if holder and holder[0] is run and holder[1] is js:
+                        self._release(js.group)
+            self._release_runner(js)
+            js.state, js.result, js.end = "done", "cancelled", t
+            js.why = reason
 
     def _release_runner(self, js: JobState) -> None:
         host = self.runner_claims.pop(id(js), None)
