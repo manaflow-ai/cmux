@@ -1139,6 +1139,9 @@
         },
         "Bundle size budget": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+        },
+        "Detach the final DMG": {
+          "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
         }
       },
       "republish-nightly-next": {
@@ -3068,6 +3071,9 @@
         "Verify final DMG artifact": {
           "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
         },
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the nightly-only final DMG verification started before the macOS matrix handoff"
+        },
         "Launch smoke from a fresh home": {
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
         },
@@ -3185,6 +3191,9 @@
         },
         "Finish the bundle size budget before the stray-process check": {
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
+        },
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
       "published-build": {
