@@ -329,7 +329,8 @@ class LongDrainTests(unittest.TestCase):
         self.assertEqual(host, SIGNER_B, why)
         self.assertIn("long build", why)
 
-    def test_evaluate_reads_the_main_nightly_only_when_a_signer_must_drain(self):
+    def test_evaluate_reads_the_main_nightly_on_every_pick(self):
+        """LIVE_MAIN_BUILDS: the census may predate the main build, so the read no longer waits for a census drain."""
         build = {"name": "build-nightly-app", "status": "in_progress", "runner_name": self.TRUSTED_MAIN,
                  "started_at": "2026-11-20T23:30:00Z"}
         main_run = {"id": 9, "status": "in_progress", "event": "schedule", "display_title": "Nightly",
@@ -350,7 +351,7 @@ class LongDrainTests(unittest.TestCase):
         self.assertTrue(any("status=in_progress" in p for p in api.paths), api.paths)
         api = TwoListings([], {1: holders[1]})
         host, _, why = pick_mod.evaluate(env(fleet()), api, now=NOW)
-        self.assertFalse(any("status=in_progress" in p for p in api.paths), api.paths)
+        self.assertTrue(any("status=in_progress" in p for p in api.paths), api.paths)
 
 
 class SignerOrderTests(unittest.TestCase):
@@ -423,8 +424,9 @@ class EvaluateTests(unittest.TestCase):
         api = Api(runs, {1: [one("in_progress", f"{SIGNER_A}-{POOL}")]})
         host, pin, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, SIGNER_B, why)
-        # the listing, the two open loop runs, and the one finished loop run (its last outcome)
-        self.assertEqual(len(api.paths), 4, api.paths)
+        # the listing, the two open loop runs, the one finished loop run (its last outcome), and the open runs off
+        # nightly-next (LIVE_MAIN_BUILDS; none here)
+        self.assertEqual(len(api.paths), 5, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
     def test_a_build_pinned_to_a_runner_that_left_holds_no_mac(self):
@@ -440,6 +442,34 @@ class EvaluateTests(unittest.TestCase):
         offline = fleet(primary_pool=runner(live_runner, status="offline"))
         self.assertTrue(pick_mod.dead_pin(live, offline))
 
+    def test_main_nightly_build_started_after_the_census_is_a_long_drain(self):
+        """LIVE_MAIN_BUILDS: runs 49061041681 and 49061506926 (2026-12-13) took a signer as wholly idle while main's
+        scheduled nightly built on its trusted-main runner, which the census (older than the build) showed idle."""
+        trusted = f"{SIGNER_A}-{POOL}-trusted-main"
+        runners = [*fleet(), runner(trusted, signer=False)]
+        runners = [runner(r["name"], busy=True) if r["name"] == f"{SIGNER_B}-{POOL}" else r for r in runners]
+        main_run = {"id": 77, "status": "in_progress", "event": "schedule", "display_title": "Nightly",
+                    "head_branch": "main"}
+        build = {"name": "build-nightly-app", "status": "in_progress", "runner_name": trusted,
+                 "started_at": "2026-12-13T03:30:56Z"}
+        building_b = {1: [one("in_progress", f"{SIGNER_B}-{POOL}")]}
+        api = Api([loop_run(1), main_run], {**building_b, 77: [build]})
+        (host, _, why), _ = pick_mod.evaluate_all(env(runners), api, now=NOW)
+        self.assertNotIn("an idle signer with no nightly-next-one", why)
+        self.assertIn("actions/runs/77/jobs?filter=latest&per_page=100", api.paths)
+        # the same fleet without the main build: the signer is the wholly idle pick
+        (host, _, why), _ = pick_mod.evaluate_all(env(runners), Api([loop_run(1), main_run], building_b), now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+        self.assertIn("an idle signer with no nightly-next-one", why)
+
+    def test_a_failed_main_build_read_keeps_the_pick(self):
+        def get(path):
+            if "status=in_progress" in path:
+                raise TimeoutError("read timed out")
+            return Api([], {})(path)
+        (host, _, why), _ = pick_mod.evaluate_all(env(), get=get, now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+
     def test_live_sibling_job_overrides_an_idle_census(self):
         """cmux#77194: a sign variant that started after the census on a sibling runner holds the Mac."""
         runners = [runner(f"signer-a-{POOL}"), runner(f"signer-a-{POOL}-1"), runner(f"signer-b-{POOL}")]
@@ -454,7 +484,7 @@ class EvaluateTests(unittest.TestCase):
                     chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
                     self.assertEqual(chosen[0], primary, chosen[2])
                     self.assertEqual(hedge[0], hedge_host, hedge[2])
-                    self.assertEqual(len(api.paths), 2, api.paths)
+                    self.assertEqual(len(api.paths), 3, api.paths)  # and LIVE_MAIN_BUILDS' listing
 
     def test_active_unlisted_sibling_is_not_a_free_hedge(self):
         job = {"name": "sign-live-code-variant", "status": "in_progress",
@@ -677,7 +707,7 @@ class EvaluateTests(unittest.TestCase):
             return 200, json.dumps({"workflow_runs": []}).encode(), {}
         with mock.patch.object(pick_mod.deadline_http, "request", side_effect=fake):
             host, pin, why = pick_mod.evaluate(env(SPARE_READ_TOKEN="spare", GITHUB_TOKEN="gh"), now=NOW)
-        self.assertEqual(seen, ["spare", "gh"])
+        self.assertEqual(seen, ["spare", "gh", "gh"])  # the loop listing, then LIVE_MAIN_BUILDS' listing
         self.assertEqual(host, SIGNER_A)
         self.assertNotIn("pick failed", why)
 
@@ -692,7 +722,7 @@ class EvaluateTests(unittest.TestCase):
             return 200, json.dumps({"workflow_runs": []}).encode(), {}
         with mock.patch.object(pick_mod.deadline_http, "request", side_effect=fake):
             _, _, why = pick_mod.evaluate(env(GITHUB_TOKEN="gh"), now=NOW)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(seen), 3)  # the timed-out read, its retry, and LIVE_MAIN_BUILDS' listing
         self.assertEqual(seen[0], seen[1])
         self.assertNotIn("pick failed", why)
 
@@ -763,7 +793,7 @@ class RecentReleaseRoutingTests(unittest.TestCase):
         self.assertEqual(warm[:2], (SIGNER_B, pick_mod.pin_for(f"{SIGNER_B}-{POOL}")), warm)
         self.assertIn("recent successful Release build", warm[2])
         self.assertEqual(warm_api.paths, cold_api.paths)
-        self.assertEqual(len(warm_api.paths), 2)
+        self.assertEqual(len(warm_api.paths), 3)  # with LIVE_MAIN_BUILDS' listing
 
     def test_overlapping_picks_reserve_the_warm_host_then_the_cold_host(self):
         earlier = {"id": 11, "name": pick_mod.PICK_JOB, "status": "completed",

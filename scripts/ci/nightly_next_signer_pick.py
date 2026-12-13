@@ -642,27 +642,40 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
     return get
 
 
-def long_drain_runners(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
-                       own: str, get: Callable[[str], Any]) -> dict[str, str]:
-    """LONG_DRAIN_REFUSED: drain-holder runner -> the LONG_DRAIN_JOBS build it runs, from the open nightly.yml runs
-    off nightly-next. No call unless a signer Mac must drain; advisory: a failed read keeps the pick without it."""
-    by_host = signers(runners)
-    drains = {name for names in drain_holders(busy_runner_names(runners, holders), by_host).values() for name in names}
-    if not drains:
-        return {}
-    out: dict[str, str] = {}
+# LIVE_MAIN_BUILDS (nightly-next runs 49061041681 and 49061506926, 2026-12-13): LONG_DRAIN_REFUSED found the Macs that
+# must drain from the census and the loop runs' jobs only, and read the open nightly.yml runs off nightly-next only
+# when one did. The census may be up to CENSUS_MAX_AGE_SECONDS old and a main build is in no loop run, so the
+# scheduled main nightly's build-nightly-app that started on a signer Mac's trusted-main runner after the census left
+# that Mac looking wholly idle: the pick took it twice ("an idle signer", no drain note), the runner hook refused both
+# nightly-next-one jobs after its 600 s drain bound, and the build ran 40 min. The pick now always reads the open
+# nightly.yml runs off nightly-next for their running LONG_DRAIN_JOBS and counts each one's runner busy (as
+# LIVE_JOBS_ARE_BUSY does for loop jobs), so that Mac ranks with the hosts drained behind a build.
+def main_long_builds(own: str, get: Callable[[str], Any]) -> list[Mapping[str, Any]]:
+    """LIVE_MAIN_BUILDS: the in_progress LONG_DRAIN_JOBS jobs (with a runner) of the open nightly.yml runs off
+    nightly-next, other than own. Advisory: a failed read is [] and keeps the pick without them."""
+    out: list[Mapping[str, Any]] = []
     try:
         others = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
             {"status": "in_progress", "per_page": 20}))["workflow_runs"]
         runs = [run for run in others if run.get("head_branch") != "nightly-next" and str(run.get("id")) != own]
         for run in runs[:MAX_DRAIN_RUNS]:
             for job in get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]:
-                name = str(job.get("runner_name") or "")
-                if job.get("status") == "in_progress" and job.get("name") in LONG_DRAIN_JOBS and name in drains:
-                    out[name] = f"{job.get('name')} since {job.get('started_at') or '?'}"
+                if job.get("status") == "in_progress" and job.get("name") in LONG_DRAIN_JOBS and job.get("runner_name"):
+                    out.append(job)
     except Exception as error:  # noqa: BLE001
         print(f"::warning title=nightly-next signer pick::long drain read failed ({type(error).__name__})")
+        return []
     return out
+
+
+def long_drain_runners(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
+                       builds: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """LONG_DRAIN_REFUSED: drain-holder runner -> the LONG_DRAIN_JOBS build it runs (builds: main_long_builds)."""
+    by_host = signers(runners)
+    drains = {name for names in drain_holders(busy_runner_names(runners, [*holders, *builds]), by_host).values()
+              for name in names}
+    return {str(job.get("runner_name")): f"{job.get('name')} since {job.get('started_at') or '?'}"
+            for job in builds if str(job.get("runner_name") or "") in drains}
 
 
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
@@ -755,12 +768,14 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 runners = kept
             else:
                 print("nightly-next signer pick: every signer has a corrupt-workspace failure; keeping them all")
-        long_drains = long_drain_runners(runners, holders, own, get)
-        chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm,
+        builds = main_long_builds(own, get)  # LIVE_MAIN_BUILDS
+        long_drains = long_drain_runners(runners, holders, builds)
+        live = [*holders, *builds]
+        chosen = pick(runners, live, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm,
                       long_drains=long_drains)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
-        return chosen, hedge(runners, holders, chosen[0], sick)
+        return chosen, hedge(runners, live, chosen[0], sick)
     except Exception as error:  # noqa: BLE001 - never fail the job: the label alone is the routing before this
         why = f"pick failed ({type(error).__name__}: {str(error)[:200]}); the signer label alone, as before"
         print(f"::warning title=nightly-next signer pick::{why}")
