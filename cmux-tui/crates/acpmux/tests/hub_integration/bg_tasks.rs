@@ -13,13 +13,22 @@ async fn start(r: &mut Rig, id: &str, command: &str) -> Value {
 }
 
 /// A gate a task blocks on without polling (`read _ < GATE`). The daemon refuses a task that
-/// polls with sleep (`bg_wait_command.rs`, #80327). The returned handle is the gate's only
-/// writer: every task's open goes through at once, and its read ends once the test drops it.
+/// polls with sleep (`bg_wait_command.rs`, #80327). The returned handle opens the gate for
+/// reading and writing, so a task's open goes through at once. `open_gate` lets `n` reads through;
+/// keep the handle until the tasks have read: the lines live only while the gate has an open end,
+/// and a task that opens it after the test dropped its handle waits for a writer forever.
 #[cfg(unix)]
 fn gate(path: &std::path::Path) -> std::fs::File {
     let made = std::process::Command::new("mkfifo").arg(path).status().unwrap();
     assert!(made.success(), "mkfifo {}", path.display());
     std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
+}
+
+/// Lets `n` tasks blocked on (or about to block on) `read _ < GATE` go: one line each.
+#[cfg(unix)]
+fn open_gate(gate: &mut std::fs::File, n: usize) {
+    use std::io::Write;
+    gate.write_all("\n".repeat(n).as_bytes()).unwrap();
 }
 
 async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
@@ -608,7 +617,7 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     // task's state when it is built, and a bare `seq 1 30` had often ended by then on a loaded
     // runner, so the answer said "failed".
     let go = acpmux::config::home().join("loud-may-end");
-    let go_writer = gate(&go);
+    let mut go_writer = gate(&go);
     let command = format!("seq 1 30; read _ < '{}'; exit 3", go.display());
     let loud = json!({"sessionId": id, "command": command,
         "description": "count to thirty", "notify": true});
@@ -616,7 +625,7 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     assert_eq!((task["status"].as_str(), task["notify"].as_bool()), (Some("running"), Some(true)));
     assert_eq!(task["summary"], "Background command running: count to thirty", "{task}");
     let loud = task["id"].as_str().unwrap().to_owned();
-    drop(go_writer);
+    open_gate(&mut go_writer, 1);
     r.until("the quiet task never ended", || state(&r, &id, &quiet) == "exited").await;
     r.until("the task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     let dir = acpmux::config::home().join("bg").join(&id);
@@ -991,7 +1000,7 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "many").await;
     let go = acpmux::config::home().join("many-may-end");
-    let go_writer = gate(&go);
+    let mut go_writer = gate(&go);
     let command = format!("read _ < '{}'; echo done", go.display());
     const TASKS: usize = 64;
     let mut ids = Vec::new();
@@ -1005,7 +1014,7 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let running = list["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "running");
     assert_eq!(running.count(), TASKS, "{list}");
-    drop(go_writer);
+    open_gate(&mut go_writer, TASKS);
     r.until("not every task ended", || ids.iter().all(|t| state(&r, &id, t) == "exited")).await;
     // 32 ends at once outrun the chat's reply period, so the receiver's surge rate holds most
     // of them in its inbox (`hub/inbox_surge.rs`) instead of running a turn each: an end has
