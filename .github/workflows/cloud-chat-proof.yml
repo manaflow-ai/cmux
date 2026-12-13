@@ -327,8 +327,8 @@ jobs:
             scripts/cmux-next
             scripts/gallery-matrix
             tests/fixtures/model-stub
-
             .github/actions/ci-infra-lay
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1064,9 +1064,9 @@ jobs:
           sparse-checkout: |
             scripts
             tests/fixtures/model-stub
-
-
             .github/actions/ci-infra-lay
+
+
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
