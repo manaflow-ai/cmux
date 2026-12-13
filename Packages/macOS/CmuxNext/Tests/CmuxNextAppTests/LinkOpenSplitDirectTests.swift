@@ -195,15 +195,13 @@ import Testing
         let context = AppActionContext(services: services)
         let url = try #require(URL(string: "https://example.com/"))
 
-        let effect = try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
-            try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, byPerson: false, context: context)
+        let work = try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            let effect = try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, byPerson: false, context: context)
+            return services.registry.capturingWork {
+                services.registry.settle(effect, of: "splitBrowserRight", ActionInvocation(origin: .cli))
+            }
         }
-        guard case .waiting(_, let work) = effect.kind else {
-            Issue.record("splitBrowser did not return a waiting fallback effect")
-            return
-        }
-
-        let running = Task { await work() }
+        let running = try #require(work.first, "splitBrowser did not return a waiting fallback effect")
         for _ in 0..<100 {
             if FileManager.default.fileExists(atPath: moveReceived) { break }
             try await Task.sleep(for: .milliseconds(10))
