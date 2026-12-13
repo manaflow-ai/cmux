@@ -2301,6 +2301,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py
 
+      - name: Validate the nightly helpers checkout has every .gitignore on disk
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_helpers_gitignore_on_disk.py
+
       - name: Validate registered style guards level
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_style_guards_level.py
@@ -2525,6 +2529,7 @@ jobs:
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_overlay_not_cleaned.py || status=1
           python3 tests/test_ci_windows_check_nasm.py || status=1
           python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1

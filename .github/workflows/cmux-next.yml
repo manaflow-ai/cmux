@@ -3183,6 +3183,11 @@ jobs:
           clean: false
           fetch-depth: 2
 
+      # Before the lay: a clean after it deletes every file the ci-stable overlay adds (tests/test_ci_overlay_not_cleaned.py).
+      - name: Remove stale untracked source (keep ignored build caches)
+        if: env.CMUX_FAST_TIER_FLEET != 'report'
+        run: git clean -ffd
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3202,10 +3207,6 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I scripts/ci/fast_tier_current_base.py --base-ref "$BASE_REF" --summary "$GITHUB_STEP_SUMMARY"
-
-      - name: Remove stale untracked source (keep ignored build caches)
-        if: env.CMUX_FAST_TIER_FLEET != 'report'
-        run: git clean -ffd
 
       - name: Select Xcode
         if: env.CMUX_FAST_TIER_FLEET != 'report'
