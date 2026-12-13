@@ -233,34 +233,43 @@ export function cyclesResolved(cycles: (number | null | undefined)[], min: numbe
 ///         the open tail's quiet rate over its length): a later collection would spread over a longer span, so reads
 ///         lower, unless it costs more than any seen
 /// The rate is the middle of the two, and its standard error a SIGMAS-th of half their gap, so the ratio's interval
-/// (ratioInterval) spans both bounds; `noise` adds in quadrature. Null with no closed cycle (no collection cost to
-/// charge) or no open tail.
+/// (ratioInterval) spans both bounds; `noise` adds in quadrature. With one collection end and no closed cycle (chats
+/// x100 on the fleet, 2026-12-13 11:30Z: 4 / 1 / 0 cycles), the collection charged is that end's own: the CPU over the
+/// quiet rate in the COLLECTION_WINDOW_US before it. Null with no collection end or no open tail.
 ///   bounds  the major collections' end times, ascending; traceEnd the reading's last sample time (same clock)
 export function cycleEstimate(bounds: number[], times: number[], values: number[], traceEnd: number, noise = 0) {
   const closed = cycleRate(bounds, times, values);
   const last = bounds[bounds.length - 1];
-  if (!closed || last === undefined || traceEnd <= last) return null;
+  if (last === undefined || traceEnd <= last) return null;
   const at = (t: number) => interpolate(times, values, t);
   const tail = at(traceEnd) - at(last);
   const tailSpan = traceEnd - last;
   const quiet = tail / tailSpan;
-  const collection = Math.max(
-    0,
-    ...Array.from(
-      { length: closed.cycles },
-      (_, i) => at(bounds[i + 1]!) - at(bounds[i]!) - quiet * (bounds[i + 1]! - bounds[i]!),
-    ),
-  );
-  const span = closed.span + tailSpan;
-  const low = (closed.rate * closed.span + tail) / span;
+  const collection = closed
+    ? Math.max(
+        0,
+        ...Array.from(
+          { length: closed.cycles },
+          (_, i) => at(bounds[i + 1]!) - at(bounds[i]!) - quiet * (bounds[i + 1]! - bounds[i]!),
+        ),
+      )
+    : Math.max(0, at(last) - at(last - COLLECTION_WINDOW_US) - quiet * COLLECTION_WINDOW_US);
+  const closedSpan = closed?.span ?? 0;
+  const closedCost = closed ? closed.rate * closed.span : 0;
+  const span = closedSpan + tailSpan;
+  const low = (closedCost + tail) / span;
   const high = low + collection / span;
   return {
     rate: (low + high) / 2,
     se: Math.hypot((high - low) / 2 / SIGMAS, noise),
     low,
     high,
-    cycles: closed.cycles,
+    cycles: closed?.cycles ?? 0,
     span,
     collection,
   };
 }
+
+/// How far before a lone collection end its cost is read (microseconds): a major collection of the chats' shared heap
+/// runs 1-10 s of parallel marking and sweeping (x10 1.3 s, x100 a 9.7 s cycle of 5.9 s CPU), so 15 s holds it.
+export const COLLECTION_WINDOW_US = 15_000_000;

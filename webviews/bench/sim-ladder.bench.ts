@@ -168,7 +168,7 @@ const CPU_WINDOWS_MAX = Number(flag("--cpu-windows-max") ?? (PROFILE ? CPU_WINDO
 // (cyclesEarliestEnd), leaving the time to the next. A rung under MIN_CYCLES closed cycles reads its rate from the
 // cost per closed cycle plus the open tail, bounded by the open cycle's collection still owed (ladderRatio.ts
 // cycleEstimate), its error spanning both bounds: the ratio is scored on that interval and marked LOW-CONFIDENCE. Only
-// a rung with no closed cycle at all leaves the metric UNRESOLVED: no ratio, and ratio_max is not published.
+// a rung with no collection end at all leaves the metric UNRESOLVED: no ratio, and ratio_max is not published.
 // Bound: CYCLE_BUDGET_MS + 3 x SETTLE_MS of chats tracing, 26 min at defaults; with tabs and loads under the suite's
 // 2,640 s (web-ui-suite.ts) and perf-cron.py's 2,700 s run cap. --cycle-cap still caps the fidelity mode's one scene.
 const GC_CYCLES = Number(flag("--gc-cycles") ?? 3);
@@ -913,10 +913,23 @@ async function measure(
           .map((r, i) => `${Math.round(r * (gc.ends[i + 1]! - gc.ends[i]!))}/${Math.round(gc.heaps[i + 1]! / 1048576)}`)
           .join(" ")}`,
       );
-    } else
+    } else {
       console.log(
         `SIM-LADDER   whole gc cycles 0: ${gc.ends.length} major gc end(s) in ${secs.toFixed(0)} s (cap ${capMs / 1000} s); the run's mean stands`,
       );
+      // One collection end and none after it: its own collection is the cost the open cycle still owes.
+      const cpuEst = cycleEstimate(gc.ends, cpuT, cpuV, end);
+      const scrEst = cycleEstimate(gc.ends, scriptT, scriptV, scriptT[scriptT.length - 1]!);
+      if (cpuEst && scrEst) {
+        lastEstimated = true;
+        console.log(
+          `SIM-LADDER   cost per cycle (low confidence, 0 closed): cpu ${(cpuEst.low * 1e6).toFixed(1)} .. ${(cpuEst.high * 1e6).toFixed(1)} ms/s over ${(cpuEst.span / 1e6).toFixed(0)} s (collection ${Math.round(cpuEst.collection)} ms owed), script ${(scrEst.low * 1e6).toFixed(1)} .. ${(scrEst.high * 1e6).toFixed(1)}`,
+        );
+        cpuRate = cpuEst.rate * 1e6;
+        scriptRate = scrEst.rate * 1e6;
+        lastSe = { ...least, cpu_window_ms_per_s: cpuEst.se * 1e6, script_ms_per_s: scrEst.se * 1e6 };
+      }
+    }
   }
   // Memory after a full collection: what pages keep, not growth since the last GC (chats x100 read 4583 MB in one run, 5331
   // in the next, same pages).
@@ -1315,7 +1328,7 @@ async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
       );
     if (lowConf && !RUNGS.every((rung) => estimated[rung] || (cycleCounts[rung] ?? 0) >= MIN_CYCLES)) {
       console.log(
-        `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | ratio UNRESOLVED (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, a rung with none closed; point ratio ${Math.round(marginalRatio(metric, RUNGS, values) * 100) / 100}, not scored)`,
+        `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | ratio UNRESOLVED (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, a rung with no collection end; point ratio ${Math.round(marginalRatio(metric, RUNGS, values) * 100) / 100}, not scored)`,
       );
       unresolved.push(`${axis}.${metric}`);
       continue;

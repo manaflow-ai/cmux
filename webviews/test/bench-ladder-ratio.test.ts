@@ -263,9 +263,19 @@ describe("sim-ladder cost per cycle from too few cycles", () => {
     const b = cycleEstimate([0, 10e6], times, values, 500e6, 3e-6)!;
     expect(b.se).toBeCloseTo(Math.hypot(a.se, 3e-6), 12);
   });
-  test("no closed cycle or no open tail gives none", () => {
-    expect(cycleEstimate([10e6], times, values, 500e6)).toBeNull();
+  test("no collection end or no open tail gives none", () => {
+    expect(cycleEstimate([], times, values, 500e6)).toBeNull();
     expect(cycleEstimate([0, 10e6], times, values, 10e6)).toBeNull();
+  });
+  test("one end and no closed cycle charges that end's own collection (4 / 1 / 0, 11:30Z)", () => {
+    // quiet 22 ms/s; a 5,000 ms collection over the 15 s before the end at 100 s; then 400 s quiet
+    const t = [0, 85e6, 100e6, 500e6];
+    const v = [0, 0.022 * 85e3, 0.022 * 100e3 + 5000, 0.022 * 500e3 + 5000];
+    const est = cycleEstimate([100e6], t, v, 500e6)!;
+    expect(est.cycles).toBe(0);
+    expect(est.low * 1e6).toBeCloseTo(22, 3);
+    expect(est.collection).toBeCloseTo(5000, 3);
+    expect((est.high - est.low) * 1e6).toBeCloseTo(5000 / 400, 3);
   });
   test("a flat 10/50/100 ladder from one closed cycle each scores near flat, not floored", () => {
     const rung = (gcMs: number, quiet: number, cycleS: number, tailS: number) => {
