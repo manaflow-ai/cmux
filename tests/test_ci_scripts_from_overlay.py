@@ -84,7 +84,7 @@ NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|
 FROM_COMMIT = re.compile(
     # A file under it: the directory itself stays in every commit (scripts/ci/language_boundaries.py), so nightly.yml's
     # `cat-file -e HEAD:scripts/ci` corrupt-workspace check still reads true.
-    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci/[\w.$-]"
+    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?(?P<git_object_path>scripts/ci/[\w./$-]+)"
     r"|git\b[^\n|;&]*\barchive\b[^\n|;&]*\sscripts/ci/[\w.-]"
     r"|git\b[^\n|;&]*\bcheckout\s+\"?\$?[\w{}.\"-]+\"?\s+--\s[^\n|;&]*scripts/ci/"
     r"|git\b[^\n|;&]*\brestore\b[^\n|;&]*--source[= ]\"?\$?[\w{}.\"-]+\"?[^\n|;&]*\sscripts/ci\b"
@@ -392,7 +392,9 @@ def findings(name: str, text: str) -> list[str]:
             text_ = body(step)
             if not ("origin main" in text_ or "ci-infra/stable" in text_ or (name, job_name) in ALLOW):
                 for m in FROM_COMMIT.finditer(text_):
-                    if not any(t in m.group(0) for t in TRACKED):
+                    object_path = m.group("git_object_path")
+                    tracked = object_path in TRACKED if object_path else any(t in m.group(0) for t in TRACKED)
+                    if not tracked:
                         out.append(f"{name}:{job_name} step {label!r} reads scripts/ci from a commit "
                                    f"({m.group(0).strip()[:60]!r}); commits no longer carry it: read the laid "
                                    "overlay (or fetch ci-infra/stable)")

@@ -248,13 +248,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-vm
-      public: true
-
   check:
     # A label event re-runs it only for cmux-vm-breaking-change-ok.
     if: ${{ ((github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-staging' || inputs.action == 'deploy-production')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
@@ -267,7 +260,6 @@ jobs:
     defaults:
       run:
         working-directory: workers/cmux-vm
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -317,16 +309,10 @@ jobs:
           done <<< "$runs"
           full "no earlier passed check on the same code"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -334,17 +320,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -567,16 +542,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -584,19 +553,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
@@ -662,16 +618,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -679,19 +629,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
@@ -748,19 +685,6 @@ jobs:
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
         run: bash scripts/cmux-next/cloud-journey-ci.sh
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "workers/cmux-vm/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "workers/cmux-vm/scripts/ci" 2>/dev/null || true
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -800,19 +724,6 @@ jobs:
           host="${URL:-https://vm-staging.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
           line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
           echo "$line" | sudo tee -a /etc/hosts
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "workers/cmux-vm/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "workers/cmux-vm/scripts/ci" 2>/dev/null || true
       - name: Smoke health and changed routes; roll back on red
         if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
         # Runtime smoke is diagnostic only; a flaky endpoint must not gate the
@@ -894,16 +805,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -911,19 +816,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
@@ -1007,16 +899,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1024,19 +910,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
@@ -1088,19 +961,6 @@ jobs:
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
         run: bash scripts/cmux-next/cloud-journey-ci.sh
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "workers/cmux-vm/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "workers/cmux-vm/scripts/ci" 2>/dev/null || true
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -1140,19 +1000,6 @@ jobs:
           host="${URL:-https://vm.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
           line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
           echo "$line" | sudo tee -a /etc/hosts
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "workers/cmux-vm/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "workers/cmux-vm/scripts/ci" 2>/dev/null || true
       - name: Smoke health and changed routes; roll back on red
         id: smoke
         if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
@@ -1226,17 +1073,12 @@ jobs:
             scripts/cmux-next
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1244,17 +1086,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1375,16 +1206,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1392,19 +1217,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
@@ -1428,19 +1240,6 @@ jobs:
           host="${URL:-https://vm.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
           line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
           echo "$line" | sudo tee -a /etc/hosts
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "workers/cmux-vm/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gate.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "workers/cmux-vm/scripts/ci" 2>/dev/null || true
       # Smoke-only runs (and after a deploy, again): every route; no previous version is passed, so a red
       # result fails the job and never rolls back.
       - name: Smoke health and every route (no rollback)
@@ -1526,16 +1325,10 @@ jobs:
           ref: refs/heads/feat-cmux-next
           fetch-depth: 50
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1543,19 +1336,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.deploy-mode.outputs.enabled == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.deploy-mode.outputs.enabled == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.deploy-mode.outputs.enabled == 'true'
         shell: bash
@@ -1642,6 +1422,7 @@ jobs:
           sparse-checkout: |
             wrangler.jsonc
             .gitmodules
+            .github/actions/ci-infra-lay
       - name: Roll the image back
         id: rollback
         if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
@@ -1701,6 +1482,7 @@ jobs:
             wrangler.jsonc
             scripts/platform-pin-follow.ts
             .gitmodules
+            .github/actions/ci-infra-lay
       - name: Move cmux-platform's fallback pin to the proven image
         id: pin
         if: steps.pin-checkout.outcome == 'success'
@@ -1867,22 +1649,15 @@ jobs:
     defaults:
       run:
         working-directory: workers/cmux-vm
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1890,17 +1665,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1949,22 +1713,15 @@ jobs:
     defaults:
       run:
         working-directory: workers/cmux-vm
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -1972,17 +1729,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2018,22 +1764,15 @@ jobs:
     defaults:
       run:
         working-directory: workers/cmux-vm
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2041,17 +1780,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2104,22 +1832,15 @@ jobs:
       contents: read
       # Each id's proof: its journey job's log (cloud-journey.ts provenLeak).
       actions: read
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2127,17 +1848,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2212,16 +1922,10 @@ jobs:
             /*
             !/cmux-next-ios/verify/
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2229,17 +1933,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2322,22 +2015,15 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     environment: cmux-vm-staging
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2345,17 +2031,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2399,22 +2074,15 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     environment: cmux-vm-production
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2422,17 +2090,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2484,22 +2141,15 @@ jobs:
     defaults:
       run:
         working-directory: workers/cmux-vm
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2507,17 +2157,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2571,16 +2210,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -2588,17 +2221,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

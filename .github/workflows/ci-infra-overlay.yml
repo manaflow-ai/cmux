@@ -57,7 +57,7 @@ jobs:
   # It no longer reads RUNNER_POOLS.linux_owned_small when the gate switch names a Blacksmith label: a runs-on
   # reading a variable outside the switch tail is what goal linux-pickers-gone removes
   # (tests/test_ci_linux_runs_on_no_variable.py), and the gate switch now names a Namespace label. On
-  # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned lane hosts
+  # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned agent hosts
   # (cmux-lane-host-linux): about 35 of these a minute against a pool that serves about 6 left 2,052 of its 2,073
   # queued jobs as this one on 2026-12-12 01:47Z (cmux#79859). Any other gate value keeps the gate/overflow route.
   fetch-public:
