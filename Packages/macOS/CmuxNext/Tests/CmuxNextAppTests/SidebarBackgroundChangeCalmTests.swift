@@ -190,6 +190,33 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(model.followsUserIntent, "a direct sidebar control did not mark its daemon reply as user-requested")
     }
 
+    @Test func everyStructuralSidebarIntentKeepsItsAnimationEligibility() {
+        let workspace = WorkspaceID("workspace")
+        let group = GroupID("group")
+        let intents: [SidebarIntent] = [
+            .reorder([workspace], to: DropPosition(section: .machine(.local), index: 0)),
+            .move([workspace], toGroup: group),
+            .reorderGroup(group, index: 0),
+            .createGroup(group, name: "Group", color: .palette(.blue), workspaces: [workspace]),
+            .ungroup(group),
+            .setGroupPinned(group, true),
+            .closeGroup(group),
+            .toggleCollapse(.group(group)),
+            .close([workspace]),
+            .setPinned([workspace], true),
+            .newWorkspace(machine: nil, group: nil),
+            .dropOnLayoutSection([workspace], section: LayoutSectionID("layout"), index: 0),
+            .toggleLayoutSection(LayoutSectionID("layout")),
+        ]
+
+        for intent in intents {
+            let model = SidebarModel(sections: Self.sections([1]))
+            model.onIntent = { _ in }
+            model.send(intent)
+            #expect(model.followsUserIntent, "structural intent did not mark its daemon reply: \(intent)")
+        }
+    }
+
     @Test func reopeningAnEmptyGroupDoesNotMarkAFollowingChangeAsUserRequested() {
         let model = SidebarModel(sections: Self.sections([1]))
         model.onIntent = { _ in }
