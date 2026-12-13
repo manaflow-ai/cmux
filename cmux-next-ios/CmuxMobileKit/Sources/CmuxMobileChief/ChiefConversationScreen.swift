@@ -586,7 +586,12 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         notConnectedShown = state
         notConnectedRetries = retries
         // Try Again dials the Mac's link again; the spinner shows while that try runs.
-        conversation.unavailableContent = state?.configuration(tryAgain: retries ? { [weak session] in session?.retryConnecting() } : nil)
+        var tryAgain: (@MainActor () -> Void)?
+        if retries {
+            let session = session
+            tryAgain = { [weak session] in session?.retryConnecting() }
+        }
+        conversation.unavailableContent = state?.configuration(tryAgain: tryAgain)
         updateConnectionStatusHidden()
     }
 
