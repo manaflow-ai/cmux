@@ -28,6 +28,7 @@ import { CommandRow } from "./CommandRow";
 import { ToolRow } from "./ToolRow";
 import { tagWord } from "./tagWord";
 import { settleReact } from "../../../../test/support/domTeardown";
+import { actTurn, until } from "../../../../test/support/until";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -601,9 +602,11 @@ test("opened before its read answers, the note draws its final card and the outp
       <BackgroundTaskNote task={{ toolCallId: "bg-slow", command: "", state: "failed", summary }} />
     </BackgroundTaskOutputContext.Provider>,
   );
+  const clicked = performance.now();
   await click(container.querySelector("button.cv-bgtask")!);
-  // The daemon is slow: the click's hold runs out and the note opens with what it has.
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, OPEN_HOLD_MS + 50)));
+  // The daemon is slow: the click's hold runs out and the note opens with what it has, not before.
+  await until(() => container.querySelector(".cv-shell") !== null, actTurn);
+  expect(performance.now() - clicked).toBeGreaterThanOrEqual(OPEN_HOLD_MS - 50);
   const card = container.querySelector(".cv-shell")!;
   expect(card).not.toBeNull();
   expect(container.querySelector(".cv-bgtask__details")).toBeNull();
@@ -659,7 +662,8 @@ test("opened on a read that failed, the note keeps its box but draws no endless 
     </BackgroundTaskOutputContext.Provider>,
   );
   await click(container.querySelector("button.cv-bgtask")!);
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, OPEN_HOLD_MS + 50)));
+  // The click's hold (OPEN_HOLD_MS) runs out and the note opens.
+  await until(() => container.querySelector(".cv-shell__body") !== null, actTurn);
   await settle();
   const body = container.querySelector(".cv-shell__body")!;
   // Still unsettled (the hook reads again, a bounded number of times), so the room stays held...
