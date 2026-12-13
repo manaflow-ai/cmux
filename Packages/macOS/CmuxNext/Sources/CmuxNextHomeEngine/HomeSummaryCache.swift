@@ -83,14 +83,17 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
     func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
         let chief = chiefName()
-        if let entry = state.withLock({ $0.rows[head.id] }), entry.chiefName == chief, entry.head == head {
+        let known = state.withLock { $0.rows[head.id] }
+        if let entry = known, entry.chiefName == chief, entry.head == head {
             return entry.row
         }
         let row = map(head)
         state.withLock {
-            $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+            if $0.rows[head.id] == known {
+                $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+                $0.revision &+= 1
+            }
             $0.bridgeCalls += 1
-            $0.revision &+= 1
         }
         return row
     }
