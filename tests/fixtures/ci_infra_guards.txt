@@ -29,6 +29,7 @@ scripts/ci/tests/test_ios_sim_ui_products.py
 scripts/ci/tests/test_launch_tti_control.py
 scripts/ci/tests/test_launch_tti_percentiles.py
 scripts/ci/tests/test_pr_router_head_facts.py
+scripts/ci/tests/test_pr_router_kit_gate.py
 scripts/ci/tests/test_nightly_interaction_latency_infra_fault.py
 scripts/ci/tests/test_relaunch_daemon_diag.py
 scripts/ci/tests/test_relaunch_launch_stalls.py

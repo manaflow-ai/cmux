@@ -1298,6 +1298,55 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
     return (table + jobs, only) if jobs else (table, [])
 
 
+# The kit gate. cmux#72470 (2026-12-01) took every pull request off pr-pipeline.yml's `ios` and `ios macos` jobs,
+# and the affected landing tier routes no table job, so CmuxMobileKit test reds landed unseen and turned
+# feat-cmux-next red afterwards (StressCodex, ChatJumpToTop, WorkspacesMinuteTick and DevSwitches all landed that
+# way). A landing head whose change routes ci/steps.toml ios-kit now runs the kit (ios-kit, ios-kit-macos) before
+# the merge: the route's `kit` output, which pr-router.yml passes to pr-pipeline.yml.
+KIT_GATE_VAR = "CI_KIT_ON_PR"
+KIT_GATE_STEP = "ios-kit"
+
+
+def kit_gate(event: dict, files: list[str] | None, decided: tuple[str, str],
+             table: Path | RoutingTable | None = None) -> tuple[bool, str]:
+    """(whether pr-pipeline.yml runs the kit jobs at EVENT's head, why). A landing head (the full tier, or the
+    affected or land-ask tier) from this repository whose change routes ios-kit; unknown files or an unreadable
+    table route more, never less. vars.CI_KIT_ON_PR=0 turns it off."""
+    if os.environ.get(KIT_GATE_VAR, "").strip() == "0":
+        return False, f"{KIT_GATE_VAR}=0"
+    pr = event.get("pull_request") or {}
+    head_repo = str(((pr.get("head") or {}).get("repo") or {}).get("full_name") or "")
+    base_repo = str(((pr.get("base") or {}).get("repo") or {}).get("full_name") or "")
+    if not head_repo or head_repo != base_repo:
+        return False, "a fork's head has no owned simulator Mac"
+    landing = decided[0] == "full" or head_tier.land_affected(decided) or head_tier.land_ask_held(decided)
+    if not landing:
+        return False, "not a landing head (the kit runs once ready-to-land or full-ci is on)"
+    if files is not None:
+        try:
+            routed = routing_table(table).route(list(files), "full")
+        except Exception:  # noqa: BLE001 - an unreadable table routes more, never less
+            routed = {"ios": [KIT_GATE_STEP]}
+        if KIT_GATE_STEP not in (routed.get("ios") or []):
+            return False, "no changed file is an input of the kit tests (ios-kit)"
+    return True, "a landing head that changes the kit tests' inputs: the CmuxMobileKit tests (ios-kit) run before the merge"
+
+
+def kit_start(event: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
+              why: dict[str, str], table: Path | RoutingTable | None = None) -> bool:
+    """Run the kit gate at EVENT's head: start pr-pipeline.yml for it (once) and say why. Whether the kit runs."""
+    on, reason = kit_gate(event, files, decided, table)
+    if not on:
+        return False
+    callee = "pr-pipeline.yml"
+    if callee not in start:
+        start.append(callee)
+        why[callee] = f"kit gate: {reason}"
+    else:
+        why[callee] = why.get(callee, "") + f"; kit gate: {reason}"
+    return True
+
+
 AREA_REPORT_ROWS = 60
 AREA_REPORT_WARNINGS = 20
 
@@ -1362,7 +1411,7 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
                   table: list[str] | None = None, status: str = "", ios: tuple[str, str] = ("", ""),
                   ui: tuple[str, str] = ("", ""), only: list[str] | None = None,
                   preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, ""),
-                  land_desc: str = "", areas: RoutingAreas | None = None) -> None:
+                  land_desc: str = "", areas: RoutingAreas | None = None, kit: bool = False) -> None:
     areas = areas or RoutingAreas()
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"start={json.dumps(start, separators=(',', ':'))}\n")
@@ -1377,11 +1426,13 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
         out.write(f"ui_status_description={ui[1]}\n")
         out.write(f"preflight_web={'true' if preflight[0] else 'false'}\n")
         out.write(f"ios_fast_skip={'true' if ios_skip[0] else 'false'}\n")
+        out.write(f"kit={'true' if kit else 'false'}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     lines = ["### pr router", "",
              f"changed files: {len(files) if files is not None else 'unknown'}", "",
              f"compile preflight web job: {'runs' if preflight[0] else 'skips'} ({preflight[1]})", "",
              f"ios fast verdict runner: {'skips' if ios_skip[0] else 'plans'} ({ios_skip[1]})", "",
+             f"kit tests (ios, ios macos): {'run' if kit else 'skip'}", "",
              "| workflow | starts | why |", "|---|---|---|"]
     lines += [f"| `{name}` | {'yes' if name in start else 'no'} | {reason} |" for name, reason in sorted(why.items())]
     try:
@@ -1422,6 +1473,7 @@ def main(argv: list[str]) -> int:
                                                   full_ci=full_ci_kept(event),
                                                   tier=pipeline_tier(labels)) if job not in rows]
         table, only = nightly_gate_table(callees, files, decided, start, table, snapshot)
+        kit = kit_start(event, files, decided, start, why, snapshot)
         if rows:
             why["pr-pipeline.yml"] = why.get("pr-pipeline.yml", "") + (
                 f" (table jobs that ran green at the previous head stay off: {', '.join(sorted(rows))})")
@@ -1433,7 +1485,7 @@ def main(argv: list[str]) -> int:
         status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
                       ui_status(event, files), only, web,
-                      ios_fast_skip(files, event), land_desc, areas)
+                      ios_fast_skip(files, event), land_desc, areas, kit)
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

@@ -471,9 +471,12 @@ def validate(
     """Return (hard errors, warnings, lane counts) for the registry under `root`."""
     workflows = root / ".github" / "workflows"
 
-    errors: list[str] = []
-    # Where an entry sits never changes what runs, so a misplaced or unsorted one only warns.
-    warnings: list[str] = layout_findings(root)
+    # A misplaced or unsorted entry fails the change that makes it; registry_findings turns one the base
+    # already has into a warning. Where an entry sits never changes what runs, but a warning let cmux#78525
+    # land a second, misplaced copy of a cmux.toml entry in ci.toml, and the registry's own test then went
+    # red only on pull requests that edited that test (cmux#76071).
+    errors: list[str] = layout_findings(root)
+    warnings: list[str] = []
 
     entries = load_tree(root)
 

@@ -337,8 +337,9 @@ def take_build_tree(primary: Path) -> Path | None:
             return primary
         other = primary.parent / OVERLAP_STATE
         try:
-            # Reserve a second build's headroom before growing another cache on the data volume.
-            minimum = HOST_DISK_MIN_FREE_GIB * (1 if (other / HOST_ROOT_NAME / 'DerivedData').is_dir() else 2)
+            # Reserve a second build's headroom before growing another cache on the data volume: the usual floor,
+            # plus the size of the tree a first overlap build writes (OVERLAP_TREE_GIB).
+            minimum = HOST_DISK_MIN_FREE_GIB + (0 if (other / HOST_ROOT_NAME / 'DerivedData').is_dir() else OVERLAP_TREE_GIB)
             if disk_free_gib(primary) >= minimum and not other.is_symlink():
                 other.mkdir(mode=0o700, exist_ok=True)
                 other.chmod(0o700)
@@ -803,6 +804,12 @@ HOST_CRASH_MARK = 'xcode-service-crashed'
 HOST_DISK_FULL_PERCENT = 90
 # Room for three builds' growth (about 10 GiB each) plus Xcode's own scratch.
 HOST_DISK_MIN_FREE_GIB = 40
+# OVERLAP_HEADROOM (2026-12-13): what a first overlapping build adds, the size of a host build root (DerivedData
+# 18 GiB, src 5.3 GiB, SourcePackages 5.9 GiB on the nightly-next builder). The overlap tree used to need twice
+# HOST_DISK_MIN_FREE_GIB (80 GiB) free; the builder had 74 GiB, so the tree was never made and every
+# nightly-next-build queued behind the one before it at "Start Release DerivedData empty": 6.5 min in run
+# 49117413919 ("one-job is held by run 49116350076") and 5.4 min in run 49118954241, each on NIGHTLY's critical path.
+OVERLAP_TREE_GIB = 30
 
 
 def disk_used_percent(path: Path) -> float:

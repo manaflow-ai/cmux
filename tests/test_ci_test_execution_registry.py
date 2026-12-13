@@ -1199,6 +1199,60 @@ class GrownFragmentGateTests(unittest.TestCase):
         self.assertEqual(tree.returncode, 0, tree.stdout)
 
 
+class LayoutFindingGateTests(unittest.TestCase):
+    """A misplaced or unsorted registry entry fails the change that makes it, and only that change.
+
+    cmux#78525 put tests/test_cmux_next_safe_storage_keys.py back in ci.toml beside its cmux.toml entry and
+    left ci.toml unsorted. The validator only warned, so the misfile landed, and the registry's own test
+    (test_the_checked_in_fragments_are_placed_and_sorted) went red only on later pull requests that edited
+    that test (cmux#76071, fixed by cmux#82374).
+    """
+
+    def make_root(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="cmux-registry-layout-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "tests").mkdir()
+        (root / ".github" / "workflows").mkdir(parents=True)
+        (root / ".github" / "workflows" / "ci-guards.yml").write_text(GUARD_WORKFLOW, encoding="utf-8")
+        for name in ("test_ci_zeta", "test_web_one", "test_ci_alpha", "test_lonely", "test_ci_mid", "test_ci_beta"):
+            (root / "tests" / f"{name}.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        (root / registry.LEGACY).write_text(LEGACY_REGISTRY, encoding="utf-8")
+        registry.split_legacy(root, minimum=2)
+        return root
+
+    @staticmethod
+    def misfile(root: Path) -> None:
+        """A ci entry appended to other.toml: in the wrong fragment, and other.toml no longer sorted."""
+        with (root / registry.FRAGMENTS / "other.toml").open("a", encoding="utf-8") as other:
+            other.write('\n[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n')
+
+    @staticmethod
+    def layout(findings: list[str]) -> list[str]:
+        return [finding for finding in findings if "registered in" in finding or "not sorted" in finding]
+
+    def test_a_clean_registry_has_no_layout_error(self) -> None:
+        errors, warnings, _ = validator.validate(self.make_root(), added=set(), base_duplicates=set())
+        self.assertEqual(self.layout(errors + warnings), [])
+
+    def test_a_misplaced_or_unsorted_entry_this_change_makes_fails(self) -> None:
+        root = self.make_root()
+        self.misfile(root)
+        errors, _, _ = validator.validate(root, added=set(), base_duplicates=set())
+        self.assertTrue(any(error.startswith("tests/test_ci_beta.py: registered in") for error in errors), errors)
+        self.assertTrue(any("other.toml: entries are not sorted" in error for error in errors), errors)
+
+    def test_a_layout_finding_the_base_already_has_only_warns(self) -> None:
+        root = self.make_root()
+        self.misfile(root)
+        # The base's tree is this tree: every finding is already so on the base.
+        with mock.patch.object(validator, "base_tree_findings", side_effect=lambda tree, base, judge: set(judge(tree))):
+            errors, warnings, _ = validator.registry_findings(root, "0" * 40)
+        self.assertEqual(self.layout(errors), [])
+        self.assertTrue(any(warning.startswith("tests/test_ci_beta.py: registered in")
+                            and warning.endswith("(already so on the base, so this warns)") for warning in warnings),
+                        warnings)
+
+
 class RegistrySplitGitTests(unittest.TestCase):
     """Reading a commit's registry, and moving an open branch's edits to the old file into the fragments."""
 
