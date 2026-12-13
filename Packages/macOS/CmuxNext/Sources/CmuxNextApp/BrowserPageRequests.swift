@@ -156,6 +156,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
         if runMenuRow(intent, of: page) { return }
+        if let pages = services?.closedTabs?.undoToasts.pageClosing, pages.hidesAny, let key = services?.cache.key(of: page) { pages.heard(intent, from: key) } // a tab out of its strip while its page decides is in the records again before it is looked up (`PageClosingTabs.hide`)
         guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
               let (openerTab, pane) = services.locateTabOnAnyMachine(key) else {
             // The opener is gone: nowhere to show a new page.
@@ -199,7 +200,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
         case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
         case .close:
-            services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key)))
+            services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key))); if let shown = services.paneController(for: pane), shown.stripModel.tab(StripTabID(key)) == nil, services.locateTabOnAnyMachine(key) != nil { shown.apply(shown.snapshot()); if let workspace = shown.workspace, workspace.layoutModel.withdrawUnadoptedPaneClose(shown.layoutPaneID) { workspace.applyCurrent() } } // a close that did not take the tab its lifted hide gave back: the tab, and a pane it emptied, show again
         case .activate:
             services.paneController(for: pane)?.select(StripTabID(key), source: .intent)
         case .contextMenu(let request):

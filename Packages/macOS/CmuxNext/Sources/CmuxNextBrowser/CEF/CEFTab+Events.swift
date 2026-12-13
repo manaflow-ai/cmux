@@ -242,6 +242,7 @@ extension CEFTab {
         // calls below: an isolated-world evaluate is four round trips, and re-reading it after one
         // of them would trap once the runtime's last owner went (see `CEFMediaBridge.run`).
         let runtime = self.runtime
+        if gesture == .agent { mayHaveUserActivation = true } // it runs as a user gesture, on either path below
         // No DevTools session for the tab's own scripts (fork API 29): its renderer stays shareable.
         if runtime.forkFeatures.rendererPaths {
             let result = try await runtime.evaluate(browserID, world: world == .isolated ? "cmux" : "", script: script,
@@ -338,6 +339,7 @@ extension CEFTab {
     public var extensionStore: BrowserExtensionStore { runtime.extensionStores.readyStore(for: profileID) }
 
     public func runExtensionAction(_ id: String, anchor: CGRect) {
+        mayHaveUserActivation = true // the action's event, or a click in its popup, can pass a gesture on to the page
         guard let browserID else {
             // A click before the page's browser exists (right after launch) runs from `attach(browser:)`.
             pendingExtensionAction = (id, anchor)
@@ -372,6 +374,7 @@ extension CEFTab {
 
     public func showExtensionActionMenu(_ id: String, atScreenPoint point: CGPoint) {
         guard let browserID else { return }
+        mayHaveUserActivation = true
         // Chromium screen DIPs have a top-left origin on the primary screen.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         runtime.shim?.extActionContextMenu(browserID, id, point.x.clampedInt32, (primaryHeight - point.y).clampedInt32)

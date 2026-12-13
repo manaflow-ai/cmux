@@ -39,6 +39,8 @@ public final class OwedPageHides {
 
     /// Whether `key`'s page still shows with its hide owed.
     public func owes(_ key: String) -> Bool { owed[key] != nil }
+    /// Whether a page whose key `matches` still shows with its hide owed (the page a pane's browser view shows).
+    public func owes(where matches: (String) -> Bool) -> Bool { owed.keys.contains(where: matches) }
 
     /// Runs `body`; a hide of `key`'s page asked for inside it is owed, not applied, and applied `limit` later at
     /// the latest. Nil: `body` runs as a plain call.

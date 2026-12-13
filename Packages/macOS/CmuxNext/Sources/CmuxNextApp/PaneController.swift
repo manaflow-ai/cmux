@@ -74,7 +74,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// The notice shown for a tab whose one view another window draws, and the tab Show Here takes now.
     var elsewhereNotice: (key: String, view: TabShownElsewhereView)?
     var takesHere: String?
-    var leftEmptyByMove = false // another pane took the shown tab's view (`surfaceWasDisplaced`): the next first visit shows now (`presentSelection`)
+    let closedKeeps = ClosedTabKeeps(journal: { InputJournal.shared.append(window: nil, .content(tab: $0, event: $1)) }); var leftEmptyByMove = false // closedKeeps: the closed tabs this pane still shows (`keepsClosed`); leftEmptyByMove: another pane took the shown tab's view (`surfaceWasDisplaced`): the next first visit shows now (`presentSelection`)
     private var windowController: WindowController? { view.window?.delegate as? WindowController }
     #if DEBUG
     private(set) var debugSnapshotRuns = 0 // this pane's strip maps (`structure()`), read by tests
@@ -126,7 +126,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
         view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
-        view.stripView.hoverCards = services.hoverCards; view.browserPageStays = { [weak self] chrome in self.map { pane in pane.stripModel.tabs.contains { tab in pane.services.cache.owedHides.owes(tab.id.rawValue) && pane.services.cache.browsers[tab.id.rawValue].map { chrome.shows($0.state) } == true } } ?? false } // the browser's view a switch leaves: kept until the next tab paints only while its own page's hide is owed (`showSelected`)
+        view.stripView.hoverCards = services.hoverCards; view.browserPageStays = { [weak self] chrome in self.map { pane in pane.services.cache.owedHides.owes { key in pane.services.cache.browsers[key].map { chrome.shows($0.state) } == true } } ?? false } // the browser's view a switch or a close leaves: kept until the next tab paints only while its own page's hide is owed (`showSelected`)
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
         view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
@@ -455,7 +455,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         guard !isSuspended else { return } // `resume`'s apply shows the selection then
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
-        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
+        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, viewBefore = view.content, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
         if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
@@ -471,7 +471,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         if let currentTabKey, currentTabKey != key, !(key.map { view.content === services.agentTabs.existingView($0, machine: daemon.machineID) } == true), !((key.flatMap { services.cache.browsers[$0] } ?? services.cache.browsers[currentTabKey]).map { view.browserChrome.chrome?.shows($0.state) == true } == true && (key.flatMap { services.cache.browsers[$0] } != nil || daemon.store.creations.replacement(ofStandIn: currentTabKey, in: pane).map { $0.id == key && services.cache.moveBrowser(currentTabKey, to: $0) } == true)) { // the chrome or agent view shows `key`'s page already: a stand-in that became `key` keeps the keyboard and the keys typed into it
             if NewTabPage.dismissOmnibarEditing(in: view.content, closingOnto: stripModel.tabs.contains(where: { $0.id.rawValue == currentTabKey }) ? nil : key.flatMap { services.cache.browsers[$0] }) { InputJournal.shared.append(window: state?.id, .content(tab: key ?? "-", event: "omnibar-card kept from=\(currentTabKey)")) }; view.contentHost.handKeyboardToWindow() // before the old tab hides: no AppKit key view loop walk (5 ms); focus has the new selection. A closed blank tab's suggestion card stays for a blank next tab (`OmnibarKeptCard`)
-            let pageMayStay = key.map { next in !next.hasPrefix(LocalBrowserTab.prefix) && pane.tabs.first(where: { $0.id == next })?.kind != .browser } == true && stripModel.tabs.contains { $0.id.rawValue == currentTabKey } // a plain switch (the tab stays in the strip) to a tab the browser chrome does not show: the paint hold may keep the chrome, so its page's hide is owed until the settle below
+            let pageMayStay = key.map { next in !next.hasPrefix(LocalBrowserTab.prefix) && pane.tabs.first(where: { $0.id == next })?.kind != .browser } == true && (stripModel.tabs.contains { $0.id.rawValue == currentTabKey } || closedKeeps.keeps(currentTabKey)) // a plain switch (the tab stays in the strip), or the close of a tab this pane keeps (`keepsClosed`), to a tab the browser chrome does not show: the paint hold may keep the chrome, so its page's hide is owed until the settle below
             BenchSpans.measure("switch.withdraw") { services.cache.owedHides.owing(pageMayStay ? currentTabKey : nil, limit: PanePaintHold.limit) { services.cache.withdraw(currentTabKey, by: self) } }
         }
         DebugTabSwitch.mark(self, "withdraw")
@@ -507,7 +507,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
         } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
         if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false } } // the hold keeps the chrome: its page goes when the chrome does, not before (the toolbar over an emptied page), through a run of switches that hands the hold on too; else in this turn, as before
-        CATransaction.commit()
+        CATransaction.commit(); if let shownBefore, shownBefore != key { closedKeeps.swapped(shownBefore, view: viewBefore, hold: view.paintHold) } // a closed tab this pane kept: what waited for it goes on once the hold that keeps its view ends, or next turn
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key); syncGuestTerminal() // the first after its view left the pane
         if shownBefore != key { stoppedDrawing(shownBefore) }
@@ -531,6 +531,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// Another pane took `key`'s view (a move) or its surface was destroyed: let it go unpaused; show the selection.
     func surfaceWasDisplaced(_ key: String) { if currentTabKey == key { leftEmptyByMove = true }; letGo(key, parks: false); showSelectionAfterDisplacement(of: key) }
     func surfaceIsFree(_ key: String) { if currentTabKey == nil, stripModel.selectedID?.rawValue == key { services.presentation.setNeedsShowSelected(self) } }
+    func keepsClosed(_ key: String, web: Bool = false, then work: (@MainActor () -> Void)? = nil) -> Bool { guard !isSuspended, view.window?.isVisible == true, let next = stripModel.selectedID?.rawValue, !stripModel.tabs.contains(where: { $0.id.rawValue == key }), case let page = services.cache.browsers[key]?.tab, (page == nil && !web) || ((web || page?.pageIsOpen == true) && !next.hasPrefix(LocalBrowserTab.prefix) && pane.tabs.first(where: { $0.id == next })?.kind != .browser) else { return false }; let store = daemon.store, after: (@MainActor () -> Void)? = web ? work : .some({ store.releaseHeldTabs([key]); work?() }); guard closedKeeps.keep(key, view: existingContent(for: key)?.view, shown: currentTabKey == key && view.hostsContent, hold: view.paintHold, after) else { return false }; if !web { store.holdTabs([key]) }; return true } // closed tab `key` still shows here (its next tab has no frame yet), or the paint hold keeps its view: `work`, which takes its content away, waits for that frame (`ClosedTabKeeps`), and until then the store still lists the tab for its gone-tab watchers, which let a closed tab's view go a turn after its close intent (`holdTabs`; a web tab's hide holds it already). False: go on now (a pane nobody sees, no next tab; a web tab whose page is gone, unless `web` says its hide keeps it; never a web tab for a next tab the browser's view shows)
     func letGo(_ key: String, parks: Bool) {
         guard currentTabKey == key else { return }
         currentTabKey = nil

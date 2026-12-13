@@ -263,7 +263,7 @@ extension PaneController {
     /// daemon refused the close (tab-spam-race).
     func close(_ ids: [StripTabID]) {
         guard let prepared = prepareClose(ids) else { return }
-        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose)
+        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose, closing: ids.map(\.rawValue))
     }
 
     /// The local half of a close of `ids`: app-local tabs and tabs still being
