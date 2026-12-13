@@ -177,6 +177,7 @@ assert sys.argv[1:3] == ["python3", "-I"] and sys.argv[4] == "--dmg"
 sys.path.insert(0, str(Path(sys.argv[3]).parent))
 import fresh_home_launch_smoke as smoke
 assert Path(smoke.__file__).samefile(sys.argv[3])
+smoke.screenshot = lambda out: None  # A fixture has no desktop to capture.
 smoke.self_responsible = lambda argv: [
     sys.executable, "-I", "-S", "-c", "import os,sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
 sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seeded-seconds", "0",
@@ -186,6 +187,8 @@ sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seede
         self.assertIn("New Tab action: created", log)
         self.assertIn("launch smoke passed", log)
         report = json.loads((root / "launch-smoke/attempt-1/report.json").read_text())
+        self.assertIsNone(report["screenshot"])
+        self.assertEqual(report["empty_home_new_tab"], "created")
         self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
         self.assertFalse(Path(report["root"]).exists())
 
