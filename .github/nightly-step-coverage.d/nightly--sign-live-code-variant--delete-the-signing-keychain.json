@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Delete the signing keychain",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
+}

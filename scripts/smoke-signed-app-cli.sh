@@ -129,6 +129,15 @@ cleanup() {
       tail -n 60 "$startup_log" >&2 || true
     fi
   fi
+  # A late write can leave the private home nonempty after the app and
+  # daemons quit. Retry only this canary's directory. The last error stays fatal.
+  if [[ "$CANARY" == 1 ]]; then
+    local delay
+    for delay in 0.1 0.2 0.4; do
+      if rm -rf "$WORK_DIR" 2>/dev/null; then return "$status"; fi
+      sleep "$delay"
+    done
+  fi
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
