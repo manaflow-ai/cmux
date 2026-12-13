@@ -52,26 +52,26 @@ GRANTED = ["measure", "gui-session-v1", "cores-12", "screen-eval-granted"]
 
 class ScreenStreamEvalResolver(unittest.TestCase):
     def test_a_bench_only_mac_is_resolved_last(self):
-        # Run 49122283696 (2026-12-13): the resolver took cmux18-bench (least loaded), the step then
-        # asked for its bench label too, so only cmux18-bench could ever run it while split-spring
+        # Run 49122283696 (2026-12-13): the resolver took bench-mac-a (least loaded), the step then
+        # asked for its bench label too, so only bench-mac-a could ever run it while split-spring
         # steps queued there: "1 online worker(s) can run [bench ...]: 1 busy". The pin fallback
         # could not move it to the other granted Macs, which lack bench.
         workers = {
-            "cmux18-bench": {"state": "online", "labels": GRANTED + ["bench"],
+            "bench-mac-a": {"state": "online", "labels": GRANTED + ["bench"],
                              "telemetry": {"load1": 2.7, "cpu_cores": 12}},
-            "cmuxs-Mac-mini-4.local": {"state": "online", "labels": GRANTED,
+            "granted-mac-a": {"state": "online", "labels": GRANTED,
                                        "telemetry": {"load1": 35.7, "cpu_cores": 12}},
-            "cmux19": {"state": "online", "labels": GRANTED, "claim_paused": "runner_job",
+            "granted-mac-b": {"state": "online", "labels": GRANTED, "claim_paused": "runner_job",
                        "telemetry": {"load1": 4.6, "cpu_cores": 12}},
         }
-        self.assertEqual(resolve(workers), "cmuxs-Mac-mini-4.local")
+        self.assertEqual(resolve(workers), "granted-mac-a")
 
     def test_a_bench_only_mac_still_runs_it_when_it_is_the_only_granted_one(self):
         workers = {
-            "cmux18-bench": {"state": "online", "labels": GRANTED + ["bench"]},
-            "cmux20-bench": {"state": "online", "labels": ["bench", "cores-12"]},
+            "bench-mac-a": {"state": "online", "labels": GRANTED + ["bench"]},
+            "bench-mac-b": {"state": "online", "labels": ["bench", "cores-12"]},
         }
-        self.assertEqual(resolve(workers), "cmux18-bench")
+        self.assertEqual(resolve(workers), "bench-mac-a")
 
 
 if __name__ == "__main__":

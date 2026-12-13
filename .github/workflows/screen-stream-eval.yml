@@ -239,7 +239,7 @@ jobs:
               except (TypeError, ValueError):
                   return 0.0
           # A bench Mac runs only bench-labelled jobs, so the step asks for bench too and no pin fallback
-          # can move it off that one Mac: run 49122283696 (2026-12-13) resolved cmux18-bench and waited
+          # can move it off that one Mac: run 49122283696 (2026-12-13) resolved a bench Mac and waited
           # behind its split-spring steps ("1 online worker(s) can run [bench ...]: 1 busy") while other
           # granted Macs were free. Bench Macs go last; one still runs the step when it is the only one.
           names = sorted((n for n, w in rows.items() if ok(w)),
