@@ -1622,6 +1622,7 @@ class CountTests(unittest.TestCase):
             with patch.object(logs, "query", side_effect=answer), \
                     patch.object(logs.base, "private_destination", return_value="t"), \
                     patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
                     patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
                     patch("sys.argv", ["x", "--from-event", path]):
                 code = logs.main()
