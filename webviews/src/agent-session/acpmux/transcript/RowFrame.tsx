@@ -131,6 +131,20 @@ function UnrenderedRow() {
 /// (a font that loads, a custom renderer that grows). A row kind fills the frame's slots (`lead`,
 /// `body`, `meta`, `actions`) through RowSlots (conversation/RowSlots.tsx), which places them, its
 /// actions in the fixed end slot; a prompt's footer does so far (UserBubble.tsx).
+/// `sameRowFrame`, naming under `layout.rowdiff:KIND:PROP` in acpmuxPerf's renders each prop that made a
+/// frame draw again (RENDERS=1 in bench/transcript-replay.bench.ts): which props churn on a streamed token.
+/// Inert until measurement is on.
+function sameRowFrameCounted(previous: Record<string, unknown>, next: Record<string, unknown>): boolean {
+  const same = sameRowFrame(previous, next);
+  if (!same && acpmuxPerf.enabled) {
+    const kind = (next.row as AcpmuxRow).kind;
+    for (const key of new Set([...Object.keys(previous), ...Object.keys(next)]))
+      if (!sameRowFrame({ [key]: previous[key] }, { [key]: next[key] }))
+        acpmuxPerf.render(`layout.rowdiff:${kind}:${key}`);
+  }
+  return same;
+}
+
 export const RowFrame = React.memo(function RowFrame({
   row,
   kind,
@@ -521,7 +535,7 @@ export const RowFrame = React.memo(function RowFrame({
       )}
     </article>
   );
-}, sameRowFrame);
+}, sameRowFrameCounted);
 
 /// Who spoke, for assistive technology: each article is one message in the transcript feed.
 const speaker = (kind: string, t: Translate) =>
