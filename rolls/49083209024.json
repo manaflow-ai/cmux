@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49083209024",
+  "recorded_at": "2026-12-13T08:05:03Z",
+  "reason": "cmux-tui ef7fa5659f8e changes the image's cmux-tui (pinned c3ec9e5faf73)",
+  "dry_run": false,
+  "cmux_tui": "ef7fa5659f8e320dd17e23aa94e039a36a80ce25",
+  "fixes": [
+    {
+      "sha": "aef05e4e1291810a97a8e43cece01d3d7c8c9c7a",
+      "mergedAt": "2026-12-12T23:14:36-08:00",
+      "subject": "cmux-tui: the descriptor test's daemon inherits nothing above stdio (#82085)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T08:05:03Z",
+    "snapshot_id": "sh-18209b2ab7d9465490e580e2309c73fc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49083209024): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8ba1da4159bffbf65509281be24ed14e5e4b7b59",
+    "image": "cloud-native-auto-ef7fa565-49083209024-1",
+    "revision": "ci-49083209024-1",
+    "at": "2026-12-13T08:05:03Z"
+  },
+  "rolled_back": false
+}
