@@ -18533,6 +18533,20 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "ci-infra-lay-smoke.yml"),
     }
 
+    # Entries a cmux pull request deletes together with the workflow file. The overlay (ci-infra/stable) runs on that
+    # pull request's merge and on feat-cmux-next before it lands, so the entry must be listed while the file exists
+    # (`unclassified`) and may be absent once it is gone (`removed`). Drop an entry once its pull request has landed.
+    RETIRING = {
+        # cmux#76370 (RFD 0217) deletes .github/workflows/cmux-next-batch.yml; land-gates on it read "a classified
+        # workflow is gone: ['cmux-next-batch.yml']" until this table existed (2026-12-13).
+        "cmux-next-batch.yml": "cmux#76370 deletes it",
+    }
+
+    @classmethod
+    def gone(cls, listed, workflows):
+        """The classified workflows missing from WORKFLOWS, less the RETIRING ones."""
+        return sorted(set(listed) - set(workflows) - set(cls.RETIRING))
+
     @classmethod
     def setUpClass(cls):
         cls.yaml = excuse.yaml_module()
@@ -18586,9 +18600,22 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "
                              "NOT_GUARD_WORKFLOWS: classify its jobs")
         with self.subTest(check="removed"):
-            self.assertEqual(sorted(set(listed) - set(self.workflows)), [], "a classified workflow is gone")
+            self.assertEqual(self.gone(listed, self.workflows), [], "a classified workflow is gone")
         with self.subTest(check="conflicting"):
             self.assertEqual(sorted(set(listed) & guard), [], "a guard workflow is listed as not one")
+
+    def test_a_retiring_workflow_passes_present_or_gone(self):
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
+        for file, why in self.RETIRING.items():
+            with self.subTest(file=file):
+                self.assertTrue(why.strip(), "a RETIRING entry needs its reason")
+                # Still classified, so `unclassified` passes while the file exists.
+                self.assertIn(file, listed, "a RETIRING workflow must stay in NOT_GUARD_WORKFLOWS until it is gone")
+                # Absent or present, `removed` passes.
+                self.assertEqual(self.gone({file}, set()), [])
+                self.assertEqual(self.gone({file}, {file}), [])
+        # Any other classified workflow that is gone still fails.
+        self.assertEqual(self.gone({"no-such-workflow.yml", *self.RETIRING}, set()), ["no-such-workflow.yml"])
 
     def test_every_job_of_a_guard_workflow_is_declared_or_excluded_with_a_reason(self):
         declared = set(excuse.GUARD_JOB_IDS)

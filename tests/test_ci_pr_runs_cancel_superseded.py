@@ -89,7 +89,7 @@ PR_EVENTS = ("pull_request", "pull_request_target")
 ALLOWED = {
     # Debounce runs supersede themselves and exit 0 (next_batch.py `superseded`); a cancel would read as a red run. cmux#5165
     # cut this entry before cmux#76370 deleted the workflow, which turned this guard red on every cmux PR (2026-12-12).
-    # It stays while the file exists; the ALLOWED check below fails once cmux#76370 removes it.
+    # It stays while the file exists and is RETIRING, so the ALLOWED check passes once cmux#76370 removes it too.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
     # A cancelled check run stays on the head beside the newer run's success, and the bot-approve gate and the land
     # queue read it as a red (cmux#76115, cmux#76273); each run is a ~10 s read of its own event's title and body.
@@ -99,6 +99,22 @@ ALLOWED = {
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
 
 }
+
+# ALLOWED entries a cmux pull request deletes together with the workflow file. This guard runs from ci-infra/stable on
+# that pull request's merge and on feat-cmux-next before it lands, so the entry stays while the file exists and may be
+# absent once it is gone. Drop an entry (here and in ALLOWED) once its pull request has landed.
+RETIRING = {
+    # cmux#76370 (RFD 0217) deletes cmux-next-batch.yml; its land-gates read "ALLOWED names cmux-next-batch.yml, which
+    # no longer exists or has no reason" until this table existed (2026-12-13).
+    "cmux-next-batch.yml": "cmux#76370 deletes it",
+}
+
+
+def stale_allowed(allowed: dict[str, str], present: set[str]) -> list[str]:
+    """ALLOWED names with no reason, or whose workflow is not in PRESENT and is not RETIRING."""
+    return sorted(name for name, why in allowed.items()
+                  if not why.strip() or (name not in present and name not in RETIRING))
+
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
@@ -1210,8 +1226,23 @@ def same_head_self_check() -> list[str]:
     return failures
 
 
+def retiring_self_check() -> list[str]:
+    """A RETIRING entry passes with its workflow present or gone; any other gone or reasonless entry still fails."""
+    failures = []
+    for name, why in RETIRING.items():
+        if not why.strip() or name not in ALLOWED:
+            failures.append(f"self-check: RETIRING names {name}, which has no reason or is not in ALLOWED")
+        if stale_allowed({name: "r"}, set()) or stale_allowed({name: "r"}, {name}):
+            failures.append(f"self-check: RETIRING {name} must pass whether its workflow exists or not")
+    if stale_allowed({"no-such-workflow.yml": "r", **{n: "r" for n in RETIRING}}, set()) != ["no-such-workflow.yml"]:
+        failures.append("self-check: a gone ALLOWED workflow that is not RETIRING must still fail")
+    if stale_allowed({"x.yml": " "}, {"x.yml"}) != ["x.yml"]:
+        failures.append("self-check: an ALLOWED entry with no reason must still fail")
+    return failures
+
+
 def main() -> int:
-    failures = self_check() + same_head_self_check()
+    failures = self_check() + same_head_self_check() + retiring_self_check()
     callees = router_callees()
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -1254,9 +1285,9 @@ def main() -> int:
         reason = twin_problem(load(WORKFLOWS / twin_name), load(WORKFLOWS / target_name))
         if reason:
             failures.append(f".github/workflows/{twin_name} (closes {target_name}'s runs): {reason}")
-    for name, why in sorted(ALLOWED.items()):
-        if not why.strip() or not (WORKFLOWS / name).exists():
-            failures.append(f"ALLOWED names {name}, which no longer exists or has no reason")
+    present = {path.name for path in WORKFLOWS.glob("*.y*ml")}
+    for name in stale_allowed(ALLOWED, present):
+        failures.append(f"ALLOWED names {name}, which no longer exists or has no reason")
     for name, why in sorted(READS_DESCRIPTION.items()):
         if not why.strip() or not (WORKFLOWS / name).exists():
             failures.append(f"READS_DESCRIPTION names {name}, which no longer exists or has no reason")
