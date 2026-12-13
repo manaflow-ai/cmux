@@ -179,12 +179,8 @@ pub(crate) fn auto_closed_after(doc: &Value) -> Option<std::time::Duration> {
 
 /// [`auto_after`] and [`auto_closed_after`] of the settings file as it is now.
 fn auto_after_now() -> Option<(std::time::Duration, std::time::Duration)> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => {
-            Some((auto_after(&doc)?, auto_closed_after(&doc)?))
-        }
-        _ => None,
-    }
+    let doc = crate::user_settings::read().into_document_or_default()?;
+    Some((auto_after(&doc)?, auto_closed_after(&doc)?))
 }
 
 /// A preview's messages: each of `entries` (the log's last ones) cut to [`PREVIEW_CHARS`].
@@ -330,15 +326,18 @@ impl Hub {
     /// Brings `session`'s log back from its cold archive and drops its preview. Whether it was
     /// archived.
     pub(crate) fn rehydrate_chat(&self, session: &Session) -> anyhow::Result<bool> {
+        // The store hook can wake the rehydrate worker before `rehydrate` returns. Capture the
+        // row's archived state before entering the store so the RPC still reports what it began.
+        let had = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.is_some();
         let back = self.store.rehydrate(&session.id)?;
-        let had = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.take().is_some();
-        if had {
+        let cleared = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.take().is_some();
+        if cleared {
             self.save_meta(session);
         }
-        if back || had {
+        if back || had || cleared {
             self.cold_changed(session);
         }
-        Ok(back || had)
+        Ok(back || had || cleared)
     }
 
     /// Tells the watchers `session`'s row changed: its `coldArchive` came or went. Not a logged

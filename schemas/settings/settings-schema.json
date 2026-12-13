@@ -30096,7 +30096,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chats",
@@ -30236,7 +30236,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : 30,
+      "default" : 7,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chats",
@@ -30706,7 +30706,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chats",

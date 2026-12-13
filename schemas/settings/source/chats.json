@@ -119,7 +119,7 @@
         {
           "key": "agents.chats.coldArchive",
           "name": "coldArchive",
-          "note": "Off by default (Leo, 2026-11-09: \"potentially auto compress old history to save disk? some sort of cold archival thing\"). On: the acpmux daemon moves the log of every chat idle for coldArchiveAfterDays into one zstd file and keeps a preview (title, last messages, sizes) in the chat list; opening the chat brings the log back byte for byte (cmux-tui acpmux hub/cold_archive.rs, read from the settings file at each pass).",
+          "note": "On by default (Leo, 2026-11-09: \"potentially auto compress old history to save disk? some sort of cold archival thing\"). On: the acpmux daemon moves the log of each eligible chat idle for coldArchiveAfterDays (coldArchiveClosedAfterDays for closed chats) into one zstd file and keeps a preview (title, last messages, sizes) in the chat list; opening the chat brings the log back byte for byte (cmux-tui acpmux hub/cold_archive.rs, read from the settings file at each pass).",
           "title": {
             "key": "settings.chats.coldArchive",
             "text": "Compress Old Chats"
@@ -129,7 +129,7 @@
             "text": "Unused chats are compressed into one small file each and open as before."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "agents",
             "chats",
@@ -145,7 +145,7 @@
         {
           "key": "agents.chats.coldArchiveAfterDays",
           "name": "coldArchiveAfterDays",
-          "note": "Days with no new record and no change before Compress Old Chats compresses a chat. 30 by default.",
+          "note": "Compress Old Chats compresses idle chats after 7 days by default. Closed chats use coldArchiveClosedAfterDays (default 1 day), capped at this idle threshold.",
           "title": {
             "key": "settings.chats.coldArchiveAfterDays",
             "text": "Compress Chats Idle For"
@@ -161,7 +161,7 @@
             "step": 1,
             "unit": "days"
           },
-          "default": 30,
+          "default": 7,
           "keywords": [
             "agents",
             "chats",
@@ -272,7 +272,7 @@
         {
           "key": "agents.chats.coldSegments",
           "name": "coldSegments",
-          "note": "Off by default while it is reviewed (Leo: \"dont delete automatically but maybe we can add an option for people to opt in release old chats if theyre really idle and old or store them\"; lossless compression of history is allowed, deleting it is not). On: as a chat's 8 MiB log segment seals, the acpmux daemon's one worker compresses it into the chat's cold-segments/ folder as checksummed zstd frames, verifies the archive against the segment's SHA-256, then removes the plain segment; the chat pages back through the frames as before. Measured at 100k rows: 152.1 MB local before (scripts/measure/chat-cold-segments.py). Off stops new moves; segments already compressed stay readable, and `cmux chats warm` (acpmux `_acpmux/chats_warm`) brings them all back as plain files, checked byte for byte (cmux-tui acpmux store/cold_segments.rs, hub/cold_segments.rs, read from the settings file at each pass).",
+          "note": "On by default (Leo: \"dont delete automatically but maybe we can add an option for people to opt in release old chats if theyre really idle and old or store them\"; lossless compression of history is allowed, deleting it is not). On: as a chat's 8 MiB log segment seals, the acpmux daemon's one worker compresses it into the chat's cold-segments/ folder as checksummed zstd frames, verifies the archive against the segment's SHA-256, then removes the plain segment; the chat pages back through the frames as before. Measured at 100k rows: 152.1 MB local before (scripts/measure/chat-cold-segments.py). Off stops new moves; segments already compressed stay readable, and `cmux chats warm` (acpmux `_acpmux/chats_warm`) brings them all back as plain files, checked byte for byte (cmux-tui acpmux store/cold_segments.rs, hub/cold_segments.rs, read from the settings file at each pass).",
           "title": {
             "key": "settings.chats.coldSegments",
             "text": "Compress Long Chats"
@@ -282,7 +282,7 @@
             "text": "Compresses the older parts of long chats. Run cmux chats warm to undo."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "agents",
             "chats",
