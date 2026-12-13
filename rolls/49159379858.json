@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49159379858",
+  "recorded_at": "2026-12-13T20:39:24Z",
+  "reason": "cmux-tui fe54742695aa changes the image's cmux-tui (pinned 0018b98b566d)",
+  "dry_run": false,
+  "cmux_tui": "fe54742695aa2f66b3e70720c1a5e42bbc7370bc",
+  "fixes": [
+    {
+      "sha": "fe54742695aa2f66b3e70720c1a5e42bbc7370bc",
+      "mergedAt": "2026-12-13T12:06:37-08:00",
+      "subject": "acpmux: drop daemon skew lint's session_tmp.rs allowlist entry (bool-only presence helper) (#82521)"
+    },
+    {
+      "sha": "b956872179dd15fd1d3ef5673d26cb28e98e3d61",
+      "mergedAt": "2026-12-13T12:02:17-08:00",
+      "subject": "cmux-app-ffi: collapse the nested if in dev_build_mark branch_label (clippy collapsible_if) (#82530)"
+    },
+    {
+      "sha": "47dfb43b5f3f74c8f3eb66703a229cc2627fc292",
+      "mergedAt": "2026-12-13T12:01:03-08:00",
+      "subject": "acpmux: the remote workflow cancel test serves its own folder, not the temp dir (#82448)"
+    },
+    {
+      "sha": "da3148276014d7d4078e61947e7a634c0bc1a26e",
+      "mergedAt": "2026-12-13T19:58:36Z",
+      "subject": "acpmux: under store pressure, compact open chats nothing is using, so no chat log is unbounded (#78794)"
+    },
+    {
+      "sha": "51a231607ab5cf3dcae36281286862d1aa9e7482",
+      "mergedAt": "2026-12-13T11:52:21-08:00",
+      "subject": "acpmux: write_if_changed's inode test is unix-only, and the unix-only scan runs on pull requests (Windows check) (#82477)"
+    },
+    {
+      "sha": "35efa570f0f6d60f5e4a3cc6b706f7cc8d937639",
+      "mergedAt": "2026-12-13T19:38:11Z",
+      "subject": "perf(agent chat): older history pages in whole-turn windows, opt-in; scroll frames over 25 ms 23 → 6, renderer CPU 85% → 56% (#71464)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T20:39:24Z",
+    "snapshot_id": "sh-9086ebea4fa34462ad162e608f7bb5a2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49159379858): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cb77e5be01091cb50a1b4bb6c13cd38f6716896c",
+    "image": "cloud-native-auto-fe547426-49159379858-1",
+    "revision": "ci-49159379858-1",
+    "at": "2026-12-13T20:39:24Z"
+  },
+  "rolled_back": false
+}
