@@ -762,3 +762,19 @@ class KeepWarmFollowsTip(unittest.TestCase):
     def test_defaults(self):
         self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
         self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
+
+
+class DevBuildReceipt(unittest.TestCase):
+    def test_annotation_preserves_total_and_marks_healthy_target(self):
+        out = loop.annotate_dev_build_receipt({"ok": True, "total_s": 42.5})
+        self.assertEqual(out["total_s"], 42.5)
+        self.assertEqual(out["edit_to_running_s"], 42.5)
+        self.assertEqual(out["edit_to_running_target_s"], 300.0)
+        self.assertTrue(out["edit_to_running_target_met"])
+        self.assertEqual(out["owner"], "Prism")
+
+    def test_annotation_marks_failed_or_over_target_results(self):
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": False, "total_s": 42.5})[
+            "edit_to_running_target_met"])
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
+            "edit_to_running_target_met"])
