@@ -87,6 +87,9 @@ const MAX_DEPARTURES: usize = 4096;
 /// Minutes of base-delay history (RFC 6817's BASE_HISTORY).
 const BASE_BUCKETS: usize = 10;
 const BUCKET: Duration = Duration::from_secs(60);
+/// Measured rounds in a row, past slow start, that may show a queue over the target before it
+/// is taken for the path's own delay ([`DelayWindow::stuck`]).
+const REBASE_ROUNDS: u32 = 6;
 
 /// Whether bulk connections are held to a delay-based window:
 /// `CMUX_WG_DELAY_WINDOW=off` turns it off (to compare), read once.
@@ -135,6 +138,9 @@ pub(crate) struct DelayWindow {
     ack_times: VecDeque<(Instant, u32)>,
     /// Largest delivery rate (bytes a second) of the round being measured.
     round_rate: f64,
+    /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
+    /// round trip among them (not used yet).
+    stuck: (u32, Option<Duration>),
 }
 
 impl Default for DelayWindow {
@@ -151,6 +157,7 @@ impl Default for DelayWindow {
             round_flight: 0,
             ack_times: VecDeque::new(),
             round_rate: 0.0,
+            stuck: (0, None),
         }
     }
 }
