@@ -1980,8 +1980,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         readingAnchorRef.current = captureReadingAnchor(el);
       }
 
-      // Once Jump to latest appears, keep it shown until the reader reaches the latest message.
-      const nextBehind = canLoadNewer || (!followingRef.current && below > REACHED_END_TOLERANCE);
+      // Keep the established affordance hysteresis; only following waits for the actual end.
+      const nextBehind =
+        canLoadNewer ||
+        (!followingRef.current && (below > BEHIND_THRESHOLD || (behindRef.current && below > NEAR_END_THRESHOLD)));
       behindRef.current = nextBehind;
       setBehind((prev) => (prev === nextBehind ? prev : nextBehind));
 
