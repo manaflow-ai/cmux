@@ -312,7 +312,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import Any
+from typing import Any, Iterable
 
 DEFAULT_RUNNER = "blacksmith-6vcpu-macos-26"
 LARGE_RUNNER = "blacksmith-12vcpu-macos-26"
@@ -581,6 +581,31 @@ def version_free_class(label: str) -> str:
     """The slot class a version-free label's runners are (VERSION_FREE_CLASS: std, light, gui-std, gateway), or ""
     for one that has none (sim, trusted, nightly, dev, fast) and for any other label."""
     return VERSION_FREE_CLASS.get(label or "", "")
+
+
+# cmuxterm-hq RFD 0185 section 5: the need vocabulary that replaces the glaeda-* and mac-* labels (Leo, 2026-12-06:
+# "Stop having the Glaeda labels; we're retiring them in favour of better easier ones"). A job asks one platform word,
+# one size word and any capability words, `["cmux-mac","cmux-s"]` or `["cmux-mac","cmux-s","cmux-gui"]`, read from a
+# RUNNER_POOLS need class. Only such an array is a need class here: a job asking bare `cmux-mac` (the controller's
+# grants, mac_grants.py; the launch smoke's `cmux-gui-ready` ask) names no size and keeps its route as it was.
+NEED_PLATFORM_WORD = "cmux-mac"
+NEED_SIZE_WORDS = frozenset({"cmux-s", "cmux-m", "cmux-l", "cmux-xl", "cmux-hm"})
+NEED_CAPABILITY_WORDS = frozenset({"cmux-gui", "cmux-sim", "cmux-sign", "cmux-gateway", "cmux-secret", "cmux-docker",
+                                   "cmux-perf", "cmux-vm", "cmux-fleet"})
+
+
+def need_class(labels: Iterable[Any]) -> str:
+    """The RFD 0185 need class a Mac job's labels ask (its words joined by "+", sorted after the platform word, as
+    cmuxterm-hq hq_runner_pools.py keys an array member), or "" when they are not one: `cmux-mac`, exactly one size
+    word, and nothing outside the vocabulary but GitHub's own `self-hosted`."""
+    words = [str(label) for label in labels or () if str(label) != "self-hosted"]
+    if NEED_PLATFORM_WORD not in words or len(set(words)) != len(words):
+        return ""
+    rest = [word for word in words if word != NEED_PLATFORM_WORD]
+    sizes = [word for word in rest if word in NEED_SIZE_WORDS]
+    if len(sizes) != 1 or any(word not in NEED_SIZE_WORDS | NEED_CAPABILITY_WORDS for word in rest):
+        return ""
+    return "+".join([NEED_PLATFORM_WORD, *sorted(rest)])
 
 
 def sim_first(label: str) -> bool:
