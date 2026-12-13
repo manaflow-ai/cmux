@@ -9,7 +9,7 @@ one YAML already has: the first use carries `&dup-KEY-N`, every later use is `*d
 workflow is identical (this file's --fix asserts yaml.safe_load before == after), so no job, check name,
 trigger or gate changes.
 
-This guard refuses a repeat in any workflow over BIG bytes, so the next copy-pasted gate costs an alias, not
+This guard refuses a repeat in the workflows ALIASED lists, so the next copy-pasted gate costs an alias, not
 another 1,500 bytes. `uses:`, `name:` and `run:` lines are left literal: pin updaters, check names and the
 scripts/ci reader detectors read those lines as text.
 
@@ -24,8 +24,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-# Half of the size guard's 480,000-byte budget: the files that can reach it.
-BIG = 240_000
+# The workflows that say each long value once. A file joins when the tests that read its raw text (not its parsed
+# YAML) read it through the alias; nightly.yml, cmux-tui-artifacts.yml and ci-web.yml have many such tests.
+ALIASED = ("cmux-next.yml",)
 # A value at least this long is worth an alias (an alias costs about 20 bytes).
 MIN = 60
 LITERAL_KEYS = ("uses", "name", "run")
@@ -97,10 +98,9 @@ def anchor_repeats(text: str, minimum: int = MIN) -> str:
 class RepeatedScalarsTest(unittest.TestCase):
     def test_large_workflows_alias_their_repeats(self) -> None:
         problems = []
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        for name in ALIASED:
+            path = WORKFLOWS / name
             text = path.read_text()
-            if len(text.encode()) <= BIG:
-                continue
             repeats = repeated_scalars(text)
             if not repeats:
                 continue
