@@ -4,12 +4,14 @@
 // clicked model, and must keep the Reasoning column bound to the clicked model's effort state.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
+import { teardownDom, trackReactScheduler } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import type { ModelPickerProps } from "../src/agent-session/acpmux/modelPickerLayout";
 
+trackReactScheduler();
+const { act, useState } = await import("react");
+const { createRoot } = await import("react-dom/client");
+type Root = import("react-dom/client").Root;
 const { ModelPicker } = await importWithDom(() => import("../src/agent-session/acpmux/ModelPicker"));
 
 const scope = globalThis as Record<string, unknown>;

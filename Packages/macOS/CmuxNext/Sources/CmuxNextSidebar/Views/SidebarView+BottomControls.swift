@@ -9,6 +9,7 @@ extension SidebarView {
     var activeBottomControls: SidebarBottomControlsVariant? {
         let variant = SidebarTunables.bottomControls.value
         guard variant != .standard, SidebarDensityTokens.density != .compact, !design.sidebarSections.noFade,
+              design.sidebarSections.showSearchButton,
               spacesPosition == .bottom, footerBand.bandFirstRow != nil, footerBand.profileControl != nil else { return nil }
         return variant
     }
@@ -30,6 +31,7 @@ extension SidebarView {
         }
         bottomControls.searchField.onPress = { [weak self] in
             guard let self else { return }
+            guard self.design.sidebarSections.showSearchButton else { return }
             self.onSearch?(self.bottomControls.searchField)
         }
         bottomControls.searchField.setAccessibilityIdentifier("cmux.sidebar.search.field")
@@ -53,6 +55,7 @@ extension SidebarView {
         guard let variant = activeBottomControls, let row = footerBand.bandFirstRow else {
             bottomControls.apply(nil, avatar: nil)
             tile?.alphaValue = 1
+            tile?.setAccessibilityElement(true)
             return
         }
         let geometry = SidebarBottomControlsGeometry.layout(
@@ -61,6 +64,7 @@ extension SidebarView {
         bottomControls.apply(geometry, avatar: model.profileAvatar)
         // The shipped tile keeps its place in the region (its id, drag and menu paths) but draws nothing.
         tile?.alphaValue = 0
+        tile?.setAccessibilityElement(false)
         if design.sidebarSections.showSearchButton {
             searchButton.isHidden = geometry.search == nil
             if let search = geometry.search { searchButton.frame = search }
