@@ -28,6 +28,17 @@ test("a workspace without a string title is none, and a bad count reads 0", () =
   expect(headerState().workspace).toEqual({ title: "docs", chats: 0 });
 });
 
+test("move target parsing preserves SSH as its own kind", () => {
+  setHeaderState({
+    moveTargets: [
+      { id: "studio", label: "Studio", kind: "ssh" },
+      { id: "cloud", label: "Cloud", kind: "cloud" },
+    ],
+    version: 1,
+  });
+  expect(headerState().moveTargets.map((target) => target.kind)).toEqual(["ssh", "cloud"]);
+});
+
 test("an older reply does not bring back a workspace a newer push changed", () => {
   setHeaderState({ workspace: { title: "renamed", chats: 1 }, version: 5 });
   setHeaderState({ workspace: { title: "old", chats: 1 }, version: 4 });

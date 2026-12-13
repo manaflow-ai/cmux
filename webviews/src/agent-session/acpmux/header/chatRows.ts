@@ -16,7 +16,7 @@ export function moveMachineRow(
   }: {
     move: boolean;
     bringBack: boolean;
-    targets: readonly { id: string; label: string; kind?: "local" | "cloud"; reason?: string }[];
+    targets: readonly { id: string; label: string; kind?: "local" | "ssh" | "cloud"; reason?: string }[];
   },
   run: { moveTo: (id: string) => void; bringBack: () => void },
   t: Translate,

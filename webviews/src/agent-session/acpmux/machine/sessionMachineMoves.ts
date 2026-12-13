@@ -60,10 +60,6 @@ export function sessionMachineMoves(
       );
     },
     moveTo: (machine) => {
-      if (!releaseFlagOn("cloudRelease")) {
-        say?.(translate("composer.offloadNotRun", { action: translate("composer.moveToMenu") }));
-        return;
-      }
       void call("pane.moveToMachine", { machine, session }).catch(fail("composer.moveToMenu"));
     },
   };

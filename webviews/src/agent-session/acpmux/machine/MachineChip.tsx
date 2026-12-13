@@ -33,6 +33,7 @@ import {
 } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
 import { gateAction } from "../hybrid/blockedAction";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
 import {
   MACHINE_PLACE_HINT_KEYS,
@@ -45,7 +46,7 @@ import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
-import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
+import { moveTargetsForCloudRelease, useHeaderState, type HeaderMoveTarget } from "../header/headerState";
 import { useT, type Translate } from "../i18n";
 import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
@@ -550,6 +551,7 @@ function MachineChipMount({
   claims?: () => PlaceClaims;
 }) {
   const { place, moveTargets } = useHeaderState();
+  const cloudOn = useReleaseFlag("cloudRelease");
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
   const resources = useMemo<MachineResources | undefined>(
     () =>
@@ -592,7 +594,7 @@ function MachineChipMount({
       onRefresh={onRefresh}
       offloads={offloads}
       offloadReasons={offloadReasons}
-      targets={onMoveTo ? moveTargets : []}
+      targets={onMoveTo ? moveTargetsForCloudRelease(moveTargets, kind, cloudOn) : []}
       actions={actions}
     />
   );

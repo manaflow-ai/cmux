@@ -8,7 +8,7 @@ import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useCloudV2Place } from "../cloudV2Place";
-import { useHeaderState } from "../header/headerState";
+import { moveTargetsForCloudRelease, useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
@@ -61,7 +61,7 @@ export function MachineRowMenu({
       place={place && (!place.move?.session || place.move.session === session) ? place : undefined}
       offloads={offloads}
       offloadReasons={offloadReasons}
-      targets={cloudOn ? moveTargets : []}
+      targets={moveTargetsForCloudRelease(moveTargets, machine.kind, cloudOn)}
       actions={actions}
       choices={choices}
       chooser={chooser}
