@@ -104,6 +104,8 @@ type Placed = {
   y: number;
   selection: DOMRect;
   range: Range;
+  bounds: { left: number; right: number };
+  clip: { top: number; bottom: number };
   shown: boolean;
   scroller?: Element;
   /** Anchored: the viewport place of the scroller's content origin when measured (its layer's 0, 0). */
@@ -137,6 +139,7 @@ function placeMarkers<A extends OverlayAnnotation>(
     const rects = visibleRects(range);
     if (!rects.length) return;
     const clip = surface.clip(doc, range.startContainer);
+    const bounds = surface.bounds(doc, range.startContainer);
     const scroller = anchorable(surface.scroller?.(doc, range.startContainer));
     const inBand = rects.some((rect) => rect.bottom > clip.top && rect.top < clip.bottom);
     const top = Math.min(...rects.map((rect) => rect.top)) - HALF;
@@ -158,6 +161,8 @@ function placeMarkers<A extends OverlayAnnotation>(
         y: top,
         selection: unionOf(rects),
         range,
+        bounds,
+        clip,
         shown,
         scroller,
         origin,
@@ -177,6 +182,8 @@ function placeMarkers<A extends OverlayAnnotation>(
       y,
       selection: unionOf(rects),
       range,
+      bounds,
+      clip,
       shown: true,
     });
   });
@@ -218,11 +225,15 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
   return layers;
 }
 
-/** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
-function useScrollerSet(placed: readonly Placed[], toolbar?: Element): Element[] {
+/** The scrollers markers (and a shown toolbar or open editor) are anchored in, the same array while the set stays the same. */
+function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: Element): Element[] {
   const last = useRef<Element[]>([]);
   const next = Array.from(
-    new Set([...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])), ...(toolbar ? [toolbar] : [])]),
+    new Set([
+      ...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])),
+      ...(toolbar ? [toolbar] : []),
+      ...(editor ? [editor] : []),
+    ]),
   );
   if (next.length !== last.current.length || next.some((scroller, index) => scroller !== last.current[index]))
     last.current = next;
@@ -474,33 +485,40 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const annotations = draft.annotations;
   const place = () => placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>);
   const editing = draft.editing;
-  // Anchored markers ride their scroller: no script runs per scrolled frame unless the editor is open
-  // (it keeps inside the band) or a marker is drawn fixed.
+  // The editor stays mounted (its words kept) while its text scrolls out of view or virtualizes away:
+  // an anchored editor stays live inside its scroller (the scroller clips it), while a fixed editor
+  // hides outside the band until its words return.
+  const livePlace = editing
+    ? placed.find((marker) => marker.id === editing.id && (Boolean(marker.scroller) || marker.shown))
+    : undefined;
+  const keptPlace = lastPlace !== undefined && editing !== undefined && lastPlace.id === editing.id;
+  const editingPlaced = livePlace ?? (keptPlace ? lastPlace : undefined);
+  const layers = useScrollerLayers(
+    doc,
+    useScrollerSet(placed, shownToolbar?.scroller, keptPlace ? lastPlace.scroller : undefined),
+  );
+  const editorLayer = editingPlaced?.scroller ? layers.get(editingPlaced.scroller) : undefined;
+  // Anchored markers and an anchored editor ride their scroller: no script runs per scrolled frame
+  // unless a marker or the open editor is drawn fixed.
   useSurfaceChanges(
     doc,
     annotations.length > 0,
     () => surface.watched(doc),
     () => setPlaced(place()),
-    Boolean(editing) || !surface.scroller || Boolean(placed.fixed),
+    !surface.scroller || Boolean(placed.fixed) || (Boolean(editing) && !editorLayer),
   );
-  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
   useLayoutEffect(() => {
     setPlaced(
       annotations.length ? placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>) : [],
     );
-  }, [doc, annotations, surface]);
-  // The editor stays mounted (its words kept) while its text scrolls out of view: hidden at its last
-  // place until the text shows again.
-  const shownPlace = editing ? placed.find((marker) => marker.id === editing.id && marker.shown) : undefined;
+  }, [doc, annotations, surface, editing?.id, editing?.mode]);
   useLayoutEffect(() => {
-    if (shownPlace) setLastPlace(shownPlace);
-  }, [shownPlace]);
+    if (livePlace) setLastPlace(livePlace);
+  }, [livePlace]);
 
   if (!enabled) return null;
   const view = doc.defaultView;
   const width = view?.innerWidth ?? 0;
-  const keptPlace = lastPlace !== undefined && editing !== undefined && lastPlace.id === editing.id;
-  const editingPlaced = shownPlace ?? (keptPlace ? lastPlace : undefined);
   const editingAnnotation = editing ? annotations.find((item) => item.id === editing.id) : undefined;
 
   const add = () => {
@@ -595,26 +613,32 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
     ),
   );
 
+  // Wait one layout pass for an anchored editor's scroller layer to mount so the editor mounts once
+  // inside its scroller (no fixed->anchored remount that would reset state or replay entrance motion).
+  const editorNode =
+    editing && editingAnnotation && editingPlaced && (!editingPlaced.scroller || editorLayer) ? (
+      <AnnotationEditor
+        key={editing.id}
+        store={store}
+        surface={surface}
+        focusTick={draft.focusTick}
+        annotation={editingAnnotation}
+        mode={editing.mode}
+        marker={editingPlaced}
+        anchored={Boolean(editorLayer)}
+        hidden={!livePlace}
+        doc={doc}
+        labels={labels}
+      />
+    ) : null;
+
   return createPortal(
     <div className="cv-annotation-layer">
       {anchored}
       <div className="cv-annotation-markers">
         {fixed.flatMap((marker) => [markerButton(marker), previewOf(marker)])}
       </div>
-      {editing && editingAnnotation && editingPlaced ? (
-        <AnnotationEditor
-          key={editing.id}
-          store={store}
-          surface={surface}
-          focusTick={draft.focusTick}
-          annotation={editingAnnotation}
-          mode={editing.mode}
-          marker={editingPlaced}
-          hidden={!shownPlace}
-          doc={doc}
-          labels={labels}
-        />
-      ) : null}
+      {editorLayer ? createPortal(editorNode, editorLayer) : editorNode}
       {toolbarLayer ? createPortal(toolbar, toolbarLayer) : toolbar}
     </div>,
     doc.body,
@@ -628,6 +652,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   annotation,
   mode,
   marker,
+  anchored,
   hidden,
   doc,
   labels,
@@ -638,6 +663,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   annotation: A;
   mode: "create" | "edit";
   marker: Placed;
+  anchored: boolean;
   hidden: boolean;
   doc: Document;
   labels: AnnotationLabels;
@@ -645,7 +671,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [value, setValue] = useState(annotation.annotation ?? "");
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
-  const multiline = lines > 1;
+  const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
+  const scrollable = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
@@ -653,14 +680,15 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   useHighlight(hidden ? undefined : marker.range);
 
   const footer = mode === "edit" ? EDITOR_FOOTER : 0;
-  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
 
   // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
   // below when one line has no room, inside the surface's band. The side comes from the one-line
   // height, so a line typed grows the editor away from the selection and never flips it (Lucas,
-  // 2026-12-06: "adding a single line completely layout shifts").
-  const bounds = surface.bounds(doc, marker.range.startContainer);
-  const clip = surface.clip(doc, marker.range.startContainer);
+  // 2026-12-06: "adding a single line completely layout shifts"). Anchored at its bottom edge when
+  // above (transform: translateY(-100%) on the outer wrapper) so height transitions expand upward
+  // without detaching from the selection.
+  const { bounds, clip } = marker;
+  const origin = anchored ? marker.origin : undefined;
   // The comment's words start where the selected words start (the field's 16 px inset).
   const left = Math.min(
     Math.max(marker.selection.left - FIELD_INSET, bounds.left + GAP),
@@ -670,9 +698,22 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const spanTop = coversMarker ? Math.min(marker.selection.top, marker.y - HALF) : marker.selection.top;
   const spanBottom = marker.selection.bottom;
   const oneLine = EDITOR_COLLAPSED + footer;
-  const below = spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP;
-  let top = below ? spanBottom + GAP : spanTop - GAP - height;
-  top = Math.max(clip.top + GAP, Math.min(top, clip.bottom - GAP - height));
+  const topFloor = origin ? Math.max(clip.top, origin.y) : clip.top;
+  const fitsAbove = spanTop - GAP - oneLine >= topFloor + GAP;
+  const fitsBelow = spanBottom + GAP + oneLine <= clip.bottom - GAP;
+  const side: "above" | "below" = fitsAbove ? "above" : "below";
+  const anchorY = fitsAbove
+    ? spanTop - GAP
+    : fitsBelow
+      ? spanBottom + GAP
+      : Math.max(topFloor + GAP, Math.min(spanTop - GAP - oneLine, clip.bottom - GAP - oneLine));
+  const anchorStyle: CSSProperties = {
+    left: left - (origin?.x ?? 0),
+    top: anchorY - (origin?.y ?? 0),
+    width: EDITOR_WIDTH,
+    visibility: hidden ? "hidden" : undefined,
+  };
+  const editorStyle = { "--cv-annotation-rows": visibleLines } as CSSProperties;
 
   const close = () => {
     store.open(undefined);
@@ -707,18 +748,21 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // The lines the words take at the field's width: measured wrapped at no height, before the paint.
+  // The lines the words take at the field's width: measured at zero height before paint, preserving
+  // scrollTop only once the field actually overflows EDITOR_MAX_LINES.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    const { whiteSpace, height: shown } = node.style;
-    node.style.whiteSpace = "pre-wrap";
+    const { height: shown } = node.style;
+    const scrollTop = node.scrollTop;
+    const linePx = Number.parseFloat(doc.defaultView?.getComputedStyle?.(node).lineHeight ?? "") || EDITOR_LINE;
     node.style.height = "0px";
     const taken = node.scrollHeight;
-    node.style.whiteSpace = whiteSpace;
     node.style.height = shown;
-    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
-  }, [value]);
+    const next = Math.max(1, Math.round(taken / linePx));
+    node.scrollTop = next > EDITOR_MAX_LINES ? scrollTop : 0;
+    setLines(next);
+  }, [value, doc]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
   // drops a new annotation by where it lands, and closes an opened one.
@@ -768,99 +812,108 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const canSend = Boolean(store.send);
   const sending = commandHeld && canSend;
   return (
-    <Surface
-      role="card"
-      ref={frame}
-      className="cv-annotation-editor"
-      data-mode={mode}
-      style={{ left, top, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
-      // The entrance plays once: marked done, a shake after it never plays it again.
-      onAnimationEnd={(event) => {
-        if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
-        if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
-      }}
+    <div
+      className={`cv-annotation-editor-anchor${anchored ? " cv-annotation-editor-anchor--anchored" : ""}`}
+      data-side={side}
+      style={anchorStyle}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
-        <textarea
-          ref={field}
-          className="cv-annotation-editor__field"
-          data-multiline={multiline ? "" : undefined}
-          data-mode={mode}
-          value={value}
-          rows={1}
-          aria-label={labels.note}
-          placeholder={labels.placeholder}
-          onChange={(event) => {
-            valueRef.current = event.target.value;
-            setValue(event.target.value);
-          }}
-          onBlur={() => setCommandHeld(false)}
-          onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
-          onKeyDown={(event) => {
-            setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
-              else save();
-            }
-          }}
-        />
-        {mode === "create" ? (
-          <Button
-            bare
-            className="cv-annotation-editor__submit"
-            aria-label={sending ? labels.send : labels.comment}
-            title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => (sending ? sendNow() : save())}
-          >
-            {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
-          </Button>
-        ) : null}
-      </div>
-      {mode === "edit" ? (
-        <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
-          <Button
-            bare
-            className="cv-annotation-editor__delete"
-            aria-label={labels.delete}
-            title={labels.delete}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={discard}
-          >
-            <Icon name="action.delete" size={16} />
-          </Button>
-          <span className="cv-annotation-editor__spacer" />
-          <Button
-            bare
-            className="cv-annotation-editor__cancel"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={close}
-          >
-            {labels.cancel}
-          </Button>
-          <Button
-            bare
-            className="cv-annotation-editor__save"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={save}
-          >
-            {labels.save}
-          </Button>
-          {canSend ? (
+      <Surface
+        role="card"
+        ref={frame}
+        className="cv-annotation-editor"
+        data-mode={mode}
+        style={editorStyle}
+        // The entrance plays once: marked done, a shake after it never plays it again.
+        onAnimationEnd={(event) => {
+          if (event.animationName === "cv-annotation-editor-enter")
+            event.currentTarget.setAttribute("data-entered", "");
+          if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
+        }}
+      >
+        <div className="cv-annotation-editor__body">
+          <div className="cv-annotation-editor__clip">
+            <textarea
+              ref={field}
+              className="cv-annotation-editor__field"
+              data-scrollable={scrollable ? "" : undefined}
+              data-mode={mode}
+              value={value}
+              rows={1}
+              aria-label={labels.note}
+              placeholder={labels.placeholder}
+              onChange={(event) => {
+                valueRef.current = event.target.value;
+                setValue(event.target.value);
+              }}
+              onBlur={() => setCommandHeld(false)}
+              onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
+              onKeyDown={(event) => {
+                setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
+                  else save();
+                }
+              }}
+            />
+          </div>
+          {mode === "create" ? (
             <Button
               bare
-              className="cv-annotation-editor__send"
-              title={`${labels.send} ${modifier}⏎`}
+              className="cv-annotation-editor__submit"
+              aria-label={sending ? labels.send : labels.comment}
+              title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={sendNow}
+              onClick={() => (sending ? sendNow() : save())}
             >
-              {labels.send}
+              {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
             </Button>
           ) : null}
         </div>
-      ) : null}
-    </Surface>
+        {mode === "edit" ? (
+          <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
+            <Button
+              bare
+              className="cv-annotation-editor__delete"
+              aria-label={labels.delete}
+              title={labels.delete}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={discard}
+            >
+              <Icon name="action.delete" size={16} />
+            </Button>
+            <span className="cv-annotation-editor__spacer" />
+            <Button
+              bare
+              className="cv-annotation-editor__cancel"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={close}
+            >
+              {labels.cancel}
+            </Button>
+            <Button
+              bare
+              className="cv-annotation-editor__save"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={save}
+            >
+              {labels.save}
+            </Button>
+            {canSend ? (
+              <Button
+                bare
+                className="cv-annotation-editor__send"
+                title={`${labels.send} ${modifier}⏎`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={sendNow}
+              >
+                {labels.send}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </Surface>
+    </div>
   );
 }
