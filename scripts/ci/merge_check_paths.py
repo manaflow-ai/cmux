@@ -86,6 +86,7 @@ GH_TIMEOUT = 150
 GH_ATTEMPTS = 3
 # The local fetch of the base for the check-path list; past it the contents API is asked instead.
 GIT_TIMEOUT = 60
+NO_CHECKOUT = "no local cmux checkout named"
 GH_RETRY_PAUSE = 5
 
 
@@ -161,7 +162,7 @@ class Api:
     def _local_check_paths(self, branch: str) -> tuple[bool, str | None]:
         """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
         if not self.repo_dir:
-            return False, "no local cmux checkout named"
+            return False, NO_CHECKOUT
         ref = f"refs/gh-merge-green/check-paths/{branch}"
         try:
             fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
@@ -190,7 +191,9 @@ class Api:
         except RateLimited:
             raise
         except Refused as error:
-            if re.search(r"HTTP 404|Not Found", str(error)):
+            # A 404 says the base has no list only when local git was never asked: after a failed local read it
+            # may be a read the API could not make either, and a list that is there but unread would skip the gate.
+            if local == NO_CHECKOUT and re.search(r"HTTP 404|Not Found", str(error)):
                 return None
             raise Unreadable(f"couldn't read {CHECK_PATHS} on {branch}: local git: {local}; "
                              f"the contents API: {error}") from None
