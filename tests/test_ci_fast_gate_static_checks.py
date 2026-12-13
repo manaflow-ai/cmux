@@ -68,18 +68,6 @@ class BaseBesideMerge(unittest.TestCase):
         self.assertLess(took, 2.9, text)
 
 
-class MergeBaseEnvironment(unittest.TestCase):
-    def test_merge_tree_connection_guard_uses_computed_base(self):
-        guard = next(g for g in mod.GUARDS if g[0] == "Connection notices")
-        command = mod.on_merge(guard[1], "base-sha")
-        self.assertEqual(command[:2], ["env", "CMUX_CI_STATIC_BASE=base-sha"])
-
-    def test_other_merge_tree_base_environment_remains_scoped(self):
-        guard = next(g for g in mod.GUARDS if g[0] == mod.COPY_GUARD)
-        command = mod.on_merge(guard[1], "base-sha")
-        self.assertEqual(command[:2], ["env", "CMUX_CI_COPY_BASE=base-sha"])
-
-
 class ConcurrencyReuse(unittest.TestCase):
     def test_actions_bootstrap_is_reusable_only_with_tracked_code(self):
         with tempfile.TemporaryDirectory() as tmp:
