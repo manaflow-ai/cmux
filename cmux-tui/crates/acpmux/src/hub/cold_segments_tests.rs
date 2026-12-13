@@ -294,27 +294,28 @@ fn a_growing_chats_store_stays_under_its_bound_with_its_cold_copies_compressed()
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");
     let hub = hub(Box::new(LocalStore::new(sessions.clone(), SEGMENT).unwrap()));
-    hub.store.save(&meta("w")).unwrap();
-    let dir = hub.store.session_path("w").unwrap();
+    // Its own id: the store watch (`session_store::shared`) is one per process.
+    hub.store.save(&meta("grows")).unwrap();
+    let dir = hub.store.session_path("grows").unwrap();
     let mut seq = 0;
     let mut readings = Vec::new();
     for round in 1..=6 {
         for _ in 0..400 {
             seq += 1;
-            hub.store.append("w", &prompt(seq)).unwrap();
+            hub.store.append("grows", &prompt(seq)).unwrap();
         }
         hub.store.flush().unwrap();
         let mut prompts = 0u64;
         hub.store
-            .scan_kinds("w", &["user_message"], &mut |_| {
+            .scan_kinds("grows", &["user_message"], &mut |_| {
                 prompts += 1;
                 true
             })
             .unwrap();
         assert_eq!(prompts, seq - seq / 10, "round {round}");
-        hub.session_store_pass_of(vec!["w".into()], 1, true);
+        hub.session_store_pass_of(vec!["grows".into()], 1, true);
         let (store, _) = crate::session_store::measure(Some(&dir), &root.path().join("no-bg"));
-        let raw = log_bytes(hub.store.as_ref(), "w");
+        let raw = log_bytes(hub.store.as_ref(), "grows");
         readings.push((round, store, raw));
     }
     for (round, store, raw) in &readings {
@@ -323,17 +324,17 @@ fn a_growing_chats_store_stays_under_its_bound_with_its_cold_copies_compressed()
             *store as f64 / *raw as f64
         );
     }
-    assert!(cold(&sessions, "w") > 10, "{} cold segments", cold(&sessions, "w"));
+    assert!(cold(&sessions, "grows") > 10, "{} cold segments", cold(&sessions, "grows"));
     for (round, store, raw) in readings.iter().skip(1) {
         assert!(
             (*store as f64) < 0.75 * *raw as f64,
             "round {round}: store {store} bytes past 0.75x its raw log of {raw}"
         );
     }
-    assert_eq!(all(hub.store.as_ref(), "w"), (1..=seq).map(prompt).collect::<Vec<_>>());
+    assert_eq!(all(hub.store.as_ref(), "grows"), (1..=seq).map(prompt).collect::<Vec<_>>());
     let mut prompts = Vec::new();
     hub.store
-        .scan_kinds("w", &["user_message"], &mut |r| {
+        .scan_kinds("grows", &["user_message"], &mut |r| {
             prompts.push(r);
             true
         })
