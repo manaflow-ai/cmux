@@ -13,8 +13,7 @@ struct HistoryRestorer {
 
     /// Runs the entry's primary action, opening pages according to the requested disposition.
     func open(_ entry: HistoryEntry, newTab: Bool = false, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
-        // From a top page (History on top): the entry opens in the window's workspace.
-        let leftPage = TopPages.leave(services)
+        let leftPage = entry.payload.isPage ? false : TopPages.leave(services)
         switch entry.payload {
         case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage, click: click)
         case .location(let location, _):
@@ -27,12 +26,12 @@ struct HistoryRestorer {
 
     func openPage(_ text: String, profile: String?, newTab: Bool, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         guard let url = URL(string: text) else { return }
-        let leftPage = TopPages.leave(services)
+        let clicked = BrowserHistoryEntryClick.opening(button: click.button, command: click.command, shift: click.shift) // only a middle or Cmd-click
+        let leftPage = clicked == nil ? TopPages.leave(services) : false
         let window = services.windows.active
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
         let selected = pane?.selectedTab.flatMap { $0.kind == .browser ? services.cache.existingBrowser($0.id)?.tab : nil }
         let page = selected ?? pane?.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first
-        let clicked = BrowserHistoryEntryClick.opening(button: click.button, command: click.command, shift: click.shift) // only a middle or Cmd-click
         switch BrowserHistoryPageRoute.of(newTab: newTab || leftPage, selectedBrowser: selected != nil, anyBrowser: page != nil, profile: profile, click: clicked) {
         case .loadInSelectedTab: selected?.load(url)
         case .request(let disposition): if profile == nil, let page { services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
