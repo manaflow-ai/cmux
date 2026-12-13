@@ -284,6 +284,26 @@ fn acp_update(event: &Value) -> Option<String> {
     Some(Message::notification(method::SESSION_UPDATE, params).to_line())
 }
 
+// Compact JSON-RPC lines start with '{'. Use JSON whitespace so the durable gate can
+// still parse the reply (e.g. to replace it with a disk-full error). Only the server
+// marks a status reply, while it knows the method, never by inspecting a client's id.
+const STATUS: char = '\t';
+
+pub(super) fn mark_status(
+    transport: &Transport,
+    reply_to: Option<&str>,
+    msg: &Message,
+    mut line: String,
+) -> String {
+    if reply_to == Some(method::MUX_STATUS)
+        && matches!(msg, Message::Response { .. })
+        && matches!(transport, Transport::LocalStream { filtered: true, .. })
+    {
+        line.insert(0, STATUS);
+    }
+    line
+}
+
 /// A sender in front of `out`, for a restored connection: the replies to its replay never reach
 /// the client; the records of each attach page go out as notifications once every reply is in,
 /// then what the connection queued meanwhile, then everything as it comes. A reply that is an
@@ -301,9 +321,18 @@ pub(super) fn filter(
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
         while !waiting.is_empty() {
-            let Ok(Some(line)) = tokio::time::timeout_at(until, rx.recv()).await else {
+            let Ok(Some(mut line)) = tokio::time::timeout_at(until, rx.recv()).await else {
                 return;
             };
+            // Daemon status has no stream position. An attach can wait on host adoption
+            // while the client already needs to know which daemon owns its socket.
+            if line.starts_with(STATUS) {
+                line.remove(0);
+                if out.send(line).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             if !line.contains("\"cst1:") {
                 if held.len() >= HELD_MAX {
                     return;
@@ -367,8 +396,10 @@ pub(super) fn filter(
                 return;
             }
         }
-        while let Some(line) = rx.recv().await {
-            if repeated(&line, &through) {
+        while let Some(mut line) = rx.recv().await {
+            if line.starts_with(STATUS) {
+                line.remove(0);
+            } else if repeated(&line, &through) {
                 continue;
             }
             if out.send(line).await.is_err() {
