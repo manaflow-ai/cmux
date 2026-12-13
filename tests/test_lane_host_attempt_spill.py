@@ -3,7 +3,7 @@
 
 Migrated credential-free jobs use the gate/overflow switch. The legacy status
 job keeps its rerun switch, and the credentialed Hot Verify jobs keep the owned
-lane hosts on every attempt for first-party runs.
+agent hosts on every attempt for first-party runs.
 """
 
 from __future__ import annotations
