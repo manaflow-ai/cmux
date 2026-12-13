@@ -1213,6 +1213,7 @@ public final class AgentPaneModel {
     func adoptSession(_ id: String) {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
+        bootPaint.reset()
         sessionId = id
         // The reservation stays this pane's only for the empty chat it was made for (a reserve that went before
         // the host adopted that chat); another chat leaves it to the page's release.
