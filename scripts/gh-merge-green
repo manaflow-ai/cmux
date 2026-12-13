@@ -1975,7 +1975,9 @@ merge_lint_pause() {  # $1: first|last; waits out a running lint (its verdict fi
   until_s=$(( $(date +%s) + nap ))
   while [ "$(date +%s)" -lt "$until_s" ]; do
     if [ -n "$prefix" ]; then
-      verdict=$(compgen -G "${prefix}*.json" | head -n 1 || true)
+      # Only a verdict kept after this refusal: one kept before it was there for the judge to read already.
+      verdict=$(find "$(dirname "$prefix")" -maxdepth 1 -name "$(basename "$prefix")*.json" -newer "$merge_error_file" \
+        2>/dev/null | head -n 1 || true)
       if [ -n "$verdict" ]; then
         printf 'note: %s: the judge kept its lint verdict (%s); retrying now\n' "$ref" "$verdict" >&2
         return 0

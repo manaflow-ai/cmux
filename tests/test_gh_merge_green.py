@@ -3516,18 +3516,39 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         # out the whole nap (here 120 s).
         import time
         with tempfile.TemporaryDirectory() as kept:
-            (Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json").write_text('{"refusal": null}')
             refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            # The judge keeps the verdict a moment after it refused (a background writer, 4 s in, after the first refused try).
+            writer = subprocess.Popen(["sh", "-c", f"sleep 4; echo '{{\"refusal\": null}}' > '{verdict}'"])
             started = time.monotonic()
             result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
                                                     merge_error=refusal, merge_error_times=1,
                                                     extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "120"})
             took = time.monotonic() - started
+            writer.wait()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNotNone(merged)
         self.assertEqual(self.merge_calls(queries), 2, queries)
         self.assertIn("kept its lint verdict", result.stderr)
         self.assertLess(took, 60, result.stderr)
+
+    def test_a_verdict_kept_before_the_refusal_does_not_end_the_nap(self):
+        # review F1 on cmux#82475: a verdict file the judge already had when it refused is not a new verdict, so the
+        # retry still waits its nap instead of running back to back.
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            verdict.write_text('{"refusal": null}')
+            os.utime(verdict, (time.time() - 600, time.time() - 600))
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "6"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("kept its lint verdict", result.stderr)
+        self.assertGreaterEqual(took, 5, result.stderr)
 
     def test_checks_running_for_a_github_check_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
