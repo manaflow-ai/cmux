@@ -239,6 +239,7 @@ extension CEFRuntime {
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         tabsByBrowser[browser] = tab
+        windowOwners.registered(browser)
         drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
         tab.attach(browser: browser)
         accessibility.attached(browser)
@@ -266,6 +267,7 @@ extension CEFRuntime {
             orphans.closedUnregistered(browser)
             spareWindow.browserClosed(browser)
         }
+        windowOwners.closed(browser) // After its tab left `tabsByBrowser`.
         // The last live web page gone (closed or hibernated): the web spare's quiet period starts.
         if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)
@@ -284,20 +286,10 @@ extension CEFRuntime {
         // The journal's order of a close: Chromium's tab strip (removed, activated) against BEFORE_CLOSE.
         if kind == .removed || kind == .activated, let tab = tabsByBrowser[browser] { tab.host.lifecycleTrace.record(tab.id, "chromium-tab-\(kind)") }
         switch kind {
-        case .extensionActionsChanged, .inserted, .removed:
-            if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
-            // Only a tab whose actions may have changed reads them, the shown one at once (#32912).
-            extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { hosts.values.filter { $0.owns(window: window) } }
-            if kind == .extensionActionsChanged { extensionStores.refresh(window: window, browser: browser) }
-        case .extensionsChanged:
-            extensionStores.refresh(window: window, browser: browser)
-        case .extensionPopupClosed:
-            // `browser` is the window's active tab; the popup may have
-            // opened from another tab of the same window.
-            for tab in tabsByBrowser.values where tab.openExtensionPopup != nil || tab.browserID == browser {
-                if tab.browserID == browser || tab.host.owns(window: window) { tab.extensionPopupClosed() }
-            }
+        case .extensionActionsChanged, .inserted, .removed, .extensionsChanged, .extensionPopupClosed, .sidePanelChanged:
+            windowOwners.tabEvent(kind, browser: browser, window: window) // A tab strip changed, or one window's owners get it.
         case .windowDestroyed:
+            windowOwners.windowDestroyed(window)
             shutdownSequence?.windowDestroyed(remaining: value)
             shutdownProgressed()
         case .activated:
@@ -330,8 +322,6 @@ extension CEFRuntime {
             popupWindowCreated(window: window, browser: browser)
         case .popupWindowBounds:
             popupWindowBoundsChanged(window: window)
-        case .sidePanelChanged:
-            for host in hosts.values where host.owns(window: window) { host.visibleTab?.sidePanel.scheduleRefresh() }
         case .moved, .unknown:
             break
         }
