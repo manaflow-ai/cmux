@@ -27,7 +27,7 @@ gql_jq='.data.repository.pullRequest | [(.headRepository.nameWithOwner // "-"), 
 info="$(GH_BUDGET_WAIT_MAX_SECONDS=0 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq "$rest_jq" 2>/dev/null)" ||
   info="$(GH_BUDGET_WAIT_MAX_SECONDS=0 gh api graphql -f query="$gql" -f owner="$owner" -f name="$name" -F pr="$PR" --jq "$gql_jq" 2>/dev/null)" ||
   info="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq "$rest_jq")"
-IFS=$'\t' read -r head_repo live base_ref state draft merged_at merge_sha <<<"$info"
+IFS=$'\t' read -r head_repo live base_ref state draft merged_at merge_sha < <(printf '%s\n' "$info")
 ok=true
 # A merged pull request is looked at too, at its merged head: a look queued behind a busy gateway label
 # often starts after the merge, and `look again` runs after it (the worker takes a merged head on GitHub's

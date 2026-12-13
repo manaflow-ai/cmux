@@ -9,7 +9,7 @@ import Testing
 /// (`NSToolbarFullScreenWindow`) a child of the window. The overlay layer took it for a
 /// Chromium page and stayed in page mode (planes in the overlay panel, divider catcher panels,
 /// page syncs and order checks on every event) for as long as the window was in full screen.
-@MainActor @Suite(.serialized, .closesItsWindows) struct FullScreenTitlebarPageModeTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct FullScreenTitlebarPageModeTests {
     private func window() -> ShellWindow {
         _ = NSApplication.shared
         let window = ShellWindow(contentRect: CGRect(x: 200, y: 200, width: 800, height: 500), styleMask: [.titled, .resizable],

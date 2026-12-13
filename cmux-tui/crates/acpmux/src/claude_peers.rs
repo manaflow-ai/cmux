@@ -19,10 +19,15 @@
 //! Listing is on unless `agents.desktopSessions.enabled` is false in the settings file (Leo,
 //! 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins, at least the top visible
 //! ones/recent ones"): it reads the registry entry and the transcript, never a key or a token.
-//! Delivery into a Claude Code session is off unless the session itself asked for a name with
-//! `acpmux register NAME` (`hub/register.rs`: that one session is then bridged whatever the
-//! settings say), or `agents.desktopBridge.enabled` is true in the settings file (the peer key
-//! below). A listed session with neither is view only, and its row says so (`bridge.send`).
+//! A listed session takes messages under its own name, as Claude Code sessions take each
+//! other's (Leo, 2026-12-01: "well... can't they tho? cuz you can defo recieve messages from
+//! claude cli sessions. why cant they just/we just/acpmux/cmux just do that?"): with no
+//! registration, the delivery opens with the peer key Claude Code publishes for its peers
+//! ([`delivers`]), the key a Claude CLI session's own `SendMessage` uses. A session that
+//! registered (`acpmux register NAME`, `hub/register.rs`) is reached with its own token instead,
+//! whatever the settings say. `agents.desktopSessions.enabled` false turns listing and delivery
+//! off together; `agents.desktopBridge.enabled` true still adds the entrypoints it names. A
+//! listed session is view only (`bridge.send`) only while neither reaches it.
 //!
 //! Which token a delivery opens with. Claude Code documents the inbox for "a script or hook to
 //! post into a session" (code.claude.com/docs/en/cross-session-messaging, "The session's inbox
@@ -34,9 +39,9 @@
 //! each later delivery opens with it while the same process runs. The message line is the
 //! `{"type":"user","message":{"role":"user","content":...}}` line Claude Code's own `--debug` log
 //! prints for injecting into the inbox, the shape of its documented stream-json input. Without a
-//! registered token (the bridge setting's listing) the delivery opens with the peer key Claude
+//! registered token (a listed session, [`delivers`]) the delivery opens with the peer key Claude
 //! Code publishes beside the registry entry, as before: that file is not documented, so a chat
-//! only the setting bridged says so in `acpmux ls` (`bridge.token=peer-key`).
+//! reached that way says so in `acpmux ls` (`bridge.token=peer-key`).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -96,6 +101,15 @@ pub fn enabled() -> bool {
 pub fn listing_enabled() -> bool {
     let settings = crate::user_settings::read();
     bridge_on(&settings) || sessions_on(&settings)
+}
+
+/// Whether a listed Claude Code session takes a message with no registration, opened with the
+/// peer key its registry entry publishes: wherever it is listed. A Claude CLI session reaches
+/// the same session this way with its own `SendMessage`, so acpmux's senders do too (Leo,
+/// 2026-12-01: "why cant they just/we just/acpmux/cmux just do that?"). One read of the
+/// settings file.
+pub fn delivers() -> bool {
+    listing_enabled()
 }
 
 fn bridge_on(settings: &crate::user_settings::Settings) -> bool {
@@ -187,28 +201,34 @@ pub fn registry(config: &Path) -> PathBuf {
 
 /// The entry `path` names, when it is a `<pid>.json` whose process still runs.
 fn read_entry(path: &Path) -> Option<Peer> {
-    let stem = path.file_stem()?.to_str()?;
-    if path.extension()?.to_str()? != "json" || !stem.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+    scan_entry(path).ok().flatten()
+}
+
+/// An unreadable or torn record of a running process may be mid-write. Invalid identities and
+/// stale entries are complete exclusions, so they never keep the discovery timer running.
+fn scan_entry(path: &Path) -> Result<Option<Peer>, ()> {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return Ok(None) };
+    if path.extension().and_then(|s| s.to_str()) != Some("json")
+        || !stem.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(None);
     }
-    // A stale entry (its pid gone) is skipped before it is read: a busy machine keeps thousands.
-    let pid: u32 = stem.parse().ok()?;
+    let Ok(pid) = stem.parse::<u32>() else { return Ok(None) };
     if !crate::adopt_live::registered_runs(pid, None) {
-        return None;
+        return Ok(None);
     }
-    if std::fs::metadata(path).ok()?.len() > MAX_FILE {
-        return None;
+    if std::fs::metadata(path).map_err(|_| ())?.len() > MAX_FILE {
+        return Ok(None);
     }
-    let record: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let peer = parse_entry(&record)?;
-    // The entry names a message's sender (hub/desktop_bridge.rs): only while its process is the
-    // one that wrote it, never a later process under a reused pid.
-    (peer.pid.to_string() == stem
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(path).map_err(|_| ())?).map_err(|_| ())?;
+    let Some(peer) = parse_entry(&record) else { return Ok(None) };
+    Ok((peer.pid.to_string() == stem
         && crate::adopt_live::registered_proven(
             peer.pid,
             record.get("startedAt").and_then(Value::as_u64),
         ))
-    .then_some(peer)
+    .then_some(peer))
 }
 
 /// A registry record's fields (no liveness check).
@@ -229,8 +249,22 @@ pub fn parse_entry(record: &Value) -> Option<Peer> {
 /// Every live session registered in the store at `config`. Only `<pid>.json` entries whose pid
 /// runs are read; a crashed session's stale entry is skipped.
 pub fn live(config: &Path) -> Vec<Peer> {
-    let Ok(dir) = std::fs::read_dir(registry(config)) else { return Vec::new() };
-    dir.flatten().filter_map(|e| read_entry(&e.path())).collect()
+    scan(config).0
+}
+
+/// Live peers and whether a running process's entry is still being written.
+pub(crate) fn scan(config: &Path) -> (Vec<Peer>, bool) {
+    let Ok(dir) = std::fs::read_dir(registry(config)) else { return (Vec::new(), false) };
+    let mut peers = Vec::new();
+    let mut pending = false;
+    for entry in dir {
+        match entry.map_err(|_| ()).and_then(|e| scan_entry(&e.path())) {
+            Ok(Some(peer)) => peers.push(peer),
+            Ok(None) => {}
+            Err(()) => pending = true,
+        }
+    }
+    (peers, pending)
 }
 
 /// The live session registered under `pid` (`<pid>.json`), checked as [`live`] checks each.

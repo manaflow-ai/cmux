@@ -8,7 +8,7 @@ import { admitRequest, PROVIDER_PIN_HEADER, serveChat } from "./route.ts"
  * answer (JSON or SSE) is translated back. Agents that speak only this API (the Chief's native
  * engine, coding agents with a configurable base URL) can then use the router's models.
  *
- * Text and tools only: image and document blocks are refused (no cost bound), thinking blocks and
+ * Text, thinking and client tools only: image and document blocks are refused (no cost bound), and
  * server-side tools are dropped.
  */
 
@@ -55,6 +55,13 @@ const text = (v: unknown): string => {
   return ""
 }
 
+const reasoning = (v: Json): string => {
+  for (const key of ["reasoning_content", "reasoning", "thinking"]) {
+    if (typeof v[key] === "string" && v[key]) return v[key] as string
+  }
+  return ""
+}
+
 /** Messages request -> chat/completions body, or an error message. */
 export const toChat = (b: Json): Json | string => {
   const messages: Array<Json> = []
@@ -75,6 +82,7 @@ export const toChat = (b: Json): Json | string => {
     }
     if (!Array.isArray(m.content)) return "message content must be a string or an array of blocks"
     let body = ""
+    let thought = ""
     const calls: Array<Json> = []
     const results: Array<Json> = []
     for (const block of m.content as Array<Json>) {
@@ -94,6 +102,8 @@ export const toChat = (b: Json): Json | string => {
           results.push({ role: "tool", tool_call_id: splitToolId(String(block.tool_use_id ?? "")).id, content: (block.is_error ? "Error: " : "") + text(block.content) })
           break
         case "thinking":
+          thought += String(block.thinking ?? "")
+          break
         case "redacted_thinking":
           break
         default:
@@ -101,7 +111,7 @@ export const toChat = (b: Json): Json | string => {
       }
     }
     messages.push(...results)
-    if (m.role === "assistant") messages.push({ role: "assistant", content: body || null, ...(calls.length ? { tool_calls: calls } : {}) })
+    if (m.role === "assistant") messages.push({ role: "assistant", content: body || null, ...(thought ? { reasoning_content: thought } : {}), ...(calls.length ? { tool_calls: calls } : {}) })
     else if (body) messages.push({ role: "user", content: body })
   }
   const out: Json = { model: b.model, messages, max_tokens: b.max_tokens, stream: b.stream === true }
@@ -131,6 +141,8 @@ const fromChatJson = (j: Json, model: unknown): Json => {
   const choice = ((j.choices as Array<Json> | undefined)?.[0] ?? {}) as Json
   const msg = (choice.message ?? {}) as Json
   const content: Array<Json> = []
+  const thought = reasoning(msg)
+  if (thought) content.push({ type: "thinking", thinking: thought })
   if (typeof msg.content === "string" && msg.content) content.push({ type: "text", text: msg.content })
   for (const c of (msg.tool_calls as Array<Json> | undefined) ?? []) {
     const fn = (c.function ?? {}) as Json
@@ -146,7 +158,7 @@ const fromChatJson = (j: Json, model: unknown): Json => {
 }
 
 /**
- * chat/completions SSE -> Messages SSE (text and tool_use blocks; reasoning is dropped). Providers
+ * chat/completions SSE -> Messages SSE (thinking, text and tool_use blocks). Providers
  * send each tool call's deltas in order; an interleaved provider would split a call into two blocks.
  */
 const sseTranslator = (model: unknown) => {
@@ -154,7 +166,7 @@ const sseTranslator = (model: unknown) => {
   const dec = new TextDecoder()
   let pending = ""
   let started = false
-  let open: { index: number; kind: "text" | "tool"; tool?: number } | undefined
+  let open: { index: number; kind: "thinking" | "text" | "tool"; tool?: number } | undefined
   let next = 0
   let stop = "end_turn"
   let usage = { input_tokens: 0, output_tokens: 0 }
@@ -190,6 +202,15 @@ const sseTranslator = (model: unknown) => {
     if (j.usage) usage = usageOf(j.usage)
     for (const ch of (j.choices as Array<Json> | undefined) ?? []) {
       const d = (ch.delta ?? {}) as Json
+      const thought = reasoning(d)
+      if (thought) {
+        if (open?.kind !== "thinking") {
+          close(c)
+          open = { index: next++, kind: "thinking" }
+          send(c, "content_block_start", { index: open.index, content_block: { type: "thinking", thinking: "" } })
+        }
+        send(c, "content_block_delta", { index: open.index, delta: { type: "thinking_delta", thinking: thought } })
+      }
       if (typeof d.content === "string" && d.content) {
         if (open?.kind !== "text") {
           close(c)

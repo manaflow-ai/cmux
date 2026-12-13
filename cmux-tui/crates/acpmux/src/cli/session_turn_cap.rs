@@ -3,9 +3,9 @@
 //! wait for the next turn. With no flag it shows the cap; a write goes through
 //! `_acpmux/set_turn_cap`, which takes the person (the app or this socket), never an agent.
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};

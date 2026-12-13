@@ -1955,7 +1955,7 @@ fn every_checkpointer_hold_is_released_by_a_guard_bound_after_the_store() {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(crate::manifest_dir()).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
     // Built here, so this scan's own text is not an install.
@@ -2051,7 +2051,7 @@ fn every_test_wait_on_a_hold_is_bounded() {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(crate::manifest_dir()).join("src");
     let mut paths = Vec::new();
     sources(&root, &mut paths);
     paths.sort();
@@ -3327,7 +3327,7 @@ fn the_bounded_wait_scan_exempts_by_meaning_not_text_shape() {
 #[test]
 fn journal_store_forwards_every_local_store_override() {
     const DEFAULT_STANDS: &[&str] = &[];
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let root = crate::manifest_path("/src");
     let fns = |text: &str, from: &str| -> Vec<String> {
         let body = text.split(from).nth(1).unwrap_or_default();
         let body = body.split("\n}\n").next().unwrap_or_default();

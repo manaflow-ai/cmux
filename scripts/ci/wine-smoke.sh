@@ -71,14 +71,14 @@ check() { # name cmd...
 
 version_ok() { # exe: --version exits 0 and prints a version
   local out; out="$(wrun "$1" --version)" || { printf '%s\n' "$out"; return 1; }
-  printf '%s\n' "$out"; grep -Eq '[0-9]+\.[0-9]+' <<<"$out"
+  printf '%s\n' "$out"; grep -Eq '[0-9]+\.[0-9]+' < <(printf '%s\n' "$out")
 }
 
 remote_probe_refuses() { # the Windows runner's check: remote daemon commands fail clearly
   local out status
   set +e; out="$(wrun "$1" remote-probe --json)"; status=$?; set -e
   printf '%s\n' "$out"
-  [[ $status -eq 1 ]] && grep -Fq "remote daemon commands require Unix sockets" <<<"$out"
+  [[ $status -eq 1 ]] && grep -Fq "remote daemon commands require Unix sockets" < <(printf '%s\n' "$out")
 }
 
 core_tests() { # the Windows runner's long-path unit tests that Wine can run; each filter must run a test
@@ -88,7 +88,7 @@ core_tests() { # the Windows runner's long-path unit tests that Wine can run; ea
   local t=socket_start_lock_acquires_a_new_lock_file out
   out="$(wrun "$1" "$t")" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out"
-  grep -Eq 'test result: ok\. [1-9][0-9]* passed' <<<"$out" || { echo "$t: no test ran"; return 1; }
+  grep -Eq 'test result: ok\. [1-9][0-9]* passed' < <(printf '%s\n' "$out") || { echo "$t: no test ran"; return 1; }
 }
 
 relay_serves() { # exe: serve on loopback under Wine; Linux curl reads /healthz and upgrades /v1/relay
@@ -100,16 +100,16 @@ relay_serves() { # exe: serve on loopback under Wine; Linux curl reads /healthz 
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:$port/v1/relay" 2>/dev/null || true)"
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
   printf 'healthz: %s\nwebsocket upgrade: %s\n' "$body" "$code"; cat "$root/relay.log"
-  grep -Fq '"status":"ok"' <<<"$body" && [[ $code == 101 ]]
+  grep -Fq '"status":"ok"' < <(printf '%s\n' "$body") && [[ $code == 101 ]]
 }
 
-help_ok() { local out; out="$(wrun "$1" --help)" || { printf '%s\n' "$out"; return 1; }; printf '%s\n' "$out"; grep -q 'Usage\|usage\|OPTIONS' <<<"$out"; }
+help_ok() { local out; out="$(wrun "$1" --help)" || { printf '%s\n' "$out"; return 1; }; printf '%s\n' "$out"; grep -q 'Usage\|usage\|OPTIONS' < <(printf '%s\n' "$out"); }
 
 host_refuses() { # cmux-tui-host only runs under its daemon: without a bootstrap pipe it starts, then refuses
   local out status
   set +e; out="$(wrun "$1")"; status=$?; set -e
   printf '%s\n' "$out"
-  [[ $status -ne 0 ]] && grep -Fq "not a bootstrap pipe name" <<<"$out"
+  [[ $status -ne 0 ]] && grep -Fq "not a bootstrap pipe name" < <(printf '%s\n' "$out")
 }
 
 smoke() { # binary name dist tests

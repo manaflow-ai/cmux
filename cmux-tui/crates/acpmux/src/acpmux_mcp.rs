@@ -34,8 +34,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::output::{PromptId, last_replies};
 use crate::client::Client;
+use crate::output::{PromptId, last_replies};
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -70,8 +70,18 @@ const LS_MAX_LIMIT: usize = 500;
 /// The fields of a session `ls` answers with in `structuredContent`; `info` has the rest, and
 /// `detail: true` adds [`LS_DETAIL_FIELDS`]. The folder and time were a third of each row and
 /// the rows come newest first already.
-const LS_FIELDS: &[&str] =
-    &["name", "status", "title", "peer", "sessionId", "harness", "asOfMs", "via"];
+const LS_FIELDS: &[&str] = &[
+    "name",
+    "status",
+    "title",
+    "peer",
+    "sessionId",
+    "harness",
+    "asOfMs",
+    "via",
+    "agent_link",
+    "tab_link",
+];
 const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
@@ -104,6 +114,8 @@ mod machine;
 mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -118,13 +130,15 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_workspace_roster.rs"]
+mod workspace_roster;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
 pub(crate) fn tools() -> Value {
     let mut all = base_tools();
@@ -135,6 +149,7 @@ pub(crate) fn tools() -> Value {
         list.push(wrap_up::tool());
         list.push(settings_ask::tool());
         list.push(who_else::tool());
+        list.push(workspace_roster::tool());
         list.push(look::tool());
         list.extend(goal::tools());
         list.push(history::tool());
@@ -145,8 +160,10 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
         list.push(keep_warm::tool());
         list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -443,9 +460,7 @@ fn served_with(
                 // of its own env from a harness's, and the mark from the harness profile's env
                 // too (`agent/command.rs`), so only the runner's server can.
                 let sub = crate::subagent_call::of_call(&crate::config::home(), &session, &params)
-                    .or_else(|| {
-                        crate::cli::sender::subagent_of_this_process().map(|s| s.to_value())
-                    });
+                    .or_else(|| crate::sender::subagent_of_this_process().map(|s| s.to_value()));
                 if bg::TOOLS.contains(&name) {
                     let mut args = args;
                     // Every bg call names its caller: a start runs as it, and a list or stop
@@ -461,6 +476,9 @@ fn served_with(
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
                 }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
+                }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;
                 }
@@ -472,6 +490,9 @@ fn served_with(
                 }
                 if name == send_status::NAME {
                     return send_status::call(&daemon, &session, &args).await;
+                }
+                if name == workspace_roster::NAME {
+                    return workspace_roster::call(&daemon, &session, &args).await;
                 }
                 if name == who_else::NAME {
                     return who_else::call(&daemon, &session, &args).await;
@@ -546,6 +567,7 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
         machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
@@ -600,7 +622,7 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let params =
         json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
     let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
-    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+    let sent = crate::output::through_restart(daemon, deadline, |daemon, _resend| {
         let params = params.clone();
         async move { daemon.request(method::MUX_TEAM_SEND, params).await }
     })
@@ -1050,14 +1072,14 @@ pub(crate) async fn ls_via(
         }
     };
     let (mut all, far) =
-        match tokio::try_join!(local, async { Ok(crate::cli::ls_far::relay_rows().await) }) {
+        match tokio::try_join!(local, async { Ok(crate::ls_far::relay_rows().await) }) {
             Ok(rows) => rows,
             Err(e) => return refusal(e),
         };
     if !far.is_empty()
         && let Some(rows) = all.get_mut("sessions").and_then(Value::as_array_mut)
     {
-        crate::cli::send_relay::merge_rows(rows, far);
+        crate::send_relay::merge_rows(rows, far);
     }
     ls_result(&all, args)
 }
@@ -1119,7 +1141,7 @@ fn ls_result(all: &Value, args: &Value) -> Value {
     let slim: Vec<Value> = rows
         .iter()
         .map(|s| {
-            let row: serde_json::Map<String, Value> = LS_FIELDS
+            let mut row: serde_json::Map<String, Value> = LS_FIELDS
                 .iter()
                 .chain(extra)
                 .filter_map(|k| {
@@ -1128,6 +1150,11 @@ fn ls_result(all: &Value, args: &Value) -> Value {
                         .map(|v| ((*k).to_owned(), v.clone()))
                 })
                 .collect();
+            if !row.contains_key("agent_link")
+                && let Some(link) = crate::workspace_roster::summary_agent_link(s)
+            {
+                row.insert("agent_link".into(), Value::String(link));
+            }
             Value::Object(row)
         })
         .collect();

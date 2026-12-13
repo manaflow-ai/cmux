@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn temp(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -43,7 +45,7 @@ fn folder_fixture(name: &str) -> (PathBuf, Config) {
     std::fs::create_dir_all(folder.join("sub")).unwrap();
     let path = dir.join("fakefolder.toml");
     let text =
-        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{FAKE:?}]\n");
+        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{:?}]\n", fake());
     std::fs::write(&path, text).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let gate = folder_profiles::FolderGate {
@@ -301,4 +303,59 @@ fn cursor_example_profile_loads_as_an_acp_harness() {
     assert_eq!(profile.argv.last().map(String::as_str), Some("acp"));
     assert_eq!(meta.display_name.as_deref(), Some("Cursor"));
     assert_eq!(meta.auth.and_then(|a| a.login).as_deref(), Some("cursor-agent login"));
+}
+
+/// `cmux harness add --example kiro` (or `kiro-cli` / `kiro-code`) writes a profile
+/// that loads as an ACP harness running `kiro-cli acp`, signed in by `kiro-cli login`.
+#[test]
+fn kiro_example_profile_loads_as_an_acp_harness() {
+    let text = example("kiro").expect("a kiro example");
+    assert_eq!(example("kiro-cli"), Some(text));
+    assert_eq!(example("kiro-code"), Some(text));
+    let path = std::path::Path::new("/tmp/kiro.toml");
+    let (id, profile, meta, warnings) = crate::config::profiles::parse_profile_toml(
+        text,
+        path,
+        Some("kiro"),
+        crate::config::ProfileSource::UserFile,
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(id, "kiro");
+    assert_eq!(profile.kind, crate::config::HarnessKind::Acp);
+    assert_eq!(profile.argv.first().map(String::as_str), Some("kiro-cli"));
+    assert_eq!(profile.argv.last().map(String::as_str), Some("acp"));
+    assert_eq!(meta.display_name.as_deref(), Some("Kiro"));
+    assert_eq!(meta.icon.as_deref(), Some("kiro"));
+    assert_eq!(meta.auth.and_then(|a| a.login).as_deref(), Some("kiro-cli login"));
+}
+
+/// A `codex app-server` profile runs under the hub's Codex bridge at a real start, so the
+/// doctor speaks ACP through the same bridge. It sent ACP `session/new` straight to the
+/// app-server, which answered "unknown variant `session/new`", and every Codex doctor failed
+/// its session step while Codex chats ran (the move-to-Cloud matrix's Codex doctor check).
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_speaks_to_a_codex_app_server_through_the_bridge() {
+    let root = temp("doctor-codex-app-server");
+    let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
+    let codex = root.join("codex");
+    crate::test_exec::write_executable(
+        &codex,
+        format!("#!/bin/sh\nexec python3 '{app_server}' \"$@\"\n"),
+    );
+    let mut cfg: Config = serde_json::from_value(json!({
+        "store": {"mode": "memory"},
+        "harnesses": {"codex-fake": {
+            "argv": [codex.to_string_lossy(), "app-server"],
+            "family": "codex",
+            "env": {"CODEX_HOME": root.join("codex-home")},
+        }},
+    }))
+    .unwrap();
+    cfg.profile_sources = ProfileSources::none();
+    let report = doctor(&cfg, "codex-fake", &options(&[])).await;
+    for name in ["initialize", "session", "prompt"] {
+        assert_eq!(step(&report, name).status, StepStatus::Pass, "{}", report.text());
+    }
+    assert!(report.reply.as_deref().is_some_and(|r| r.contains("ok")), "{}", report.text());
 }

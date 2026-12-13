@@ -183,7 +183,7 @@ pub(super) trait Keychain: Sync {
 
 #[derive(PartialEq)]
 pub(crate) struct Grants<T> {
-    saved: Option<Value>,
+    saved: Option<Vec<u8>>,
     active_name: Option<String>,
     pub(crate) active: Option<T>,
     pub(crate) retired: Vec<(String, T)>,
@@ -488,51 +488,99 @@ impl<'a> Store<'a> {
 
     fn grants_locked<T: DeserializeOwned>(&self, id: &str) -> Result<Grants<T>, Error> {
         // Inventory must leave the legacy file and every Keychain grant intact until revocation.
+        // Disconnect stays best-effort when another build owns a Keychain item or when a restored
+        // index has no matching live grant, so a broken connection can always be removed locally.
+        // A locked Keychain still errors so the user can unlock and retry cleanly.
         let bytes = file(&self.path(id)?)?;
-        let saved = bytes.as_deref().map(decode::<Value>).transpose()?;
-        let indexed = saved.as_ref().filter(|index| index.get("keychain").is_some());
-        let active_name =
-            indexed.map(|index| generation(index).map(|g| account(id, g))).transpose()?;
-        let active =
-            if active_name.is_none() { bytes.as_deref().map(decode).transpose()? } else { None };
-        let mut grants = Grants { saved, active_name, active, retired: Vec::new() };
+        let saved_json = bytes.as_deref().and_then(|raw| decode::<Value>(raw).ok());
+        let indexed = saved_json.as_ref().filter(|index| index.get("keychain").is_some());
+        let expected_active_name =
+            indexed.and_then(|index| generation(index).ok().map(|g| account(id, g)));
+        let active = if indexed.is_none() {
+            bytes.as_deref().and_then(|raw| decode::<T>(raw).ok())
+        } else {
+            None
+        };
+        let mut grants = Grants { saved: bytes, active_name: None, active, retired: Vec::new() };
         let Some(keychain) = self.keychain else {
-            return if grants.active_name.is_some() {
-                Err(Error::ReauthRequired)
-            } else {
-                Ok(grants)
-            };
+            return Ok(grants);
         };
         let service = self.service();
-        let chatgpt_identity = grants
-            .saved
+        let chatgpt_identity = saved_json
             .as_ref()
             .filter(|_| self.provider == "chatgpt")
             .map(|index| metadata(self.provider, id, index));
-        let mut names = keychain.accounts(&service, id)?;
-        if let Some(name) = &grants.active_name
+        let mut names = match keychain.accounts(&service, id) {
+            Ok(names) => names,
+            Err(Error::KeychainLocked) => return Err(Error::KeychainLocked),
+            Err(err) => {
+                tracing::warn!(
+                    provider = self.provider,
+                    route = %id,
+                    error = err.code(),
+                    "skipping unreadable Keychain account inventory during disconnect"
+                );
+                Vec::new()
+            }
+        };
+        if let Some(name) = &expected_active_name
             && !names.contains(name)
         {
             names.push(name.clone());
         }
         for name in names {
-            let Some(bytes) = keychain.read(&service, &name)? else { continue };
-            let record: Value = decode(&bytes)?;
-            let active = grants.active_name.as_ref() == Some(&name);
+            let bytes = match keychain.read(&service, &name) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(Error::KeychainLocked) => return Err(Error::KeychainLocked),
+                Err(err) => {
+                    tracing::warn!(
+                        provider = self.provider,
+                        route = %id,
+                        account = %name,
+                        error = err.code(),
+                        "skipping unreadable Keychain grant during disconnect"
+                    );
+                    continue;
+                }
+            };
+            let Ok(record) = decode::<Value>(&bytes) else {
+                tracing::warn!(
+                    provider = self.provider,
+                    route = %id,
+                    account = %name,
+                    "skipping unreadable Keychain grant payload during disconnect"
+                );
+                continue;
+            };
+            let active = expected_active_name.as_ref() == Some(&name);
             match legacy_item_provider(&record) {
                 Some(provider) if provider == self.provider => {}
-                Some(_) if !active => continue,
-                _ => return Err(Error::Storage),
+                _ => continue,
             }
             if self.provider == "chatgpt"
                 && !chatgpt_identity
                     .as_ref()
                     .is_some_and(|index| same_chatgpt_account(index, &record))
             {
-                return Err(Error::ReauthRequired);
+                tracing::warn!(
+                    route = %id,
+                    account = %name,
+                    "skipping mismatched ChatGPT Keychain grant during disconnect"
+                );
+                continue;
             }
-            let record = serde_json::from_value(record).map_err(|_| Error::Storage)?;
+            let Ok(record) = serde_json::from_value(record) else {
+                tracing::warn!(
+                    provider = self.provider,
+                    route = %id,
+                    account = %name,
+                    "skipping undecodable Keychain grant during disconnect"
+                );
+                continue;
+            };
             if active {
+                grants.active_name = Some(name);
                 grants.active = Some(record);
             } else {
                 grants.retired.push((name, record));
@@ -552,11 +600,24 @@ impl<'a> Store<'a> {
         }
         if let Some(keychain) = self.keychain {
             let service = self.service();
+            let delete_best_effort = |name: &str| match keychain.delete(&service, name) {
+                Ok(()) => Ok(()),
+                Err(Error::KeychainOtherBuild) => {
+                    tracing::warn!(
+                        provider = self.provider,
+                        route = %id,
+                        account = %name,
+                        "ignoring other-build Keychain delete refusal during disconnect"
+                    );
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            };
             for (name, _) in &grants.retired {
-                keychain.delete(&service, name)?;
+                delete_best_effort(name)?;
             }
             if let Some(name) = &grants.active_name {
-                keychain.delete(&service, name)?;
+                delete_best_effort(name)?;
             }
         }
         remove_file(&self.path(id)?)
@@ -655,7 +716,7 @@ fn same_chatgpt_account(index: &Value, record: &Value) -> bool {
         index[key]
             .as_str()
             .is_some_and(|identity| !identity.is_empty() && record[key].as_str() == Some(identity))
-    }) && index.get("workspace") == Some(&json!(chatgpt_workspace(record)))
+    }) && index.get("workspace").and_then(Value::as_str) == chatgpt_workspace(record).as_deref()
 }
 
 fn chatgpt_workspace(record: &Value) -> Option<String> {

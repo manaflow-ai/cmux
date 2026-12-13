@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxSpinner
 import SwiftUI
-import UIKit
 
 private let theme = CmuxMobileTheme.standard
 
@@ -9,11 +8,12 @@ private let theme = CmuxMobileTheme.standard
 /// message, inline primary capsule, optional text CTA. Vertically centered.
 public struct EmptyState: View {
     let symbol: String
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey?
+    var title: Text
+    var message: Text?
     let primaryTitle: LocalizedStringKey?
     let isPrimaryLoading: Bool
     let primary: (() -> Void)?
+    let retry: (@MainActor () async -> Void)?
     let secondaryTitle: LocalizedStringKey?
     let secondary: (() -> Void)?
 
@@ -24,17 +24,33 @@ public struct EmptyState: View {
         primaryTitle: LocalizedStringKey? = nil,
         isPrimaryLoading: Bool = false,
         primary: (() -> Void)? = nil,
+        retry: (@MainActor () async -> Void)? = nil,
         secondaryTitle: LocalizedStringKey? = nil,
         secondary: (() -> Void)? = nil
     ) {
         self.symbol = symbol
-        self.title = title
-        self.message = message
+        self.title = Text(title)
+        self.message = message.map { Text($0) }
         self.primaryTitle = primaryTitle
         self.isPrimaryLoading = isPrimaryLoading
         self.primary = primary
+        self.retry = retry
         self.secondaryTitle = secondaryTitle
         self.secondary = secondary
+    }
+
+    /// Title and message already resolved (a localized format with a name in it), drawn as they are: a Mac's name
+    /// like `mac_mini_2` is not read as Markdown.
+    public init(
+        symbol: String,
+        verbatimTitle: String,
+        verbatimMessage: String? = nil,
+        primaryTitle: LocalizedStringKey? = nil,
+        primary: (() -> Void)? = nil
+    ) {
+        self.init(symbol: symbol, title: "", primaryTitle: primaryTitle, primary: primary)
+        self.title = Text(verbatim: verbatimTitle)
+        self.message = verbatimMessage.map { Text(verbatim: $0) }
     }
 
     public var body: some View {
@@ -43,13 +59,13 @@ public struct EmptyState: View {
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text(title)
+            title
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
             if let message {
-                Text(message)
+                message
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
                     .multilineTextAlignment(.center)
@@ -59,7 +75,9 @@ public struct EmptyState: View {
                 PrimaryCapsule(primaryTitle, size: .inline, isLoading: isPrimaryLoading, action: primary)
                     .padding(.top, 20)
             }
-            // No Retry: a failed load retries on its own (`AutoRetry`); the state says why.
+            if let retry {
+                RetryButton(action: retry).padding(.top, 20)
+            }
             if let secondaryTitle, let secondary {
                 TextCTA(secondaryTitle, action: secondary)
                     .padding(.top, primaryTitle == nil ? 20 : 12)
@@ -72,16 +90,17 @@ public struct EmptyState: View {
 }
 
 /// The shimmer sweep (SPEC 7.1): a 30% band moving left to right every 1.6 s.
-/// Static under Reduce Motion.
+/// Static under Reduce Motion and in a frozen picture (`cmuxMobileDrawsStill`).
 public struct ShimmerModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cmuxMobileDrawsStill) private var still
     @State private var phase: CGFloat = -0.3
 
     public init() {}
 
     public func body(content: Content) -> some View {
         content.overlay {
-            if !reduceMotion {
+            if !reduceMotion, !still {
                 GeometryReader { proxy in
                     LinearGradient(
                         colors: [.clear, theme.colors.shimmerBand.color, .clear],
@@ -108,77 +127,57 @@ extension View {
     public func cmuxMobileShimmer() -> some View { modifier(ShimmerModifier()) }
 }
 
-/// Skeleton rows, shown only after `delay` (250 ms, so a fast load never
-/// flashes; zero when the page's title is already drawn). Six rows max.
-///
-/// `.card` rows (title 60% x 14, subtitle 40% x 11, 60 pt, from the side
-/// margin) stand in for card-like rows (Setup's teams). `.plainList` rows are
-/// the plain lists' rows as they will draw (Workspaces): the bars start at the
-/// list's text column (`CmuxMobileListColumn`), line 1 is a title with its time
-/// trailing and line 2 a status line, each as tall as its text at the person's
-/// Dynamic Type size, with the rows' 10 pt insets and their hairline, so the
-/// rows that replace them land where the bars were (Leo, 2026-11-24: "i noticed
-/// the skeleton for this was a bit off on ios").
-///
-/// The caption says what loads ("Loading workspaces…") as the rows' spoken
-/// label; `captionPlacement` says whether it is also drawn, above the rows (it
-/// pushed them down a line, so the rows that replace them jumped) or under them.
+/// Skeleton rows matching list row geometry (title 60% x 14, subtitle 40% x 11),
+/// shown only after `delay` (250 ms, so a fast load never flashes; zero when
+/// the page's title is already drawn). Six rows max.
 public struct SkeletonList: View {
-    public enum Style: Equatable, Sendable {
-        case card
-        case plainList
-    }
-
-    public enum CaptionPlacement: Equatable, Sendable {
-        /// Spoken only: the rows sit where the list's rows will.
-        case spoken
-        case above
-        case below
-    }
-
     let rows: Int
     let leadingSquare: CGFloat?
     let delay: Duration
-    /// Says what loads ("Loading workspaces…"); nil keeps the plain "Loading".
+    /// Says what loads ("Loading workspaces…"), above the rows and as their
+    /// spoken label; nil keeps the plain "Loading".
     let caption: LocalizedStringKey?
-    let style: Style
-    let captionPlacement: CaptionPlacement
     @State private var isVisible = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.displayScale) private var displayScale
 
     public init(rows: Int = 6, leadingSquare: CGFloat? = nil, delay: Duration = CmuxMobileTheme.standard.motion.skeletonDelay,
-                caption: LocalizedStringKey? = nil, style: Style = .card, captionPlacement: CaptionPlacement = .above) {
+                caption: LocalizedStringKey? = nil) {
         self.rows = min(rows, 6)
         self.leadingSquare = leadingSquare
         self.delay = delay
         self.caption = caption
-        self.style = style
-        self.captionPlacement = captionPlacement
     }
-
-    /// Where a `.plainList` row's bars start: the list's text column.
-    static func plainTextLeading(_ size: DynamicTypeSize) -> CGFloat { CmuxMobileListColumn.plain(size).text }
-    /// Each `.plainList` row's insets, as the Workspaces cells' (`WorkspacesCollection.margins`).
-    static let plainRowInsets = CmuxMobileListRowMetrics.insets
-    /// A `.plainList` row's text block's least height (`WorkspaceRow`'s, with its status line).
-    static let plainRowMinHeight = CmuxMobileListRowMetrics.minHeight
-    /// The plain list's hairline ends this far from the trailing edge.
-    static let plainSeparatorTrailing = CmuxMobileListRowMetrics.separatorTrailing
-    /// Title widths, row by row, so the rows do not read as one repeated stamp.
-    static let plainTitleWidths: [CGFloat] = [0.5, 0.62, 0.42, 0.56, 0.47, 0.6]
-    static let plainStatusWidths: [CGFloat] = [0.72, 0.58, 0.66, 0.5, 0.7, 0.62]
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if captionPlacement == .above { captionText }
-            ForEach(0..<rows, id: \.self) { index in
-                switch style {
-                case .card: cardRow
-                case .plainList: plainRow(index)
-                }
+            if let caption {
+                Text(caption)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
             }
-            if captionPlacement == .below { captionText }
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    if let leadingSquare {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(theme.colors.surfaceRaised)
+                            .frame(width: leadingSquare, height: leadingSquare)
+                    }
+                    GeometryReader { proxy in
+                        VStack(alignment: .leading, spacing: 8) {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.colors.surfaceRaised)
+                                .frame(width: proxy.size.width * 0.6, height: 14)
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(theme.colors.surfaceRaised)
+                                .frame(width: proxy.size.width * 0.4, height: 11)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .center)
+                    }
+                }
+                .frame(height: 60)
+                .padding(.horizontal, theme.metrics.sideMargin)
+            }
         }
         .cmuxMobileShimmer()
         .opacity(isVisible || delay == .zero ? 1 : 0)
@@ -190,107 +189,10 @@ public struct SkeletonList: View {
         .accessibilityElement()
         .accessibilityLabel(caption.map { Text($0) } ?? Text("Loading"))
     }
-
-    @ViewBuilder private var captionText: some View {
-        if let caption {
-            Text(caption)
-                .font(style == .plainList ? theme.type.meta : theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .frame(maxWidth: .infinity, alignment: style == .plainList ? .leading : .center)
-                .padding(.leading, style == .plainList ? Self.plainTextLeading(typeSize) : 0)
-                .padding(.vertical, style == .plainList ? 10 : 12)
-        }
-    }
-
-    private var cardRow: some View {
-        HStack(spacing: 12) {
-            if let leadingSquare {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.cmuxMobileContentFill(.inset))
-                    .frame(width: leadingSquare, height: leadingSquare)
-            }
-            GeometryReader { proxy in
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.cmuxMobileContentFill(.inset))
-                        .frame(width: proxy.size.width * 0.6, height: 14)
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .fill(Color.cmuxMobileContentFill(.inset))
-                        .frame(width: proxy.size.width * 0.4, height: 11)
-                }
-                .frame(maxHeight: .infinity, alignment: .center)
-            }
-        }
-        .frame(height: 60)
-        .padding(.horizontal, theme.metrics.sideMargin)
-    }
-
-    /// One plain-list row: each line is its text's own line box (a hidden
-    /// `Text` in the row's font) with a bar in it, so the row is as tall as
-    /// the real one at every Dynamic Type size.
-    private func plainRow(_ index: Int) -> some View {
-        let leading = Self.plainTextLeading(typeSize)
-        let insets = Self.plainRowInsets
-        return GeometryReader { proxy in
-            let width = max(0, proxy.size.width - leading - insets.trailing)
-            VStack(alignment: .leading, spacing: CmuxMobileListRowMetrics.lineSpacing) {
-                HStack(spacing: 8) {
-                    bar(font: theme.type.rowTitle.weight(.semibold), fraction: 0.55,
-                        width: width * Self.plainTitleWidths[index % Self.plainTitleWidths.count])
-                    Spacer(minLength: 8)
-                    bar(font: theme.type.meta, fraction: 0.6, width: 26)
-                }
-                bar(font: theme.type.meta, fraction: 0.6,
-                    width: width * Self.plainStatusWidths[index % Self.plainStatusWidths.count])
-            }
-            .frame(width: width, alignment: .leading)
-            .frame(minHeight: Self.plainRowMinHeight, alignment: .center)
-            .padding(.top, insets.top)
-            .padding(.leading, leading)
-        }
-        .frame(height: plainRowHeight)
-        .overlay(alignment: .bottomLeading) {
-            Rectangle()
-                .fill(Color(uiColor: .separator))
-                .frame(height: 1.0 / max(1, displayScale))
-                .padding(.leading, leading)
-                .padding(.trailing, Self.plainSeparatorTrailing)
-        }
-    }
-
-    /// The row's height: its two lines (title, then status), at least
-    /// `plainRowMinHeight`, plus its insets.
-    private var plainRowHeight: CGFloat {
-        let title = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight
-        let meta = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits).lineHeight
-        return max(Self.plainRowMinHeight, ceil(title + 3 + meta)) + Self.plainRowInsets.top + Self.plainRowInsets.bottom
-    }
-
-    private var traits: UITraitCollection {
-        UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-    }
-
-    /// A bar as tall as `fraction` of a line of `font`, centered in that line's box.
-    private func bar(font: Font, fraction: CGFloat, width: CGFloat) -> some View {
-        Text(verbatim: "Ag")
-            .font(font)
-            .hidden()
-            .frame(width: width, alignment: .leading)
-            .overlay {
-                GeometryReader { line in
-                    let height = max(8, line.size.height * fraction)
-                    RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-                        .fill(Color.cmuxMobileContentFill(.inset))
-                        .frame(width: width, height: height)
-                        .frame(maxHeight: .infinity, alignment: .center)
-                }
-            }
-    }
 }
 
 /// Inline failure card (SPEC 7.3): `bg` with a 1 pt `separator` stroke, radius
-/// 20, symbol + title + body, then a large primary capsule. The capsule is a step the person
-/// takes (sign in, choose); a reload is never one: loads retry on their own (`AutoRetry`).
+/// 20, symbol + title + body, then a large primary capsule.
 public struct FailureCard: View {
     let symbol: String
     let title: LocalizedStringKey
@@ -299,7 +201,7 @@ public struct FailureCard: View {
     let isLoading: Bool
     let action: () -> Void
 
-    public init(symbol: String = "exclamationmark.triangle", title: LocalizedStringKey, message: LocalizedStringKey, actionTitle: LocalizedStringKey, isLoading: Bool = false, action: @escaping () -> Void) {
+    public init(symbol: String = "exclamationmark.triangle", title: LocalizedStringKey, message: LocalizedStringKey, actionTitle: LocalizedStringKey = "Retry", isLoading: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
         self.title = title
         self.message = message
@@ -333,10 +235,46 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     public let id = UUID()
     public let symbol: String?
     public let text: String
+    /// A second line under `text`: why, in plain words.
+    public let detail: String?
+    /// One button beside the text (Retry). A toast with one stays up longer and a tap on its
+    /// text doesn't dismiss it.
+    public let action: Action?
+    /// It holds something the person would lose (unsent text): it stays until they act on it or
+    /// dismiss it, instead of going after `lifetime`.
+    public let staysUntilDismissed: Bool
+    /// How long it stays, when its caller knows better than the default (`lifetime`): a line that
+    /// says why the screen moved stays long enough to read it.
+    public let shownFor: Duration?
 
-    public init(symbol: String? = nil, text: String) {
+    public struct Action: Sendable, Hashable {
+        public let title: String
+        public let run: @MainActor @Sendable () -> Void
+        private let id = UUID()
+
+        public init(_ title: String, run: @escaping @MainActor @Sendable () -> Void) {
+            self.title = title
+            self.run = run
+        }
+
+        public static func == (lhs: Action, rhs: Action) -> Bool { lhs.id == rhs.id }
+        public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil,
+                staysUntilDismissed: Bool = false, shownFor: Duration? = nil) {
         self.symbol = symbol
         self.text = text
+        self.detail = detail
+        self.action = action
+        self.staysUntilDismissed = staysUntilDismissed
+        self.shownFor = shownFor
+    }
+
+    /// How long it stays up: long enough to read a reason and reach its button.
+    public var lifetime: Duration {
+        if let shownFor { return shownFor }
+        return action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3)
     }
 }
 
@@ -345,30 +283,59 @@ extension View {
     /// y - 12. It takes its own room: the content below (a list) is inset
     /// by the banner's height at every text size, so it covers nothing (R2-4).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
-    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
+    ///
+    /// SwiftUI content gets the room as a safe-area inset. A UIKit list that runs under the bars
+    /// (`ignoresSafeArea`, the Workspaces list) ignores that inset too; it reads the slot's height
+    /// from `\.cmuxMobileBannerInset` and carries it with ``BannerContentInset``.
+    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil,
+                                 onDismiss: (() -> Void)? = nil) -> some View {
+        modifier(BannerSlot(state: state, retry: retry, onDismiss: onDismiss))
     }
 
-    /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
-    public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>) -> some View {
-        overlay(alignment: .top) { ToastHost(toast: toast) }
+    /// Shows a toast for 3 s under the screen's navigation bar and a page's top banner
+    /// (``ToastTopEdge``), or the top safe area without either. One at a time; newest replaces.
+    /// `screen` names what is on screen under it (a tab, a stack's depth): when it changes while a
+    /// toast stays up, the toast moves under the new screen's bar.
+    public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>, screen: AnyHashable? = nil) -> some View {
+        overlay(alignment: .top) { ToastHost(toast: toast, screen: screen) }
+    }
+}
+
+/// A page's notice (``PageNotice``) as its screen's top toast, over the page: the connection
+/// banner's look and dismissal, which ``View/cmuxMobileBanner(_:retry:)`` shows taking its own
+/// room above a list. A dismissal hides it until it changes and runs the notice's `dismiss`.
+public struct ConnectionToast: View {
+    let notice: PageNotice?
+
+    public init(_ notice: PageNotice?) {
+        self.notice = notice
+    }
+
+    public var body: some View {
+        BannerHost(state: notice?.state, retry: notice?.action, onDismiss: notice?.dismiss)
     }
 }
 
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a
 /// dismissed state stays hidden until the state changes (to no banner, or to another one).
-private struct BannerHost: View {
+struct BannerHost: View {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
+    let onDismiss: (() -> Void)?
     @State private var dismissed: ConnectionBannerState?
 
     var body: some View {
         ZStack {
             if let state, state != dismissed {
                 ConnectionBanner(state, retry: retry)
+                    // The app's top toast starts under it (ToastTopEdge), never over it.
+                    .background { TopBannerMark().allowsHitTesting(false) }
                     .cmuxMobileDismissibleToast(entry: .top, announcement: state.text,
                                                tapDismisses: !(state.offersRetry && retry != nil)) {
-                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { dismissed = state }
+                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) {
+                            dismissed = state
+                            onDismiss?()
+                        }
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 8)
@@ -398,34 +365,94 @@ enum BannerDismissal {
 /// is never serialized, so the descriptor stays inside CmuxMobileDesign.
 private struct ToastHost: View {
     @Binding var toast: CmuxMobileToast?
+    /// What is on screen under the toast (``View/cmuxMobileToast(_:screen:)``).
+    let screen: AnyHashable?
+    /// Where the current toast starts below the host's top (``ToastTopEdge``): under the screen's
+    /// navigation bar and a page's top banner, never on the bar's row over its title and buttons.
+    /// The toast shows once its own inset is measured.
+    @State private var placement: Placement?
+
+    private struct Placement: Equatable {
+        let id: UUID
+        let inset: CGFloat
+    }
 
     var body: some View {
         ZStack {
-            if let value = toast {
-                HStack(spacing: 8) {
-                    if let symbol = value.symbol { Image(systemName: symbol) }
-                    Text(value.text)
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(minHeight: 36)
-                .cmuxMobileFloatingGlass(in: .capsule)
-                .padding(.top, 8)
-                .transition(.opacity.combined(with: .offset(y: -12)))
-                .id(value.id)
-                .task(id: value.id) {
-                    try? await Task.sleep(for: .seconds(3))
-                    if toast?.id == value.id { toast = nil }
-                }
-                // Swipe up or sideways (it came from the top), or tap; VoiceOver: Dismiss.
-                .cmuxMobileDismissibleToast(entry: .top, announcement: value.text) {
-                    if toast?.id == value.id { toast = nil }
-                }
+            if let value = toast, let placement, placement.id == value.id {
+                card(value)
+                    .padding(.top, 8 + placement.inset)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity.combined(with: .offset(y: -12)))
+                    .id(value.id)
+                    .task(id: value.id) {
+                        guard !value.staysUntilDismissed else { return }
+                        try? await Task.sleep(for: value.lifetime)
+                        if toast?.id == value.id { toast = nil }
+                    }
+                    // Swipe up or sideways (it came from the top), or tap; VoiceOver: Dismiss.
+                    .cmuxMobileDismissibleToast(entry: .top, announcement: [value.text, value.detail].compactMap { $0 }.joined(separator: ". "),
+                                               tapDismisses: value.action == nil) {
+                        if toast?.id == value.id { toast = nil }
+                    }
             }
         }
+        .background(alignment: .top) {
+            ToastTopProbe(toastID: toast?.id, screen: screen) { id, inset in placement = Placement(id: id, inset: inset) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: toast)
+        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: placement)
+    }
+
+    /// One line in a capsule; with a reason or a button, a card: the text, its reason under it,
+    /// the button on the right (as the connection banner's Retry).
+    @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
+        if value.detail == nil, value.action == nil {
+            HStack(spacing: 8) {
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
+                Text(value.text)
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .glassEffect(.regular, in: .capsule)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(value.text)
+                    if let detail = value.detail {
+                        Text(detail)
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                            .accessibilityIdentifier("toast.detail")
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let action = value.action {
+                    Button(action.title) {
+                        if toast?.id == value.id { toast = nil }
+                        action.run()
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .fixedSize()
+                    .accessibilityIdentifier("toast.action")
+                }
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .glassEffect(.regular, in: .rect(cornerRadius: theme.metrics.cardRadius, style: .continuous))
+            .accessibilityElement(children: .contain)
+        }
     }
 }
 

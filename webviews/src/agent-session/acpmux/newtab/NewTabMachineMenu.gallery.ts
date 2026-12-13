@@ -105,7 +105,7 @@ export default agentPaneEntry({
       play: openWhere,
     },
     "where-signed-out": {
-      note: "Where open, signed out: still This Mac, Cloud and Another machine. Cloud signs in on Send; Sign in for Cloud is on the right-click menu, never a second Cloud row.",
+      note: "Where open, signed out: still This Mac, Cloud and Another machine. Cloud's second line reads Sign in for Cloud and a pick signs in; never a second Cloud row.",
       ready: newTab(),
       snapshot: noChat([], { listedSessions: true }),
       native: signedOut,
