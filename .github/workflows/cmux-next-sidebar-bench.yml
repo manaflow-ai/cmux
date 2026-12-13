@@ -36,11 +36,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-sidebar-bench
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   bench-fleet:
     name: sidebar benches with Chiefs (build fleet)
