@@ -57,8 +57,8 @@ mod outage;
 #[path = "pacing_ranks.rs"]
 mod ranks;
 pub(crate) use ranks::STARVE_AFTER;
-use ranks::{ABSOLUTE_RANKS, GUARD_MAX, GUARD_PART, Holders, VTIME_SCALE, rank_of, weight_of};
-pub use ranks::{STRICT_RANKS, UNRANKED};
+pub use ranks::{ABSOLUTE_RANKS, STRICT_RANKS, UNRANKED};
+use ranks::{GUARD_MAX, GUARD_PART, Holders, VTIME_SCALE, rank_of, weight_of};
 
 /// Pacing gain over the measured rate (the usual slow-start pacing ratio).
 const GAIN: f64 = 2.0;

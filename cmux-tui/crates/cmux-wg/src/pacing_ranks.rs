@@ -109,6 +109,9 @@ impl Pacer {
         }
     }
 
+    /// The guard's share in percent; 0: the holding rank is strictly first.
+    pub(crate) fn set_guard_share(&mut self, _percent: u64) {}
+
     /// What holds connections for rank now; nothing when no rank is set.
     pub(super) fn holders(&self) -> Holders {
         let mut holders = Holders { guard: self.guard, ..Holders::default() };
