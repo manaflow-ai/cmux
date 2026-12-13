@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn broker_streams_classify_before_the_circuit_opens() {
+    use crate::hub_carrier::{CircuitLane, CircuitService};
+    let broker = CircuitService::LaneGhBroker;
+    let lane = |first: &[u8]| CircuitLane::of(broker).for_stream(broker, first);
+    assert_eq!(lane(b""), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"ping\",\"check_push\":false}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"call\",\"tool\":\"now_keys\"}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"fleet_git_pipe\"}\nPACK"), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"fetch"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"push"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"unknown"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"cal"#), CircuitLane::Bulk);
+    assert!(!CircuitLane::Bulk.can_borrow_cheap(broker));
+    assert!(CircuitLane::Bulk.can_borrow_cheap(CircuitService::TransferSource));
+    assert_eq!(
+        CircuitLane::Cheap.for_stream(CircuitService::Acpmux, b"opaque"),
+        CircuitLane::Cheap
+    );
+}
+
+#[test]
+fn broker_streams_ping_can_open_during_a_stalled_git_dial() {
+    use crate::hub_carrier::{CircuitLane, CircuitService, mux::KeptCircuits};
+    let circuits = KeptCircuits::default();
+    let broker = CircuitService::LaneGhBroker;
+    let slot =
+        |early: &[u8]| circuits.slot("peer", CircuitLane::of(broker).for_stream(broker, early));
+    let git = slot(br#"{"op":"fleet_git_pipe"}"#);
+    let _opening = git.try_lock().expect("the git dial owns its circuit");
+    assert!(slot(br#"{"op":"call","tool":"fetch"}"#).try_lock().is_err());
+    assert!(slot(br#"{"op":"ping"}"#).try_lock().is_ok());
+    assert!(slot(b"").try_lock().is_ok());
+}
+
 fn book() -> Vec<(String, String)> {
     vec![
         ("a".repeat(44), "gcp-agent-lane-10".to_owned()),

@@ -686,8 +686,9 @@ job = "linux"
 # its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
 land_gate = true
 # 22 s on the pool (11-28), the main tip fetched at depth 1. A red file runs again on the base (new_red_only.sh), so the
-# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12).
-timeout = 300
+# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12), and past
+# 300 s on cmux#81535's pr pipeline (12-13: test_ci_owned_pool_sources.py took 141 s on the head and again on the base).
+timeout = 600
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
@@ -710,10 +711,16 @@ inputs = [
 # touched a workflow (cmux#81354, cmux#81601, 12-12), none of which added it.
 run = '''
 status=0
+unknown=0
 # Each path written out: tests/test_ci_step_table.py finds the land gate that runs tests/test_ci_runner_set.py by it.
 for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py tests/test_ci_paid_queue_pin.py; do
-  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t" || status=1
+  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t"
+  rc=$?
+  # 75: the base re-run ran out of time, so whether the base shares the red is unknown (new_red_only.sh printed its
+  # `ci-step: no verdict:` line). Not this change's red: the step ends with no verdict unless another file is red.
+  if (( rc == 75 )); then unknown=1; elif (( rc != 0 )); then status=1; fi
 done
+(( status == 0 && unknown == 1 )) && exit 75
 exit "$status"
 '''
 

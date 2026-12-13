@@ -930,6 +930,22 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
                 return True
         return False
 
+    def redact(text):
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        return re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)[:120]
+
+    def folder_controls(seen):
+        # What the composer drew where the folder should be: the Folder button and any row with a path or the
+        # folder's name. Runs 49053933893..49065691762 failed folder=False with nothing more to go on.
+        shown = []
+        for item in seen:
+            fields = texts(item)
+            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            if (button and any(f.startswith("Folder") for f in fields)) or any(
+                    "/" in f or target.name in f for f in fields):
+                shown.append([redact(f) for f in dict.fromkeys(fields)])
+        return shown[:6]
+
     def wait_for_folder(timeout, *, before_send):
         failure = RigFailure("no accessibility read for the Cloud folder")
 
@@ -945,6 +961,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             if not picker_open and folder_visible and (cloud_selected or not before_send):
                 return seen
             phase = "before send" if before_send else "after reply"
+            proof["folder_shown"] = folder_controls(seen)
             failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
                                      f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
