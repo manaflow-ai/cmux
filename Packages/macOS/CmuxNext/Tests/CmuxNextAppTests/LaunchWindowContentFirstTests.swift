@@ -51,4 +51,25 @@ struct LaunchWindowContentFirstTests {
         services.windows.presentDeferredLaunchWindowIfNeeded()
         #expect(presented.installed == [true], "the deferred launch window was not presented with its content installed")
     }
+
+    @Test func aLaunchWithoutDaemonSnapshotFallsBackToConnectingState() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        services.windows.deferLaunchPresentation = true
+        services.windows.deferredLaunchPresentationFallbackDelay = .milliseconds(10)
+        services.windows.launchWindowID = "deferred-launch-fallback"
+        let presented = Presented()
+        services.windows.onPresent = { controller in
+            presented.installed.append(controller.content != nil || controller.connectingView != nil)
+        }
+
+        let launch = services.windows.makeController(for: WindowRegistry.Window(id: "deferred-launch-fallback"))
+        defer { launch.window?.close() }
+        #expect(presented.installed.isEmpty, "the provisional launch controller was presented before the fallback deadline")
+
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(presented.installed == [true], "a missing daemon snapshot left the launch window hidden")
+    }
 }
