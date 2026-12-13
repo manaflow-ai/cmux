@@ -1,0 +1,30 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "annotation-editor-files",
+      "entry": "annotations.overlay",
+      "variant": "editor-files",
+      "width": 640,
+      "height": 320,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "default": ""
+      }
+    },
+    {
+      "name": "annotation-editor-edit-files",
+      "entry": "annotations.overlay",
+      "variant": "editor-edit-files",
+      "width": 640,
+      "height": 320,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "default": ""
+      }
+    }
+  ]
+}

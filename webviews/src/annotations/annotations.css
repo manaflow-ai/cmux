@@ -14,6 +14,9 @@
   --cv-annotation-marker: 25px;
   --cv-annotation-editor-radius: 22px;
   --cv-annotation-field-inset: 10px;
+  /* Attach sits 4 px left of Send (8 px in, 28 px wide); the field ends 8 px before Attach. */
+  --cv-annotation-attach-end: calc(8px + 28px + 4px);
+  --cv-annotation-field-end-attach: calc(8px + 28px + 4px + 28px + 8px);
   color: var(--agent-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif;
 }
@@ -256,6 +259,103 @@
 .cv-annotation-editor__submit:hover,
 .cv-annotation-editor__save:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+}
+/* Attach: the composer's paperclip, a quiet 28 px disc left of Send (a new comment) or after Delete. */
+.cv-annotation-editor__attach {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+  cursor: default;
+}
+.cv-annotation-editor__body > .cv-annotation-editor__attach {
+  position: absolute;
+  right: var(--cv-annotation-attach-end);
+  bottom: 8px;
+}
+.cv-annotation-editor[data-attaches] .cv-annotation-editor__field:not([data-mode="edit"]) {
+  right: var(--cv-annotation-field-end-attach);
+}
+.cv-annotation-editor__attach:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+/* The comment's files: one 28 px row of chips that scrolls sideways, 16 px in like the words. */
+.cv-annotation-editor__files {
+  display: flex;
+  flex-shrink: 0;
+  height: calc(28 * var(--ui-px, 1px));
+  margin-bottom: calc(8 * var(--ui-px, 1px));
+  align-items: center;
+  gap: calc(4 * var(--ui-px, 1px));
+  padding: 0 calc(28 * var(--ui-px, 1px)) 0 calc(16 * var(--ui-px, 1px));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  /* A chip past the box's right edge fades out there, so a longer row reads as one that scrolls sideways
+     and never as a chip the frame cut off. The 28 px of padding at its end keeps a row that fits clear
+     of the fade. */
+  mask-image: linear-gradient(to right, #000 calc(100% - 28 * var(--ui-px, 1px)), transparent);
+}
+.cv-annotation-editor__file {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: calc(28 * var(--ui-px, 1px));
+  max-width: calc(160 * var(--ui-px, 1px));
+  align-items: center;
+  gap: var(--ds-space-1, 4px);
+  padding: 0 var(--ds-space-1, 4px);
+  box-sizing: border-box;
+  border-radius: var(--ds-radius-lg, 8px);
+  background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
+  color: var(--agent-text);
+  font-size: var(--text-caption);
+}
+.cv-annotation-editor__file[data-reading] {
+  width: calc(48 * var(--ui-px, 1px));
+  opacity: 0.6;
+}
+.cv-annotation-editor__file-thumb {
+  width: calc(20 * var(--ui-px, 1px));
+  height: calc(20 * var(--ui-px, 1px));
+  flex-shrink: 0;
+  border-radius: calc(4 * var(--ui-px, 1px));
+  object-fit: cover;
+}
+.cv-annotation-editor__file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-annotation-editor__file-remove {
+  display: flex;
+  width: calc(20 * var(--ui-px, 1px));
+  height: calc(20 * var(--ui-px, 1px));
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+}
+.cv-annotation-editor__file-remove:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+.cv-annotation-editor__file-note {
+  flex-shrink: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */

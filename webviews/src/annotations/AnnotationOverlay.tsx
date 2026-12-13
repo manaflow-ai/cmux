@@ -5,10 +5,11 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Surface } from "../ui/surface/Surface";
+import { Tooltip } from "../ui/Tooltip";
 import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
@@ -24,6 +25,8 @@ const EDITOR_COLLAPSED = 44;
 const EDITOR_MAX_LINES = 4;
 /** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
 const EDITOR_FOOTER = 36;
+/** The comment's files: a 28 px row of chips, 8 under it (36), between the text and the buttons. */
+const EDITOR_FILES = 36;
 const GAP = 8;
 /** The toolbar's height and ring with room to spare: less room than this above the words puts it under them. */
 const TOOLBAR_ROOM = 36;
@@ -36,10 +39,10 @@ export type OverlayAnnotation = {
   id: string;
   annotation?: string;
   number?: number;
-  /** Files on the comment (a store with `attach`). */
+  /** Files on the comment (a store with `attach`): drawn as chips in the editor. */
   attachments?: readonly OverlayAttachment[];
 };
-/** A file on a comment: an image's bytes for its thumbnail. */
+/** A file on a comment, as the editor draws its chip: an image's bytes for its thumbnail. */
 export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
@@ -86,7 +89,8 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
-  /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
+  /** Reads `files` (picked, pasted or dropped on the editor) onto annotation `id`'s comment; the note
+   *  to show when some were refused. Absent: the editor takes no files. */
   attach?(id: string, files: File[]): Promise<string | undefined>;
   /** Takes file `attachmentId` off annotation `id`'s comment. */
   detach?(id: string, attachmentId: string): void;
@@ -672,8 +676,71 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const valueRef = useRef(value);
   useHighlight(hidden ? undefined : marker.range);
 
-  const footer = mode === "edit" ? EDITOR_FOOTER : 0;
+  const attaches = Boolean(store.attach);
+  const files = annotation.attachments ?? [];
+  const [reading, setReading] = useState(0);
+  const [note, setNote] = useState<string>();
+  const chooser = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
+  const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
   const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
+  const attach = (list: File[]) => {
+    if (!store.attach || !list.length) return;
+    setNote(undefined);
+    setReading((count) => count + list.length);
+    void store
+      .attach(annotation.id, list)
+      .catch(() => undefined)
+      .then((refused) => {
+        if (!mounted.current) return;
+        setReading((count) => Math.max(0, count - list.length));
+        setNote(refused);
+      });
+  };
+  const attachRef = useRef(attach);
+  // One remover for the editor's life, so the memoized file row is not drawn again per key typed.
+  const detachRef = useRef(store.detach);
+  useLayoutEffect(() => {
+    attachRef.current = attach;
+    detachRef.current = store.detach;
+  });
+  const annotationId = annotation.id;
+  const removeFile = useCallback((fileId: string) => detachRef.current?.(annotationId, fileId), [annotationId]);
+  // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
+  // sees it, so a drop here never lands in the prompt too.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node || !attaches) return;
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const own = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      own(event);
+      attachRef.current(Array.from(event.dataTransfer?.files ?? []));
+    };
+    node.addEventListener("dragenter", own);
+    node.addEventListener("dragover", own);
+    node.addEventListener("dragleave", own);
+    node.addEventListener("drop", drop);
+    return () => {
+      node.removeEventListener("dragenter", own);
+      node.removeEventListener("dragover", own);
+      node.removeEventListener("dragleave", own);
+      node.removeEventListener("drop", drop);
+    };
+  }, [attaches]);
 
   // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
   // below when one line has no room, inside the surface's band. The side comes from the one-line
@@ -786,13 +853,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // ⌘Return sends in both modes; an opened annotation also shows Send beside Save (Lucas, 2026-12-06:
   // "introduce send button to individual annotations (keep save there too)").
   const canSend = Boolean(store.send);
-  const sending = commandHeld && canSend;
+  // A file still being read is not on the comment yet: sending then would drop it.
+  const sendReady = canSend && reading === 0;
+  const sending = commandHeld && sendReady;
   return (
     <Surface
       role="card"
       ref={frame}
       className="cv-annotation-editor"
       data-mode={mode}
+      data-attaches={attaches ? "" : undefined}
       style={{ left, top, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
       // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {
@@ -801,6 +871,22 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       }}
     >
       <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
+        {attaches ? (
+          <input
+            ref={chooser}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              const picked = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              attach(picked);
+              focusField();
+            }}
+          />
+        ) : null}
         <textarea
           ref={field}
           className="cv-annotation-editor__field"
@@ -815,17 +901,28 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             setValue(event.target.value);
           }}
           onBlur={() => setCommandHeld(false)}
+          onPaste={(event) => {
+            // A pasted file or picture goes on the comment; pasted words stay the field's.
+            const pasted = Array.from(event.clipboardData?.files ?? []);
+            if (!attaches || !pasted.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            attach(pasted);
+          }}
           onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
           onKeyDown={(event) => {
             setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
             if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
+              if ((isMac ? event.metaKey : event.ctrlKey) && sendReady) sendNow();
               else save();
             }
           }}
         />
+        {mode === "create" && attaches ? (
+          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
+        ) : null}
         {mode === "create" ? (
           <Button
             bare
@@ -839,6 +936,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           </Button>
         ) : null}
       </div>
+      {filesRow ? (
+        <AttachmentRow
+          files={files}
+          reading={reading}
+          note={note}
+          remove={removeFile}
+          removeLabel={labels.removeAttachment}
+          readingLabel={labels.reading}
+        />
+      ) : null}
       {mode === "edit" ? (
         <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
           <Button
@@ -851,6 +958,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           >
             <Icon name="action.delete" size={16} />
           </Button>
+          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
           <span className="cv-annotation-editor__spacer" />
           <Button
             bare
@@ -872,7 +980,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             <Button
               bare
               className="cv-annotation-editor__send"
-              title={`${labels.send} ${modifier}⏎`}
+              title={reading ? (labels.stillReading ?? labels.send) : `${labels.send} ${modifier}⏎`}
+              disabled={!sendReady}
               onMouseDown={(event) => event.preventDefault()}
               onClick={sendNow}
             >
@@ -882,5 +991,101 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         </div>
       ) : null}
     </Surface>
+  );
+}
+
+/** The editor's attach button: the composer's attach glyph, a quiet 28 px disc. */
+function AttachButton({ label, onPick }: { label?: string; onPick: () => void }) {
+  return (
+    <Button
+      bare
+      className="cv-annotation-editor__attach"
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onPick}
+    >
+      <Icon name="composer.attach" size={16} />
+    </Button>
+  );
+}
+
+/** The comment's files: one row that scrolls sideways (any number keeps the editor's height), each a
+ *  chip with its thumbnail or file glyph, its name and an ×; a quiet chip per file still being read;
+ *  the note of what was refused. Drawn again only when its files change (not per key typed). */
+const AttachmentRow = memo(function AttachmentRow({
+  files,
+  reading,
+  note,
+  remove,
+  removeLabel,
+  readingLabel,
+}: {
+  files: readonly OverlayAttachment[];
+  reading: number;
+  note?: string;
+  remove: (id: string) => void;
+  removeLabel?: (name: string) => string;
+  readingLabel?: string;
+}) {
+  const removeRef = useRef(remove);
+  useLayoutEffect(() => {
+    removeRef.current = remove;
+  });
+  return (
+    <div className="cv-annotation-editor__files">
+      {/* visible-only-ok: at most MAX_ANNOTATION_ATTACHMENTS (10) files per annotation (annotationModel) */}
+      {files.map((file) => (
+        <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
+      ))}
+      {Array.from({ length: Math.min(reading, 10) }, (_, index) => (
+        <span
+          key={`reading-${index}`}
+          className="cv-annotation-editor__file"
+          data-reading=""
+          role="status"
+          aria-busy="true"
+          aria-label={readingLabel}
+        />
+      ))}
+      {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}
+    </div>
+  );
+});
+
+function AttachmentChip({
+  file,
+  remove,
+  removeLabel,
+}: {
+  file: OverlayAttachment;
+  remove: () => void;
+  removeLabel?: (name: string) => string;
+}) {
+  // The thumbnail's URL is made once per file, not per draw.
+  const thumb = useMemo(
+    () => (file.kind === "image" && file.data ? `data:${file.mimeType};base64,${file.data}` : undefined),
+    [file.kind, file.mimeType, file.data],
+  );
+  return (
+    <Tooltip label={file.name}>
+      <span className="cv-annotation-editor__file">
+        {thumb ? (
+          <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
+        ) : (
+          <Icon name="composer.attach" size={14} />
+        )}
+        <span className="cv-annotation-editor__file-name">{file.name}</span>
+        <Button
+          bare
+          className="cv-annotation-editor__file-remove"
+          aria-label={removeLabel?.(file.name)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={remove}
+        >
+          <Icon name="action.close" size={12} />
+        </Button>
+      </span>
+    </Tooltip>
   );
 }
