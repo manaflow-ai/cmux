@@ -1664,7 +1664,7 @@ mod repack;
 use repack::{Consolidate, after_fill, claim_repack, consolidation, pack_sizes};
 
 #[cfg(test)]
-mod tests {
+mod mirror_inline_tests {
     use super::*;
 
     #[test]

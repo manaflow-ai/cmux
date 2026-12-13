@@ -93,7 +93,7 @@ async fn a_consolidation_leaves_one_pack_and_counts_no_kept_one() {
     let n = packs(mirror.path()).len();
     assert!(n >= 3, "{n} packs");
     assert_eq!(pack_sizes(mirror.path()).len(), n);
-    Mirrors::consolidate(mirror.path(), Consolidate::Full).await;
+    Mirrors::consolidate(mirror.path(), Consolidate::Full, &crate::quiet::Host::SERVER).await;
     assert_eq!(packs(mirror.path()).len(), 1);
     assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
     // A pack with a `.keep` beside it is not counted as one git may rewrite.
