@@ -1237,14 +1237,6 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
-        case .output, .alternateScreen, .resetMirror, .detached:
-            // An attach's first event for the screen: its reset goes first.
-            showAttachReset()
-        case .columns, .rows, .historyRowsOmitted, .hybridFrame, .hybridFallback, .streamFellBehind,
-             .sameGridResize, .sizeState:
-            break
-        }
-        switch event {
         case .output(let data):
             #if DEBUG
             if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
