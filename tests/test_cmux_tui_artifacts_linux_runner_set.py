@@ -4,17 +4,19 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from blacksmith_linux_sizes import failover_label, size_label  # noqa: E402
+from blacksmith_linux_sizes import RUNNERS, failover_label, size_label  # noqa: E402
 from runs_on_labels import pool_members, resolve_labels, without_fork_branch  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -36,17 +38,28 @@ def pool_for_label(label: str) -> str:
     return f"linux_{re.search(r'[0-9]+', label).group()}"
 
 
+# cmux#79936: a busy job first reads its per-job split label, `fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job'] ||`.
+# The repository leaves CI_LINUX_SPLIT unset (as the overrides above), so the read is null and the route goes on to what
+# follows it; the evaluator cannot read a subscript, so the unset read is folded out here.
+SPLIT_READ = re.compile(r"fromJSON\(vars\.CI_LINUX_SPLIT \|\| '\{\}'\)\['[^']*'\] \|\| ")
+
+
+def readable(runs_on: str) -> str:
+    return SPLIT_READ.sub("", runs_on)
+
+
 def resolved(runs_on: str, owner: str, linux_runner: str, overflow: str, trusted: str,
              darwin_cross: str = "") -> set[str]:
     """Resolve the route through RUNNER_POOLS, keeping picker contexts silent."""
     return resolve_labels(
-        runs_on,
+        readable(runs_on),
         owner=owner,
         variables={
             "LINUX_RUNNER": [linux_runner],
             "CI_CLOUD_OVERFLOW_SAVED": [overflow],
             "CI_TRUSTED_RUNNER": [trusted],
             "LINUX_RUNNER_DARWIN_CROSS": [darwin_cross],
+            **UNSET_ROUTE_VARIABLES,
         },
         silent=("needs",),
     )
@@ -57,14 +70,19 @@ HOSTED = "ubuntu-24.04"
 # The one job with its own override: the Darwin cross-compile shadow.
 DARWIN_CROSS_JOB = "macos-cross-shadow"
 DARWIN_CROSS = "darwin-cross-pool"
+# The darwin cross build lane (cmuxterm-hq build-fleet/swift-linux-builder/lane-build-runners).
+DARWIN_CROSS_HOST = "cmux-need-l"
 # The remaining nightly publication jobs take this label on their first attempt.
-NIGHTLY = "cmux-gcp-nightly-x64"
-# The JIT-only nightly label (#47905): one job per VM, holding the nightly's App keys; it serves nightly runs only,
-# so no job of this workflow takes it (#48109; cmux-next.yml's push control jobs left it too:
-# tests/test_cmux_next_push_roots_on_nightly_jit.py).
-NIGHTLY_JIT = "cmux-gcp-nightly-jit-x64"
+NIGHTLY = "cmux-need-xl"
+# The JIT-only nightly label (#47905) runs trusted jobs in isolated one-job VMs.
+NIGHTLY_JIT = "cmux-need-secret-nightly"
+# The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
+# cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
+# rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
+NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits", "queued-leg-watch", "clear-linux-cross"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
+LANE_BUILD = "cmux-need-l"
 LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork
 # branch, every own-branch run takes cmux-linux.
@@ -73,13 +91,46 @@ ONE_LABEL_TAIL = "|| 'cmux-linux' }}"
 
 def one_label(name: str, runs_on: str) -> bool:
     return name in LINUX_LABEL_JOBS or runs_on.rstrip().endswith(ONE_LABEL_TAIL)
-NIGHTLY_TREE_JOBS = ("publish", "publish-tree", "mark-tree-commits")
-# RFD 0021 route by need: the essential nightly controls take the same attempt-1 pin, so no essential nightly job
+# publish left the nightly pin for its Blacksmith size (run 47627694623, 2026-12-06: its runner on
+# cmux-need-xl was lost 17 min in after every leg was green); it holds only R2 credentials.
+NIGHTLY_TREE_JOBS = ("publish-tree",)
+# Credentialed jobs whose runs-on line is marked `# frozen-label:` (tests/test_ci_linux_overflow_switch_read.py):
+# pinned to one Blacksmith label on purpose, so the overflow switch does not move them.
+FROZEN_LABEL_JOBS = {"publish"}
+# RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication")
-NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
-NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
+                        "stop-linux-legs-on-compile-red", "linux-retry-plan")
+# Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
+# feat-cmux-next's keep-feat-channel and supersede-feat-runs queued 25-31 min on cmux-linux behind PR gate jobs). Every
+# other one-label job of this workflow takes the same nightly pin; a re-run and any other branch keep cmux-linux.
+NIGHTLY_TAIL_JOBS = ("fixit-handoff", "record-input-pass", "publish-ref-notice", "sentry-dsyms",
+                     "rerun-deferred-commits", "publish-windows", "publish-tree-windows", "publish-tree-tested",
+                     "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+                     "sweep-commit-manifests", "sweep-pending-tree-notify", "sign-nightly-linux-release",
+                     "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
+                     "notify-unpublished-tree", "drop-build-artifacts")
+NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
+# Rerun-only repair of a non-required check that uses the shared pool on every ref (none since clear-linux-cross took
+# the trunk JIT arm).
+SHARED_POOL_DIAGNOSTICS: set[str] = set()
+# #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
+# The release path (release-next and each rc/* cut, cmux#80049 and #80094) takes the same pin.
+NIGHTLY_REFS = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
+                "|| github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' "
+                "|| startsWith(github.ref, 'refs/heads/rc/'))")
+NIGHTLY_ARM = NIGHTLY_REFS + " && 'cmux-need-xl' || "
+# #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
+OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
+# Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow
+# switch (#75561). Unset, each route takes the label the tests below name.
+UNSET_ROUTE_VARIABLES = {"CMUX_TUI_NIGHTLY_RUNNER": [""], "CMUX_TUI_PUBLISH_RUNNER": [""], "CI_OVERFLOW_LINUX": [""]}
+# cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
+# target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
+# #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
+NIGHTLY_JIT_ARM = NIGHTLY_REFS + " && 'cmux-need-secret-nightly' || "
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (
@@ -110,6 +161,11 @@ TRUSTED_RUNNER_VALUES = ("", "ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404")
 # job takes a preflight-sized runner, whether a lane-branch push is superseded. It reads the
 # one-minute control pool, RUNNER_POOLS.linux_2 (tests/test_cmux_tui_superseded_gate.py pins it).
 HOSTED_GATE_JOBS = ("push-gate",)
+# Mac jobs of this workflow, as .github/runners.json `macos_jobs` declares them. compile-check-fleet (#72187, #72981)
+# holds the gateway Mac; only its fork branch names ubuntu-24.04, which a manaflow-ai run never takes, so it is no
+# Linux route and has no Blacksmith Linux size.
+MAC_JOBS = frozenset(key.split("#", 1)[1] for key in json.loads(RUNNERS.read_text(encoding="utf-8"))["macos_jobs"]
+                     if key.startswith(f"{WORKFLOW.name}#"))
 
 
 def linux_routes() -> list[tuple[str, str]]:
@@ -120,7 +176,7 @@ def linux_routes() -> list[tuple[str, str]]:
         cells = workflow_jobs.runs_on_cells(job)
         if cells is None:
             raise AssertionError(f"{WORKFLOW.name}#{name}: runs-on has a matrix value nothing resolves")
-        if name in HOSTED_GATE_JOBS:
+        if name in HOSTED_GATE_JOBS or name in MAC_JOBS:
             continue
         routes.extend((name, runs_on) for runs_on in cells if "ubuntu" in runs_on)
     return routes
@@ -145,8 +201,9 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         for job in sorted(LINUX_LABEL_JOBS):
             with self.subTest(job=job):
-                arm = NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS else ""
-                self.assertEqual(jobs[job]["runs-on"],
+                arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
+                       else NIGHTLY_JIT_ARM if job in NIGHTLY_JIT_JOBS else "")
+                self.assertEqual(jobs[job]["runs-on"].replace(OVERFLOW_READ, ""),
                                  "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm + "'cmux-linux' }}")
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
@@ -157,11 +214,11 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         jobs = yaml.safe_load(package.read_text())["jobs"]
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
-        pin = "inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || "
+        pin = "inputs.nightly_runner && 'cmux-need-xl' || "
         for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
                           (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
-                self.assertEqual(expr, "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
+                self.assertEqual(expr.replace(OVERFLOW_READ, ""), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
                                  "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
                                  "!= github.repository && 'ubuntu-24.04' || 'cmux-linux' " + "}}")
 
@@ -179,15 +236,23 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             labels = resolved(without_fork_branch(runs_on), "manaflow-ai", linux_runner, overflow, trusted)
             if one_label(name, runs_on):
                 with self.subTest(job=name):
-                    # A nightly tree job's attempt-1 pin keeps its place before the one label.
-                    self.assertEqual(labels - ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set()), {"cmux-linux"})
+                    # A nightly tree job's nightly pin keeps its place before the one label.
+                    expected = {"cmux-linux"}
+                    if name in NIGHTLY_PINNED_JOBS:
+                        expected.add(NIGHTLY)
+                    if name in NIGHTLY_JIT_JOBS:
+                        expected.add(NIGHTLY_JIT)
+                    self.assertEqual(labels, expected)
                 continue
             allowed = (blacksmith_set(name) | ({linux_runner} if linux_runner in (POOL, HOSTED) else set())
+                       # #64561 pins the shadow cross build to the lane build VM by label.
+                       | ({LANE_BUILD} if name == DARWIN_CROSS_JOB else set())
                        | ({PERSISTENT} if runs_on.rstrip().endswith(f"'{PERSISTENT}' }}}}") else set())
                        | ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set()))
             with self.subTest(job=name, linux_runner=linux_runner, overflow=bool(overflow), trusted=trusted):
                 self.assertTrue(labels <= allowed, labels - allowed)
                 self.assertNotIn(NIGHTLY_JIT, labels)
+
 
     def test_the_overflow_switch_moves_every_linux_job_to_the_other_size(self) -> None:
         for name, runs_on in linux_routes():
@@ -197,8 +262,13 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             # (tests/test_ci_ephemeral_pool_readers.py); the switch does not move it.
             if "CI_CLOUD_OVERFLOW_SAVED" not in runs_on and runs_on.rstrip().endswith("fromJSON(vars.RUNNER_POOLS).linux_4 }}"):
                 continue
+            if name in FROZEN_LABEL_JOBS:
+                continue
             # The persistent pool is one label; there is no other Blacksmith size to move to.
             if runs_on.rstrip().endswith(f"'{PERSISTENT}' }}}}"):
+                continue
+            # A host pin (the darwin cross build lane) names its host, not a size: nothing to move.
+            if runs_on.rstrip().endswith(f"'{DARWIN_CROSS_HOST}' }}}}"):
                 continue
             for linux_runner in ("", "blacksmith-4vcpu-ubuntu-2404", SMALL):
                 with self.subTest(job=name, linux_runner=linux_runner):
@@ -213,20 +283,31 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                     self.assertEqual([m for m in pool_members(size_pool) if m != FLEET][0], size)
                     self.assertEqual([m for m in pool_members(failover_pool) if m != FLEET][0], failover)
 
-    def test_only_the_darwin_cross_shadow_reads_its_override(self) -> None:
+    def test_frozen_label_jobs_carry_the_marker(self) -> None:
+        lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+        for name in sorted(FROZEN_LABEL_JOBS):
+            with self.subTest(job=name):
+                start = lines.index(f"  {name}:")
+                runs_on = next(line for line in lines[start:] if line.lstrip().startswith("runs-on:"))
+                self.assertIn("# frozen-label:", runs_on)
+
+    def test_only_the_darwin_cross_shadow_pins_the_cross_build_lane(self) -> None:
+        # linux-pickers-gone (host pins): the shadow names the lane's label, not vars.LINUX_RUNNER_DARWIN_CROSS.
         for name, runs_on in linux_routes():
-            for linux_runner in ("", POOL):
-                with self.subTest(job=name, linux_runner=linux_runner):
-                    labels = resolved(runs_on, "manaflow-ai", linux_runner, "", "", DARWIN_CROSS)
-                    if name == DARWIN_CROSS_JOB:
-                        self.assertIn(DARWIN_CROSS, labels)
-                    else:
-                        self.assertNotIn(DARWIN_CROSS, labels)
+            with self.subTest(job=name):
+                self.assertNotIn("LINUX_RUNNER_DARWIN_CROSS", runs_on)
+                labels = resolved(runs_on, "manaflow-ai", "", "", "")
+                if name == DARWIN_CROSS_JOB:
+                    self.assertIn(DARWIN_CROSS_HOST, labels)
+                    self.assertNotIn("cmux-linux", labels)
+                else:
+                    self.assertNotIn(DARWIN_CROSS_HOST, labels)
 
     def test_the_nightly_path_takes_the_owned_pool_first(self) -> None:
         # The tree request and publication jobs use the nightly runners on their first attempt.
-        routes = [(WORKFLOW.name, name, runs_on) for name, runs_on in linux_routes() if name in NIGHTLY_PINNED_JOBS]
-        self.assertEqual({name for _, name, _ in routes}, set(NIGHTLY_PINNED_JOBS) - set(HOSTED_GATE_JOBS))
+        pinned = set(NIGHTLY_PINNED_JOBS) | NIGHTLY_JIT_JOBS
+        routes = [(WORKFLOW.name, name, runs_on) for name, runs_on in linux_routes() if name in pinned]
+        self.assertEqual({name for _, name, _ in routes}, pinned - set(HOSTED_GATE_JOBS))
         own = len(routes)
         request = "cmux-tui-tree-request.yml"
         jobs = yaml.load((WORKFLOW.parent / request).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
@@ -239,7 +320,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             ("feat-cmux-next push", nightly, NIGHTLY),
             ("nightly-next push", {**nightly, "ref": "'refs/heads/nightly-next'"}, NIGHTLY),
             ("dispatch", {**nightly, "event": "'workflow_dispatch'", "ref": "'refs/heads/feat-cmux-next'"}, NIGHTLY),
-            ("re-run", {**nightly, "attempt": "2"}, None),
+            ("re-run", {**nightly, "attempt": "2"}, NIGHTLY),
             ("lane push", {**nightly, "ref": "'refs/heads/lane/x'"}, None),
         )
         for workflow, name, runs_on in routes:
@@ -252,13 +333,28 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                 text = text.replace("github.workflow_ref",
                                     "'manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml@refs/heads/x'")
                 for linux_runner in LINUX_RUNNER_VALUES:
-                    labels = resolve_labels(text, owner="manaflow-ai", silent=("needs", "inputs"), variables={
-                        "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""]})
+                    labels = resolve_labels(readable(text), owner="manaflow-ai", silent=("needs", "inputs"), variables={
+                        "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""], **UNSET_ROUTE_VARIABLES})
                     with self.subTest(workflow=workflow, job=name, case=case, linux_runner=linux_runner):
                         if owned:
-                            self.assertEqual(labels, {owned})
+                            expected = NIGHTLY_JIT if workflow == WORKFLOW.name and name in NIGHTLY_JIT_JOBS else owned
+                            self.assertEqual(labels, {expected})
                         else:
-                            self.assertFalse(labels & {"cmux-gcp-lane-build-x64", NIGHTLY}, labels)
+                            self.assertFalse(labels & {"cmux-need-l", NIGHTLY, NIGHTLY_JIT}, labels)
+
+    def test_no_trunk_job_shares_the_pr_label(self) -> None:
+        # A one-label job without the trunk pin queues a feat-cmux-next or nightly-next run behind every PR job.
+        for name, runs_on in linux_routes():
+            if not runs_on.rstrip().endswith(ONE_LABEL_TAIL):
+                continue
+            with self.subTest(job=name):
+                if name in SHARED_POOL_DIAGNOSTICS:
+                    self.assertEqual(resolved(runs_on, "manaflow-ai", "", "", ""), {"cmux-linux"})
+                elif name in NIGHTLY_JIT_JOBS:
+                    self.assertIn(NIGHTLY_JIT_ARM, runs_on)
+                else:
+                    self.assertIn(NIGHTLY_ARM, runs_on)
+                    self.assertIn(name, NIGHTLY_PINNED_JOBS)
 
     def test_a_fork_keeps_github_hosted_ubuntu(self) -> None:
         for name, runs_on in linux_routes():
@@ -267,17 +363,98 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
 
 
 # The routes that can name an owned self-hosted Linux label whose runner user has no sudo:
-# cmux-gcp-lane-build-x64, the build-lane runners on the GCP agent lanes (cmuxterm-hq
+# cmux-need-l, the build-lane runners on the GCP agent lanes (cmuxterm-hq
 # build-fleet/swift-linux-builder/lane-build-runners). LINUX_BUILD_RUNNER and LINUX_RUNNER_DARWIN_CROSS name it,
 # and a matrix runner carries it in the workflows that read those variables.
 OWNED_ROUTE = re.compile(
     r"vars\.(?:LINUX_BUILD_RUNNER|LINUX_RUNNER_DARWIN_CROSS|CMUX_TUI_GATE_RUNNER)\b"
     r"|inputs\.linux(?:_build)?_runner\b"
     r"|needs\.[\w-]+\.outputs\.[\w-]*runner\b"
-    r"|'cmux-gcp-lane-build[\w-]*'"
+    r"|'cmux-need-l'"
 )
 SUDO = re.compile(r"(?<![\w-])sudo(?![\w-])")
 APT_INSTALL = re.compile(r"\bapt(?:-get)?\s+(?:[^|;&\n]*\s)?install\b")
+
+
+def shell_code_only(script: str) -> str:
+    """script with its comments and quoted text blanked, so only what the shell runs is left.
+
+    An unquoted # that starts a word begins a comment to the end of the line; text in single quotes
+    and literal text in double quotes is data (an echo's message), except a $( ... ) inside double
+    quotes, which the shell runs. Blanked characters become spaces and newlines stay, so lines and
+    columns still match the script's.
+    """
+    out = []
+    stack = ["code"]
+    i, n = 0, len(script)
+    while i < n:
+        c = script[i]
+        state = stack[-1]
+        if state == "comment":
+            if c == "\n":
+                stack.pop()
+                out.append(c)
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if state == "sq":
+            if c == "'":
+                stack.pop()
+            out.append(c if c in "'\n" else " ")
+            i += 1
+            continue
+        if state == "dq":
+            if c == "\\" and i + 1 < n:
+                out.append(" " + ("\n" if script[i + 1] == "\n" else " "))
+                i += 2
+                continue
+            if c == '"':
+                stack.pop()
+                out.append(c)
+            elif script.startswith("$(", i):
+                stack.append("code")
+                out.append("$(")
+                i += 2
+                continue
+            else:
+                out.append(c if c == "\n" else " ")
+            i += 1
+            continue
+        # code
+        if c == "\\" and i + 1 < n:
+            out.append(script[i : i + 2])
+            i += 2
+            continue
+        if c == "#" and (i == 0 or script[i - 1] in " \t\n;|&()"):
+            stack.append("comment")
+            out.append(" ")
+        elif c == "'":
+            stack.append("sq")
+            out.append(c)
+        elif c == '"':
+            stack.append("dq")
+            out.append(c)
+        elif c == "(":
+            stack.append("code")
+            out.append(c)
+        elif c == ")":
+            if len(stack) > 1:
+                stack.pop()
+            out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def sudo_without_n(code_line: str) -> list[str]:
+    """The sudo invocations in a shell_code_only line that do not pass -n first."""
+    return [
+        code_line[match.start():].strip()
+        for match in SUDO.finditer(code_line)
+        if not code_line[match.end():].lstrip().startswith("-n")
+    ]
 
 
 def owned_routable_jobs() -> list[tuple[str, str, dict]]:
@@ -298,7 +475,7 @@ def owned_routable_jobs() -> list[tuple[str, str, dict]]:
 class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
     """A job that can land on an owned runner never asks sudo for a password.
 
-    On 2026-11-18 LINUX_BUILD_RUNNER named cmux-gcp-lane-build-x64 and every musl leg of run 44363923089
+    On 2026-11-18 LINUX_BUILD_RUNNER named cmux-need-l and every musl leg of run 44363923089
     died in its first step, `sudo apt-get install ... musl-tools`, with "sudo: a password is required": that
     label's runner user has no sudo. Such a job installs packages through scripts/ci/apt-ensure.sh (nothing
     to do when the image has them; `sudo -n` otherwise, failing at once with the packages to provision), and
@@ -316,21 +493,39 @@ class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
                 run = step.get("run")
                 if not isinstance(run, str) or "github-hosted" in str(step.get("if", "")):
                     continue
-                for line in run.splitlines():
+                for line, code in zip(run.splitlines(), shell_code_only(run).splitlines()):
                     with self.subTest(workflow=workflow, job=name, step=step.get("name"), line=line.strip()):
                         self.assertIsNone(
-                            APT_INSTALL.search(line),
+                            APT_INSTALL.search(code),
                             "install packages with scripts/ci/apt-ensure.sh PACKAGE..., not apt-get install",
                         )
-                        for match in SUDO.finditer(line):
-                            self.assertTrue(line[match.end():].lstrip().startswith("-n"), "use sudo -n")
+                        self.assertEqual(sudo_without_n(code), [], "use sudo -n")
 
     def test_the_detector_flags_the_failing_step(self) -> None:
         self.assertTrue(APT_INSTALL.search("sudo apt-get install -y binutils clang musl-tools"))
         self.assertTrue(APT_INSTALL.search("sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"))
         self.assertIsNone(APT_INSTALL.search("bash scripts/ci/apt-ensure.sh musl-tools"))
+
+        def flagged(script: str) -> list[str]:
+            return [hit for line in shell_code_only(script).splitlines() for hit in sudo_without_n(line)]
+
+        # sudo run as a command without -n is flagged, wherever the shell runs it
+        self.assertTrue(flagged("sudo apt-get update"))
+        self.assertTrue(flagged("x && sudo sysctl -w kernel.foo=0"))
+        self.assertTrue(flagged('v="$(sudo cat /etc/shadow)"'))
+        self.assertTrue(flagged("v=$(sudo cat /etc/shadow)"))
+        self.assertTrue(flagged("true; sudo true # sudo -n later"))
+        # sudo -n, and the word sudo in a comment or a message, is not
+        self.assertFalse(flagged("sudo -n true"))
+        self.assertFalse(flagged('if sudo -n true 2>/dev/null; then sudo -n sysctl -w k=0; fi'))
+        self.assertFalse(flagged("# sudo only where the probe fails and sudo needs no password"))
+        self.assertFalse(flagged('  # owned runner user has none ("sudo: a password is required").'))
+        self.assertFalse(flagged('echo "::error::runner has no passwordless sudo: set it up"'))
+        self.assertFalse(flagged("echo 'sudo apt-get install is not allowed'"))
+        self.assertFalse(flagged('echo "multi-line\nsudo text"\nsudo -n true'))
+        self.assertFalse(flagged('[ "$(cat "$f")" != 0 ] && sudo -n true'))
         self.assertTrue(OWNED_ROUTE.search("${{ needs.route.outputs.runner }}"))
-        self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-gcp-lane-build-x64' || vars.LINUX_RUNNER"))
+        self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-need-l' || vars.LINUX_RUNNER"))
 
 
 if __name__ == "__main__":

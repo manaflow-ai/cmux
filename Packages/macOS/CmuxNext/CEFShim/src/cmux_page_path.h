@@ -301,6 +301,53 @@ inline std::vector<std::pair<std::string, std::string>> PageResponseHeaders(cons
   };
 }
 
+// The agent chat page (`cmux.agent`) the person types in: its renderer is its own.
+//
+// Every agent chat is the same site, and the fork runs one renderer per site for cmux pages
+// (`cmux-process-per-site-schemes`), so a key typed in one chat waited on that renderer's main
+// thread behind every other chat's stream work (key to the page's listener p95 31-37 ms on
+// cmux20-bench while the app's main thread was mostly idle). Chromium keys that one renderer by the
+// whole SiteInfo, which includes the document's cross-origin isolation (WebExposedIsolationInfo): a
+// document answered with `Cross-Origin-Opener-Policy: same-origin` and
+// `Cross-Origin-Embedder-Policy: credentialless` is cross-origin isolated, so it goes to the site's
+// isolated renderer, one more renderer whatever number of documents land there, while documents
+// without them keep sharing. Same origin, so localStorage and BroadcastChannel stay shared.
+//
+// Never `Origin-Agent-Cluster: ?1` here: Chromium honors that opt-in only for HTTP(S) origins, yet
+// still registers it for a cmux-page document, and ChildProcessSecurityPolicy CHECKs ("Trying to
+// isolate invalid origin") in the browser process: the app died on the first chat opened so. COOP
+// alone isolates nothing (the new browsing context group finds the same SiteInfo's renderer).
+//
+// An isolated document may embed only frames and workers that answer with a COEP of their own, so
+// every other `cmux.agent` response (the page's module workers, its `__artifact` frame) carries
+// `Cross-Origin-Embedder-Policy: credentialless`; for a shared chat that only keeps those workers'
+// own cross-origin no-cors requests uncredentialed. A top document of another chat gets nothing.
+//
+// `owner_browser_id` is the browser the app names (cmux_shim_page_own_renderer): the most recently
+// focused agent chat.
+inline constexpr char kOwnRendererPageId[] = "cmux.agent";
+inline constexpr char kOwnRendererEmbedderPolicy[] = "credentialless";
+
+inline std::vector<std::pair<std::string, std::string>> OwnRendererHeaders(const std::string& domain, bool main_frame,
+                                                                           int browser_id, int owner_browser_id) {
+  if (domain != kOwnRendererPageId) return {};
+  if (!main_frame) return {{"Cross-Origin-Embedder-Policy", kOwnRendererEmbedderPolicy}};
+  if (browser_id <= 0 || browser_id != owner_browser_id) return {};
+  return {
+      {"Cross-Origin-Opener-Policy", "same-origin"},
+      {"Cross-Origin-Embedder-Policy", kOwnRendererEmbedderPolicy},
+  };
+}
+
+// Whether a chat's top document must wait one UI (main) thread turn before it is answered
+// (shim_page_scheme.mm's DeferredPageResource `after_ui_turn`). The turn exists so a browser the app names
+// in the turn that created it (CEFOwnChatRenderer.attached) is seen. A browser already named needs no
+// turn: its answer is the same either way, and on a launch that turn waits behind the app's own launch
+// work on the main thread, on the front chat's path to its first paint.
+inline bool OwnRendererNeedsUITurn(bool candidate, int browser_id, int owner_browser_id) {
+  return candidate && !(browser_id > 0 && browser_id == owner_browser_id);
+}
+
 // Whether a bundled page file's request names its content (`?h=` and 8 to 64 hex digits, written by
 // the page's build: build-agent-pane-web.sh's pane.css): that URL never names other bytes, so the
 // answer may be kept (`Cache-Control: max-age=31536000, immutable`). Blink then hands every page of
@@ -450,6 +497,26 @@ inline bool AcceptRangedChunk(PageRangedStream* stream, int status,
   if (!ranged || first != stream->next || total != stream->total || last - first + 1 != body_size) return false;
   stream->next = last + 1;
   return true;
+}
+
+// How much of a dynamic answer CEF's Skip passes over. CEF answers a request with a Range header
+// by skipping the handler's body to the range's first byte (StreamReaderURLLoader::OnInputStreamOpened)
+// and fails the request (RANGE_NOT_SATISFIABLE) when the skip falls short. Only a page host's 206
+// whose Content-Range starts at exactly that byte is already there: the whole skip is reported and
+// no byte of its body is used. Every other answer (a whole 200, a 404, a 416, a 206 starting
+// elsewhere) fails the skip, as it did before the handler had one, so nothing but a ranged answer
+// changes. With no skip, every video request after its first failed: a screen recording, whose
+// index is at its end, never played, as Chromium asked again for its end with growing waits (Leo,
+// 2026-12-12: "it loaded extremely slowly... so this should've ju laoded asap").
+inline int64_t PlanPageSkip(int status, const std::vector<std::pair<std::string, std::string>>& headers,
+                            int64_t bytes_to_skip) {
+  if (bytes_to_skip <= 0 || status != 206) return 0;
+  for (const auto& [name, value] : headers) {
+    if (name != "Content-Range") continue;
+    int64_t first = 0, last = 0, total = 0;
+    return ParseContentRange(value, &first, &last, &total) && first == bytes_to_skip ? bytes_to_skip : 0;
+  }
+  return 0;
 }
 
 // The reason phrase a dynamic answer's status carries.

@@ -98,15 +98,42 @@ pub(super) async fn run_heartbeat(
                 continue;
             }
         }
-        let answer = connection.probe_liveness(generation, observed);
-        let Ok(live) =
-            probe_by(answer, &mut deadline, change_window, &mut network, &mut close_state, &|| {
-                route.is_gone()
-            })
-            .await
-        else {
-            return;
+        // Make before break (RFD 0164 A4): a probe unanswered for `suspect_after` races a
+        // redial beside the link, which keeps carrying. Once started the round runs to its end
+        // (an answer meanwhile does not cut it short), and the probe's verdict waits for it.
+        let suspect = connection.config.reconnect.suspect_after.filter(|after| *after < timeout);
+        let answered = {
+            let gone = || route.is_gone();
+            let answer = connection.probe_liveness(generation, observed);
+            let answer = probe_by(
+                answer,
+                &mut deadline,
+                change_window,
+                &mut network,
+                &mut close_state,
+                &gone,
+            );
+            tokio::pin!(answer);
+            let suspected = async {
+                match suspect {
+                    Some(after) => tokio::time::sleep(after).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                answered = &mut answer => answered,
+                () = suspected => {
+                    let race = async {
+                        if connection.last_received() <= observed {
+                            connection.race_ahead(generation).await;
+                        }
+                    };
+                    tokio::join!(answer, race).0
+                }
+            }
         };
+        let Ok(live) = answered else { return };
         let live = live.unwrap_or(false);
         if connection.closed.load(Ordering::Acquire)
             || connection.session.read().await.generation() != generation
@@ -116,6 +143,84 @@ pub(super) async fn run_heartbeat(
         if !live && connection.last_received() <= observed {
             route.forget_if_gone();
             let _ = connection.recover(generation).await;
+        }
+    }
+}
+
+/// `CMUX_REMOTE_SUSPECT_AFTER_MS`: [`ReconnectPolicy::suspect_after`] (unset or 0: off).
+pub(super) fn suspect_after_from_env() -> Option<Duration> {
+    let ms = std::env::var("CMUX_REMOTE_SUSPECT_AFTER_MS").ok()?.trim().parse::<u64>().ok()?;
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
+impl ClientConnection {
+    fn last_action_at(&self) -> Instant {
+        *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the link must send nothing now: it is idle and its gate says
+    /// the machine is asleep. Reads the gate (only when idle, unless the gate
+    /// reads while busy) and records the
+    /// answer as the quiet hold.
+    pub(super) async fn hold_quiet(&self) -> bool {
+        let Some(gate) = self.sleep_gate() else { return false };
+        if self.idle_look().is_none() && !gate.read_while_busy() {
+            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
+            return false;
+        }
+        let before = self.last_action_at();
+        let asleep = gate.asleep().await;
+        // An action while the read ran wins: its byte is the wake.
+        // A gate that reads while busy may start the read inside the look, so
+        // "still idle" cannot tell; it asks whether no send happened since.
+        let asleep = asleep
+            && if gate.read_while_busy() {
+                self.last_action_at() == before
+            } else {
+                self.idle_look().is_some()
+            };
+        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
+        asleep
+    }
+
+    /// Make before break (RFD 0164 A4): the link of `generation` is only suspected dead, so
+    /// one redial round runs beside it. It takes the recovery's lock and a budget token but
+    /// waits for neither: a recovery under way or an empty bucket skips it. The old link is
+    /// not abandoned and keeps carrying; the round's commit publishes the new link and only
+    /// then retires the old one. A round that fails changes nothing, and the heartbeat's own
+    /// verdict still recovers (after this round, on the lock). `true`: a new link carries.
+    async fn race_ahead(&self, generation: u64) -> bool {
+        let Some(source) = self.reconnect_groups.as_ref() else { return false };
+        let Ok(_reconnecting) = self.reconnecting.clone().try_lock_owned() else { return false };
+        if self.closed.load(Ordering::Acquire)
+            || self.session_unavailable()
+            || self.session.read().await.generation() != generation
+        {
+            return false;
+        }
+        let spent = self
+            .redial_budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(tokio::time::Instant::now());
+        if spent.is_err() {
+            return false;
+        }
+        let bound = self.config.reconnect.attempt_timeout;
+        let mut close_state = self.close_state.subscribe();
+        let round = async {
+            let lead = resolve_reconnect_group(source.as_ref(), bound).await?;
+            let resolved = StdMutex::new(None);
+            let result = match self.redial_stagger(None) {
+                Some(stagger) => self.race_redial(lead, None, Some(stagger), &resolved).await,
+                None => self.reconnect_once(lead).await,
+            };
+            result.ok()
+        };
+        tokio::select! {
+            biased;
+            _ = close_state.changed() => false,
+            done = tokio::time::timeout(bound, round) => matches!(done, Ok(Some(()))),
         }
     }
 }

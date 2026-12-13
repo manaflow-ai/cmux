@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CloudSignIn } from "./conversation/CloudSignIn";
 import { ErrorDetails } from "./conversation/ErrorDetails";
 import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
@@ -36,7 +36,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message.trim
 /// `localAgentLogin`), Log In is the sign-in card instead: the page beside the chat and the code in
 /// the card, no terminal tab (logins done right; Leo, 2026-11-22: "this is simply logins, done
 /// righr."). Without it the login runs in the terminal tab as before.
-export function HarnessHealthNotice({
+function HarnessHealthNoticeView({
   health,
   harness,
   name,
@@ -68,7 +68,6 @@ export function HarnessHealthNotice({
   onSignInVisible?: (visible: boolean) => void;
 }) {
   const t = useT();
-  const actionsRef = useRef<HTMLDivElement>(null);
   const [dismissed, setDismissed] = useState<string>();
   const [progress, setProgress] = useState<Progress>();
   const signedOut = health && needsLogin(health.auth) && health.login ? health.login : undefined;
@@ -197,7 +196,7 @@ export function HarnessHealthNotice({
     // Names whose sign-in it is and the one fix, as the composer's notice does (sessionAuth.ts).
     text = t(health.auth === "expired" ? "auth.login.expired" : "auth.login.signedOut", { agent: name });
     buttons = signIn ? (
-      <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} actionsRef={actionsRef} />
+      <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} />
     ) : (
       <button type="button" data-notice-action="login" onClick={() => run(signedOut!)}>
         {t("auth.fix.signInTo", { name })}
@@ -259,7 +258,7 @@ export function HarnessHealthNotice({
           {busy && <WaitSpinner size={12} className="acpmux-harness-spinner" loading />}
         </p>
         {/* Not Now leads, so Restart Chat or Try Again appearing or going never moves it. */}
-        <div className="acpmux-host-error-actions" ref={actionsRef}>
+        <div className="acpmux-host-error-actions">
           {notNow}
           {buttons}
         </div>
@@ -268,3 +267,7 @@ export function HarnessHealthNotice({
     </output>
   );
 }
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const HarnessHealthNotice = memo(HarnessHealthNoticeView);

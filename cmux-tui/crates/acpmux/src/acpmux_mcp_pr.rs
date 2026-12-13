@@ -5,7 +5,8 @@
 //! `Review (...): SHIP at <sha>` or `BLOCK at <sha>`) and whether it is at the head, and holds
 //! (a `HOLD:` body line or a hold label). `structuredContent` carries the same with `summary`
 //! (the first line) and `status`: `ok` (open with nothing failing or pending, merged, or
-//! closed), `failed` (a failing check, or a BLOCK at the head), `running` (checks pending) or
+//! closed), `failed` (a failing check, or a BLOCK at the head), `unread` (open, and its checks or
+//! comments were not read: `unread` says which and why), `running` (checks pending) or
 //! `cancelled` (nothing failing or pending, but a check's newest run was cancelled). Each check
 //! is judged by its newest run at the head (`newest_runs`): a cancelled run that a newer run of
 //! the same check replaced is not a verdict.
@@ -19,6 +20,14 @@
 //! agent's token reads), it is one `gh pr view` run by this server, which the chat's agent
 //! started with its environment, in the chat's folder, as before. The parsing is pure
 //! ([`pr_state`]) and tested on fixture JSON.
+//!
+//! Every step is bounded, so a call answers inside the harness's tool timeout: the chat folder
+//! lookup [`INFO_BOUND`], the daemon [`DAEMON_BOUND`] (its refresh is
+//! `pr_poller::REFRESH_BOUND`), the `gh pr view` fallback what is left of [`CALL_BUDGET`]. A part
+//! the daemon did not read (`unread`: `checks` or `comments`, with why) is said so in the answer,
+//! with `status` `unread` for an open pull request, never as a verdict or a failed call; a merged
+//! or closed one is answered off its `pulls/N` alone. Before, a merged pull request's call
+//! answered only "The operation timed out." six times in 65 minutes (cmuxterm-hq#37533).
 //!
 //! `pr_wait` waits in the daemon until the pull request is settled (nothing pending, or merged
 //! or closed) or changed, or `timeoutSecs` (default 45, under Codex's 60 s tool timeout) passes:
@@ -45,13 +54,30 @@ const FIELDS: &str = "number,url,state,headRefOid,baseRefName,mergeable,mergedAt
 labels,body,comments,statusCheckRollup";
 /// How long gh may take: under the shortest MCP tool timeout of the harnesses (Codex: 60 s).
 const GH_TIMEOUT: Duration = Duration::from_secs(45);
-/// Failing check names the first line lists before `+N more`.
+/// How long one `pr_state` call may take in all, the fallback included: under Codex's 60 s.
+const CALL_BUDGET: Duration = Duration::from_secs(55);
+/// How long the daemon may take to answer a read (a wait: its `timeoutSecs` more): one bounded
+/// refresh (`pr_poller::REFRESH_BOUND`) and a wait on another's.
+const DAEMON_BOUND: Duration = Duration::from_secs(30);
+/// How long asking the daemon for the chat's folder may take.
+const INFO_BOUND: Duration = Duration::from_secs(5);
+/// The least time the fallback `gh pr view` is given.
+const FALLBACK_MIN: Duration = Duration::from_secs(5);
+/// Check names the first line lists before `+N more`.
 const NAMES_SHOWN: usize = 3;
+
+fn cut(names: &[String]) -> String {
+    let mut shown = names.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>();
+    if names.len() > NAMES_SHOWN {
+        shown.push(format!("+{} more", names.len().saturating_sub(NAMES_SHOWN)));
+    }
+    shown.join(", ")
+}
 
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "One pull request's state in one call, instead of gh in a shell. The first line is the outcome (\"#1609 open at 4db9066b: mergeable, 1 failing check (ws-check), SHIP at head\" or \"#1557 merged as f0175fe0\"); then head and base, mergeability, failing and pending checks, the newest SHIP/BLOCK review receipt and whether it is at the head, and holds. structuredContent.status is ok, failed (a failing check or BLOCK at head), running or cancelled (a check's newest run was cancelled).",
+        "description": "One pull request's state in one call, instead of gh. The first line is the outcome (\"#1609 open at 4db9066b: mergeable, 1 failing check (ws-check), SHIP at head\" or \"#1557 merged as f0175fe0\"); then head, base, mergeability, failing and pending checks, the newest SHIP/BLOCK review and whether it is at the head, and holds. structuredContent.status: ok, failed (a failing check or BLOCK at head), unread (checks or comments not read in time; structuredContent.unread says which), running or cancelled (a check's newest run was).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -67,7 +93,7 @@ pub(super) fn tool() -> Value {
 pub(super) fn wait_tool() -> Value {
     json!({
         "name": WAIT_NAME,
-        "description": "Wait for a pull request to settle (no check pending, or merged or closed), or with until \"change\" for its state line to change, then answer as pr_state does. The daemon's one shared GitHub poller does the waiting; use it instead of polling gh. It returns at timeoutSecs (default 45; call again to keep waiting) with structuredContent.timedOut true.",
+        "description": "Wait for a pull request to settle (no check pending, merged or closed), or with until \"change\" for its state line to change, then answer as pr_state. One shared GitHub poller waits; use it instead of polling gh. Returns at timeoutSecs (default 45; call again) with structuredContent.timedOut true.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -163,14 +189,20 @@ pub(super) async fn call(daemon: &Arc<Client>, session: &str, args: &Value) -> V
         Ok(t) => t,
         Err(e) => return error_result(e),
     };
+    let started = tokio::time::Instant::now();
     let cwd = chat_cwd(daemon, session).await;
     let via_daemon = match daemon_read(daemon, &target, cwd.clone(), None).await {
         Ok((pr, poller)) => return answer(&pr, Some(poller), args),
         Err(e) => e,
     };
-    let out = match run_gh(&gh_args(&target), cwd).await {
+    let left = CALL_BUDGET.saturating_sub(started.elapsed()).clamp(FALLBACK_MIN, GH_TIMEOUT);
+    let out = match run_gh(&gh_args(&target), cwd, left).await {
         Ok(out) => out,
-        Err(e) => return error_result(format!("{e} (the daemon's poller: {via_daemon})")),
+        Err(e) => {
+            return error_result(format!(
+                "pr_state read nothing: the daemon's poller: {via_daemon}; then {e}"
+            ));
+        }
     };
     let pr: Value = match serde_json::from_slice(&out) {
         Ok(v) => v,
@@ -268,7 +300,17 @@ async fn daemon_read(
             method::MUX_GITHUB_PR_WAIT
         }
     };
-    let reply = daemon.request(m, params).await.map_err(|e| format!("{e:#}"))?;
+    let bound = DAEMON_BOUND + Duration::from_secs(wait.map_or(0, |(secs, _)| secs));
+    let reply = match tokio::time::timeout(bound, daemon.request(m, params)).await {
+        Ok(reply) => reply.map_err(|e| format!("{e:#}"))?,
+        Err(_) => {
+            return Err(format!(
+                "{m} for {repo}#{} did not answer in {}s",
+                t.selector,
+                bound.as_secs()
+            ));
+        }
+    };
     match (reply.get("pr"), reply.get("poller")) {
         (Some(pr), Some(poller)) if pr.is_object() => Ok((pr.clone(), poller.clone())),
         _ => Err("the daemon's answer had no pull request".to_owned()),
@@ -312,14 +354,12 @@ async fn chat_cwd(daemon: &Arc<Client>, session: &str) -> Option<PathBuf> {
     if session.is_empty() {
         return None;
     }
-    let info = daemon
-        .request(method::MUX_INFO, json!({"sessionId": session, "waitLogs": false}))
-        .await
-        .ok()?;
+    let ask = daemon.request(method::MUX_INFO, json!({"sessionId": session, "waitLogs": false}));
+    let info = tokio::time::timeout(INFO_BOUND, ask).await.ok()?.ok()?;
     text(&info, "cwd").map(PathBuf::from).filter(|p| p.is_dir())
 }
 
-async fn run_gh(args: &[String], cwd: Option<PathBuf>) -> Result<Vec<u8>, String> {
+async fn run_gh(args: &[String], cwd: Option<PathBuf>, bound: Duration) -> Result<Vec<u8>, String> {
     let mut cmd = tokio::process::Command::new("gh");
     cmd.args(args)
         .stdin(std::process::Stdio::null())
@@ -329,8 +369,8 @@ async fn run_gh(args: &[String], cwd: Option<PathBuf>) -> Result<Vec<u8>, String
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
-        Err(_) => return Err(format!("gh pr view did not answer in {}s", GH_TIMEOUT.as_secs())),
+    let out = match tokio::time::timeout(bound, cmd.output()).await {
+        Err(_) => return Err(format!("gh pr view did not answer in {}s", bound.as_secs())),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err("gh is not installed or not on this agent's PATH".to_owned());
         }
@@ -444,9 +484,15 @@ pub(crate) fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
         let workflow = text(c, "workflowName").or(text(c, "workflow_name")).unwrap_or_default();
         let key = format!("{workflow}\u{0}{}", text_or_empty(c, "name"));
         match newest.get(&key).copied() {
-            Some(j) if run_order(&rollup[j], j) > run_order(c, i) => keep[i] = false,
+            Some(j) if rollup.get(j).is_some_and(|prev| run_order(prev, j) > run_order(c, i)) => {
+                if let Some(flag) = keep.get_mut(i) {
+                    *flag = false;
+                }
+            }
             Some(j) => {
-                keep[j] = false;
+                if let Some(flag) = keep.get_mut(j) {
+                    *flag = false;
+                }
                 newest.insert(key, i);
             }
             None => {
@@ -471,19 +517,20 @@ pub(crate) fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
     };
     let survivors: Vec<usize> = newest.values().copied().collect();
     for &i in &survivors {
-        let c = &rollup[i];
+        let Some(c) = rollup.get(i) else { continue };
         if !cancelled(c) {
             continue;
         }
         let name = text_or_empty(c, "name");
         if survivors.iter().any(|&j| {
-            let t = &rollup[j];
+            let Some(t) = rollup.get(j) else { return false };
             j != i
                 && text_or_empty(t, "name") == name
                 && !failed(t)
                 && run_order(t, j) > run_order(c, i)
-        }) {
-            keep[i] = false;
+        }) && let Some(flag) = keep.get_mut(i)
+        {
+            *flag = false;
         }
     }
     rollup.iter().zip(keep).filter_map(|(c, k)| k.then_some(c)).collect()
@@ -496,6 +543,8 @@ pub(crate) struct Checks {
     pub failing: Vec<String>,
     /// Names whose newest run was cancelled, with no newer run: no verdict, and none coming.
     pub cancelled: Vec<String>,
+    /// Names whose newest run gave no verdict: skipped or cancelled.
+    pub no_verdict: Vec<String>,
     pub pending: usize,
     pub passed: usize,
 }
@@ -519,14 +568,18 @@ fn checks(rollup: &[Value]) -> Checks {
             continue;
         }
         match up("conclusion").as_str() {
-            "CANCELLED" => out.cancelled.push(name),
+            "SKIPPED" => out.no_verdict.push(name),
+            "CANCELLED" => {
+                out.cancelled.push(name.clone());
+                out.no_verdict.push(name);
+            }
             "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
                 out.failing.push(name)
             }
             _ => out.passed = out.passed.saturating_add(1),
         }
     }
-    for names in [&mut out.failing, &mut out.cancelled] {
+    for names in [&mut out.failing, &mut out.cancelled, &mut out.no_verdict] {
         names.sort();
         names.dedup();
     }
@@ -567,7 +620,7 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     let state = s("state").to_ascii_uppercase();
     let repo = parse_url(s("url")).map(|(r, _)| r);
     let rollup = field(pr, "statusCheckRollup").as_array().map(Vec::as_slice).unwrap_or_default();
-    let Checks { failing, cancelled, pending, passed } = checks(rollup);
+    let Checks { failing, cancelled, no_verdict, pending, passed } = checks(rollup);
     let comments = field(pr, "comments").as_array().map(Vec::as_slice).unwrap_or_default();
     let review = newest_receipt(comments);
     let at_head = |r: &Receipt| !head.is_empty() && head.starts_with(&r.sha);
@@ -578,8 +631,13 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
         "CONFLICTING" => "conflicts",
         _ => "mergeability unknown",
     };
+    // A part the daemon did not read, and why: never a verdict of no checks or no review.
+    let unread = crate::pr_poller::unread(pr);
+    let unread_why = |part: &str| unread.and_then(|u| u.get(part)).and_then(Value::as_str);
+    let (checks_unread, review_unread) = (unread_why("checks"), unread_why("comments"));
 
     let review_part = match &review {
+        _ if review_unread.is_some() => "review unread".to_owned(),
         None => "no review".to_owned(),
         Some((r, _)) if at_head(r) => format!("{} at head", r.verdict),
         Some((r, _)) => format!("{} at old head {}", r.verdict, short(&r.sha)),
@@ -588,26 +646,24 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
         "MERGED" => (format!("#{number} merged as {}", short(merge_commit)), "ok"),
         "CLOSED" => (format!("#{number} closed unmerged at {}", short(&head)), "ok"),
         _ => {
-            let checks_part = if !failing.is_empty() {
-                let mut names = failing.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>();
-                if failing.len() > NAMES_SHOWN {
-                    names.push(format!("+{} more", failing.len().saturating_sub(NAMES_SHOWN)));
-                }
-                format!("{} ({})", plural(failing.len(), "failing check"), names.join(", "))
+            let checks_part = if let Some(why) = checks_unread {
+                format!("checks unread ({why})")
+            } else if !failing.is_empty() {
+                format!("{} ({})", plural(failing.len(), "failing check"), cut(&failing))
             } else if pending > 0 {
                 format!("{} pending", plural(pending, "check"))
             } else if !cancelled.is_empty() {
-                let mut names = cancelled.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>();
-                if cancelled.len() > NAMES_SHOWN {
-                    names.push(format!("+{} more", cancelled.len().saturating_sub(NAMES_SHOWN)));
-                }
                 format!(
                     "{} with no newer run ({})",
                     plural(cancelled.len(), "cancelled check"),
-                    names.join(", ")
+                    cut(&cancelled)
                 )
-            } else if passed > 0 {
+            } else if passed > 0 && no_verdict.is_empty() {
                 "checks green".to_owned()
+            } else if passed > 0 {
+                format!("checks green, {} gave no verdict", no_verdict.len())
+            } else if !no_verdict.is_empty() {
+                format!("no check gave a verdict ({})", cut(&no_verdict))
             } else {
                 "no checks".to_owned()
             };
@@ -618,6 +674,8 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
             let blocked = review.as_ref().is_some_and(|(r, _)| at_head(r) && r.verdict == "BLOCK");
             let status = if !failing.is_empty() || blocked {
                 "failed"
+            } else if unread.is_some() {
+                "unread"
             } else if pending > 0 {
                 "running"
             } else if !cancelled.is_empty() {
@@ -637,15 +695,29 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
         lines.push(format!("mergeable: {mergeable}"));
     }
     let mut check_line = format!("checks: {passed} passed, {} failing", failing.len());
-    if !failing.is_empty() {
-        check_line.push_str(&format!(" ({})", failing.join(", ")));
+    if let Some(why) = checks_unread {
+        check_line = format!("checks: unread ({why})");
+    } else {
+        if !failing.is_empty() {
+            check_line.push_str(&format!(" ({})", failing.join(", ")));
+        }
+        if !cancelled.is_empty() {
+            check_line.push_str(&format!(
+                ", {} cancelled ({})",
+                cancelled.len(),
+                cancelled.join(", ")
+            ));
+        }
+        check_line.push_str(&format!(", {pending} pending, {} no verdict", no_verdict.len()));
+        if !no_verdict.is_empty() {
+            check_line.push_str(&format!(" ({})", cut(&no_verdict)));
+        }
     }
-    if !cancelled.is_empty() {
-        check_line.push_str(&format!(", {} cancelled ({})", cancelled.len(), cancelled.join(", ")));
-    }
-    check_line.push_str(&format!(", {pending} pending"));
     lines.push(check_line);
     lines.push(match &review {
+        _ if review_unread.is_some() => {
+            format!("review: unread ({})", review_unread.unwrap_or_default())
+        }
         None => "review: none".to_owned(),
         Some((r, by)) => {
             let where_ = if at_head(r) { "at head" } else { "not at head" };
@@ -669,16 +741,18 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
         "mergeCommit": (!merge_commit.is_empty()).then_some(merge_commit),
         "failingChecks": failing,
         "cancelledChecks": cancelled,
+        "noVerdictChecks": no_verdict,
         "pendingChecks": pending,
         "passedChecks": passed,
         "review": review.as_ref().map(|(r, by)| json!({
             "verdict": r.verdict, "sha": r.sha, "atHead": at_head(r), "line": r.line, "author": by,
         })),
         "holds": holds,
+        "unread": unread.cloned().map_or(Value::Null, Value::Object),
     });
     (lines.join("\n"), structured)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_pr_tests.rs"]
 mod tests;

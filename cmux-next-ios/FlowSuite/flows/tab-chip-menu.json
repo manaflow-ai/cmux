@@ -1,0 +1,26 @@
+{
+  "id": "tab-chip-menu",
+  "title": "A tap on the current tab's chip in the top bar opens that tab's menu, a native menu, for agent, terminal and browser tabs alike, and never the address field; a web page's search field at the bottom still edits the address",
+  "source": [
+    "pr:74130"
+  ],
+  "ui": [
+    "ChipTabMenuUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabDrawer.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabDrawerLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift",
+    "cmux-next-ios/UITests/ChipTabMenuUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "StripPagingTests"
+    }
+  ]
+}

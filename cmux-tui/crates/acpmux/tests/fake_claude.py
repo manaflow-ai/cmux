@@ -92,9 +92,11 @@ turn; Claude Code then runs a turn of its own for the notification ("agent-503-h
 holds that turn until PATH exists; "agent-503-late: PATH" fails only once PATH exists, with no
 turn of its own, as a failure that lands while a person's turn runs; "agent-400" fails on a bad
 request instead, "agent-reset" on a dropped connection). A prompt naming SendMessage to that agent resumes it: its task starts
-again under the SendMessage call (with FAKE_CLAUDE_RESUME_FAILS=1 it fails on the 503 again; with
+again under the SendMessage call (with FAKE_CLAUDE_RESUME_FAILS=1 it fails on the 503 again, with FAKE_CLAUDE_RESUME_FAILS=agent-reset
+on a dropped connection; with
 FAKE_CLAUDE_FORGET_AGENTS=1, 64 other agents fail first; with FAKE_CLAUDE_RESUME_COMPLETES=1 it
-completes).
+completes; with FAKE_CLAUDE_DECLINES_RESUME=1 it is left stopped and the turn ends well, =error
+the turn fails on a 400).
 "cost-probe" ends its turn the way Claude Code reports spend: the turn's own
 token usage, and `total_cost_usd` as the process's running total (0.25 more
 per cost-probe turn, from 0 at each start). "cost-restore X" first restores
@@ -120,6 +122,13 @@ import os
 import sys
 import uuid
 import threading
+
+# The hidden cmux blocks' sources: `context_inventory::RULE_SOURCES`, whose test
+# (`the_fakes_strip_every_hidden_block_the_product_sends`) fails when this line drifts from it.
+# Inline, not a sibling file: probes check out this one file alone and run it.
+# Each goes out as `<SOURCE-context>`.
+GUIDANCE_SOURCES = frozenset({"cmux-default", "cmux-user", "cmux-project", "cmux-guidance", "cmux-card"})
+GUIDANCE_TAGS = tuple(sorted(f"<{s}-context>" for s in GUIDANCE_SOURCES))
 
 
 SEND_LOCK = threading.Lock()
@@ -184,13 +193,12 @@ def is_cmux_guidance(block):
     if os.environ.get("FAKE_ECHO_PREFETCH") != "1" and str(block.get("text", "")).lstrip().startswith("<cmux-prefetch-context>"):
         return True
     source = (block.get("_meta") or {}).get("acpmux", {}).get("contextSource")
-    if source in {"cmux-default", "cmux-user", "cmux-project", "cmux-guidance"}:
+    if source in GUIDANCE_SOURCES:
         return True
     # Only the guidance blocks (`context_inventory::override_block`): the forum's rules, a side
     # question's chat and attachments are cmux-*-context blocks Claude must read.
     text = block.get("text", "")
-    return isinstance(text, str) and text.lstrip().startswith(
-        ("<cmux-default-context>", "<cmux-user-context>", "<cmux-project-context>", "<cmux-guidance-context>"))
+    return isinstance(text, str) and text.lstrip().startswith(GUIDANCE_TAGS)
 
 
 def command_text(content):
@@ -377,8 +385,10 @@ def compact_stop():
     """A compaction that ignores interrupt until its late result."""
     import time
     send({"type": "system", "subtype": "status", "status": "compacting", "session_id": SESSION})
-    deadline = time.monotonic() + 0.8
-    while time.monotonic() < deadline:
+    hold = os.environ.get("FAKE_CLAUDE_COMPACT_HOLD")
+    deadline = time.monotonic() + (30 if hold else 0.8)
+    deferred = []
+    while time.monotonic() < deadline and (not hold or os.path.exists(hold)):
         try:
             got = LINES.get(timeout=0.02)
         except queue.Empty:
@@ -388,6 +398,9 @@ def compact_stop():
         try:
             control = json.loads(got)
         except ValueError:
+            continue
+        if (control.get("request") or {}).get("subtype") != "interrupt":
+            deferred.append(got)
             continue
         if control.get("type") == "control_request":
             # Claude acknowledges the interrupt but remains in compaction.
@@ -401,6 +414,9 @@ def compact_stop():
           "message": {"role": "user", "content": "Summary: compacted late."}})
     send({"type": "result", "subtype": "success", "result": "", "num_turns": 0,
           "duration_api_ms": 0, "local_command": True, "usage": {"input_tokens": 0, "output_tokens": 0}})
+
+    for got in deferred:
+        LINES.put(got)
 
 
 def long_step(prompt):
@@ -1346,7 +1362,10 @@ while True:
                       "content": "Async agent launched"}]}})
                 send({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": tool,
                       "description": "Extra %d" % i, "task_type": "local_agent", "is_backgrounded": True})
-        if 'SendMessage to "%s"' % AGENT_503 in said:
+        # FAKE_CLAUDE_DECLINES_RESUME=1: the agent leaves the failed agent stopped (a helper it
+        # ended on purpose) and its turn ends well; =error: that turn fails (a 400) instead.
+        declines = os.environ.get("FAKE_CLAUDE_DECLINES_RESUME") or ""
+        if 'SendMessage to "%s"' % AGENT_503 in said and not declines:
             send({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_send", "name": "SendMessage",
                   "input": {"to": AGENT_503, "message": "Continue where you stopped."}}]}})
             # FAKE_CLAUDE_FORGET_AGENTS=1: 64 other agents fail first (a bad request each), so the
@@ -1366,8 +1385,12 @@ while True:
                   "description": "Push relay", "task_type": "local_agent", "is_backgrounded": True})
             send({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_send",
                   "content": '{"success":true,"resumedAgentId":"%s"}' % AGENT_503}]}})
-            if os.environ.get("FAKE_CLAUDE_RESUME_FAILS") == "1":
-                agent_failure("toolu_send")
+            fails = os.environ.get("FAKE_CLAUDE_RESUME_FAILS") or ""
+            if fails:
+                agent_failure(
+                    "toolu_send",
+                    os.environ.get("FAKE_CLAUDE_RESUME_ERROR", "agent-503") if fails == "1" else fails,
+                )
             if os.environ.get("FAKE_CLAUDE_RESUME_COMPLETES") == "1":
                 send({"type": "system", "subtype": "task_notification", "task_id": AGENT_503,
                       "tool_use_id": "toolu_send", "status": "completed", "output_file": "",
@@ -1568,6 +1591,13 @@ while True:
         if said.strip() == "switched-probe":
             result["modelUsage"] = {"claude-opus-1m": {"inputTokens": 90000, "contextWindow": 1000000},
                                     "claude-sonnet-x": {"inputTokens": 1200, "contextWindow": 200000}}
+        # "own-turn-after-fail: FIFO :: TEXT": this turn fails (a 400, which nothing retries), then
+        # once the test writes FIFO the chat's own turn says TEXT and succeeds.
+        if said.strip().startswith(("own-turn-after-fail:", "own-turn-fail-after-fail:")) or (
+            'SendMessage to "%s"' % AGENT_503 in said and os.environ.get("FAKE_CLAUDE_DECLINES_RESUME") == "error"
+        ):
+            result.update({"is_error": True, "result": 'API Error: 400 {"type":"error","error":'
+                           '{"type":"invalid_request_error","message":"boom"}}'})
         send(result)
         if said.strip().startswith(tuple(AGENT_ERRORS)):
             agent_failed(said.strip())
@@ -1585,11 +1615,12 @@ while True:
         # shell ends and Claude Code runs a turn of its own for its task notification that says
         # TEXT (acpmux hub/background_turn.rs). "own-turn-fail: FIFO :: ERROR": that turn fails
         # with ERROR as its result (a 429's "API Error: ...", `is_error`).
-        own = next((p for p in ("own-turn:", "own-turn-fail:") if said.strip().startswith(p)), None)
+        own = next((p for p in ("own-turn:", "own-turn-fail:", "own-turn-after-fail:", "own-turn-fail-after-fail:")
+                    if said.strip().startswith(p)), None)
         if own:
             gate, text = said.strip()[len(own):].split(" :: ", 1)
             gate = gate.strip()
-            failed = own == "own-turn-fail:"
+            failed = own in ("own-turn-fail:", "own-turn-fail-after-fail:")
 
             def own_turn():
                 with open(gate) as g:

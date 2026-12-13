@@ -14,6 +14,8 @@ extension SidebarViewComponents {
 
     func buildBands() {
         for (scroll, region) in [(aboveScroll, aboveRegion), (belowScroll, belowRegion)] {
+            // Only the items the band shows get views, as a list block's (a long Pinned band, the remote machines' chats).
+            region.realizesItems(in: scroll)
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
             SystemScrollers.followThin(scroll, scrollOnly: true)
@@ -76,6 +78,7 @@ extension SidebarViewComponents {
     private func wireItems(_ region: SidebarRegionView) {
         region.liftHost = self
         region.workspacePin = { [weak self] in self?.model.workspacePin }
+        region.workspaceSetPinned = { [weak self] in self?.model.workspaceSetPinned }
         region.onCloseWorkspace = { [weak self] id in self?.model.send(.close([id])) }
         region.sectionDropTarget = { [weak self] id, point in
             self.flatMap { SidebarAppSectionDrops.target($0, section: id, at: point) }
@@ -123,10 +126,11 @@ extension SidebarViewComponents {
         // The selection is not content: `showActiveTopItem` marks its item active (its glyph, accessibility).
         var selectedInfos = model.resolvedItemInfo
         for transient in model.transientTopItems { selectedInfos[transient.item.id] = transient.info }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
         func content(_ sections: [LayoutSection], metrics shown: SidebarRegionMetrics? = nil) -> SidebarRegionView.Content {
             SidebarRegionView.Content(sections: sections.map(titled), infos: selectedInfos, collapsed: model.collapsedLayoutSections,
                                       look: look, metrics: shown ?? metrics, drawsLines: Borders.drawsLines, appHeights: appHeights(sections, width: width),
-                                      fontSize: SidebarStyle.titleFont.pointSize)
+                                      fontSize: SidebarStyle.titleFont.pointSize, busyUnreadMark: busyUnread)
         }
         if model.docDrag != nil {
             // The sidebar document (one renderer): its sections draw in the list, in document order; the band
@@ -140,24 +144,27 @@ extension SidebarViewComponents {
             // row's pill is inset `horizontalInset` in its frame, as the region metrics' inset is.
             var listMetrics = metrics
             listMetrics.trailingTrim = SidebarStyle.rowTrailingTrim
-            let blocks = SidebarListBlocks(sections: Dictionary(docSections.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }),
+            // A band whose groups sit between its items draws one block per run, each under its group's rows.
+            let cut = SidebarBandRuns.cut(docSections, orders: model.bandOrders, groups: model.bandGroups)
+            let blocks = SidebarListBlocks(sections: cut.sections, bands: cut.bands,
                                            infos: selectedInfos.filter { shownIDs.contains($0.key) }, collapsed: model.collapsedLayoutSections, look: look,
                                            metrics: listMetrics,
-                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width))
+                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width), busyUnreadMark: busyUnread)
             let loose = model.placingTransientItems(in: []).map { section in
                 var section = section
                 section.items.removeAll { shownIDs.contains($0.id) }
                 return section
             }
             aboveRegion.update(content(loose.filter { !$0.items.isEmpty }), width: width)
-            if list.blocks != blocks {
+            // Only the items' looks changed (a pinned workspace's status or progress, a badge): drawn in place.
+            if list.givenBlocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
                 list.blocks = blocks
                 // The document changed under the list (an item added, a section an agent filled): calm, not under the pointer.
                 if reloadsList { list.showModelChange(animates: true) }
             }
         } else {
             aboveRegion.update(content(shownAbove), width: width)
-            if list.blocks != nil {
+            if list.givenBlocks != nil {
                 list.blocks = nil
                 list.reload(animated: false)
             }
@@ -254,6 +261,7 @@ extension SidebarViewComponents {
         guard region.frame.size != NSSize(width: width, height: height) else { return }
         let grew = region.frame.height != height
         region.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        defer { region.realizeItems() } // the items the band's new size shows
         if grew {
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -284,13 +292,16 @@ extension SidebarViewComponents {
         return cards.isHidden ? 0 : cards.fittingSize.height
     }
 
-    /// A space switch (R99): the list shows the new space's rows at rest in the frame of the switch, as a
-    /// browser shows a tab (Lawrence 2026-11-10: a press on a space "instantly switches"). After a swipe the
-    /// list takes the page's place. Nothing slides: a dot, a key, the wheel, the palette and the CLI all end here.
+    /// A space switch (R99): the list shows the new space's rows in the frame of the switch, as a browser shows
+    /// a tab (Lawrence 2026-11-10: a press on a space "instantly switches"). After a swipe the list takes the
+    /// page's place. A dot, a key, the wheel, the palette and the CLI all end here too: their switch slides the
+    /// old rows' picture out and the new rows in from the new space's side, as in Arc (`prepareSwitchSlide`).
     /// `left` is the space the list showed, `shown` the model's now: a space shown again takes the rows the list
     /// kept for it (`SidebarListView.showSpace`).
     func showSpace(leaving left: ProfileKey?, entering shown: ProfileKey?) {
+        let slide = spacePaging.prepareSwitchSlide(leaving: left, entering: shown)
         spacePaging.modelDidSwitch()
         list.showSpace(leaving: left, entering: shown)
+        slide?()
     }
 }

@@ -279,6 +279,8 @@ impl Conn {
             // desktop link` wrote, merged by Codex into this server) never reaches a folded
             // server: the acpmux server would list no tools inside a chat.
             .env_remove(acpmux::desktop_link::GUEST_ENV)
+            // The gateway's mark is for the server it started, not a server behind it.
+            .env_remove(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV)
             .envs(launch.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -465,6 +467,13 @@ impl Upstream {
 
     pub(super) fn name(&self) -> &str {
         &self.spec.name
+    }
+
+    /// What decides this server's tool list ([`super::upstream_listing::key`]): its command's
+    /// file, args and env names, its shared launch or HTTP path; `None` when its command cannot
+    /// be read.
+    pub(super) fn listing_key(&self) -> Option<String> {
+        super::upstream_listing::key(&self.spec)
     }
 
     /// The tools under their cmux names: the stored list from an earlier

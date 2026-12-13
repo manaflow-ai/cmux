@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::*;
 use crate::desktop::fake::{Event, FakeDesktop};
 use crate::policy::Mode;
+use crate::wire::TargetScope;
 
 struct Recorder(Mutex<Vec<CursorEvent>>);
 impl CursorSink for Recorder {
@@ -46,6 +47,7 @@ fn ctx(call: Option<&str>) -> CallContext {
         call_id: call.map(str::to_string),
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -72,6 +74,45 @@ fn click_maps_screenshot_pixels_to_desktop_points() {
     assert!(!out.is_error, "{:?}", out.body);
     let Event::Click { point: Some(p), .. } = &d.events()[0] else { panic!("{:?}", d.events()) };
     assert!((p.x - (100.0 + 1456.0 * k)).abs() < 1e-6 && (p.y - (100.0 + 728.0 * k)).abs() < 1e-6);
+}
+
+#[test]
+fn a_scoped_call_cannot_discover_or_drive_outside_its_window() {
+    let d = Arc::new(FakeDesktop::standard());
+    let e = engine(d.clone(), PolicyConfig::default());
+    let scoped = CallContext {
+        scope: Some(TargetScope { app_id: "com.apple.Safari".into(), window_id: "1".into() }),
+        ..ctx(None)
+    };
+
+    let windows = e.call(&scoped, "list_windows", &json!({}));
+    assert_eq!(windows.body["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(windows.body["windows"][0]["window_id"], "1");
+    let apps = e.call(&scoped, "list_apps", &json!({}));
+    assert_eq!(apps.body["apps"].as_array().unwrap().len(), 1);
+    assert_eq!(apps.body["apps"][0]["id"], "com.apple.Safari");
+
+    let outside = e.call(&scoped, "click", &json!({"window_id": "2", "element_id": "e1"}));
+    assert_eq!(outside.code.as_deref(), Some("target_not_found"));
+    let display = e.call(&scoped, "screenshot", &json!({}));
+    assert_eq!(display.code.as_deref(), Some("computer_use_remote_denied"));
+    let record = e.call(&scoped, "record", &json!({"seconds": 1}));
+    assert_eq!(record.code.as_deref(), Some("computer_use_remote_denied"));
+    assert!(d.events().is_empty());
+}
+
+#[test]
+fn a_scoped_window_must_still_belong_to_the_scoped_app() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    let scoped = CallContext {
+        scope: Some(TargetScope {
+            app_id: "com.1password.1password".into(),
+            window_id: "1".into(),
+        }),
+        ..ctx(None)
+    };
+    let out = e.call(&scoped, "list_windows", &json!({}));
+    assert_eq!(out.code.as_deref(), Some("target_not_found"));
 }
 
 #[test]
@@ -919,6 +960,21 @@ fn launch_checks_what_would_really_start_not_the_agents_words() {
 }
 
 #[test]
+fn launch_answers_with_the_apps_windows_so_no_list_turn_follows() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    // Already open (the task's setup started it): its window comes back to act on.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.apple.Safari"}));
+    assert!(!out.is_error, "{:?}", out.body);
+    let windows = out.body["windows"].as_array().expect("windows");
+    assert_eq!(windows.len(), 1, "only Safari's: {windows:?}");
+    assert_eq!(windows[0]["window_id"], "1");
+    assert_eq!(windows[0]["app_name"], "Safari");
+    // A cold start whose window has not mapped yet answers an empty list.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.example.New"}));
+    assert_eq!(out.body["windows"], json!([]));
+}
+
+#[test]
 fn never_apps_are_painted_out_and_marked_in_listings() {
     let d = Arc::new(FakeDesktop::standard());
     let config = PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() };
@@ -1091,6 +1147,47 @@ fn pointer_input_waits_while_the_persons_pointer_is_over_the_window() {
     // Keys to that background app do not meet the pointer.
     let out = e.call(&ctx(None), "type_text", &json!({"window_id": "1", "text": "hi"}));
     assert!(!out.is_error, "{:?}", out.body);
+}
+
+#[test]
+fn pointer_input_to_a_window_covered_at_the_persons_pointer_does_not_wait() {
+    // Leo, 2026-11-29: "it's weird that computer use couldnt work in the
+    // background". His pointer sat over the app he worked in, which covered
+    // the browser the agent clicked; the browser's frame held the pointer, so
+    // the click waited 15 s and was refused person_in_control.
+    let d = Arc::new(FakeDesktop::standard());
+    // Inside Safari's frame (window 1), but 1Password (window 2) is in front there.
+    *d.pointer.lock().unwrap() = Some(Point { x: 300.0, y: 300.0 });
+    let mut parts = EngineParts::new(d.clone());
+    parts.takeover = Arc::new(Busy);
+    instant_time(&mut parts);
+    let e = Engine::new(parts);
+    for (tool, args) in [
+        ("scroll", json!({"window_id": "1", "dy": 3})),
+        ("click", json!({"window_id": "1", "x": 300, "y": 300})),
+    ] {
+        let out = e.call(&ctx(None), tool, &args);
+        assert_ne!(out.code.as_deref(), Some("person_in_control"), "{tool}: {:?}", out.body);
+        assert!(!out.is_error, "{tool}: {:?}", out.body);
+    }
+    // Once nothing covers Safari at the pointer, it waits again.
+    *d.pointer.lock().unwrap() = Some(Point { x: 150.0, y: 150.0 });
+    let out = e.call(&ctx(None), "scroll", &json!({"window_id": "1", "dy": 3}));
+    assert_eq!(out.code.as_deref(), Some("person_in_control"));
+}
+
+#[test]
+fn the_pointer_is_over_the_front_window_at_it() {
+    let d = FakeDesktop::standard();
+    let safari = d.windows.iter().find(|w| w.id == "1").unwrap().clone();
+    let onepassword = d.windows.iter().find(|w| w.id == "2").unwrap().clone();
+    assert!(!d.pointer_over(&safari), "no pointer known");
+    *d.pointer.lock().unwrap() = Some(Point { x: 150.0, y: 150.0 });
+    assert!(d.pointer_over(&safari));
+    assert!(!d.pointer_over(&onepassword), "outside its frame");
+    *d.pointer.lock().unwrap() = Some(Point { x: 300.0, y: 300.0 });
+    assert!(!d.pointer_over(&safari), "covered by 1Password there");
+    assert!(d.pointer_over(&onepassword));
 }
 
 #[test]

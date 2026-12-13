@@ -32,6 +32,11 @@ use super::super::mcp::{self, CallFailure, FailureKind};
 use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
+mod route;
+pub(in crate::cli) use route::app_acpmux;
+use route::scoped_chat_on;
+pub(super) use route::{ChatRoute, ChatTarget};
+
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
 pub(in crate::cli) const MAX_READ_LIMIT: usize = 200;
@@ -70,11 +75,33 @@ pub(in crate::cli) enum ChatCommand {
     Interrupt {
         target: String,
     },
+    /// Change a chat's active model.
+    SetModel {
+        target: String,
+        model: String,
+    },
+    /// Change a chat's active mode.
+    SetMode {
+        target: String,
+        mode: String,
+    },
+    /// Change a chat's thinking effort.
+    SetEffort {
+        target: String,
+        effort: String,
+    },
+    /// Change an arbitrary ACP session config option.
+    SetConfig {
+        target: String,
+        config: String,
+        value: String,
+    },
 }
 
 /// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
-/// <chat>` and `chat continue <chat> [[--] <text>]` (the words after `chat`).
+/// <chat>`, `chat continue <chat> [[--] <text>]` and live setting commands (the words after
+/// `chat`).
 pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
     match words {
         ["new", rest @ ..] => {
@@ -82,6 +109,23 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         }
         ["state", target] => Ok(ChatCommand::State { target: chat_word(target)? }),
         ["interrupt", target] => Ok(ChatCommand::Interrupt { target: chat_word(target)? }),
+        ["set-model", target, model] => Ok(ChatCommand::SetModel {
+            target: chat_word(target)?,
+            model: setting_word(model, "model")?,
+        }),
+        ["set-mode", target, mode] => Ok(ChatCommand::SetMode {
+            target: chat_word(target)?,
+            mode: setting_word(mode, "mode")?,
+        }),
+        ["set-effort", target, effort] => Ok(ChatCommand::SetEffort {
+            target: chat_word(target)?,
+            effort: setting_word(effort, "effort")?,
+        }),
+        ["set-config", target, config, value] => Ok(ChatCommand::SetConfig {
+            target: chat_word(target)?,
+            config: setting_word(config, "config id")?,
+            value: setting_word(value, "config value")?,
+        }),
         // A nudge: a send whose text defaults to "Continue.".
         ["continue", target] => Ok(ChatCommand::Send {
             target: chat_word(target)?,
@@ -166,7 +210,9 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         _ => Err(UsageError::new(
             "agents chat: use `chat new [flags] [<prompt>]`, `chat send <chat> <text>`, \
              `chat read <chat> [--after N] [--limit N]`, `chat state <chat>`, \
-             `chat interrupt <chat>` or `chat continue <chat> [<text>]`",
+             `chat interrupt <chat>`, `chat continue <chat> [<text>]`, `chat set-model <chat> \
+             <model>`, `chat set-mode <chat> <mode>`, `chat set-effort <chat> <effort>` or \
+             `chat set-config <chat> <config> <value>`",
         )),
     }
 }
@@ -176,6 +222,13 @@ fn chat_word(target: &str) -> Result<String, UsageError> {
         return Err(UsageError::new("agents chat: name the chat (its acpmux session id or name)"));
     }
     Ok(target.strip_prefix("acp:").unwrap_or(target).to_owned())
+}
+
+fn setting_word(value: &str, name: &str) -> Result<String, UsageError> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(UsageError::new(format!("agents chat: {name} must be a nonempty value")));
+    }
+    Ok(value.to_owned())
 }
 
 /// Runs one chat verb for the CLI and the MCP tools alike. `origin` names
@@ -197,6 +250,18 @@ pub(in crate::cli) fn run(
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
         ChatCommand::State { target } => super::chat_control::state(global, target),
         ChatCommand::Interrupt { target } => super::chat_control::interrupt(global, target, origin),
+        ChatCommand::SetModel { target, model } => {
+            super::chat_control::set_model(global, target, model, origin)
+        }
+        ChatCommand::SetMode { target, mode } => {
+            super::chat_control::set_mode(global, target, mode, origin)
+        }
+        ChatCommand::SetEffort { target, effort } => {
+            super::chat_control::set_effort(global, target, effort, origin)
+        }
+        ChatCommand::SetConfig { target, config, value } => {
+            super::chat_control::set_config(global, target, config, value, origin)
+        }
     }
 }
 
@@ -254,47 +319,11 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 
 /// The chat `target` names (an id, a name or a unique prefix), when it is a chat of this cmux
 /// session: its acpmux session runs in one of the session's workspaces (`sessionEnv.
-/// CMUX_WORKSPACE_ID`). It is looked up in the caller's own acpmux, then in the cmux app's own
-/// (`agent.acpmux`) when that is another one, as a Chief turn's is (its home's; its `cmux`
-/// calls reach the app's daemon session, #23026). Either way the same scope check applies.
+/// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
+/// the lookup uses that app's acpmux and the scope check uses the paired daemon.
 pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
-    let not_found = |error: String| {
-        not_run(
-            "selector.not_found",
-            format!("no agent chat matches {target:?}: {error}"),
-            json!({"scope": "chat", "selector": target}),
-        )
-    };
-    let ((chat, info), app) = match acp::lookup(target, None) {
-        Ok(found) => (found, None),
-        Err(error) => {
-            let Some(app) = app_acpmux(global) else { return Err(not_found(error)) };
-            (acp::lookup(target, Some(&app)).map_err(not_found)?, Some(app))
-        }
-    };
-    let workspace =
-        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
-    let keys = session_workspace_keys(global)?;
-    if !workspace.as_ref().is_some_and(|key| keys.contains(key)) {
-        return Err(not_run(
-            "chat.out_of_scope",
-            format!("chat {chat} does not run in a workspace of this cmux session"),
-            json!({"scope": "chat", "selector": target, "chat": chat}),
-        ));
-    }
-    Ok(Chat { id: chat, app })
-}
-
-/// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
-/// answers and it is not the one `cmux acp` reaches from here; None otherwise.
-pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
-    let answer =
-        mcp::agent_app(global, "agent.acpmux", json!({}), super::super::app::READ_TIMEOUT, None)
-            .ok()?;
-    let app = PathBuf::from(answer["socket_path"].as_str().filter(|path| !path.is_empty())?);
-    // One daemon can be named two ways (`/tmp` and `/private/tmp`, a relative path).
-    let same = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    (same(&acp::own_socket()) != same(&app)).then_some(app)
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    scoped_chat_on(&route, target)
 }
 
 /// The peers of the acpmux `chat new` starts chats in (the app's own, else the one `cmux acp`
@@ -316,18 +345,85 @@ pub(super) fn workspace_key(value: &str) -> String {
     value.chars().filter(|ch| *ch != '-').flat_map(char::to_lowercase).collect()
 }
 
-/// The keys of this cmux session's workspaces (`extra.key`), from the
-/// session snapshot `agents_snapshot` reads.
-fn session_workspace_keys(global: &GlobalArgs) -> Result<HashSet<String>, CallFailure> {
-    let snapshot = mcp::agent_resource(global, super::snapshot_plan())
-        .map_err(|error| CallFailure { kind: FailureKind::NotRun, error, idempotency_key: None })?;
-    Ok(snapshot["workspaces"]
+/// This cmux session's snapshot (its workspaces and tabs), as `agents_snapshot` reads it from
+/// the daemon.
+fn session_snapshot(global: &GlobalArgs) -> Result<Value, CallFailure> {
+    mcp::agent_resource(global, super::snapshot_plan()).map_err(|error| CallFailure {
+        kind: FailureKind::NotRun,
+        error,
+        idempotency_key: None,
+    })
+}
+
+/// The keys of this cmux session's workspaces (`extra.key`), from its daemon snapshot.
+fn session_workspace_keys(snapshot: &Value) -> HashSet<String> {
+    snapshot["workspaces"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|workspace| workspace["extra"]["key"].as_str())
         .map(workspace_key)
-        .collect())
+        .collect()
+}
+
+/// Whether a tab of this cmux session shows chat `chat`: a workspace of the app's topology
+/// (`snapshot.get`) whose tabs show the chat (`agent_session`), and that workspace one of this
+/// session's (the daemon snapshot's, which holds only this session's workspaces). No app (CI, a
+/// headless agent): no tab shows it.
+fn shown_in_session(global: &GlobalArgs, snapshot: &Value, chat: &str) -> bool {
+    let Ok(app) =
+        mcp::agent_app(global, "snapshot.get", json!({}), super::super::app::READ_TIMEOUT, None)
+    else {
+        return false;
+    };
+    let Some(topology) = app.get("topology") else { return false };
+    shown_in_workspace(snapshot, topology, chat)
+}
+
+/// [`shown_in_session`]'s check on the two snapshots: the daemon's SNAPSHOT of this session and
+/// the app's TOPOLOGY.
+pub(super) fn shown_in_workspace(snapshot: &Value, topology: &Value, chat: &str) -> bool {
+    fn shows(value: &Value, chat: &str) -> bool {
+        match value {
+            Value::Object(object) => {
+                object
+                    .get("agent_session")
+                    .and_then(Value::as_str)
+                    .is_some_and(|session| session.strip_prefix("acp:").unwrap_or(session) == chat)
+                    || object.values().any(|child| shows(child, chat))
+            }
+            Value::Array(values) => values.iter().any(|value| shows(value, chat)),
+            _ => false,
+        }
+    }
+    // The daemon's workspace `id` is its own resource id; the app's is its public `ws_<hex>` of
+    // its model key. The two meet only on the key: the daemon's `extra.key` against the app's
+    // `key` (or `id`, the same UUID spelled without dashes), compared as `workspace_key` does
+    // (probe cloud-session-move-to-local-production read chat.out_of_scope on a shown tab).
+    let ours: HashSet<String> = snapshot["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|workspace| {
+            [
+                workspace.pointer("/extra/key").and_then(Value::as_str),
+                workspace.get("id").and_then(Value::as_str),
+            ]
+        })
+        .flatten()
+        .map(|id| workspace_key(id.strip_prefix("ws_").unwrap_or(id)))
+        .collect();
+    topology["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|workspace| {
+            [workspace["key"].as_str(), workspace["id"].as_str()]
+                .into_iter()
+                .flatten()
+                .any(|id| ours.contains(&workspace_key(id.strip_prefix("ws_").unwrap_or(id))))
+        })
+        .any(|workspace| shows(workspace, chat))
 }
 
 /// The caller's own chat: the acpmux session acpmux started it in.
@@ -381,6 +477,104 @@ fn format_mark(c: char) -> bool {
     )
 }
 
+/// Where a prompt acpmux accepted for a chat waits, when its queue still holds it
+/// (`_acpmux/queue_get` found it), from the chat's `_acpmux/info`: `{state: "queued",
+/// waits_for, reason, queued}`, with the agent still starting, a turn running, or a failed turn's
+/// hold that waits for a resume. None when it is not in the queue: it went in.
+pub(super) fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String, Value>> {
+    if !in_queue {
+        return None;
+    }
+    let flag = |key: &str| info.get(key).and_then(Value::as_bool) == Some(true);
+    let (waits_for, reason) = if flag("queuePaused") {
+        (
+            "resume",
+            "the chat's last turn failed, so its queue is paused: the message waits there until \
+             the chat is resumed (Resume in the cmux app)",
+        )
+    } else if flag("starting") {
+        (
+            "agent_start",
+            "the chat's agent is still starting: the message waits in its queue and goes in \
+             once the agent is ready",
+        )
+    } else if info.get("turn").is_some_and(|turn| !turn.is_null()) {
+        (
+            "turn_end",
+            "the chat is running a turn: the message waits in its queue and goes in when that \
+             turn ends",
+        )
+    } else {
+        ("queue", "the message waits in the chat's queue behind earlier prompts")
+    };
+    let mut out = Map::new();
+    out.insert("state".into(), json!("queued"));
+    out.insert("waits_for".into(), json!(waits_for));
+    out.insert("reason".into(), json!(reason));
+    if let Some(queued) = info.get("queued").and_then(Value::as_u64) {
+        out.insert("queued".into(), json!(queued));
+    }
+    Some(out)
+}
+
+/// The most bytes of a failed turn's reason a transcript item carries.
+const TURN_ERROR_MAX: usize = 4096;
+
+/// What acpmux's `turn_result` for a failed turn says of why (`hub/turns.rs` `finish_turn`):
+/// `error` (its text: `errorText`, `error`, or an error object's `message`, the dead agent's
+/// stderr tail included), and the code, kind, recovery, detail and source beside it, each masked.
+/// Empty for a turn that did not fail and said nothing.
+pub(super) fn turn_failure(msg: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    let text = |value: &Value| -> Option<String> {
+        match value {
+            Value::String(text) => Some(text.trim().to_owned()),
+            Value::Object(object) => object
+                .get("message")
+                .or_else(|| object.get("text"))
+                .and_then(Value::as_str)
+                .map(|text| text.trim().to_owned()),
+            _ => None,
+        }
+        .filter(|text| !text.is_empty())
+    };
+    let error = ["errorText", "error"].into_iter().find_map(|key| msg.get(key).and_then(text));
+    if let Some(error) = error {
+        let mut error = acpmux::secret_scan::mask(&error);
+        if error.len() > TURN_ERROR_MAX {
+            let mut cut = TURN_ERROR_MAX;
+            while !error.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            error.truncate(cut);
+            error.push('…');
+        }
+        out.insert("error".into(), json!(error));
+    }
+    for (from, to) in [
+        ("errorCode", "error_code"),
+        ("code", "code"),
+        ("errorKind", "error_kind"),
+        ("errorSource", "error_source"),
+        ("recovery", "recovery"),
+        ("detail", "detail"),
+    ] {
+        match msg.get(from) {
+            Some(Value::String(value)) if !value.is_empty() => {
+                out.insert(to.into(), json!(acpmux::secret_scan::mask(value)));
+            }
+            Some(value @ (Value::Number(_) | Value::Bool(_))) => {
+                out.insert(to.into(), value.clone());
+            }
+            _ => {}
+        }
+    }
+    if let Some(stalled) = msg.get("stalledMs").and_then(Value::as_u64) {
+        out.insert("stalled_ms".into(), json!(stalled));
+    }
+    out
+}
+
 /// Refuses `chat` when it is the caller's own: a chat never prompts or
 /// interrupts itself.
 pub(super) fn refuse_own_chat(chat: &str, target: &str) -> Result<(), CallFailure> {
@@ -403,8 +597,11 @@ fn send(
     idempotency_key: Option<&str>,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    let found = scoped_chat(global, target)?;
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    let global = &route.global;
+    let found = scoped_chat_on(&route, target)?;
     refuse_own_chat(&found.id, target)?;
+    let socket = found.socket().map(Path::to_path_buf);
     let chat = found.id;
     let key = match idempotency_key {
         Some(key) => key.to_owned(),
@@ -466,6 +663,21 @@ fn send(
     // and the tool report it as an error (`delivery_failed`).
     if sent.failed {
         result.set("state", json!("failed"));
+    }
+    // acpmux took it, but took is not in: a chat still starting its agent, running a turn or
+    // holding its queue after a failed turn keeps it in its queue, out of the transcript. The
+    // receipt says where it waits and why, never a bare `delivered` (a mid-start send on
+    // a Mac, 2026-11-25, said delivered and never showed).
+    if result["state"] == "delivered"
+        && let Some(prompt_id) = sent.message["id"].as_str()
+        && let Ok(in_queue) = acp::in_queue(&chat, prompt_id, socket.as_deref())
+        && in_queue
+        && let Ok((_, info)) = acp::lookup(&chat, socket.as_deref())
+        && let Some(waiting) = waiting_in_chat(&info, in_queue)
+    {
+        for (key, value) in waiting {
+            result.set(&key, value);
+        }
     }
     if !sent.problems.is_empty() {
         result.set("problems", json!(sent.problems));
@@ -719,6 +931,9 @@ impl Transcript {
                     let status = msg["status"].as_str().unwrap_or("completed");
                     let mut extra = Map::new();
                     extra.insert("status".into(), json!(status));
+                    // Why a turn failed travels with its end, masked: `chat send --wait`'s
+                    // `chat.turn_failed` and every reader of the item say it.
+                    extra.extend(turn_failure(msg));
                     self.push(seq, "turn_end", String::new(), extra);
                 }
                 _ => {}
@@ -950,6 +1165,35 @@ pub(in crate::cli) mod acp {
             .map_err(|error| format!("{error:#}"))
     }
 
+    /// Whether `session`'s queue still holds prompt `prompt_id` (`_acpmux/queue_get` finds it);
+    /// false once it went in or left. An acpmux that cannot say answers an error.
+    pub(in crate::cli) fn in_queue(
+        session: &str,
+        prompt_id: &str,
+        socket: Option<&Path>,
+    ) -> Result<bool, String> {
+        read_on(socket, async |client| {
+            match client
+                .request(
+                    acpmux::rpc::method::MUX_QUEUE_GET,
+                    json!({"sessionId": session, "promptId": prompt_id}),
+                )
+                .await
+            {
+                Ok(found) => Ok(found.get("promptId").is_some_and(|id| id == prompt_id)),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    // Not queued: it ran, or never was (`hub/queue_approve.rs` `not_waiting`).
+                    if error.contains("queue.not_found") || error.contains("no prompt waits") {
+                        Ok(false)
+                    } else {
+                        Err(anyhow::anyhow!(error))
+                    }
+                }
+            }
+        })
+    }
+
     /// The id and `_acpmux/info` of the session `key` names.
     pub(in crate::cli) fn lookup(
         key: &str,
@@ -1045,6 +1289,58 @@ pub(in crate::cli) mod acp {
                 .request(acpmux::rpc::method::SESSION_CANCEL, json!({"sessionId": session}))
                 .await?;
             Ok(())
+        })
+    }
+
+    /// Changes the chat's active model (`session/set_model`).
+    pub(in crate::cli) fn set_model(
+        session: &str,
+        model: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODEL,
+                    json!({"sessionId": session, "modelId": model}),
+                )
+                .await
+        })
+    }
+
+    /// Changes the chat's active mode (`session/set_mode`).
+    pub(in crate::cli) fn set_mode(
+        session: &str,
+        mode: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODE,
+                    json!({"sessionId": session, "modeId": mode}),
+                )
+                .await
+        })
+    }
+
+    /// Changes an arbitrary ACP session config option (`session/set_config_option`).
+    pub(in crate::cli) fn set_config_option(
+        session: &str,
+        config: &str,
+        value: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_CONFIG_OPTION,
+                    json!({"sessionId": session, "configId": config, "value": value}),
+                )
+                .await
         })
     }
 

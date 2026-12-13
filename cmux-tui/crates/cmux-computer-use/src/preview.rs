@@ -37,9 +37,9 @@ use crate::cursor::CursorEvent;
 use crate::desktop::{Point, Rect};
 use crate::engine::set_key;
 
-/// The stream's long side in pixels: sharp in the expanded card, scaled
-/// down by the surface in the small one.
-pub const LONG_SIDE: u32 = 960;
+/// The stream's long side in pixels: sharp in the enlarged card on a Retina
+/// screen (up to 60% of the pane), scaled down by the surface in the small one.
+pub const LONG_SIDE: u32 = 1600;
 /// Frames per second at most; a still window sends none.
 pub const FPS: u32 = 12;
 /// The most cards kept; the oldest done ones go first.
@@ -268,6 +268,34 @@ impl PreviewHub {
         });
     }
 
+    /// Keeps `session`'s live window rect fresh right before pointer events fire
+    /// (so cursor fractions match moved/resized windows and first clicks) without
+    /// restarting the ScreenCaptureKit stream when the session already targets
+    /// that window.
+    pub fn sync_window(&self, session: &str, label: &str, window: &str, rect: Rect, app: &str) {
+        self.change(|state, _| {
+            if !state.enabled {
+                return;
+            }
+            state.tick += 1;
+            let tick = state.tick;
+            let card = state.cards.entry(session.to_string()).or_default();
+            if !label.is_empty() {
+                card.label = label.to_string();
+            }
+            if !app.is_empty() {
+                card.app = app.to_string();
+            }
+            let same_window = card.window.as_deref() == Some(window);
+            card.window = Some(window.to_string());
+            card.rect = Some(rect);
+            card.touched = tick;
+            if !same_window {
+                state.stream_generation = state.stream_generation.wrapping_add(1);
+            }
+        });
+    }
+
     /// A cursor event of `session`: the card's pointer follows it.
     pub fn cursor(&self, event: &CursorEvent) {
         let (at, click) = match event {
@@ -291,11 +319,8 @@ impl PreviewHub {
 
     /// A new frame of `window` (JPEG): the running cards that show it.
     pub fn frame(&self, window: &str, jpeg: &[u8]) {
-        let generation = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stream_generation;
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
         self.frame_for_generation(window, generation, jpeg);
     }
 
@@ -338,11 +363,8 @@ impl PreviewHub {
 
     /// `window` closed (its stream ended): its cards go.
     pub fn window_closed(&self, window: &str) {
-        let generation = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stream_generation;
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
         self.window_closed_for_generation(window, generation);
     }
 
@@ -380,6 +402,13 @@ impl PreviewHub {
     pub fn card(&self, session: &str) -> Option<Value> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.cards.get(session).filter(|c| c.frame.is_some()).map(|c| card_json(session, c))
+    }
+
+    /// Whether a running card shows `window` (its frames reach someone).
+    pub fn running(&self, window: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.enabled
+            && state.cards.values().any(|c| c.active && c.window.as_deref() == Some(window))
     }
 
     /// The windows streamed now.

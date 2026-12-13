@@ -15,6 +15,7 @@
 //                                                `connections/github`, `github`, `accounts/github`
 import { categories, categoryById, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
 import { legacyPart } from "./legacyLinks";
+import { phase1CustomRowSection } from "./phase1Overhaul";
 import { schema } from "./schema";
 
 /** A named connection: the category that draws it, the focus its card reads, the element it lands on. */
@@ -24,9 +25,9 @@ export type SettingsConnection = { section: string; focus: string; target: strin
  * catalog id, `connections/<id>`, and lands on its hub row once the hub draws it. */
 export const SETTINGS_CONNECTIONS: Readonly<Record<string, SettingsConnection>> = {
   github: { section: "accounts", focus: "connection.github", target: '[data-card="github-connection"]' },
-  claude: { section: "cloud", focus: "cloud.claude", target: '[data-cloud-row="claude"]' },
-  chatgpt: { section: "cloud", focus: "cloud.chatgpt", target: '[data-cloud-row="chatgpt"]' },
-  apiKey: { section: "cloud", focus: "cloud.apiKey", target: '[data-cloud-row="apiKey"]' },
+  claude: { section: "cloud", focus: "cloudModels.add.claude", target: '[data-card="cloudModels"]' },
+  chatgpt: { section: "cloud", focus: "cloudModels.add.chatgpt", target: '[data-card="cloudModels"]' },
+  apiKey: { section: "cloud", focus: "cloudModels.add", target: '[data-card="cloudModels"]' },
 };
 
 /** Other spellings of a connection (`api-key` from the URL scheme's kebab case). */
@@ -55,6 +56,17 @@ const schemaAliases: ReadonlyMap<string, string> = new Map(
 
 function connectionNamed(name: string): SettingsConnection | null {
   return SETTINGS_CONNECTIONS[CONNECTION_ALIASES[name] ?? name] ?? null;
+}
+
+/** Cards whose focus is their own id (not a row, card or connection): Settings > Menus picks its menu
+ * by it (`?focus=tab`), Projects & Setup its Cloud environment (`projects/<environment id>`, the composer's
+ * Cloud options > Environment variables > Open Projects & Setup). */
+const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus", "cloudEnvironments"];
+
+function ownsBareFocus(category: string): boolean {
+  if (!isCategory(category)) return false;
+  const { lead, trail } = categoryById(category);
+  return [...lead, ...trail].some((card) => BARE_FOCUS_CARDS.includes(card));
 }
 
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
@@ -91,6 +103,8 @@ type FocusHit = { section: string; focus: string | null; card: CategoryCard | nu
 function resolveFocus(focus: string, category: string | null, pathSection: string | undefined): FocusHit | null {
   const home = homes.get(focus);
   if (home) return { section: home.category, focus, card: null, target: rowTarget(focus), required: false };
+  const customSection = phase1CustomRowSection(focus);
+  if (customSection) return { section: customSection, focus, card: null, target: rowTarget(focus), required: false };
   if (focus.startsWith("card.")) {
     const card = focus.slice("card.".length);
     const where = cardHome(card, category);
@@ -121,13 +135,31 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
   // The URL scheme's second segment, bare: `accounts/github`, `accounts/machines`.
   const named = connectionNamed(focus);
   if (named) return { section: named.section, focus: named.focus, card: null, target: named.target, required: true };
-  const where = cardHome(focus, category);
+  // A card bare, or with a fresh token after a colon: the Mac's Install an Earlier Nightly… opens
+  // `#/settings/updates?focus=channels:<new N>` each time (SettingsHandlers.swift), so a second open
+  // scrolls to the card again; that focus is kept as given, token and all (#56227 dropped it).
+  const token = /^([A-Za-z][A-Za-z0-9]*):[A-Za-z0-9-]+$/.exec(focus)?.[1];
+  const bare = token ?? focus;
+  const where = cardHome(bare, category);
   if (where) {
     return {
       section: where,
+      focus: token ? focus : `card.${focus}`,
+      card: bare as CategoryCard,
+      target: cardTarget(bare),
+      required: false,
+    };
+  }
+  // `<card>:<N>`: a card opened again with a fresh N (Install an Earlier Nightly… sends
+  // `channels:<id>` each time) keeps the suffix, so the card sees a new focus and scrolls again.
+  const nonce = /^([A-Za-z]+):([A-Za-z0-9-]+)$/.exec(focus);
+  const again = nonce ? cardHome(nonce[1]!, category) : null;
+  if (nonce && again) {
+    return {
+      section: again,
       focus: `card.${focus}`,
-      card: focus as CategoryCard,
-      target: cardTarget(focus),
+      card: nonce[1] as CategoryCard,
+      target: cardTarget(nonce[1]!),
       required: false,
     };
   }
@@ -162,6 +194,10 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
     missing = section;
   }
   const hit = focus ? resolveFocus(focus, category, section) : pathTarget;
+  // A card that picks by its own focus keeps a bare one: Customize Menu… opens `menus?focus=<menu>`
+  // (ContextMenusCard), and the card says nothing is missing; an unknown menu opens the first.
+  if (focus && !hit && !focus.includes(".") && category && ownsBareFocus(category))
+    return { section: category, focus, card: null, target: null, targetRequired: false, missing };
   if (focus && !hit && !focus.includes(".")) missing ??= focus;
   if (hit) {
     return {
@@ -183,29 +219,36 @@ export type SettingsLinkId = { id: string; section: string; target: string | nul
 /** Every registered id (see the header), each with the category and element it must land on. */
 export function settingsLinkIds(): SettingsLinkId[] {
   const out: SettingsLinkId[] = [];
+  const seen = new Set<string>();
+  const push = (entry: SettingsLinkId) => {
+    if (seen.has(entry.id)) return;
+    seen.add(entry.id);
+    out.push(entry);
+  };
   for (const category of categories) {
-    out.push({ id: category.id, section: category.id, target: null });
+    push({ id: category.id, section: category.id, target: null });
     for (const card of [...category.lead, ...category.trail]) {
-      out.push({ id: `${category.id}/${card}`, section: category.id, target: cardTarget(card) });
-      if (cardHome(card) === category.id && !categoryNamed(card)) {
-        out.push({ id: card, section: category.id, target: cardTarget(card) });
+      const home = cardHome(card) ?? category.id;
+      push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
+      if (!categoryNamed(card)) {
+        push({ id: card, section: home, target: cardTarget(card) });
       }
     }
   }
   for (const [alias, id] of [...schemaAliases, ...Object.entries(SECTION_ALIASES)]) {
-    if (!isCategory(alias)) out.push({ id: alias, section: id, target: null });
+    if (!isCategory(alias)) push({ id: alias, section: id, target: null });
   }
   for (const [key, home] of homes) {
-    out.push({ id: key, section: home.category, target: rowTarget(key) });
-    out.push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
+    push({ id: key, section: home.category, target: rowTarget(key) });
+    push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
   }
   for (const [name, connection] of Object.entries({
     ...SETTINGS_CONNECTIONS,
     ...Object.fromEntries(Object.entries(CONNECTION_ALIASES).map(([a, n]) => [a, SETTINGS_CONNECTIONS[n]!])),
   })) {
-    out.push({ id: `connections/${name}`, section: connection.section, target: connection.target });
-    out.push({ id: name, section: connection.section, target: connection.target });
-    out.push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
+    push({ id: `connections/${name}`, section: connection.section, target: connection.target });
+    push({ id: name, section: connection.section, target: connection.target });
+    push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
   }
   return out;
 }

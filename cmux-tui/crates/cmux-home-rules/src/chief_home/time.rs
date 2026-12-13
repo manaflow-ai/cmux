@@ -92,7 +92,13 @@ fn parse_with(text: &str, fractional: bool) -> Option<f64> {
 /// `ChiefMigrationPlan.time`: seconds since 1970 of a date with or without fractional seconds; 0 when
 /// it is neither.
 pub fn time(text: &str) -> f64 {
-    parse_with(text, true).or_else(|| parse_with(text, false)).unwrap_or(0.0)
+    parse(text).unwrap_or(0.0)
+}
+
+/// Seconds since 1970 of a date with or without fractional seconds (`ISO8601DateFormatter` with
+/// `.withFractionalSeconds`, then without); nil when it is neither.
+pub fn parse(text: &str) -> Option<f64> {
+    parse_with(text, true).or_else(|| parse_with(text, false))
 }
 
 fn parts(seconds: i64) -> (i64, i64, i64, i64, i64, i64) {

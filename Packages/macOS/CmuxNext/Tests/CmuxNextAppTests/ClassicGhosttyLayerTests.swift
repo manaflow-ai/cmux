@@ -27,4 +27,14 @@ struct ClassicGhosttyLayerTests {
         try Data("font-size = 79\n".utf8).write(to: layer)
         #expect(GhosttyRuntime.defaultFilesFontSize(importedLayer: layer) == 79)
     }
+
+    /// Open Ghostty Config opens the imported classic layer after the person's own config
+    /// when the terminals loaded it, since a color set there beats the color scheme.
+    @Test func openGhosttyConfigAlsoOpensTheLoadedClassicLayer() {
+        let own = URL(fileURLWithPath: "/tmp/home/.config/ghostty/config")
+        let layer = URL(fileURLWithPath: "/tmp/next/classic-ghostty/config.ghostty")
+        #expect(GhosttyRuntime.configFilesToOpen(own: own, loaded: [own.path], importedLayer: layer) == [own])
+        #expect(GhosttyRuntime.configFilesToOpen(own: own, loaded: [own.path, layer.path], importedLayer: layer) == [own, layer])
+        #expect(GhosttyRuntime.configFilesToOpen(own: layer, loaded: [layer.path], importedLayer: layer) == [layer])
+    }
 }

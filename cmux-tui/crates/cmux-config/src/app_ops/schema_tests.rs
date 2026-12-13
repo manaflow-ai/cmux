@@ -170,6 +170,23 @@ fn a_renamed_switch_reads_through_the_values_table() {
     assert_eq!(value("schema.stored", json!({"key": "computerUse.mode", "root": {}})), Value::Null);
 }
 
+/// A row that replaced several retired keys (`updates.automatic`, three toggles) reads the
+/// first of them, in the table's order, whose value the table lists, as `replaced_value` does.
+#[test]
+fn a_row_that_replaced_several_keys_reads_the_first_listed() {
+    let stored =
+        |root: Value| value("schema.stored", json!({"key": "updates.automatic", "root": root}));
+    let both = json!({"updates": {"checkAutomatically": false, "installWhenIdle": true}});
+    assert_eq!(stored(both), json!("off"), "checks off wins");
+    let idle = json!({"updates": {"checkAutomatically": true, "installWhenIdle": true}});
+    assert_eq!(stored(idle), json!("idle"), "an unlisted first key gives way to the next");
+    assert_eq!(
+        stored(json!({"updates": {"checkAutomatically": true}})),
+        Value::Null,
+        "the default"
+    );
+}
+
 /// LegacyBackdropArtValueTests.
 #[test]
 fn the_old_backdrop_art_key_reads_as_the_background() {
@@ -214,13 +231,23 @@ fn an_old_backdrop_id_the_list_lacks_asks_the_app_s_catalog() {
     assert_eq!(value("schema.effective", json!({"key": key, "root": number})), json!("none"));
 }
 
-/// AgentPaneDisplaySettingTests: the minimap's old switch.
+/// AgentPaneDisplaySettingTests: the minimap's old switch and the removed Full Map.
 #[test]
-fn the_minimap_s_old_switch_reads_as_full_or_the_default() {
+fn the_minimap_s_old_switch_and_full_map_read_as_the_rail_or_the_default() {
     let on = json!({"agentPane": {"display": {"minimap": true}}});
     assert_eq!(
         value("schema.effective", json!({"key": "agentPane.display.minimap", "root": on})),
-        json!("full")
+        json!("compact")
+    );
+    let full = json!({"agentPane": {"display": {"minimap": "full"}}});
+    assert_eq!(
+        value("schema.effective", json!({"key": "agentPane.display.minimap", "root": full})),
+        json!("compact")
+    );
+    let chosen_off = json!({"agentPane": {"display": {"minimap": "off"}}});
+    assert_eq!(
+        value("schema.effective", json!({"key": "agentPane.display.minimap", "root": chosen_off})),
+        json!("off")
     );
     let off = json!({"agentPane": {"display": {"minimap": false}}});
     assert_eq!(

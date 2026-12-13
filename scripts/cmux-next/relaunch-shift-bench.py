@@ -89,7 +89,12 @@ def main():
     # The journey seeds agent chats on the tag's own acpmux with its fake agent (configure_fake): BenchApp's mock agent
     # pane (no acpmux at all) and its agent-launch kill switch (no agent process, the fake one included) are off here.
     # Every harness the journey configures runs the fake agent, as on a capture slot.
-    app = BenchApp(args.app, out=out, window=None, screen=None, env={"CMUX_NEXT_AGENT_PANE_MOCK": None, "ACPMUX_AGENT_LAUNCH": None})
+    # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build otherwise starts its reaper (DevBuildReaper.swift), which ends the
+    # terminal owner, its holders and every shell once the app exits; the relaunch then came up with every terminal tab
+    # and terminal-only window gone and "restore settles" timing out at 92 s (ask-f9684bc5a1, d9bc572f: counter.alive
+    # true -> false). A shipped app has no reaper. BenchApp's teardown still ends the tag's daemons at the end.
+    app = BenchApp(args.app, out=out, window=None, screen=None,
+                   env={"CMUX_NEXT_AGENT_PANE_MOCK": None, "ACPMUX_AGENT_LAUNCH": None, "CMUX_DEV_KEEP_HELPERS": "1"})
     app.launch()
     # The journey quits and relaunches this app: reap the first process when it ends, so it is not left a zombie that
     # still answers kill(pid, 0) and looks alive to the journey.

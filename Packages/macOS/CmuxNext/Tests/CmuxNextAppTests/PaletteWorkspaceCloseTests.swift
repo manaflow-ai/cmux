@@ -12,9 +12,9 @@ import Testing
 /// program was not asked about, and a second close of the same workspace was not held back. It now runs the
 /// `closeWorkspace` action for that row, as the sidebar row's close button does.
 ///
-/// A real session daemon (the same-tree cmux-tui): `PinnedPageTests.withApp` requires its binary, so a run without it
-/// fails; it is never skipped.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(4)))
+/// A real session daemon (the same-tree cmux-tui): `PinnedPageTests.withApp` requires its binary. A run without it
+/// (the swift test job's broad pass names a tree path that is never a file) skips, as `PinnedPageTests` does.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(4)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct PaletteWorkspaceCloseTests {
     @Test func thePaletteRowsCloseRunsCloseWorkspace() async throws {
         try await PinnedPageTests.withApp { services, _ in

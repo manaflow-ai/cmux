@@ -71,3 +71,33 @@ notary_submit_retry() {
   done
   return "$rc"
 }
+
+# notary_log_retry <submission id> <output file>: `notarytool log` with a bounded
+# retry. The log is a JSON file notarytool downloads from Apple's S3 after the
+# submission is Accepted; nightly-next run 47269332043 (2026-12-04) lost its live
+# code variant to one such download timing out ("NSURLErrorDomain Code=-1001 The
+# request timed out", notary-artifacts-prod.s3.amazonaws.com) after Apple had
+# accepted the DMG. Each try writes to a temporary file that replaces the output
+# only on success, so a partial download never reaches the caller. It tries up to
+# NOTARY_LOG_ATTEMPTS times (default 4), NOTARY_LOG_RETRY_SLEEP_SECONDS apart
+# (default 20), and returns the last try's exit. Needs XCRUN_TOOL and NOTARY_AUTH_ARGS.
+notary_log_retry() {
+  local id="$1" output="$2" attempt rc=1 partial="$2.partial"
+  for attempt in $(seq 1 "${NOTARY_LOG_ATTEMPTS:-4}"); do
+    set +e
+    "$XCRUN_TOOL" notarytool log "$id" ${NOTARY_AUTH_ARGS[@]+"${NOTARY_AUTH_ARGS[@]}"} >"$partial"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ] && [ -s "$partial" ]; then
+      mv -f "$partial" "$output"
+      return 0
+    fi
+    [ "$rc" -ne 0 ] || rc=1
+    echo "notarytool log for $id failed (try $attempt, exit $rc)" >&2
+    if [ "$attempt" -lt "${NOTARY_LOG_ATTEMPTS:-4}" ]; then
+      sleep "${NOTARY_LOG_RETRY_SLEEP_SECONDS:-20}"
+    fi
+  done
+  rm -f "$partial"
+  return "$rc"
+}

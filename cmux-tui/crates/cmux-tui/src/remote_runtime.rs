@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
@@ -52,7 +52,7 @@ use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
 use cmux_remote::services::DaemonServices;
 use cmux_remote::session::SessionLimits;
 use cmux_remote::ssh_bootstrap::{BootstrapError, SshBootstrapConfig, SshBootstrapper};
-use cmux_remote::ssh_control::SSH_MASTER_AUTH_TIMEOUT;
+use cmux_remote::ssh_control::SshTarget;
 use cmux_remote_protocol::{LanePolicy, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -654,6 +654,11 @@ pub struct ClientRuntimeOptions {
     pub providers: Arc<cmux_remote::provider::ProviderRegistry>,
     pub identity: StaticIdentity,
     pub expected_daemon: Option<[u8; 32]>,
+    /// The pinned daemon offered IK on its last connection ([`KnownDaemon::takes_ik`]): the
+    /// first connect runs IK instead of XX, one round trip shorter.
+    ///
+    /// [`KnownDaemon::takes_ik`]: cmux_remote::identity::KnownDaemon::takes_ik
+    pub daemon_took_ik: bool,
     pub auth: ClientAuthMode,
     pub device_name: String,
     pub session: SessionId,
@@ -696,6 +701,12 @@ pub struct ClientRuntimeHandle {
 impl ClientRuntimeHandle {
     pub fn info(&self) -> &ClientRuntimeInfo {
         &self.info
+    }
+
+    /// Whether the daemon offered IK on every link of this connection, to keep for the next cold
+    /// connect ([`ClientRuntimeOptions::daemon_took_ik`]).
+    pub fn daemon_takes_ik(&self) -> bool {
+        self.connection.daemon_takes_ik()
     }
 
     pub fn multiplexer(&self) -> &Arc<ServiceMultiplexer> {
@@ -1055,12 +1066,34 @@ fn initial_route_order(
         && !options.ssh_bootstrap.upgrade
         && options.routes.len() > 1
         && route_race_enabled();
+    // A route broken on this network is dialed after the others, not skipped.
+    let late = last_good.map_or(0, |memory| memory.late(&options.routes));
     if !raceable {
-        return RouteOrder::serial(first);
+        return RouteOrder::serial(first).with_late(late);
     }
     // The stagger follows the leading route's last connect time when it is the remembered one.
     let lead = first.and(last_good.and_then(LastGoodRoute::connect_time));
-    RouteOrder::raced(first, RouteRace::after(lead))
+    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late).with_beside(preferred_beside(
+        &options.routes,
+        first,
+        late,
+    ))
+}
+
+/// The route raced beside a remembered fallback (cmuxterm-hq#37116 F1): the candidates' first
+/// route ahead of `first` that is not broken on this network and needs no SSH bootstrap (a
+/// bootstrap is too heavy to start on every launch). It starts with the fallback, so the
+/// launch is no slower; when it answers first it wins and is remembered, and the next launch
+/// leads with it again. Its cost is one dial dropped per launch while the fallback is faster.
+fn preferred_beside(
+    routes: &[ResolvedRouteCandidate],
+    first: Option<usize>,
+    late: u64,
+) -> Option<usize> {
+    (0..first?.min(routes.len()).min(64)).find(|&index| {
+        late & (1 << index) == 0
+            && routes.get(index).is_some_and(|route| route.endpoint.scheme() != "ssh")
+    })
 }
 
 /// `CMUX_REMOTE_ROUTE_RACE=0` dials the routes one at a time again (the A/B for the race's
@@ -1210,8 +1243,13 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         )
         .await
         .map_err(|error| {
+            // A cancel says nothing about the route: keep its memory, as `connect` does.
+            if error.is::<SshBootstrapInterrupted>() {
+                return InitialRouteAttemptError::Fatal(error);
+            }
             if let Some(memory) = self.last_good {
                 memory.failed(endpoint);
+                memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
             }
             InitialRouteAttemptError::Route {
                 retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
@@ -1227,16 +1265,40 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
     ) -> Result<(Arc<ClientConnection>, String), InitialRouteAttemptError> {
         let endpoint = request.endpoint.clone();
         let started = tokio::time::Instant::now();
+        // A dial the race drops (another route won first) counts as outrun.
+        let mut leg = LegOutcome { memory: self.last_good, endpoint: &endpoint, outcome: None };
         let result = self.connect_route(index, request).await;
         if let Some(memory) = self.last_good {
             match &result {
-                Ok(_) => memory.connected_in(&endpoint, started.elapsed()),
-                Err(InitialRouteAttemptError::Route { .. }) => memory.failed(&endpoint),
+                Ok(_) => {
+                    memory.connected_in(&endpoint, started.elapsed());
+                    leg.outcome = Some(cmux_braid_path::Outcome::Won);
+                }
+                Err(InitialRouteAttemptError::Route { error, .. }) => {
+                    memory.failed(&endpoint);
+                    leg.outcome = Some(cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
+                }
                 // A refusal or a cancel says nothing about the route.
-                Err(InitialRouteAttemptError::Fatal(_)) => {}
+                Err(InitialRouteAttemptError::Fatal(_)) => leg.memory = None,
             }
         }
         result
+    }
+}
+
+/// How one route's dial ended, counted when the dial ends or is dropped
+/// ([`LastGoodRoute::leg`]).
+struct LegOutcome<'a> {
+    memory: Option<&'a LastGoodRoute>,
+    endpoint: &'a Url,
+    outcome: Option<cmux_braid_path::Outcome>,
+}
+
+impl Drop for LegOutcome<'_> {
+    fn drop(&mut self) {
+        if let Some(memory) = self.memory {
+            memory.leg(self.endpoint, self.outcome.unwrap_or(cmux_braid_path::Outcome::Outrun));
+        }
     }
 }
 
@@ -1294,7 +1356,7 @@ impl RuntimeInitialRouteAttempt<'_> {
         let connection = tokio::select! {
             result = tokio::time::timeout_at(
                 connection_deadline,
-                ClientConnection::connect_with_reconnect_groups(
+                ClientConnection::connect_with_ik_hint(
                     group.clone(),
                     ClientConnectionConfig {
                         identity: self.options.identity.clone(),
@@ -1314,6 +1376,7 @@ impl RuntimeInitialRouteAttempt<'_> {
                         },
                     },
                     Some(reconnect_groups),
+                    self.options.daemon_took_ik,
                 ),
             ) => match result {
                 Ok(connection) => connection,
@@ -1365,6 +1428,19 @@ async fn close_failed_initial_group(group: &Arc<dyn LinkGroup>) {
     let _ = tokio::time::timeout(INITIAL_GROUP_CLOSE_TIMEOUT, group.close()).await;
 }
 
+/// The SSH bootstrap stopped because the client is shutting down: a cancel, not a verdict on
+/// the route, so the route's last-known-good memory survives it.
+#[derive(Debug)]
+pub(crate) struct SshBootstrapInterrupted;
+
+impl fmt::Display for SshBootstrapInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SSH bootstrap interrupted")
+    }
+}
+
+impl std::error::Error for SshBootstrapInterrupted {}
+
 async fn bootstrap_initial_ssh_route(
     endpoint: &Url,
     ssh: &SshProviderConfig,
@@ -1380,9 +1456,9 @@ async fn bootstrap_initial_ssh_route(
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     let mut config = SshBootstrapConfig::defaults(
         destination,
-        cmux_build_identity::BUILD_IDENTITY,
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
+        crate::build_identity::identity(),
+        crate::distribution::distribution_version(),
+        crate::distribution::npm_bootstrap_version(),
     );
     config.ssh_binary = ssh.ssh_binary.clone();
     config.port = port;
@@ -1398,7 +1474,7 @@ async fn bootstrap_initial_ssh_route(
     tokio::select! {
         result = bootstrap.connect() => result?,
         () = wait_for_shutdown_request(shutdown.clone()) => {
-            return Err(anyhow!("SSH bootstrap interrupted"));
+            return Err(SshBootstrapInterrupted.into());
         }
     }
     tokio::select! {
@@ -1416,7 +1492,7 @@ async fn bootstrap_initial_ssh_route(
             result.map_err(|_| BootstrapError::Timeout)??;
             Ok(())
         }
-        () = wait_for_shutdown_request(shutdown) => Err(anyhow!("SSH bootstrap interrupted")),
+        () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
     }
 }
 
@@ -1581,6 +1657,7 @@ struct ReconnectGroupsInner {
     /// The reconnect pass's race (`None`: one route at a time), as the first connect's.
     race: Option<RouteRace>,
     prepared_ssh: Vec<AtomicBool>,
+    ssh_targets: Vec<SshTarget>,
     shutdown: Option<watch::Receiver<bool>>,
     /// The warm standby route (`warm_standby.rs`); empty until [`Self::start_standby`].
     standby: WarmStandby<Arc<dyn LinkGroup>>,
@@ -1631,12 +1708,31 @@ impl RuntimeReconnectGroups {
             })
             .collect();
         let race = reconnect_race(&options);
+        let mut ssh_targets = Vec::new();
+        for candidate in &options.routes {
+            if candidate.endpoint.scheme() != "ssh" {
+                continue;
+            }
+            let Ok((destination, port)) = ssh_bootstrap_destination(&candidate.endpoint) else {
+                continue;
+            };
+            let target = SshTarget {
+                ssh_binary: options.ssh.ssh_binary.clone(),
+                destination,
+                port,
+                extra_args: options.ssh.extra_args.clone(),
+            };
+            if !ssh_targets.contains(&target) {
+                ssh_targets.push(target);
+            }
+        }
         Self {
             inner: Arc::new(ReconnectGroupsInner {
                 options,
                 next: AtomicUsize::new(selected_index.saturating_add(1)),
                 race,
                 prepared_ssh,
+                ssh_targets,
                 shutdown,
                 standby: WarmStandby::new(selected_index),
             }),
@@ -1689,27 +1785,15 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         )
         .unwrap_or(u32::MAX);
         let ssh_bootstraps = u32::try_from(self.unprepared_ssh_probe_count()).unwrap_or(u32::MAX);
-        // Each SSH route may open its shared connection, which may prompt.
-        let ssh_authentications = if self.options.ssh.connection_share.auth_clock().is_some() {
-            u32::try_from(
-                self.options
-                    .routes
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.endpoint.scheme() == "ssh" && candidate.supports_client_auth(auth)
-                    })
-                    .count(),
-            )
-            .unwrap_or(u32::MAX)
-        } else {
-            0
-        };
-        reconnect_attempt_timeout
-            .saturating_mul(provider_attempts)
-            .saturating_add(
-                self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
-            )
-            .saturating_add(SSH_MASTER_AUTH_TIMEOUT.saturating_mul(ssh_authentications))
+        reconnect_attempt_timeout.saturating_mul(provider_attempts).saturating_add(
+            self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
+        )
+    }
+
+    fn resolution_time_excluded(&self) -> Duration {
+        self.options.ssh.connection_share.auth_clock().map_or(Duration::ZERO, |clock| {
+            clock.excluded_for_targets(&self.ssh_targets, Instant::now())
+        })
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
@@ -1724,6 +1808,10 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
             .filter(|candidate| candidate.supports_client_auth(auth))
             .count();
         Some(routes.saturating_sub(1))
+    }
+
+    async fn begin_resolution(&self) {
+        self.options.ssh.connection_share.retry_unavailable(&self.ssh_targets).await;
     }
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {

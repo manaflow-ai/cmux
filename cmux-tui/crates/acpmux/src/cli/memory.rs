@@ -1,7 +1,7 @@
-//! `acpmux memory`: the fleet memory mount (`memory_mount.rs`) from a shell. `sync` runs a pass
-//! (or the daemon's loop with `--watch`), `put`/`get`/`ls`/`history` reach the store, `status`
-//! says how far this machine is behind, and `link` points a harness's memory folder into the
-//! mount.
+//! `acpmux memory`: the memory mount shared by your machines (`memory_mount.rs`) from a shell.
+//! `sync` runs a pass (or the daemon's loop with `--watch`), `put`/`get`/`ls`/`history` reach the
+//! store, `status` says how far this machine is behind, and `link` points a harness's memory
+//! folder into the mount.
 
 use std::path::PathBuf;
 
@@ -113,6 +113,9 @@ pub async fn run(cmd: MemoryCmd, json_out: bool) -> Result<()> {
             let mut reports = serde_json::Map::new();
             for scope in scopes {
                 let mut engine = Engine::new(client.clone(), scope, &root, host.clone())?;
+                engine.progress = Some(Box::new(|p| {
+                    eprintln!("memory sync: {}: {} of {} files", p.scope.as_str(), p.done, p.total);
+                }));
                 let report = engine.pass().await?;
                 if !json_out {
                     println!(

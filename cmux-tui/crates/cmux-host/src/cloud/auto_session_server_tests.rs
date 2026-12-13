@@ -15,7 +15,7 @@ use cmux_server::cloud_http::{RawRequest, Response};
 use serde_json::{Value, json};
 
 use super::{AutoSessions, Hooks, MAX_HELD};
-use crate::cloud::auto_session::{Call, Kind, MAX_LINE};
+use crate::cloud::auto_session::{Call, Kind, MAX_LINE, PAUSING_CODE, pausing_line};
 use crate::cloud::auto_session_tests::{DEV, Fake, MACHINE, State, T0, auth, client, seen_of};
 use crate::cloud::carrier_server::Resumes;
 use crate::cloud::client::Http;
@@ -27,6 +27,13 @@ static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn keep_log(line: &str) {
     LOG.lock().unwrap().push(line.to_owned());
+}
+
+/// How many times the server failed the requests in flight for a pause.
+static PAUSINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn count_pausing() {
+    PAUSINGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 fn fixed_now() -> u64 {
@@ -88,7 +95,7 @@ fn serve<H: Http + Send + 'static>(
 ) -> (AutoSessions<H>, PathBuf) {
     let path = dir.path().join("auto-session.sock");
     let listener = UnixListener::bind(&path).unwrap();
-    let hooks = Hooks { now: fixed_now, log: keep_log };
+    let hooks = Hooks { now: fixed_now, log: keep_log, pausing: count_pausing };
     let server = AutoSessions::spawn(listener, hooks, Arc::new(Stop::default()), resumes).unwrap();
     (server, path)
 }
@@ -240,4 +247,47 @@ fn held_waits_are_bounded_and_a_stop_ends_them() {
         assert_eq!(read_reply(stream)["error"]["code"], "auto.resumed");
     }
     drop(gate);
+}
+
+/// Leo: "a paused machine comes back exactly as it was, with the agent, dev server and shell all
+/// intact." The store answers a held `assignments` wait at its 25 s deadline, and that answer
+/// woke a machine a person had paused (hq#41228). Before the pause the held wait is answered at
+/// once, the requests in flight are failed, the idle clients go, and no wait goes out until the
+/// machine resumed; a renewal still goes, and its client is not kept.
+#[test]
+fn a_pause_answers_the_held_wait_and_sends_no_wait_until_the_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let resumes = Resumes::default();
+    let (server, path) = serve::<Gated>(&dir, &resumes);
+    let (fake, gate) = gated();
+    let made = fake.clone();
+    server.bound(MACHINE, move || Ok(client(made.clone())));
+    // A wait held at the store, and an idle client from a renewal made meanwhile.
+    let waiting = send_line(&path, &Call::assignments(25_000).to_line());
+    gate.entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(ask(&path, &lease())["ok"], true);
+    let before = PAUSINGS.load(std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    let told = read_reply(send_line(&path, &pausing_line()));
+    assert_eq!(told, json!({ "ok": true, "held": 1, "idle": 1 }));
+    assert_eq!(read_reply(waiting)["error"]["code"], PAUSING_CODE);
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(PAUSINGS.load(std::sync::atomic::Ordering::SeqCst) > before);
+    // The daemon asks again while the machine pauses: nothing goes to the store.
+    let seen = fake.state.lock().unwrap().seen.len();
+    assert_eq!(ask(&path, &Call::assignments(25_000))["error"]["code"], PAUSING_CODE);
+    assert_eq!(fake.state.lock().unwrap().seen.len(), seen);
+    // A renewal still goes, on a client of its own that is not kept over the pause.
+    let minted = fake.state.lock().unwrap().tokens_minted;
+    assert_eq!(ask(&path, &lease())["ok"], true);
+    assert_eq!(ask(&path, &lease())["ok"], true);
+    assert_eq!(fake.state.lock().unwrap().tokens_minted, minted + 2);
+    // Resumed: the next wait reaches the store.
+    resumes.note();
+    let again = send_line(&path, &Call::assignments(25_000).to_line());
+    gate.entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    gate.release.send(()).unwrap();
+    gate.release.send(()).unwrap();
+    assert_eq!(read_reply(again)["ok"], true);
+    drop(server);
 }

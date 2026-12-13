@@ -53,7 +53,8 @@ Name a light and a dark terminal theme in `appearance.theme`, then give `colors`
 ```
 
 A half takes the same colors as `colors` (`background`, `foreground`, `cursor`, `selection`, `accent`,
-`0` to `15`, `palette`). With one theme for both appearances (`"appearance.theme": "Nord"`) there are
+`0` to `15`, `palette`). With one theme for both appearances (`"appearance.theme": "Nord"` in a theme
+file; in your own settings a single name goes into its light or dark slot) there are
 no sides, so cmux drops the halves, names them, and applies the plain colors. A cmux from before
 this change drops `colors.light` and `colors.dark` the same way, naming each, and shows the plain
 colors on both sides, so keep the colors the two sides share outside the halves.
@@ -276,6 +277,11 @@ Every button and text field on those pages (`ui/controls.css`):
 | `--cmux-input-radius` | the field radius (`--ds-radius-sm`, `-md`, `-lg` by size) | every text field's corner, all sizes |
 | `--cmux-input-border` | `0` | every text field's border |
 | `--cmux-input-shadow` | `none` | every text field's shadow: an inset well, say |
+
+These are part of the component tokens (`webviews/src/ui/README.md`, "Component tokens";
+`schemas/component-tokens/component-tokens.json`), which also size buttons (`--cmux-button-height-md`,
+`--cmux-button-padding-inline-md`, ...) and shape menus, tooltips and dialogs (`--cmux-tooltip-radius`,
+`--cmux-dialog-radius`, `--cmux-dialog-padding`).
 
 A shadow token loses to a variant's own edge (the outline field's hairline) and to every focus ring,
 so focus stays visible in any look.

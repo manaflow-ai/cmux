@@ -25,6 +25,11 @@ public final class FakeChromiumPage: PageChromiumPage {
     public var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)?
     /// The holes the host last asked for, in ``contentView``'s coordinates.
     public var occlusionRects: [CGRect] = []
+    /// Whether the page reports its pixels in the host window's layer tree (layer hosting); off: Chromium's child window.
+    public var drawsInHostLayer = false
+    /// Whether the page's frames reach its window (``PageChromiumPage/drawsInWindow``); a test sets it off for a page
+    /// Chromium holds out of its window.
+    public var drawsInWindow = true
     /// Every DevTools call, in order.
     public private(set) var calls: [(method: String, params: [String: any Sendable])] = []
     /// Deadlines requested by long-lived DevTools calls.
@@ -101,6 +106,9 @@ public final class FakeChromiumPage: PageChromiumPage {
     private func reply(_ method: String, _ params: [String: any Sendable]) -> String {
         if let answered = answer?(method, params) { return answered }
         if method == "Page.addScriptToEvaluateOnNewDocument" { return #"{"identifier":"test-script"}"# }
+        if method == "Runtime.evaluate", params["expression"] as? String == "globalThis" {
+            return #"{"result":{"type":"object","className":"Window","objectId":"global-1"}}"#
+        }
         if method == "Runtime.evaluate", params["expression"] as? String == "[location.href, window === window.top]" {
             return #"{"result":{"type":"object","value":["\#(senderURL)",\#(senderIsTop)]}}"#
         }

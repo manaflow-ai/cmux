@@ -205,6 +205,9 @@ pub(crate) struct Pool {
 pub(crate) struct Listing {
     pub network: NetworkStatus,
     pub devices: Vec<Device>,
+    /// Settings also reads the device hub directly. Exclude the same screen hosts there.
+    #[serde(rename = "cloudHubDeviceIDs", skip_serializing_if = "Vec::is_empty")]
+    pub cloud_hub_device_ids: Vec<String>,
     pub available: Vec<Available>,
     /// Network computers left out of `available` as members of a short-lived pool.
     pub pools: Vec<Pool>,
@@ -553,7 +556,20 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             })
         })
         .collect();
+    // Keep Cloud peers through pairing and network deduplication: otherwise their daemon
+    // pairing or network address could put them straight back into Devices.
+    let mut cloud_hub_device_ids = Vec::new();
+    devices.retain(|row| {
+        if row.device != DeviceKind::Cloud {
+            return true;
+        }
+        if let Some(id) = &row.hub_device {
+            cloud_hub_device_ids.push(id.clone());
+        }
+        false
+    });
     Listing {
+        cloud_hub_device_ids,
         network,
         devices,
         available: available.into_iter().map(|(_, a)| a).chain(ssh).collect(),
@@ -626,7 +642,9 @@ fn peer_device(
     node: Option<&NetworkNode>,
     hub: Option<&HubScreen>,
 ) -> DeviceKind {
-    if url.starts_with("ws://") || url.starts_with("wss://") {
+    // The mesh book marks Cloud hosts explicitly. They have no URL and may report
+    // a Linux desktop just like a physical computer. Older Cloud peers use WebSockets.
+    if peer["where"] == "cloud" || url.starts_with("ws://") || url.starts_with("wss://") {
         return DeviceKind::Cloud;
     }
     reported(&peer["health"])
@@ -650,8 +668,11 @@ enum HubScreen {
     /// No device hub record has its name: no screen host signed in for it.
     Absent,
     /// Its record: its hub id (empty from an acpmux before it sent one), the platform it
-    /// registered as, and whether it shares its screen.
-    Listed { id: String, platform: String, shared: bool },
+    /// registered as, whether it shares its screen, and whether its screen host holds the hub's
+    /// socket (`online`; true from an acpmux before it sent one). A screen host the hub lists
+    /// offline refuses a View with `host_offline` (the tab's "Is Offline"), however the mesh
+    /// reaches the machine.
+    Listed { id: String, platform: String, shared: bool, online: bool },
 }
 
 impl HubScreen {
@@ -680,6 +701,7 @@ fn hub_screen(peer: &Value) -> Option<HubScreen> {
             id: text(hub, "id").unwrap_or_default(),
             platform: text(hub, "platform").unwrap_or_default(),
             shared: hub["screenShared"].as_bool() == Some(true),
+            online: hub["online"].as_bool() != Some(false),
         }),
     }
 }
@@ -697,6 +719,9 @@ fn hub_refusal(hub: Option<&HubScreen>, device: DeviceKind) -> Option<NoScreen> 
     }
     match hub? {
         HubScreen::Absent => Some(NoScreen::NoScreenHost),
+        // The machine answers the mesh, but its screen host is not on the hub: a View would
+        // open a tab that says it is offline (2026-11-26: listed online, tab "Is Offline").
+        HubScreen::Listed { online: false, .. } => Some(NoScreen::Offline),
         HubScreen::Listed { platform, shared: false, .. }
             if platform.eq_ignore_ascii_case("linux") =>
         {

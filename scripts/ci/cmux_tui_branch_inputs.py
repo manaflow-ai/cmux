@@ -3,7 +3,7 @@
 
 interim-coord, 2026-11-21 21:34Z: "have the musl builds path-filtered on PRs and main, and run the full
 set only on merge queue or nightly." Leo, 2026-11-21 11:10Z: "we are NOT in a position to be letting
-inefficiencies pile up and procrastinating... even 300 vms every fucking hour is a huge fucking luxury"
+inefficiencies pile up and procrastinating... even 300 vms every hour is a huge luxury"
 
 A non-trunk branch push (a pull request head; lane/* never triggers the workflow) builds its own tree
 whenever its tree key is unpublished. Since feat-cmux-next builds one tree per coalesce window, most
@@ -19,7 +19,7 @@ the tree of the base. A head that carries the trailer Cmux-Daemon-Tests: run is 
 Every failure answers "changed": the run builds as before. Undo: vars.CMUX_TUI_BRANCH_INPUT_GATE = '0'.
 
 BASE-MOVED: a head that does change a tree-key input still builds nothing when feat-cmux-next has moved its
-own tree key since the merge base. Leo, 2026-11-21: "even 300 vms every fucking hour is a huge fucking
+own tree key since the merge base. Leo, 2026-11-21: "even 300 vms every hour is a huge
 luxury". The pull request's route reads the tree of its merge with feat-cmux-next, and reads the head's
 tree only when that merge keeps the head's key (pin-cmux-tui.sh probe_checkout_tree); once the base moved
 a tree-key input, the merge's key is neither the head's nor the base's, so path routing reports "own merge
@@ -82,7 +82,12 @@ def git(*args: str, lazy: bool = False, deadline: float) -> str:
 
 
 def verdict(ref: str, sha: str, base: str, since: str) -> tuple[bool, str]:
-    if not superseded.needs_open_pull_request(ref) or ref in superseded.PROTECTED:
+    # A feat-cmux-next-* head is most often a pull request branch, and the superseded check keeps it as an
+    # integration ref (TRUNK_PREFIXES). It gets the unchanged-key rule only, never BASE-MOVED: a key that
+    # differs from its merge base's still builds. Until 2026-11-27 such heads built every push, the slowest
+    # check on 9 of 15 iOS pull requests that touched no tree-key input (darwin build 37 min on #61389).
+    integration_head = ref.startswith(superseded.TRUNK_PREFIXES) and ref not in superseded.TRUNK_REFS
+    if not integration_head and (not superseded.needs_open_pull_request(ref) or ref in superseded.PROTECTED):
         return False, f"{ref} is a trunk or integration ref; it builds every changed tree"
     deadline = time.monotonic() + DEADLINE_SECONDS
     # daemon-policy's opt-in, read in this checkout (superseded.asks_for_daemon_tests reads the cwd's repository).
@@ -120,7 +125,7 @@ def verdict(ref: str, sha: str, base: str, since: str) -> tuple[bool, str]:
     if head_key == base_key:
         return True, (f"{sha[:12]} has the tree key {head_key[:12]} of its merge base {merge_base[:12]} with {base}: "
                       "it changes no tree-key input")
-    if base_moved_gate and base_tip != merge_base:
+    if base_moved_gate and not integration_head and base_tip != merge_base:
         try:
             tip_key = tree_key.tree_key(base_tip, "v2")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:

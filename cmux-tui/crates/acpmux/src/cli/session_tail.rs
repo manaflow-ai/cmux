@@ -17,11 +17,12 @@
 //! a terminal). SIGHUP keeps its default action, ending the process.
 
 use crate::cli::orchestrate::{ReadSuppressor, expand_session_key, parse_cursor};
-use crate::cli::output::page_events;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::page_events;
 use crate::rpc::{Message, method};
 use anyhow::{Result, anyhow};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -267,7 +268,7 @@ impl<W: Write> Out<W> {
 
     /// Writes one live notification of this chat; others are skipped.
     fn live(&mut self, m: &str, p: Value) -> io::Result<Flow> {
-        if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(self.id.as_str()) {
+        if crate::resolve::routed_id(&p).ok().as_deref() != Some(self.id.as_str()) {
             return Ok(Flow::Go);
         }
         let seq = if m == method::MUX_EVENT {
@@ -313,7 +314,7 @@ fn gone(e: &io::Error) -> bool {
 
 pub(crate) fn with_cursor(id: &str, mut e: Value) -> Value {
     if let Some(seq) = e.get("seq").and_then(Value::as_u64) {
-        e["cursor"] = json!(format!("{id}:{seq}"));
+        e.set("cursor", json!(format!("{id}:{seq}")));
     }
     e
 }
@@ -425,6 +426,6 @@ pub(crate) fn fd_reader_gone(fd: libc::c_int, wait: Duration) -> bool {
     p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_tail_tests.rs"]
 mod tests;

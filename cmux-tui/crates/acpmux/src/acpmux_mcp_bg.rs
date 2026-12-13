@@ -38,38 +38,39 @@ use std::sync::Arc;
 pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_stop", "run_wait"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let id =
-        json!({"type": "string", "description": "The task's id, as bg_start or bg_list gave it."});
-    let description = json!({"type": "string", "description": "A few words on what this call is for; titles the call."});
+    let id = json!({"type": "string", "description": "A task id (bg-...) from bg_start."});
+    let description =
+        json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id immediately, and not the command or description you just sent (bg_list and bg_output read a stored command back). Use bg_output to read it.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not your command (bg_list reads it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh)."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). To wait on a file, PID or time, use wait_for (else cmux-gh wait); on a task or checks, run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
-                "description": {"type": "string", "description": "Short task title for listings, output and completion."},
-                "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."}},
+                "description": {"type": "string", "description": "Short task title for listings and its end."},
+                "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
+                "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut). The last line says how many more and how to page. Other callers' tasks are counted, not listed, unless all; they are not yours to stop.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how to page. Others' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
                 "offset": {"type": "integer", "minimum": 0, "description": "Newest to skip (paging)."},
                 "state": {"type": "string", "enum": ["running", "exited", "stopped", "killed", "lost", "ok", "failed"], "description": "Only this state or outcome."},
                 "full": {"type": "boolean", "description": "Whole commands and output tails."}}}}),
-        json!({"name": "bg_output", "description": "Read the last 64 KiB by default. Pass nextByte as fromByte to continue. skippedBytes counts output lost beyond the newest 8 MiB. Text, no base64 copy.",
+        json!({"name": "bg_output", "description": "The last 64 KiB by default; pass nextByte as fromByte to continue. skippedBytes counts output lost beyond the newest 8 MiB. Text, no base64.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "fromByte": {"type": "integer", "minimum": 0},
                 "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1048576}},
                 "required": ["id"]}}),
-        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended (at once for a task that ends on SIGTERM). Another caller's task is refused, naming who started it.",
+        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended. Another caller's task is refused, naming who started it.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
-                "force_other_owner": {"type": "boolean", "description": "Stop another caller's task: only when its owner asked or is gone, never as cleanup."}},
+                "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh) and get one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...) and timeoutSeconds instead, blocks until that task ends (max 1800 s) and answers as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (needs gh); one message when done: passed, failed naming the jobs, or timed out (1800 s). Returns a task id at once. With id (bg-...), waits for that task, answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: how long to block (max 1800)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads at once)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},
@@ -89,12 +90,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         _ => return error_result("arguments must be an object".to_owned()),
     };
     params.set("sessionId", json!(session));
-    // A background task's id given to run_wait (`{"id": "bg-..."}`): run_wait waits for GitHub,
-    // and a bg task's end already comes as a message, so read it as bg_output does and say so.
-    // With a timeout (`{"id": "bg-...", "timeoutSeconds": 900}`), it first blocks until the task
-    // ends or the bound passes (`TaskWait`), and says which.
-    let mut note = None;
-    let mut waited = None;
+    let mut task_wait = None;
     let name = match bg_task_given_to_run_wait(name, &params) {
         Some(task) => {
             let bound = match TaskWait::of(&params) {
@@ -106,17 +102,11 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             if let Some(sub) = sub {
                 params.set("callerSubagent", sub);
             }
-            note = Some(match bound {
-                None => format!(
-                    "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message, so there is nothing to wait on. Its output so far, as bg_output {{\"id\": \"{task}\"}} reads it:"
-                ),
-                Some(bound) => {
-                    let waited_for = bound.wait(daemon, &params).await;
-                    let line = bound.line(&task, waited_for);
-                    waited = Some((bound, waited_for));
-                    line
-                }
-            });
+            if let Some(bound) = bound {
+                let millis = u64::try_from(bound.bound.as_millis()).unwrap_or(u64::MAX).max(1);
+                params.set("waitMs", json!(millis));
+            }
+            task_wait = Some((task, bound));
             "bg_output"
         }
         None => name,
@@ -134,6 +124,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         let sub = params.get("callerSubagent").cloned().unwrap_or(Value::Null);
         params = json!({"sessionId": session, "command": wait.script(),
             "description": wait.description, "notify": true, "resultLine": true,
+            "timeoutSeconds": crate::bg_run::MAX_TIMEOUT_SECONDS,
             "callerSubagent": sub});
         return match daemon.request(method::MUX_BG_START, params).await {
             Ok(r) => {
@@ -159,9 +150,19 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         };
     }
     // A call's own description titles its row; only a start keeps it, with the task.
+    let mut dropped = None;
     if name == "bg_start" {
         if params.get("notify").is_none_or(Value::is_null) {
             params.set("notify", json!(true));
+        }
+        // A trailing `| tail -40` or pager hides the task's whole progress until it exits
+        // (`without_trailing_truncation`): run what the caller meant, and say what was dropped.
+        let given = params.get("command").and_then(Value::as_str).map(str::to_owned);
+        if let Some(given) = given
+            && let Some((ran, stage)) = without_trailing_truncation(&given)
+        {
+            params.set("command", json!(ran));
+            dropped = Some((given, stage));
         }
     } else if let Some(p) = params.as_object_mut() {
         p.remove("description");
@@ -181,7 +182,26 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         },
         _ => None,
     };
-    match daemon.request(m, params).await {
+    // timeout: every bg tool answers from the daemon's own state at once; one that does not in
+    // BG_CALL_BOUND is stuck (2026-11-25: a bg_output held a lane's turn for 4 h), so it fails and
+    // the turn goes on.
+    let started = tokio::time::Instant::now();
+    let call_bound = task_wait
+        .as_ref()
+        .and_then(|(_, wait)| *wait)
+        .map_or(BG_CALL_BOUND, |wait| wait.bound + BG_CALL_BOUND);
+    let reply = match tokio::time::timeout(call_bound, daemon.request(m, params)).await {
+        Ok(reply) => reply,
+        Err(_) => {
+            // retry-prompt-ok: an MCP tool result the agent reads; a bg_start or bg_stop that did
+            // not answer may have applied, so calling it again is the agent's choice.
+            return error_result(format!(
+                "{name} did not answer within {} s; try again, or read the task with bg_list",
+                call_bound.as_secs()
+            ));
+        }
+    };
+    match reply {
         Ok(r) => {
             let (line, status) = outcome(name, &r);
             if let Some(page) = page {
@@ -190,30 +210,69 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("status", json!(status));
                 return ok(format!("{line}\n{text}").trim_end().to_owned(), structured);
             }
+            // Read before `trim_echo`, which drops `notify: true` as a default field: the check
+            // below read it after, so a subagent's start never said where its end goes (#55308).
+            let notifies = r.get("notify") == Some(&json!(true));
             let mut structured = r;
             trim_echo(name, &mut structured);
             structured.set("summary", json!(line));
             structured.set("status", json!(status));
             let mut text = format!("{line}\n{}", summary(name, &structured)).trim_end().to_owned();
-            if let Some(note) = &note {
-                text = format!("{note}\n{text}");
+            if let Some((task, bound)) = task_wait {
                 structured.set("redirectedFrom", json!("run_wait"));
+                if let Some(bound) = bound {
+                    let running =
+                        structured.get("state").and_then(Value::as_str) == Some("running");
+                    let elapsed = (started.elapsed(), running);
+                    text = format!("{}\n{text}", bound.line(&task, elapsed));
+                    structured.set("wait", bound.view(elapsed));
+                } else {
+                    text = format!("{}\n{text}", task_read_note(&task));
+                }
             }
-            if let Some((bound, waited)) = &waited {
-                structured.set("wait", bound.view(*waited));
+            if let Some((given, stage)) = &dropped {
+                let notice = dropped_stage_notice(stage);
+                text.push_str(&format!("\n{notice}"));
+                // Claude Code shows the structured result, not the text, when there is one.
+                structured.set("notice", json!(notice));
+                structured.set("droppedStage", json!(stage));
+                structured.set("commandAsGiven", json!(given));
             }
-            if by_subagent && name == "bg_start" && structured.get("notify") == Some(&json!(true)) {
+            if name == "bg_start"
+                && let Some(why) = structured.get("exitWarning").and_then(Value::as_str)
+            {
+                text.push_str(&format!("\n{}", exit_warning_text(why)));
+            }
+            if by_subagent && name == "bg_start" && notifies {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
                 structured.set("endMessage", json!(SUBAGENT_END));
             }
             ok(text, structured)
         }
-        Err(e) => match &note {
-            Some(note) => error_result(format!("{note}\n{e:#}")),
+        // A task run_wait could not read still names what it is and the tool that reads it, so
+        // the agent's next call is bg_output, not run_wait again with a repo.
+        Err(e) => match task_wait {
+            Some((task, _)) => error_result(format!("{}\n{e:#}", task_read_note(&task))),
             None => refusal(e),
         },
     }
+}
+
+/// What a `run_wait` given a background task says when it does not wait (no bound, or the read
+/// failed): run_wait waits for GitHub, and that task's end already comes as a message.
+fn task_read_note(task: &str) -> String {
+    format!(
+        "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message. As bg_output {{\"id\": \"{task}\"}} reads it:"
+    )
+}
+
+/// What a `bg_start` result says when its command may hide a failure (`bg_exit_masking`): it
+/// still runs, and its end message will carry the same reason.
+fn exit_warning_text(why: &str) -> String {
+    format!(
+        "Warning: this command's exit may not be its own ({why}). It runs as given, and its end message says so. To keep its exit, end on the command itself (or `exit` with its status), drop `|| true`, and put `set -o pipefail;` before a pipe."
+    )
 }
 
 /// The background task id a `run_wait` call gives: a `bg-` value under `id`, `task`, `taskId`,
@@ -226,17 +285,18 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 
+/// The most one bg tool call (`bg_start`, `bg_list`, `bg_output`, `bg_stop`) waits for the daemon.
+const BG_CALL_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The most a `run_wait` on a background task blocks (`timeoutSeconds`); a longer bound is
 /// clamped to it, and the result says so.
-const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
-/// The first and the longest pause between two reads of the task's state while it runs.
-const TASK_LOOK_FIRST: std::time::Duration = std::time::Duration::from_millis(100);
-const TASK_LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
+const TASK_WAIT_DEFAULT_S: u64 = 600;
 
 /// How long a `run_wait` given a background task blocks for it to end: the bound the call gave
 /// under `timeoutSeconds`, `timeout` or `timeout_seconds` (seconds, a number or a numeric
@@ -250,53 +310,31 @@ struct TaskWait {
 }
 
 impl TaskWait {
-    /// The call's bound; `None` when it gives none (or 0), so the task is read at once.
+    /// The call's bound; zero reads at once, and an omitted bound waits ten minutes.
     fn of(params: &Value) -> Result<Option<Self>, String> {
-        let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
+        let asked = if let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
             .iter()
             .find_map(|k| params.get(*k).filter(|v| !v.is_null()).map(|v| (*k, v)))
-        else {
-            return Ok(None);
+        {
+            let asked = match v {
+                Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
+                v => v.as_f64(),
+            };
+            asked.filter(|a| a.is_finite() && *a >= 0.0).ok_or_else(|| {
+                format!("{key} must be a number of seconds, 0 or more (it was {v})")
+            })?
+        } else {
+            TASK_WAIT_DEFAULT_S as f64
         };
-        let asked = match v {
-            Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
-            v => v.as_f64(),
-        };
-        let asked = asked
-            .filter(|a| a.is_finite() && *a >= 0.0)
-            .ok_or_else(|| format!("{key} must be a number of seconds, 0 or more (it was {v})"))?;
         if asked == 0.0 {
             return Ok(None);
         }
-        let bound = std::time::Duration::from_secs_f64(asked).min(TASK_WAIT_MAX);
+        let bound = std::time::Duration::from_secs_f64(asked.min(TASK_WAIT_MAX.as_secs_f64()));
         Ok(Some(Self { asked, bound }))
     }
 
     fn clamped(&self) -> bool {
-        std::time::Duration::from_secs_f64(self.asked) > self.bound
-    }
-
-    /// Blocks until the task `params` names is no longer running or the bound passes: how long
-    /// it waited, and whether it timed out with the task still running. A read the daemon
-    /// refuses (no such task) ends the wait at once: the read after it says why.
-    async fn wait(&self, daemon: &Arc<Client>, params: &Value) -> (std::time::Duration, bool) {
-        let start = tokio::time::Instant::now();
-        let deadline = start + self.bound;
-        let mut look = params.clone();
-        look.set("maxBytes", json!(1));
-        let mut pause = TASK_LOOK_FIRST;
-        loop {
-            let running = match daemon.request(method::MUX_BG_OUTPUT, look.clone()).await {
-                Ok(r) => r.get("state").and_then(Value::as_str) == Some("running"),
-                Err(_) => return (start.elapsed(), false),
-            };
-            let now = tokio::time::Instant::now();
-            if !running || now >= deadline {
-                return (now - start, running);
-            }
-            tokio::time::sleep(pause.min(deadline - now)).await;
-            pause = (pause * 2).min(TASK_LOOK_MAX);
-        }
+        self.asked > TASK_WAIT_MAX.as_secs_f64()
     }
 
     /// The line the result starts with: how the wait ended, and a clamp when there was one.
@@ -458,9 +496,205 @@ fn summary(name: &str, r: &Value) -> String {
     }
 }
 
-#[cfg(test)]
+/// The commands whose last pipeline stage only truncates or pages what it is given, so on a
+/// background task they hide the whole log until the command exits ([`without_trailing_truncation`]).
+const TRUNCATING_STAGES: [&str; 6] = ["tail", "head", "less", "more", "most", "bat"];
+
+/// What a `bg_start` result says when such a stage was dropped: the self-correction this codebase
+/// phrases as "ran X instead, because Y" (Leo's rulebook, `[fewer-tool-calls]` and
+/// `[errors-fix-the-tool]`: accept what the agent typed, run the right thing, and say what changed).
+/// One line, so the first line stays the outcome.
+fn dropped_stage_notice(stage: &str) -> String {
+    format!(
+        "Ran the command without its trailing `| {stage}`, because that stage holds back every line until the command exits, which leaves bg_output showing an empty log while the task runs; bg_output already reads only the end of the log (maxBytes says how much, fromByte reads only what is new)."
+    )
+}
+
+/// A command without a trailing output-truncating stage, with that stage as it was typed
+/// (`cmd 2>&1 | tail -n 5` gives `cmd 2>&1` and `tail -n 5`), or `None` when there is none to
+/// drop. Conservative by design: a false rewrite runs something the caller did not ask for, which
+/// is far worse than a missed one, so anything unclear is left alone. Only the very last stage of
+/// unquoted shell piping counts, only when the whole stage is the command and its flags or numbers,
+/// and never with a heredoc or a backtick anywhere in the command. A `tail -f` (following IS
+/// progress) and a `tail` or `head` that is not the final stage (the caller's own filter) are left
+/// alone.
+pub(crate) fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
+    // A heredoc's body is data, not pipeline: its text may hold anything.
+    if command.contains("<<") {
+        return None;
+    }
+    let pipe = last_plain_pipe(command)?;
+    let stage = truncating_stage(command.get(pipe + 1..)?)?;
+    let ran = command.get(..pipe)?.trim_end();
+    if ran.is_empty() {
+        return None;
+    }
+    Some((ran.to_owned(), stage))
+}
+
+/// The byte offset of the command's last plain `|`: outside single and double quotes, outside a
+/// subshell or `$(...)`, and neither `||` nor `|&`. `None` when there is none, or when the command
+/// holds a backtick (its nesting is not worth parsing: leave the command alone).
+fn last_plain_pipe(command: &str) -> Option<usize> {
+    let b = command.as_bytes();
+    let mut found = None;
+    let mut depth = 0i32;
+    let mut i = 0;
+    while let Some(&byte) = b.get(i) {
+        match byte {
+            b'\\' => i += 1,
+            b'`' => return None,
+            b'\'' => {
+                i += 1;
+                while b.get(i).is_some_and(|&c| c != b'\'') {
+                    i += 1;
+                }
+            }
+            b'"' => {
+                i += 1;
+                while let Some(&c) = b.get(i) {
+                    if c == b'"' {
+                        break;
+                    }
+                    i += if c == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'$' if b.get(i + 1) == Some(&b'(') => {
+                depth += 1;
+                i += 1;
+            }
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            // `||` and `|&` are not a plain pipe: step over the pair.
+            b'|' if matches!(b.get(i + 1), Some(b'|' | b'&')) => i += 1,
+            b'|' if depth == 0 => found = Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The stage after that pipe when it only truncates or pages, as typed: one of
+/// [`TRUNCATING_STAGES`] (by its name, so `/usr/bin/tail` counts) followed by nothing but flags and
+/// numbers. Anything else — a file to read, a quote, a redirection, another command, `tail -f` or
+/// `--follow` — gives `None`, and the command runs as it was typed.
+fn truncating_stage(stage: &str) -> Option<String> {
+    let stage = stage.trim();
+    if stage.is_empty()
+        || stage.bytes().any(|c| {
+            matches!(c, b'\'' | b'"' | b'$' | b'`' | b'<' | b'>' | b'&' | b';' | b'|' | b'\\')
+                || c == b'\n'
+        })
+    {
+        return None;
+    }
+    let mut words = stage.split_whitespace();
+    let name = words.next()?.rsplit('/').next()?;
+    if !TRUNCATING_STAGES.contains(&name) {
+        return None;
+    }
+    for w in words {
+        let flag = w.starts_with('-') && w.len() > 1;
+        if !flag && !w.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        // Following is progress, not truncation: `-f`, `-F`, `--follow`, and a bundle holding f.
+        let short_f = flag && !w.starts_with("--") && w.bytes().any(|c| c == b'f' || c == b'F');
+        if short_f || w.starts_with("--follow") || w.starts_with("--retry") {
+            return None;
+        }
+    }
+    Some(stage.to_owned())
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
+
+    /// A trailing `| tail -40` or pager is dropped and named: on a background task it holds back
+    /// every line until the command exits, so `bg_output` shows an empty log while it runs (proof,
+    /// 2026-11-22: a 20 s command printing a line a second, read 8 s in, was 0 bytes through
+    /// `tail -5` and 8 lines without it). The stage comes back as typed, for the notice.
+    #[test]
+    fn a_trailing_truncating_stage_is_dropped_and_named() {
+        let dropped = |c: &str| without_trailing_truncation(c);
+        assert_eq!(
+            dropped("make build | tail -40"),
+            Some(("make build".into(), "tail -40".into()))
+        );
+        assert_eq!(
+            dropped("cargo test 2>&1 | tail -n 5"),
+            Some(("cargo test 2>&1".into(), "tail -n 5".into()))
+        );
+        assert_eq!(dropped("git log | less"), Some(("git log".into(), "less".into())));
+        assert_eq!(dropped("git log | less -R"), Some(("git log".into(), "less -R".into())));
+        assert_eq!(dropped("dump | head -c 100"), Some(("dump".into(), "head -c 100".into())));
+        assert_eq!(dropped("dump | more"), Some(("dump".into(), "more".into())));
+        assert_eq!(dropped("dump | most"), Some(("dump".into(), "most".into())));
+        assert_eq!(dropped("dump | bat"), Some(("dump".into(), "bat".into())));
+        // By its name, so a stage given by path counts too; the spacing of the pipe is free.
+        assert_eq!(
+            dropped("dump |/usr/bin/tail -20"),
+            Some(("dump".into(), "/usr/bin/tail -20".into()))
+        );
+        // Each rewrite's result names the stage it dropped and points at bg_output's own tail.
+        for (_, stage) in [
+            "make build | tail -40",
+            "cargo test 2>&1 | tail -n 5",
+            "git log | less",
+            "dump | head -c 100",
+        ]
+        .iter()
+        .filter_map(|c| dropped(c))
+        {
+            let notice = dropped_stage_notice(&stage);
+            assert!(notice.contains(&format!("`| {stage}`")), "{notice}");
+            assert!(notice.contains("bg_output"), "{notice}");
+            assert!(notice.contains("maxBytes"), "{notice}");
+        }
+    }
+
+    /// The notice's exact words, once, so they cannot drift without this test saying so.
+    #[test]
+    fn the_dropped_stage_notice_reads_the_same_every_time() {
+        assert_eq!(
+            dropped_stage_notice("tail -40"),
+            "Ran the command without its trailing `| tail -40`, because that stage holds back every \
+             line until the command exits, which leaves bg_output showing an empty log while the \
+             task runs; bg_output already reads only the end of the log (maxBytes says how much, \
+             fromByte reads only what is new)."
+        );
+    }
+
+    /// What is left alone: following IS progress, a mid-pipeline filter is the caller's own logic,
+    /// and text that only looks like a pipe (quoted, a `--flag=value`, a heredoc body) is text.
+    /// A false rewrite runs something the caller never asked for, so doubt leaves the command be.
+    #[test]
+    fn a_command_whose_tail_is_not_a_trailing_truncation_is_left_alone() {
+        for command in [
+            "tail -f /var/log/syslog",
+            "cmd | tail --follow=name file",
+            "cmd | tail -F",
+            "cmd | tail -20 | grep x",
+            "cmd | head -5 | sort",
+            "echo \"a | tail -5\"",
+            "cmd --flag='| tail -3'",
+            "cat <<EOF\ncmd | tail -5\nEOF",
+            "bash -c 'build | tail -5'",
+            "cmd | tail -5 > out.txt",
+            "cmd | tail out.log",
+            "cmd && cmd2 | grep x",
+            "(cmd | tail -5)",
+            "cmd | wc -l",
+            "cmd || tail -5",
+            "cmd",
+            "",
+            "| tail -5",
+        ] {
+            assert_eq!(without_trailing_truncation(command), None, "{command:?}");
+        }
+    }
 
     /// A result carries the bytes once and the caller's own command only as far as it names the
     /// task: no base64 copy of `text`, and a long command cut (measured waste in `trim_echo`).
@@ -561,7 +795,10 @@ mod tests {
         assert_eq!((b.bound.as_secs(), b.clamped()), (900, false));
         assert_eq!(of(json!({"timeout": "60"})).unwrap().unwrap().bound.as_secs(), 60);
         assert_eq!(of(json!({"timeout_seconds": 1.5})).unwrap().unwrap().bound.as_millis(), 1500);
-        assert_eq!(of(json!({"id": "bg-1"})).unwrap(), None);
+        assert_eq!(
+            of(json!({"id": "bg-1"})).unwrap().unwrap().bound.as_secs(),
+            TASK_WAIT_DEFAULT_S
+        );
         assert_eq!(of(json!({"timeoutSeconds": 0})).unwrap(), None);
         let long = of(json!({"timeoutSeconds": 7200})).unwrap().unwrap();
         assert_eq!((long.bound, long.clamped()), (TASK_WAIT_MAX, true));
@@ -671,6 +908,19 @@ esac
         // The pinned-elsewhere call never waited: the one wait is the earlier call's.
         assert_eq!(calls.matches("--watch").count(), 1, "{calls}");
         assert!(calls.contains("run watch 7 --repo o/r --exit-status"), "{calls}");
+    }
+
+    /// A start whose command may hide its exit says why and how to keep it.
+    #[test]
+    fn a_masked_start_says_why_and_how_to_keep_its_exit() {
+        let text = exit_warning_text("|| true hides a failure");
+        assert!(
+            text.starts_with(
+                "Warning: this command's exit may not be its own (|| true hides a failure)."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("set -o pipefail"), "{text}");
     }
 
     /// With glaeda-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
@@ -1082,9 +1332,10 @@ const GH_INTERVAL_S: u64 = 120;
 /// `why` names an outcome other than pass or fail. TARGET is `run OWNER/REPO/ID` or `pr OWNER/REPO#N`
 /// (with `--sha "$head"`), every value checked by `RunWait::of`.
 fn glaeda_wait(target: &str) -> String {
+    let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
-        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout 21600 >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
-         case $rc in 2) why='timed out after 6 h' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
+        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
+         case $rc in 2) why='timed out after {timeout} s' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
 
@@ -1120,12 +1371,12 @@ const SHARED_WATCH: &str = r#"shared_watch() {
 }"#;
 
 /// How long a refused head read waits at most for the quota to come back: the wait's own bound.
-const HEAD_READ_DEADLINE_S: u64 = 21600;
+const HEAD_READ_DEADLINE_S: u64 = crate::bg_run::MAX_TIMEOUT_SECONDS;
 
 /// `read_head`: sets `head` from READ (the `gh pr view` of the pinned pull request). A read the
 /// shared quota refused with its reset time (gh-quota exit 3, "... spent for read-pool until
 /// 06:26Z (reset)", or the broker's "retry after N s") sleeps until that reset and reads again,
-/// within the wait's own 6 h bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
+/// within the wait's own bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
 /// and #16265 twice in 10 minutes, 2026-11-21). Any other refusal, or a reset past the bound, returns
 /// false with `refusal` set to the read's last stderr line. A reset time already passed (the quota's
 /// reset slips) reads again after 60 s.

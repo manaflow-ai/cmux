@@ -16,6 +16,13 @@ fn two_replicas_editing_offline_converge() {
     let phone = Synced::open(None);
     mac.record(title_key("s1"), json!("Release notes"));
     mac.record(read_key("s1"), json!(true));
+    // The phone's edits come a wall millisecond later. In the same millisecond the two stamps tie
+    // on (ms, counter) and the random actor ids decide, so "later" won only by chance (run
+    // 46590645161).
+    let mac_done = wall_ms();
+    while wall_ms() <= mac_done {
+        std::hint::spin_loop();
+    }
     phone.record(title_key("s2"), json!("Bug bash"));
     phone.record(read_key("s1"), json!(false));
     exchange(&mac, &phone);
@@ -69,6 +76,31 @@ fn a_restart_keeps_the_replica_and_its_actor() {
     assert_eq!(b.lock().actor().0, actor);
     assert_eq!(b.get(&title_key("s1")), Some(json!("Kept")));
     assert_eq!(b.get(&read_key("s1")), Some(json!(true)));
+}
+
+#[test]
+fn an_exchange_with_nothing_new_writes_no_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Synced::open(Some(dir.path().join("a").join(FILE)));
+    let b = Synced::open(Some(dir.path().join("b").join(FILE)));
+    std::fs::create_dir_all(dir.path().join("a")).unwrap();
+    std::fs::create_dir_all(dir.path().join("b")).unwrap();
+    for i in 0..200 {
+        a.record(title_key(&format!("s{i}")), json!(format!("chat {i}")));
+    }
+    exchange(&a, &b);
+    let written = |s: &Synced| s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed);
+    let (wa, wb) = (written(&a), written(&b));
+    assert!(wb > 0, "the first exchange saves what it brought");
+    // A peer reconnecting 50 times with nothing new: each exchange used to rewrite both files.
+    for _ in 0..50 {
+        exchange(&a, &b);
+    }
+    assert_eq!((written(&a), written(&b)), (wa, wb), "no bytes for exchanges that change nothing");
+    // A real edit still saves.
+    a.record(read_key("s1"), json!(true));
+    exchange(&a, &b);
+    assert!(written(&b) > wb);
 }
 
 #[test]
@@ -149,7 +181,7 @@ async fn edit(hub: &Hub, s: &Arc<Session>, kind: Kind, n: u32) {
             hub.synced_record(title_key(&s.id), json!(s.meta().name));
         }
         Kind::Read => {
-            let read = n % 2 == 0;
+            let read = n.is_multiple_of(2);
             if read {
                 hub.mark_read_answered(s).unwrap();
             } else {
@@ -178,7 +210,7 @@ fn shows(s: &Session, kind: Kind) -> Value {
 fn expected(kind: Kind, n: u32) -> Value {
     match kind {
         Kind::Title => json!(format!("title-{n}")),
-        Kind::Read => json!(n % 2 == 0),
+        Kind::Read => json!(n.is_multiple_of(2)),
         Kind::Pin => json!(n % 2 == 1),
         Kind::Draft => json!(format!("draft {n}")),
     }
@@ -287,4 +319,176 @@ async fn an_offline_edit_crosses_on_reconnect() {
     assert!(lacking.entries.is_empty());
     let (_, lacking, _) = b.synced().pull(&a.synced().vv());
     assert!(lacking.entries.is_empty());
+}
+
+/// A pin or a draft set here is heard by a watcher (a peer daemon following this list) at once,
+/// with no list read after it. Before, each only waited for the next list read, which a peer never
+/// makes: the peer's row kept the old pin until some other change of the chat (two-daemon check).
+#[tokio::test]
+async fn a_pin_or_draft_is_told_to_watchers_with_no_list_read() {
+    let (hub, s) = hub_with_chat();
+    let mut events = hub.subscribe();
+    let told = |events: &mut tokio::sync::broadcast::Receiver<super::super::HubEvent>| {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|e| e.session_id == CHAT && e.record.kind == "row")
+    };
+    hub.set_pinned(&s, true).unwrap();
+    assert!(told(&mut events), "the pin is told with no list read");
+    hub.set_composer_draft(&s, "half a thought").unwrap();
+    assert!(told(&mut events), "the draft is told with no list read");
+    hub.set_pinned(&s, false).unwrap();
+    assert!(told(&mut events), "the unpin is told with no list read");
+}
+
+#[test]
+fn presence_sync_summary_tracks_acknowledgements_and_disconnects() {
+    let hub = hub();
+    let synced = hub.synced();
+    assert!(hub.here_now(&json!({})).unwrap().sync.is_none());
+    assert!(hub.here_now(&json!({"includeSync": true})).unwrap().sync.unwrap().is_empty());
+    synced.note_peer("phone", synced.vv());
+    synced.record(title_key("one"), json!("first"));
+    synced.record(title_key("one"), json!("second"));
+    let status = synced.peer_status(|_| true);
+    assert!(status[0].connected);
+    assert!(!status[0].acknowledged);
+    assert_eq!(status[0].unacknowledged_edits, 2);
+    synced.note_peer("phone", synced.vv());
+    let status = hub.here_now(&json!({"includeSync": true})).unwrap().sync.unwrap();
+    assert!(status[0].acknowledged);
+    assert!(!status[0].connected, "an acknowledgement is not connectivity");
+    assert_eq!(status[0].unacknowledged_edits, 0);
+    // A peer ahead of us is not converged even though it covers all our edits.
+    let mut ahead = synced.vv();
+    ahead.set(Actor::new("remote"), 1);
+    synced.note_peer("phone", ahead);
+    assert!(!synced.peer_status(|_| true)[0].acknowledged);
+}
+
+#[test]
+fn presence_sync_summary_large_history() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let synced = Synced::open(None);
+    for i in 0..16 {
+        synced.note_peer(&format!("peer-{i:02}"), synced.vv());
+    }
+    let mut inserted = 0;
+    for size in [100, 100_000] {
+        for i in inserted..size {
+            synced.record(title_key(&format!("chat-{i}")), json!("title"));
+        }
+        inserted = size;
+        let start = Instant::now();
+        for _ in 0..1_000 {
+            let status = black_box(synced.peer_status(|_| true));
+            assert_eq!(status.len(), 16);
+            assert!(status.windows(2).all(|pair| pair[0].peer < pair[1].peer));
+            assert!(status.iter().all(|peer| !peer.acknowledged
+                && peer.connected
+                && peer.unacknowledged_edits == size));
+        }
+        eprintln!(
+            "presence_sync_summary: keys={size} peers=16 queries=1000 elapsed_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+}
+
+fn written(s: &Synced) -> u64 {
+    s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[test]
+fn a_restart_gets_back_edits_kept_only_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(draft_key("s1"), json!("typing"));
+    a.record(draft_key("s1"), json!("typing more"));
+    a.record(read_key("s1"), json!(true));
+    a.record(draft_key("s1"), Value::Null);
+    assert!(dir.path().join(JOURNAL_FILE).exists(), "edits after the base are journaled");
+    let b = Synced::open(Some(path.clone()));
+    assert_eq!(b.lock().snapshot(), a.lock().snapshot());
+    // A restarted replica keeps its actor and goes on from where it was.
+    b.record(title_key("s1"), json!("two"));
+    let c = Synced::open(Some(path));
+    assert_eq!(c.get(&title_key("s1")), Some(json!("two")));
+    assert_eq!(c.lock().snapshot(), b.lock().snapshot());
+}
+
+#[test]
+fn a_torn_journal_tail_is_dropped_and_the_next_save_folds_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(title_key("s2"), json!("two"));
+    let journal = dir.path().join(JOURNAL_FILE);
+    let mut bytes = std::fs::read(&journal).unwrap();
+    bytes.extend_from_slice(b"{\"clock\":{\"act");
+    std::fs::write(&journal, bytes).unwrap();
+    let b = Synced::open(Some(path.clone()));
+    assert_eq!(b.get(&title_key("s2")), Some(json!("two")));
+    b.record(title_key("s3"), json!("three"));
+    let c = Synced::open(Some(path));
+    assert_eq!(c.get(&title_key("s3")), Some(json!("three")));
+    assert_eq!(c.get(&title_key("s1")), Some(json!("one")));
+}
+
+#[test]
+fn a_journal_the_base_already_holds_replays_as_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(title_key("s2"), json!("two"));
+    let stale = std::fs::read(dir.path().join(JOURNAL_FILE)).unwrap();
+    // A compaction saved the base, then died before the journal was removed.
+    std::fs::write(&path, serde_json::to_vec(&a.lock().snapshot()).unwrap()).unwrap();
+    std::fs::write(dir.path().join(JOURNAL_FILE), stale).unwrap();
+    let b = Synced::open(Some(path));
+    assert_eq!(b.lock().snapshot(), a.lock().snapshot());
+}
+
+/// Bytes written and time per edit on a replica carrying about 6 MB of edit history (a busy
+/// daemon's draft keystrokes). Constant in the history size; run by
+/// `scripts/measure/synced-state-cost.sh`.
+#[test]
+#[ignore = "measurement: run by scripts/measure/synced-state-cost.sh"]
+fn measure_bytes_and_ms_per_edit_at_six_megabytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    let mut text = String::new();
+    let mut i = 0;
+    while std::fs::metadata(&path).map_or(0, |m| m.len())
+        + std::fs::metadata(dir.path().join(JOURNAL_FILE)).map_or(0, |m| m.len())
+        < 6_000_000
+    {
+        text.push('x');
+        if text.len() > 400 {
+            text.clear();
+        }
+        a.record(draft_key(&format!("chat{}", i % 40)), json!(format!("{text}{i}")));
+        i += 1;
+    }
+    let size = std::fs::metadata(&path).map_or(0, |m| m.len())
+        + std::fs::metadata(dir.path().join(JOURNAL_FILE)).map_or(0, |m| m.len());
+    let before = written(&a);
+    let edits = 60;
+    let start = std::time::Instant::now();
+    for n in 0..edits {
+        a.record(draft_key("chat1"), json!(format!("one more keystroke {n}")));
+    }
+    let took = start.elapsed();
+    println!(
+        "MEASURE state_bytes={size} edits={edits} bytes_per_minute_at_1_edit_per_s={} bytes_per_edit={} ms_per_edit={:.2}",
+        (written(&a) - before) / edits * 60,
+        (written(&a) - before) / edits,
+        took.as_secs_f64() * 1000.0 / edits as f64
+    );
 }

@@ -620,7 +620,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.slash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 103).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "workspace remove-all-colors",
         ..Action::DEFAULT
     },
@@ -691,14 +691,16 @@ pub static ACTIONS: &[Action] = &[
     },
     // Open in Editor on a workspace's folder (its focused tab's, else its first tab's that reports one). The
     // editors and the default are the App's (cmux-window-rules `editors`); a remote workspace refuses.
+    // Command-J I ("IDE") opens it from the keyboard: the leader's E is the leader look's Equalize Splits.
     Action {
         id: "workspace.openInEditor",
         group: GROUP,
         title: Text::raw("Open Workspace in Editor"),
         keywords: &["editor", "ide", "code", "vscode", "cursor", "zed", "folder", "directory", "open"],
+        default_chord: Some(Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "i", modifiers: 0 } }),
         category: "workspace",
         symbol: "chevron.left.forwardslash.chevron.right",
-        surfaces: PALETTE | CONTEXT_MENU,
+        surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "reopen", 100).label(Text::raw("Open in Editor"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::EDITOR.optional()],
         targets: &["workspace"],
@@ -740,7 +742,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "number",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("workspaceRow", "inspect", 406).folder("copy")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace copy-id",
         ..Action::DEFAULT
@@ -792,7 +794,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 109).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::GROUP.optional(), args::NAME.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group new-subgroup",
@@ -834,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "archivebox.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 108).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 108)], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group toggle-archive",
         ..Action::DEFAULT
@@ -847,7 +849,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "envelope.open",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 110).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 110)], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group mark-read",
         ..Action::DEFAULT
@@ -860,7 +862,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "envelope.badge",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 111).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group mark-unread",
         ..Action::DEFAULT
@@ -873,7 +875,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "bell.slash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 112).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group clear-notifications",
         ..Action::DEFAULT
@@ -914,7 +916,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "slider.horizontal.3",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("workspaceGroup", "identity", 130).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group edit-config",
         ..Action::DEFAULT

@@ -600,7 +600,7 @@ pub(crate) fn profile_findings(roots: &crate::Roots, profile: &Profile) -> Vec<F
                     if let Some(message) = document {
                         message
                     } else if key == "workspaceColors.indicatorStyle" {
-                        "the profile's value for workspaceColors.indicatorStyle is invalid; use \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
+                        "the profile's value for workspaceColors.indicatorStyle is invalid; use \"glass\", \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
                     } else {
                         format!("the profile's value for {key} is not one that setting accepts")
                     },
@@ -695,15 +695,5 @@ fn read_profile(path: &std::path::Path) -> Result<Profile, Error> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_profile_name_is_a_plain_file_name() {
-        assert!(valid_name("compact-night"));
-        assert!(valid_name("v2_work"));
-        for bad in ["", "../x", "Night", "a b", "-x", "a/b", "x.json"] {
-            assert!(!valid_name(bad), "{bad}");
-        }
-    }
-}
+#[path = "profile_tests.rs"]
+mod tests;

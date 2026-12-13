@@ -3,11 +3,15 @@
 // glass and type. It docks in the chat's right column, under the side panel when one is open
 // (App.tsx, backgroundTasks.css), so it splits below what is already on the right.
 //
-// Top to bottom: the head (Background tasks, then Clear finished, Expand and Close); then a block per
-// agent (backgroundTasks.ts): its name, which opens its transcript, its time and, while it runs, its
-// stop button; under it the counts line, "39 tasks, 3 failed" with the failures in the danger colour,
-// which opens its tasks: the running ones first, each with its time and its own stop button, then
-// "N finished", folded, the latest first, each with how long it took.
+// Top to bottom: the head (Background tasks, then Expand and Close; none at all as a tab of its own,
+// which already names it; Clear finished is a text button on the Finished heading's hover); then one
+// list under "Running" and "Finished", one row per agent or command, as Session Info lists rows
+// (Lucas, 2026-11-28, the list lab in outputs/2026-11-28-background-tasks-page): its glyph, its
+// title, its time. Every row keeps one grid: the glyph's gutter, the title's column, and
+// the time ending on the row's right padding; under Running a slot after the time holds Stop. A
+// command opens in place on that grid (its command, its output, how it exited); an agent opens its
+// transcript (what it ran inside a nested workflow, which the transcript cannot open, stays listed
+// under it); a group that opens nothing (a workflow) folds its tasks open under it.
 //
 // Opening an agent or a task drills into that agent's transcript in place (SubagentTranscript.tsx),
 // with a back chevron (an agent opened from a transcript stacks, and Back steps out one at a time),
@@ -18,8 +22,8 @@
 //
 // A Claude workflow's agent is the one transcript that is not in the snapshot: it is read from the
 // run's folder through acpmux (summary/useWorkflowTranscript.ts, the reader the app's workflow pane
-// uses). Its drill-in draws on the click as well, with the transcript's Loading line until the first
-// page lands, then the agent's rows; its progress refreshes it while it is open, and closing it
+// uses). Its drill-in draws on the click as well, empty until the first page lands (no loading words,
+// Leo, 2026-11-27), then the agent's rows; its progress refreshes it while it is open, and closing it
 // disposes the reader. Workflow agents open only where the app reads workflows (Labs), as elsewhere.
 //
 // What runs draws no running symbol (no spinner, no pulsing dot), only its ticking time and its
@@ -28,13 +32,13 @@
 // second only while something runs and the pane shows (SubagentGroup.tsx `useNow`), and stops
 // with the panel.
 import { Button } from "../../../ui/Button";
-import { LiveCount } from "../summary/LiveCount";
 import { useSplitOpenResize } from "../../../ui/SplitEdge";
 import {
   createContext,
   Fragment,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -42,7 +46,13 @@ import {
   type ReactNode,
 } from "react";
 import { formatDuration, spanDuration } from "../conversation/turns";
-import { ChevronLeft, Close, Expand } from "../conversation/icons";
+import { Bot, Check, ChevronLeft, Close, Copy, Expand, TerminalSquare } from "../conversation/icons";
+import { copyTextResult } from "../conversation/clipboard";
+import { COPIED_MS } from "../conversation/copyButtonModel";
+import { useLiveBackgroundTaskOutput } from "../conversation/backgroundTaskOutput";
+import { ShellBlock, ShellCommand } from "../conversation/ShellBlock";
+import { useFold } from "../conversation/fold";
+import { stripAnsi } from "../conversation/toolOutputModel";
 import { useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow } from "../model";
@@ -56,10 +66,10 @@ import {
   isLive,
   finishedGroupIds,
   type BackgroundGroup,
+  type BackgroundState,
   type BackgroundTask,
   type StopTarget,
 } from "./backgroundTasks";
-import { BackgroundTaskCard } from "./BackgroundTaskCard";
 import { FOCUS_FRESH_MS } from "./openBackgroundTasks";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { NestedAgents } from "./subagentTranscriptModel";
@@ -77,13 +87,8 @@ export type WorkflowReads = { sessionId?: string; chat: string; connection: stri
 const Workflows = createContext<WorkflowReads | undefined>(undefined);
 
 /// Whether the host reads a command's output (a chat on this Mac, App.tsx `canReadTail`); without it
-/// a command's card shows its command alone, never a "No output yet" that would never change.
+/// a command's card shows its command alone.
 const ReadsOutput = createContext(true);
-
-/// The gallery's arms (BackgroundTasksPanel.gallery.tsx). `nested` is Claude Desktop's shape and
-/// the one that ships; `flat` lists the running tasks under each agent with no counts line to open;
-/// `compact` puts the counts on the agent's own line and opens the tasks from it.
-export type PanelLook = "nested" | "flat" | "compact";
 
 /// How a subagent's own records are read (App.tsx `readSubagentLog`) when the snapshot's view of it
 /// holds none of its rows, or it finished and the view may hold only its end: the drill-in then
@@ -98,7 +103,6 @@ export function BackgroundTasksPanel({
   groups,
   loading = false,
   views,
-  look = "nested",
   expanded = false,
   initialDrill,
   focus,
@@ -118,7 +122,6 @@ export function BackgroundTasksPanel({
   loading?: boolean;
   /// The subagents' own rows (the snapshot's `subagentViews`), which a drill-in draws from.
   views?: Record<string, AcpmuxRow[]>;
-  look?: PanelLook;
   /// The panel takes the whole right column (Expand); the side panel above it rests.
   expanded?: boolean;
   /// A gallery or a test opens on a transcript.
@@ -209,53 +212,51 @@ export function BackgroundTasksPanel({
         <Workflows.Provider value={workflow}>
           <PanelFrame
             title={drill ? (drilled?.name ?? drill.agentId) : t("backgroundTasks.title")}
+            facts={drilled ? time(t, drilled.startedAt, drilled.endedAt, now, drilled.state === "running") : undefined}
             back={drill ? back : undefined}
             backLabel={t("backgroundTasks.back")}
-            clear={!drill && finished.length > 0 ? () => onClearFinished(finished) : undefined}
             expanded={expanded}
             onExpand={onExpand}
             onClose={onClose}
           >
-            <div ref={list} className="acpmux-bg__list" data-look={look} hidden={drill !== undefined}>
-              {groups.length === 0 ? (
-                <p className="acpmux-bg__empty">
-                  {loading ? t("backgroundTasks.loading") : t("backgroundTasks.empty")}
-                </p>
-              ) : (
-                sections.map((section) => (
-                  <Section
-                    key={section.id}
-                    id={section.id}
-                    count={section.groups.length + section.commands.length}
-                    openAt={focusedIn(section.commands, target)}
-                  >
-                    {section.commands.map((task) => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        openAt={focusedIn([task], target)}
-                        now={now}
-                        onDrill={open}
-                        onStop={onStop}
-                        onOpenCommand={onOpenCommand}
-                      />
-                    ))}
-                    {section.groups.map((group, index) => (
-                      <GroupBlock
-                        key={group.id}
-                        group={group}
-                        look={look}
-                        now={now}
-                        startsOpen={section.id === "running" && index === 0}
-                        onDrill={open}
-                        onStop={onStop}
-                        onOpenSession={onOpenSession}
-                        onOpenCommand={onOpenCommand}
-                      />
-                    ))}
-                  </Section>
-                ))
-              )}
+            <div ref={list} className="acpmux-bg__list" hidden={drill !== undefined}>
+              {groups.length === 0
+                ? // Nothing while the list loads, no loading words (Leo, 2026-11-27: "unnecesssary message").
+                  !loading && <p className="acpmux-bg__empty">{t("backgroundTasks.empty")}</p>
+                : sections.map((section) => (
+                    <Section
+                      key={section.id}
+                      id={section.id}
+                      count={section.groups.length + section.commands.length}
+                      openAt={focusedIn(section.commands, target)}
+                      onClear={
+                        section.id === "finished" && finished.length > 0 ? () => onClearFinished(finished) : undefined
+                      }
+                    >
+                      {section.commands.map((task) => (
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          openAt={focusedIn([task], target)}
+                          now={now}
+                          onDrill={open}
+                          onStop={onStop}
+                          onOpenCommand={onOpenCommand}
+                        />
+                      ))}
+                      {section.groups.map((group) => (
+                        <GroupBlock
+                          key={group.id}
+                          group={group}
+                          now={now}
+                          onDrill={open}
+                          onStop={onStop}
+                          onOpenSession={onOpenSession}
+                          onOpenCommand={onOpenCommand}
+                        />
+                      ))}
+                    </Section>
+                  ))}
             </div>
             {drill?.workflow && workflow && (
               // Workflow transcripts list no nested agents today (summary/workflowTranscript.ts reads
@@ -277,7 +278,6 @@ export function BackgroundTasksPanel({
                   rows={drillRows}
                   running={drillRunning}
                   anchor={drill.rowId}
-                  notice={drillRows.length === 0 && own.loading ? t("subagents.loading.title") : undefined}
                 />
               </NestedAgents.Provider>
             )}
@@ -288,19 +288,24 @@ export function BackgroundTasksPanel({
   );
 }
 
-/// A heading that folds its groups: Running open at first, Finished folded, as Claude Desktop's panel
+/// A heading that folds its rows: Running open at first, Finished folded, as Claude Desktop's panel
 /// opens (Leo, 2026-11-07); its fold is the panel's own state, so Back from a transcript finds it as
-/// it was.
+/// it was. Its words, its count, then a chevron that shows on the heading's hover, as Session Info's
+/// section heads draw it. Under Running every row keeps a slot after its time for Stop (`StopColumn`).
 function Section({
   id,
   count,
   openAt,
+  onClear,
   children,
 }: {
   id: PanelSection["id"];
   count: number;
   /// A request to open on a command under it (`focus`): each new one opens the heading.
   openAt?: number;
+  /// Finished only: clears the ended groups. A text button on the heading's own line, shown while the
+  /// heading is hovered or has focus (Leo, 2026-11-24: "there is for some reason a garbage can").
+  onClear?(): void;
   children: ReactNode;
 }) {
   const t = useT();
@@ -311,50 +316,66 @@ function Section({
     setOpen(true);
   }
   return (
-    <div className="acpmux-bg__section" data-section={id}>
-      <Button
-        variant="ghost"
-        type="button"
-        className="acpmux-bg__fold acpmux-bg__section-head"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Disclosure open={open} />
-        {/* Running is its mark and its count, no word (Leo, 2026-11-23: ""running" doesn't need text"). */}
-        {id === "running" ? (
-          <LiveCount n={count} label={t("summary.subagents.running", { n: count })} />
-        ) : (
-          <>
-            <span>{t("backgroundTasks.section.finished")}</span>
-            <span className="acpmux-bg__section-count">{count}</span>
-          </>
+    <div className="acpmux-bg__section" data-section={id} data-open={open || undefined}>
+      <div className="acpmux-bg__section-bar">
+        <Button
+          variant="ghost"
+          type="button"
+          className="acpmux-bg__section-head"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {/* Its word and its count, both headings alike (Lucas, 2026-11-28: the running mark read as a
+              sparkle, not as running). */}
+          <span>{t(id === "running" ? "bgTask.state.running" : "backgroundTasks.section.finished")}</span>
+          <span className="acpmux-bg__section-count">{count}</span>
+          <span className="acpmux-bg__section-chevron" aria-hidden="true">
+            <Icon name="disclosure.collapsed" size={12} row />
+          </span>
+        </Button>
+        {onClear && (
+          <Button variant="ghost" type="button" size="sm" className="acpmux-bg__clear" onClick={onClear}>
+            {t("backgroundTasks.clearFinished")}
+          </Button>
         )}
-      </Button>
-      {open && children}
+      </div>
+      {open && (
+        <StopColumn.Provider value={id === "running"}>
+          <div className="acpmux-bg__rows">{children}</div>
+        </StopColumn.Provider>
+      )}
     </div>
   );
 }
+
+/// Whether the rows here keep a slot after their time for Stop: under Running only, so a finished
+/// row's time ends on the row's right edge.
+const StopColumn = createContext(false);
 
 /// The time of the request (`focus`) that names one of `tasks`, if one does.
 const focusedIn = (tasks: readonly BackgroundTask[], focus: { toolCallId: string; at: number } | undefined) =>
   focus && tasks.some((task) => task.toolCallId === focus.toolCallId) ? focus.at : undefined;
 
 /// The group a subagent is, or the one it is a task of.
-function agentOf(groups: readonly BackgroundGroup[], agentId: string) {
+type Drilled = { name: string; state: BackgroundState; startedAt?: number; endedAt?: number; workflow?: WorkflowAgent };
+
+function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
   for (const group of groups) {
-    if (group.agentId === agentId) return { name: group.name, state: group.state };
+    const span = (of: { startedAt?: number; endedAt?: number }) => ({ startedAt: of.startedAt, endedAt: of.endedAt });
+    if (group.agentId === agentId) return { name: group.name, state: group.state, ...span(group) };
     for (const task of [...group.running, ...group.finished]) {
-      if (task.kind === "agent" && task.agentId === agentId) return { name: task.title, state: task.state };
+      if (task.kind === "agent" && task.agentId === agentId)
+        return { name: task.title, state: task.state, ...span(task) };
       if (task.workflow?.pane === agentId)
-        return { name: task.title, state: task.state, workflow: task.workflow.agent };
+        return { name: task.title, state: task.state, workflow: task.workflow.agent, ...span(task) };
     }
   }
   return undefined;
 }
 
 /// A workflow agent's transcript, read through acpmux as the app's workflow pane reads it. Its rows
-/// draw in the same transcript as a subagent's; the Loading line shows from the click until the
-/// first page lands, so the pane is never blank.
+/// draw in the same transcript as a subagent's, from the click; nothing shows until the first page
+/// lands (no loading words, Leo, 2026-11-27: "unnecesssary message").
 function WorkflowAgentTranscript({
   pane,
   agent,
@@ -387,18 +408,19 @@ function WorkflowAgentTranscript({
 
 function PanelFrame({
   title,
+  facts,
   back,
   backLabel,
-  clear,
   expanded,
   onExpand,
   onClose,
   children,
 }: {
   title: string;
+  /// After the title, muted: a drilled agent's time.
+  facts?: string;
   back?: () => void;
   backLabel?: string;
-  clear?: () => void;
   expanded: boolean;
   /// Unset (the panel is a tab of its own, backgroundPane.ts), no Expand button.
   onExpand?(): void;
@@ -408,10 +430,16 @@ function PanelFrame({
 }) {
   const t = useT();
   const expandLabel = t(expanded ? "backgroundTasks.collapse" : "backgroundTasks.expand");
+  // The panel as a tab of its own (backgroundPane.ts): the tab already says "Background tasks", so the
+  // list has no head at all (Leo, 2026-11-24: "background tasks title is bad and spaced so far down and
+  // ugly and maybe redundant and could be cut entirely"); a drill-in keeps back and the agent's name.
+  const ownTab = !onExpand && !onClose;
+  const headed = Boolean(back) || !ownTab;
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape steps back or closes from anywhere inside.
     <section
       className="acpmux-bg"
+      data-headless={!headed || undefined}
       aria-label={t("backgroundTasks.title")}
       data-expanded={expanded || undefined}
       // ui-allow: Escape steps back out of a transcript, else closes the panel
@@ -422,67 +450,56 @@ function PanelFrame({
         else onClose?.();
       }}
     >
-      <header className="acpmux-bg__head">
-        {back && (
-          <Button
-            variant="ghost"
-            type="button"
-            className="acpmux-bg__icon"
-            size="sm"
-            icon
-            aria-label={backLabel}
-            onClick={back}
-          >
-            <ChevronLeft size={14} />
-          </Button>
-        )}
-        <h2 className="acpmux-bg__title">{title}</h2>
-        <span className="acpmux-bg__tools">
-          {clear && (
+      {headed && (
+        <header className="acpmux-bg__head">
+          {back && (
             <Button
               variant="ghost"
               type="button"
               className="acpmux-bg__icon"
               size="sm"
               icon
-              aria-label={t("backgroundTasks.clearFinished")}
-              title={t("backgroundTasks.clearFinished")}
-              onClick={clear}
+              aria-label={backLabel}
+              onClick={back}
             >
-              <Icon name="action.delete" size={14} />
+              <ChevronLeft size={14} />
             </Button>
           )}
-          {onExpand && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="acpmux-bg__icon"
-              size="sm"
-              icon
-              aria-label={expandLabel}
-              title={expandLabel}
-              aria-pressed={expanded}
-              onClick={onExpand}
-            >
-              <Expand size={14} />
-            </Button>
-          )}
-          {onClose && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="acpmux-bg__icon"
-              size="sm"
-              icon
-              aria-label={t("backgroundTasks.close")}
-              title={t("backgroundTasks.close")}
-              onClick={onClose}
-            >
-              <Close size={14} />
-            </Button>
-          )}
-        </span>
-      </header>
+          <h2 className="acpmux-bg__title">{title}</h2>
+          {facts && <span className="acpmux-bg__facts">{facts}</span>}
+          <span className="acpmux-bg__tools">
+            {onExpand && (
+              <Button
+                variant="ghost"
+                type="button"
+                className="acpmux-bg__icon"
+                size="sm"
+                icon
+                aria-label={expandLabel}
+                title={expandLabel}
+                aria-pressed={expanded}
+                onClick={onExpand}
+              >
+                <Expand size={14} />
+              </Button>
+            )}
+            {onClose && (
+              <Button
+                variant="ghost"
+                type="button"
+                className="acpmux-bg__icon"
+                size="sm"
+                icon
+                aria-label={t("backgroundTasks.close")}
+                title={t("backgroundTasks.close")}
+                onClick={onClose}
+              >
+                <Close size={14} />
+              </Button>
+            )}
+          </span>
+        </header>
+      )}
       {children}
     </section>
   );
@@ -500,27 +517,25 @@ const time = (t: Translate, from: number | undefined, to: number | undefined, no
         ? undefined
         : spanDuration(t, to - from);
 
+/// An agent, a started chat, or a workflow, as one row: an agent opens its transcript, a chat opens
+/// that chat, and a group that opens nothing but has tasks (a workflow, whose agents open their own
+/// transcripts) folds them open under it.
 function GroupBlock({
   group,
-  look,
   now,
-  startsOpen,
   onDrill,
   onStop,
   onOpenSession,
   onOpenCommand,
 }: {
   group: BackgroundGroup;
-  look: PanelLook;
   now: number;
-  startsOpen: boolean;
   onDrill(drill: Drill): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenSession?(sessionId: string): void;
   onOpenCommand?(task: BackgroundTask): void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(startsOpen || look === "flat");
   const agentId = group.agentId;
   const sessionId = group.sessionId;
   const opens = agentId
@@ -528,100 +543,119 @@ function GroupBlock({
     : sessionId && onOpenSession
       ? () => onOpenSession(sessionId)
       : undefined;
-  const counts = <Counts total={group.total} failed={group.failed} />;
+  const folds = !opens && group.total > 0;
   // A group whose own agent ended still runs while any of its tasks (a nested agent) does.
   const live = isLive(group);
+  // Open from the first frame while it runs, also before its first task arrives (a workflow mounts
+  // before its first agent starts).
+  const [open, setOpen] = useState(!opens && live);
+  // An agent's transcript cannot open what it did inside a nested workflow (that workflow's agents and
+  // their commands): those stay listed under the agent's row, on a rail.
+  const unreachable = (task: BackgroundTask) => task.workflow !== undefined || task.kind === "command";
+  const beside = agentId
+    ? { ...group, running: group.running.filter(unreachable), finished: group.finished.filter(unreachable) }
+    : undefined;
   return (
-    <div className="acpmux-bg__group" data-state={live ? "running" : group.state} data-group={group.id}>
-      <div className="acpmux-bg__agent">
-        <Button variant="ghost" type="button" className="acpmux-bg__name" disabled={!opens} onClick={opens}>
-          <span className="acpmux-bg__label">{group.name}</span>
-          {opens && (
-            <span className="acpmux-bg__chevron" aria-hidden="true">
-              <Icon name="disclosure.collapsed" size={12} row />
-            </span>
-          )}
-        </Button>
-        {look === "compact" && group.total > 0 && (
-          <Button
-            variant="ghost"
-            type="button"
-            className="acpmux-bg__counts"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {counts}
-          </Button>
-        )}
-        {!live && group.state === "failed" ? (
-          <span className="acpmux-bg__time acpmux-bg__failed">{t("subagents.state.failed")}</span>
-        ) : (
-          <Clock className="acpmux-bg__time" text={time(t, group.startedAt, group.endedAt, now, live) ?? ""} />
-        )}
-        <StopSlot target={group.stop} name={group.name} onStop={onStop} />
-      </div>
-      {look === "nested" && group.total > 0 && (
-        <Button
-          variant="ghost"
-          type="button"
-          className="acpmux-bg__fold"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <Disclosure open={open} />
-          {counts}
-        </Button>
+    <div className="acpmux-bg__item" data-group={group.id}>
+      <ListRow
+        kind="agent"
+        title={group.name}
+        state={live ? "running" : group.state}
+        expanded={folds ? open : undefined}
+        onOpen={opens ?? (folds ? () => setOpen(!open) : undefined)}
+        time={
+          !live && group.state === "failed" ? (
+            <span className="acpmux-bg__time acpmux-bg__failed">{t("subagents.state.failed")}</span>
+          ) : (
+            <Clock className="acpmux-bg__time" text={time(t, group.startedAt, group.endedAt, now, live) ?? ""} />
+          )
+        }
+        stop={<StopSlot target={group.stop} name={group.name} onStop={onStop} />}
+      />
+      {beside && beside.running.length + beside.finished.length > 0 && (
+        <div className="acpmux-bg__kids">
+          <TaskList group={beside} now={now} onDrill={onDrill} onStop={onStop} onOpenCommand={onOpenCommand} />
+        </div>
       )}
-      {open && group.total > 0 && (
-        <TaskList
-          group={group}
-          now={now}
-          nested={look !== "flat"}
-          onDrill={onDrill}
-          onStop={onStop}
-          onOpenCommand={onOpenCommand}
-        />
+      {folds && open && (
+        <div className="acpmux-bg__kids">
+          <TaskList group={group} now={now} onDrill={onDrill} onStop={onStop} onOpenCommand={onOpenCommand} />
+        </div>
       )}
     </div>
   );
 }
 
-/// "39 tasks, 3 failed", the failures in the danger colour.
-function Counts({ total, failed }: { total: number; failed: number }) {
-  const t = useT();
-  const tasks = t(total === 1 ? "backgroundTasks.tasks.one" : "backgroundTasks.tasks.other", { n: total });
-  if (failed === 0) return <span>{tasks}</span>;
+/// One row of the list: the glyph, the title, a chevron on hover, then (after the room the title does
+/// not take) its time, and under Running the Stop slot. The row's hover
+/// lights the whole row, Stop included (Emil: keep the parent's hover area static; turning it off over
+/// Stop flickered); Stop shows its own state on top, and its hit area is its own.
+function ListRow({
+  kind,
+  title,
+  state,
+  expanded,
+  onOpen,
+  time: timeNode,
+  stop,
+}: {
+  kind: "agent" | "command";
+  title: string;
+  state: string;
+  /// A row that opens in place (a command, a workflow): whether it is open. Unset, it opens elsewhere.
+  expanded?: boolean;
+  onOpen?(): void;
+  time: ReactNode;
+  stop?: ReactNode;
+}) {
+  const stopColumn = useContext(StopColumn);
   return (
-    <span>
-      {t("backgroundTasks.countsJoin", { tasks })}
-      <span className="acpmux-bg__failed">{t("backgroundTasks.failed", { n: failed })}</span>
-    </span>
+    <div className="acpmux-bg__row" data-kind={kind} data-state={state} data-expanded={expanded || undefined}>
+      <Button
+        variant="ghost"
+        type="button"
+        className="acpmux-bg__row-open"
+        disabled={!onOpen}
+        aria-expanded={expanded}
+        onClick={onOpen}
+      >
+        <KindGlyph kind={kind} />
+        <span className="acpmux-bg__label">{title}</span>
+        {onOpen && (
+          <span className="acpmux-bg__chevron" aria-hidden="true">
+            <Icon name="disclosure.collapsed" size={12} row />
+          </span>
+        )}
+        <span className="acpmux-bg__spacer" />
+      </Button>
+      {timeNode}
+      {stopColumn && (stop ?? <span className="acpmux-bg__stop-slot" aria-hidden="true" />)}
+    </div>
   );
 }
 
-const Disclosure = ({ open }: { open: boolean }) => (
-  <span className="acpmux-bg__disclosure" aria-hidden="true">
-    <Icon name={open ? "disclosure.expanded" : "disclosure.collapsed"} size={12} row />
+/// What a row is, by its leading glyph, as the chat's tool rows lead with theirs: an agent is the bot,
+/// a command or a tool call the terminal.
+const KindGlyph = ({ kind }: { kind: "agent" | "command" }) => (
+  <span className="acpmux-bg__glyph" data-kind={kind} aria-hidden="true">
+    {kind === "agent" ? <Bot size={14} /> : <TerminalSquare size={14} />}
   </span>
 );
 
 function TaskList({
   group,
   now,
-  nested,
   onDrill,
   onStop,
   onOpenCommand,
 }: {
   group: BackgroundGroup;
   now: number;
-  nested: boolean;
   onDrill(drill: Drill): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenCommand?(task: BackgroundTask): void;
 }) {
   const t = useT();
-  const [finishedOpen, setFinishedOpen] = useState(!nested);
   const [shown, setShown] = useState(FINISHED_PAGE);
   // A command a workflow's agent started sits under that agent while the agent runs.
   const live = new Set(group.running.map((task) => task.id));
@@ -650,32 +684,16 @@ function TaskList({
   return (
     <div className="acpmux-bg__tasks">
       {running.map(row)}
-      {finished.length > 0 && nested && (
+      {finished.slice(0, shown).map(row)}
+      {finished.length > shown && (
         <Button
           variant="ghost"
           type="button"
-          className="acpmux-bg__fold acpmux-bg__fold--finished"
-          aria-expanded={finishedOpen}
-          onClick={() => setFinishedOpen(!finishedOpen)}
+          className="acpmux-bg__more"
+          onClick={() => setShown(shown + FINISHED_PAGE * 3)}
         >
-          <Disclosure open={finishedOpen} />
-          <span>{t("backgroundTasks.finished", { n: finished.length })}</span>
+          {t("backgroundTasks.showMore")}
         </Button>
-      )}
-      {finishedOpen && (
-        <div className={nested ? "acpmux-bg__finished" : undefined}>
-          {finished.slice(0, shown).map(row)}
-          {finished.length > shown && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="acpmux-bg__more"
-              onClick={() => setShown(shown + FINISHED_PAGE * 3)}
-            >
-              {t("backgroundTasks.showMore")}
-            </Button>
-          )}
-        </div>
       )}
     </div>
   );
@@ -690,7 +708,7 @@ function TaskRow({
   onOpenCommand,
 }: {
   task: BackgroundTask;
-  /// A request to open on this command (`focus`): its card opens and comes into view.
+  /// A request to open on this command (`focus`): it opens and comes into view.
   openAt?: number;
   now: number;
   onDrill(drill: Drill): void;
@@ -700,25 +718,8 @@ function TaskRow({
   const t = useT();
   const agentId = task.agentId;
   const pane = useContext(Workflows) ? task.workflow?.pane : undefined;
-  const readsOutput = useContext(ReadsOutput);
-  // A command opens in place as a rendered card (its command, its output streaming), not a bare
-  // terminal tab; Open in terminal stays inside it as the secondary action (Leo, 2026-11-07: "only
-  // showing the terminal thing, I don't think is very useful").
   if (task.kind === "command" && task.command !== undefined && !agentId && !pane)
-    return (
-      <BackgroundTaskCard
-        title={task.title}
-        command={task.command}
-        toolCallId={task.toolCallId}
-        processId={task.processId}
-        state={task.state}
-        time={time(t, task.startedAt, task.endedAt, now, task.state === "running")}
-        stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
-        readOutput={readsOutput}
-        openAt={openAt}
-        onOpenTerminal={onOpenCommand && task.toolCallId ? () => onOpenCommand(task) : undefined}
-      />
-    );
+    return <CommandItem task={task} openAt={openAt} now={now} onStop={onStop} onOpenCommand={onOpenCommand} />;
   const opens = agentId
     ? () => onDrill({ agentId, rowId: task.kind === "agent" ? undefined : task.rowId })
     : pane
@@ -727,20 +728,147 @@ function TaskRow({
         ? () => onOpenCommand(task)
         : undefined;
   return (
-    <div className="acpmux-bg__task" data-state={task.state}>
-      <Button variant="ghost" type="button" className="acpmux-bg__task-open" disabled={!opens} onClick={opens}>
-        {/* A running task's time and Stop say it runs: it leads with the same mark as one that ended. */}
-        <span className="acpmux-bg__disclosure" aria-hidden="true">
-          <Icon name="disclosure.collapsed" size={12} row />
-        </span>
-        <span className="acpmux-bg__label">{task.title}</span>
-      </Button>
-      <Clock
-        className="acpmux-bg__time"
-        text={time(t, task.startedAt, task.endedAt, now, task.state === "running") ?? ""}
+    <div className="acpmux-bg__item">
+      <ListRow
+        kind={task.kind === "agent" ? "agent" : "command"}
+        title={task.title}
+        state={task.state}
+        onOpen={opens}
+        time={
+          <Clock
+            className="acpmux-bg__time"
+            text={time(t, task.startedAt, task.endedAt, now, task.state === "running") ?? ""}
+          />
+        }
+        stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
       />
-      <StopSlot target={task.stop} name={task.title} onStop={onStop} />
     </div>
+  );
+}
+
+/// A background command: its row, which opens in place to its command, its output (the chat's Shell
+/// block, set on the row's grid: the $ under the row's glyph, the command on the title's column, the
+/// output ending where the time ends, in an eight-line box past eight lines) and how it exited. Open
+/// in terminal (a read-only terminal tab with the whole log, processTerminal.ts) and Copy output sit at
+/// the end of the command's line. Open by default while it runs. The output is read only while it
+/// is open and the page shows (conversation/backgroundTaskOutput.ts).
+function CommandItem({
+  task,
+  openAt,
+  now,
+  onStop,
+  onOpenCommand,
+}: {
+  task: BackgroundTask;
+  openAt?: number;
+  now: number;
+  onStop?(target: StopTarget): Promise<unknown>;
+  onOpenCommand?(task: BackgroundTask): void;
+}) {
+  const t = useT();
+  const readsOutput = useContext(ReadsOutput);
+  const running = task.state === "running";
+  const [open, setOpen] = useState(openAt !== undefined || running);
+  const [openedAt, setOpenedAt] = useState(openAt);
+  if (openAt !== undefined && openAt !== openedAt) {
+    setOpenedAt(openAt);
+    setOpen(true);
+  }
+  const fold = useFold(open);
+  const item = useRef<HTMLDivElement>(null);
+  // Brought into view once per request, before the paint, so the list never shows it elsewhere first.
+  useLayoutEffect(() => {
+    if (openAt !== undefined) item.current?.scrollIntoView({ block: "nearest" });
+  }, [openAt]);
+  const read = useLiveBackgroundTaskOutput(task.toolCallId, task.processId, open && readsOutput);
+  const output = readsOutput ? read.output : undefined;
+  const took = time(t, task.startedAt, task.endedAt, now, running);
+  // How it ended, only when that is news: a non-zero exit. A clean exit says nothing (the row's time
+  // already says how long it ran).
+  const failedExit = !running && read.exitCode !== undefined && read.exitCode !== 0 ? read.exitCode : undefined;
+  const terminal = onOpenCommand && task.toolCallId ? () => onOpenCommand(task) : undefined;
+  return (
+    <div
+      ref={item}
+      className="acpmux-bg__item acpmux-bg__command"
+      data-open={open || undefined}
+      data-focused={openAt !== undefined || undefined}
+    >
+      <ListRow
+        kind="command"
+        title={task.title}
+        state={task.state}
+        expanded={open}
+        onOpen={() => setOpen(!open)}
+        time={<Clock className="acpmux-bg__time" text={took ?? ""} />}
+        stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
+      />
+      {fold.present && (
+        <div ref={fold.ref} className="cv-fold acpmux-bg__command-body">
+          {/* The command (muted: the row's title names it), its $ under the row's glyph, and at the line's
+              end Copy output (only when there is output) and Open in terminal, the last word on the block's
+              right edge; then its output in the text colour; then a non-zero exit. */}
+          <div className="acpmux-bg__command-line">
+            <ShellCommand command={task.command!} />
+            <span className="acpmux-bg__command-actions">
+              {output && <CopyOutput text={stripAnsi(output)} />}
+              {terminal && (
+                <Button
+                  variant="ghost"
+                  type="button"
+                  size="sm"
+                  className="acpmux-bg__command-action"
+                  onClick={terminal}
+                >
+                  <TerminalSquare size={12} />
+                  {t("shell.openInTerminal")}
+                </Button>
+              )}
+            </span>
+          </div>
+          {(output || failedExit !== undefined) && (
+            <div className="acpmux-bg__command-output">
+              <ShellBlock
+                output={output}
+                cut={read.cut}
+                live={read.running}
+                footer={
+                  failedExit !== undefined ? (
+                    <div className="acpmux-bg__exit acpmux-bg__failed">{t("shell.exit", { code: failedExit })}</div>
+                  ) : undefined
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/// Copy output, in words beside its glyph; "Copied" with a check for a moment once the clipboard took it.
+function CopyOutput({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <Button
+      variant="ghost"
+      type="button"
+      size="sm"
+      className="acpmux-bg__command-action"
+      data-copied={copied || undefined}
+      onClick={async () => {
+        const done = await copyTextResult(text);
+        window.clearTimeout(timer.current);
+        setCopied(done);
+        if (done) timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+      }}
+    >
+      {copied ? <Check size={12} /> : <Copy size={12} />}
+      {t(copied ? "code.copied" : "tools.detail.copyOutput")}
+    </Button>
   );
 }
 

@@ -45,6 +45,7 @@ fn config(dir: &Path, script: &str) -> Config {
         token_read_deadline: Duration::from_secs(30),
         refresh_delay: |_| Duration::from_secs(3600),
         check: |_| Ok(()),
+        in_process: None,
     }
 }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use super::{ir_text, registry};
 
 fn spec_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("spec/acpmux-protocol.json")
+    PathBuf::from(crate::manifest_dir()).join("spec/acpmux-protocol.json")
 }
 
 /// The committed IR is what the registry emits. To refresh it:
@@ -26,7 +26,9 @@ fn protocol_ir_is_current() {
             "----- BEGIN acpmux-protocol.json -----\n{fresh}----- END acpmux-protocol.json -----"
         );
         panic!(
-            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1 and regenerate the web types",
+            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1, regenerate the web types, and in the same commit \
+             regenerate the phone API contract built from this IR: cd cmux-next-ios/rust && \
+             CMUX_UPDATE_PHONE_API=1 cargo test -p cmux-mobile-host --test phone_api_contract",
             path.display()
         );
     }
@@ -94,7 +96,7 @@ fn protocol_registry_names_every_served_method() {
     // names no literal here and no `rpc::method` constant: read the constant from its module, so a
     // method served that way cannot miss the registry (#55624's trace methods did).
     let foreign = regex::Regex::new(r"\bm == crate::((?:[a-z_]+::)+)([A-Z0-9_]+)\b").unwrap();
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = PathBuf::from(crate::manifest_dir()).join("src");
     for source in sources {
         let served = source.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();
         for capture in foreign.captures_iter(served) {
@@ -204,12 +206,27 @@ fn protocol_keyed_params_are_closed_and_name_the_request_meta() {
     }
 }
 
+#[test]
+fn protocol_claude_login_accepts_an_optional_recovery_session() {
+    let ir: serde_json::Value = serde_json::from_str(&ir_text()).unwrap();
+    for name in ["AgentLoginStartParams", "AgentLoginFinishParams"] {
+        let params = &ir["types"][name];
+        assert_eq!(params["additionalProperties"], false);
+        assert_eq!(params["properties"]["recoverySession"], true);
+        assert!(
+            params["required"]
+                .as_array()
+                .is_none_or(|fields| { !fields.iter().any(|field| field == "recoverySession") })
+        );
+    }
+}
+
 /// Every `_meta.acpmux` key acpmux's own clients put in a request (the CLI, the hand, the TUI, a peer's
 /// `initialize`) is one [`super::params::AcpmuxRequestMeta`] lists, so the closed type accepts acpmux's own
 /// requests: `acpmux send --class/--thread`, `run --effort/--tag`, a peer's `compression` offer.
 #[test]
 fn protocol_request_meta_lists_every_key_acpmux_clients_send() {
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = PathBuf::from(crate::manifest_dir()).join("src");
     let writes = [
         r#"\b(?:mux|meta)\s*\[\s*"(\w+)"\s*\]\s*="#,
         r#"\b(?:mux|meta)\.set\(\s*"(\w+)""#,
@@ -219,7 +236,7 @@ fn protocol_request_meta_lists_every_key_acpmux_clients_send() {
     let listed: BTreeSet<&str> = super::params::ACPMUX_REQUEST_META.iter().copied().collect();
     let mut files = vec![src.join("client.rs"), src.join("peer.rs"), src.join("prompt_class.rs")];
     // The TUI is its own crate now (acpmux-tui), still one of acpmux's own clients.
-    let tui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../acpmux-tui/src");
+    let tui = PathBuf::from(crate::manifest_dir()).join("../acpmux-tui/src");
     let mut dirs = vec![src.join("cli"), src.join("hand"), tui];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).expect("source dir").flatten() {
@@ -253,8 +270,26 @@ fn protocol_request_meta_lists_every_key_acpmux_clients_send() {
 /// `spec/acpmux-abi.compat.json`. Additive changes are free:
 /// `ACPMUX_PROTOCOL_BLESS=1` refreshes `spec/acpmux-abi.surface.json` with the IR.
 #[test]
+fn abi_is_the_compat_files_newest_revision() {
+    let path = PathBuf::from(crate::manifest_dir()).join("spec/acpmux-abi.compat.json");
+    let schema = cmux_api_compat::Schema::from_json(&std::fs::read(path).expect("compat file"))
+        .expect("compat file parses");
+    assert_eq!(super::ABI, schema.current(), "bump protocol::ABI with the compat file's revision");
+}
+
+#[test]
+fn a_peer_without_abi_reads_as_zero() {
+    use serde_json::json;
+    assert_eq!(super::peer_abi(&json!({})), 0);
+    assert_eq!(super::peer_abi(&json!({"_meta": {"acpmux": {"build": "x"}}})), 0);
+    assert_eq!(super::peer_abi(&json!({"_meta": {"acpmux": {"abi": "1"}}})), 0);
+    assert_eq!(super::peer_abi(&json!({"_meta": {"acpmux": {"abi": 1}}})), 1);
+    assert_eq!(super::peer_abi(&json!({"_meta": {"acpmux": {"abi": u64::MAX}}})), 0);
+}
+
+#[test]
 fn protocol_abi_breaks_have_rules() {
-    let spec = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("spec");
+    let spec = PathBuf::from(crate::manifest_dir()).join("spec");
     let ir: serde_json::Value = serde_json::from_str(&ir_text()).expect("IR is JSON");
     let outcome = cmux_api_compat::json_schema::check_files(
         &ir,

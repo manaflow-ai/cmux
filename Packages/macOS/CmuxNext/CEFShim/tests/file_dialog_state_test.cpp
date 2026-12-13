@@ -66,6 +66,36 @@ int main() {
   routes.Set(5, false);
   Expect(!routes.ToHost(5), "the host can take it back");
 
+  // SavePackageFilePicker (IDC_SAVE_PAGE) guard: never routed to the host
+  // because CEF's SelectFileDoneByDelegateCallback passes filter index 0,
+  // which maps to SAVE_PAGE_TYPE_UNKNOWN (-1) and SIGTRAPs in SavePackage::Init.
+  routes.SetAll(true);
+  Expect(cmux_shim::IsUnsafeSavePackageDialog(3, "", {".mhtml"}, {".mhtml"}),
+         "SavePackageFilePicker save dialog with .mhtml is detected as unsafe");
+  Expect(cmux_shim::IsUnsafeSavePackageDialog(3, "", {}, {".MHTML"}),
+         "SavePackageFilePicker detection matches uppercase .MHTML in accept_extensions");
+  Expect(cmux_shim::IsUnsafeSavePackageDialog(3, "", {".html;.mht"}, {}),
+         "SavePackageFilePicker detection matches semicolon-delimited .mht");
+  Expect(!cmux_shim::IsUnsafeSavePackageDialog(0, "", {".mhtml"}, {".mhtml"}),
+         "open file chooser accepting .mhtml is not SavePackageFilePicker");
+  Expect(!cmux_shim::IsUnsafeSavePackageDialog(1, "", {".mhtml"}, {".mhtml"}),
+         "open multiple chooser accepting .mhtml is not SavePackageFilePicker");
+  Expect(!cmux_shim::IsUnsafeSavePackageDialog(3, "Save Document", {".mhtml"}, {".mhtml"}),
+         "save dialog with explicit title is not SavePackageFilePicker");
+  Expect(!cmux_shim::IsUnsafeSavePackageDialog(3, "", {".png", "image/png"}, {".png"}),
+         "showSaveFilePicker for an image is safe to route to the host");
+  Expect(!cmux_shim::IsUnsafeSavePackageDialog(3, "", {}, {}),
+         "showSaveFilePicker with no accept filters is safe to route to the host");
+  Expect(!cmux_shim::ShouldRouteFileDialogToHost(routes, 7, 3, "", {".mhtml"}, {".mhtml"}),
+         "SavePackageFilePicker is never routed to the host even when routes.SetAll(true)");
+  Expect(cmux_shim::ShouldRouteFileDialogToHost(routes, 7, 3, "", {".png"}, {".png"}),
+         "ordinary save picker still routes to the host when enabled");
+  Expect(cmux_shim::ShouldRouteFileDialogToHost(routes, 7, 0, "", {".mhtml"}, {".mhtml"}),
+         "open chooser for .mhtml still routes to the host when enabled");
+  routes.SetAll(false);
+  Expect(!cmux_shim::ShouldRouteFileDialogToHost(routes, 7, 3, "", {".png"}, {".png"}),
+         "unrouted browser keeps Chromium's panel");
+
   if (failures == 0) std::printf("file_dialog_state: all cases pass\n");
   return failures == 0 ? 0 : 1;
 }

@@ -22,14 +22,17 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, useLayoutEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
-import { inlineToken, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { PendingAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import { setChipHost } from "../src/agent-session/acpmux/chips/host";
-import { translate } from "../src/agent-session/acpmux/i18n";
 import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { LASTING_MS, setLastingGrace } from "../src/ui/lasting";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { inlineToken } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -478,8 +481,12 @@ test("native lookup shows the file and movie glyphs in both views; a byte transf
   });
   expect(host.querySelectorAll(".acpmux-attachment-pending").length).toBe(4);
   expect(host.querySelectorAll(".acpmux-file-chip > svg").length).toBe(2);
-  expect(host.querySelectorAll("[data-video-shape] > svg").length).toBe(2);
-  expect(host.querySelector(".acpmux-paste-loading, .acpmux-paste-late, progress")).toBeNull();
+  // A video's glyph is the ready tile's play mark, in its glass (#63541: one loading look).
+  expect(host.querySelectorAll("[data-video-shape] > [data-video-glyph] > svg").length).toBe(2);
+  // A resolving file draws no loading look; a video wears the loading glass from its drop on (#63541).
+  expect(host.querySelectorAll(".acpmux-attachment-file.acpmux-paste-loading").length).toBe(0);
+  expect(host.querySelectorAll("[data-video-shape].acpmux-paste-loading").length).toBe(2);
+  expect(host.querySelector(".acpmux-paste-late, progress")).toBeNull();
   expect(host.querySelectorAll('[aria-busy="true"]').length).toBe(4);
   await act(async () =>
     controls.setPending(waiting.map((chip) => ({ ...chip, resolvingPath: false, uploading: true, progress: 0.5 }))),

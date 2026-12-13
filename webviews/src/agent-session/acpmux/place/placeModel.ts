@@ -4,11 +4,34 @@
 import type { HybridBlocked, HybridBlockedWhy, SlotHolder } from "../hybrid/hybridModel";
 import type { StringKey } from "../i18n";
 import { hybridStartOf, type HybridStart } from "../hybrid/hybridModel";
+import { computerStatusOf, type ComputerStatus } from "../auto/computerStatus";
+import { autoSizeRowsOf, type AutoSizeRow } from "../autosize/autosizeModel";
 
 export type PlaceMode = "local" | "cloud" | "auto";
 export type PlaceAt = "local" | "cloud";
 export type MoveDirection = "toCloud" | "toLocal";
 export type MoveStateName = "moving" | "live" | "failed" | "cancelled";
+export type MoveChipState =
+  | "settingUp"
+  | "copying"
+  | "switching"
+  | "capturing"
+  | "restoring"
+  | "partial"
+  | "failed"
+  | "notMoved";
+/// Why a move stopped (Rust `moves::place::failure::Cause`).
+export type MoveFailureCause = "agentNotOnTarget" | "refused" | "timedOut" | "other";
+/// A stopped move's cause as Rust read it from the reason (`moves::place::failure::Failure`).
+export interface MoveFailure {
+  readonly cause: MoveFailureCause;
+  /// The refusal's code (`transfer.harness`): the tooltip's, never shown alone.
+  readonly code?: string;
+  /// The agent profile the destination lacks.
+  readonly agent?: string;
+  /// The destination's own words after its code.
+  readonly said?: string;
+}
 export const MOVE_STEPS = ["preflight", "machine", "sync", "freeze", "carry", "commit", "attach", "release"] as const;
 export type MoveStep = (typeof MOVE_STEPS)[number];
 export type AutoReason = "sleep" | "lowBattery" | "memory" | "disk" | "away" | "longTurn";
@@ -30,6 +53,8 @@ export interface MoveView {
   readonly from: string;
   readonly to: string;
   readonly state: MoveStateName;
+  /// Rust's chip state key (`moves::place::ChipState`), when sent by the app.
+  readonly chipState?: MoveChipState;
   readonly step: MoveStep;
   readonly stepIndex: number;
   readonly stepCount: number;
@@ -43,6 +68,8 @@ export interface MoveView {
   readonly carries: readonly MoveCarry[];
   readonly interruptsTurn: boolean;
   readonly reason?: string;
+  /// Why it stopped, from Rust; absent from an older app.
+  readonly failure?: MoveFailure;
   readonly canRetry: boolean;
 }
 
@@ -60,6 +87,15 @@ export interface PlaceState {
   readonly start?: HybridStart;
   /// Keep Running (high priority) under a known plan (Rust `priority::control`'s `keep`, `priority::view`).
   readonly keep?: PlaceKeep;
+  /// RFD 0080's one computer status for the chat (Rust `cloud_computer_status_live`): what the status line says.
+  readonly status?: ComputerStatus;
+  /// The choices the control offers (the app's `CloudPlaceFlows.offeredModes`): all three under Cloud Toggle,
+  /// Local and Auto under AutoCloud alone (AutoCloud off or on for this chat), none while both are off.
+  /// Missing from an older app: the control reads Cloud Toggle's switch, as before.
+  readonly modes?: readonly PlaceMode[];
+  /// RFD 0080 piece 4: what AutoSize did to the chat's computer (Rust `autosize_row::Row`, oldest first), behind
+  /// `cmux.cloud.autosizeRows`; absent while there is none.
+  readonly autosize?: readonly AutoSizeRow[];
 }
 
 /// Keep Running's state for one chat: asked for (`priority`), holding a slot (`lit`) or waiting for one, and the plan's slots.
@@ -103,6 +139,27 @@ const AUTO_REASONS: readonly AutoReason[] = ["sleep", "lowBattery", "memory", "d
 const CARRY_KINDS: readonly CarryKind[] = ["history", "turn", "queue", "draft", "branch", "changes"];
 const CARRY_HOWS: readonly CarryHow[] = ["carried", "continues", "interrupted"];
 const STATES: readonly MoveStateName[] = ["moving", "live", "failed", "cancelled"];
+const CHIP_STATES: readonly MoveChipState[] = [
+  "settingUp",
+  "copying",
+  "switching",
+  "capturing",
+  "restoring",
+  "partial",
+  "failed",
+  "notMoved",
+];
+const FAILURE_CAUSES: readonly MoveFailureCause[] = ["agentNotOnTarget", "refused", "timedOut", "other"];
+
+/// Rust's `failure`, or none when it is not one this page knows.
+function moveFailureOf(value: unknown): MoveFailure | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!(FAILURE_CAUSES as readonly unknown[]).includes(raw.cause)) return undefined;
+  const word = (key: string) =>
+    typeof raw[key] === "string" && (raw[key] as string).trim() ? { [key]: raw[key] as string } : {};
+  return { cause: raw.cause as MoveFailureCause, ...word("code"), ...word("agent"), ...word("said") };
+}
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -141,7 +198,11 @@ export function moveOf(value: unknown): MoveView | undefined {
   const state = (STATES as readonly unknown[]).includes(raw.state) ? (raw.state as MoveStateName) : undefined;
   if (!step || !state) return undefined;
   const direction: MoveDirection = raw.direction === "toLocal" ? "toLocal" : "toCloud";
+  const chipState = (CHIP_STATES as readonly unknown[]).includes(raw.chipState)
+    ? (raw.chipState as MoveChipState)
+    : undefined;
   const carries = carriesOf(raw.carries);
+  const failure = moveFailureOf(raw.failure);
   return {
     session: text(raw.session),
     direction,
@@ -149,6 +210,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     from: text(raw.from),
     to: text(raw.to),
     state,
+    ...(chipState ? { chipState } : {}),
     step,
     stepIndex: num(raw.stepIndex, MOVE_STEPS.indexOf(step)),
     stepCount: num(raw.stepCount, MOVE_STEPS.length),
@@ -164,6 +226,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     carries,
     interruptsTurn: raw.interruptsTurn === true || carries.some((carry) => carry.how === "interrupted"),
     ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
+    ...(failure ? { failure } : {}),
     canRetry: raw.canRetry === true,
   };
 }
@@ -220,6 +283,11 @@ export function placeOf(value: unknown): PlaceState | undefined {
   const holders = holdersOf(raw.holders);
   const start = hybridStartOf(raw.start);
   const keep = keepOf(raw.keep);
+  const status = computerStatusOf(raw.status);
+  const modes = Array.isArray(raw.modes)
+    ? MODES.filter((mode) => (raw.modes as readonly unknown[]).includes(mode))
+    : undefined;
+  const autosize = autoSizeRowsOf(raw.autosize);
   return {
     mode: raw.mode as PlaceMode,
     at: raw.at === "cloud" ? "cloud" : "local",
@@ -229,6 +297,9 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ...(holders ? { holders } : {}),
     ...(start ? { start } : {}),
     ...(keep ? { keep } : {}),
+    ...(status ? { status } : {}),
+    ...(modes ? { modes } : {}),
+    ...(autosize ? { autosize } : {}),
   };
 }
 

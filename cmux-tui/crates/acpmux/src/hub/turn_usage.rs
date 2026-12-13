@@ -62,6 +62,20 @@ fn claude_tokens(claude: &Value) -> TurnUsage {
     }
 }
 
+/// The bytes hooks added to the turn's context, as a ledger line (RFD 0179 build 10):
+/// `hookBytes`, and by hook event `hookBytesByEvent` (`claude_stdio/hook_bytes.rs`). Apart from
+/// the token fields, so a turn that reported no tokens still records them.
+pub(super) fn hook_bytes_fields(result: &Value, fields: &mut Map<String, Value>) {
+    let Some(hooks) = result.pointer("/_meta/claude/hookBytes") else { return };
+    let Some(total) = hooks.get("total").and_then(Value::as_u64).filter(|n| *n > 0) else {
+        return;
+    };
+    fields.insert("hookBytes".into(), json!(total));
+    if let Some(by) = hooks.get("byEvent").filter(|b| b.is_object()) {
+        fields.insert("hookBytesByEvent".into(), by.clone());
+    }
+}
+
 /// The turn's `turn_result` fields for a prompt `result` (`model`, then any
 /// of `costUsd`, `inputTokens`, `outputTokens`, `cacheReadTokens` and
 /// `cacheWriteTokens`, added to the session's totals as the harness reported
@@ -76,8 +90,11 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
     }
     let calls;
     let context;
+    let mut call_rebuilds = None;
+    hook_bytes_fields(result, &mut fields);
     let turn = if let Some(claude) = result.pointer("/_meta/claude") {
         context = claude.get("contextTokens").and_then(Value::as_u64);
+        call_rebuilds = claude.get("cacheRebuild").cloned();
         calls = claude.get("modelCalls").and_then(Value::as_u64);
         let mut turn = claude_tokens(claude);
         let running = claude.get("cost_usd").and_then(Value::as_f64);
@@ -140,6 +157,10 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
     }
     if let Some(calls) = calls.filter(|c| *c > 0) {
         fields.insert("modelCalls".into(), json!(calls));
+    }
+    // Each call's cache rebuilds, for `cache_rebuild.rs`, which takes the field off again.
+    if let Some(rebuilds) = call_rebuilds {
+        fields.insert(super::cache_rebuild::CALLS_FIELD.into(), rebuilds);
     }
     (fields, budget)
 }
@@ -219,6 +240,6 @@ fn generic_usage(usage: Option<&Value>, fresh_harness: bool) -> TurnUsage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_usage_tests.rs"]
 mod tests;

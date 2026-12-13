@@ -38,16 +38,14 @@ extension AppServices {
         DebugTimings.markLaunch("launch.post_frame_feeds")
     }
 
-    /// The free-tier attest, SSH, server reach, the updater (Sparkle), the marked-tab watch and the link places.
+    /// SSH, server reach, the updater (Sparkle), the marked-tab watch and the link places.
     func startNonPaintServices() {
-        FreeTierAttestStarter(build: environment.build, bundle: .main, apiBaseURL: feed.apiBaseURL, settings: settings, loginKeychain: loginKeychain, signedIn: { [weak self] in self.map { $0.cloud.isSignedIn || $0.cloud.auth.isRestoring } ?? true }).start()
         LastAppCLIPointer.publishAtLaunch()
         // A design card made since this process started may still be entering the composer.
         work.post(.bestEffort, mayBlock: .files) {
             BrowserDesignModeController.tempFiles.removeLeftovers(before: LaunchTimesRecorder.processStart)
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
-        CloudMachineUpdates.start(self)
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
@@ -55,14 +53,10 @@ extension AppServices {
         updater.start()
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
-        memoryPressureReportingObservation = memoryPressure.observe { [weak self] level in
-            guard let reporter = self?.memoryPressureReporter else { return }
-            Task.detached(priority: .utility) {
-                reporter.note(level: level, snapshot: MemoryPressureSnapshot.current())
-            }
-        }
-        memoryPressure.refresh()
-        if let previous = crashRecovery.recovery.previous, previous.wasLikelyOOM {
+        // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
+        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure)
+        memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
+        if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {
                 let current = MemoryPressureSnapshot.current()
                 let priorFootprint = previous.context?.footprintMegabytes ?? current.footprintMegabytes
@@ -107,6 +101,8 @@ extension AppServices {
         newTabSpares.prewarm(); newTabSpares.start()
         pageHostPool.start(isMainWindow: { [weak self] window in self?.windows.controllers.contains { $0.window === window } == true },
                            fallback: { [weak self] window in self?.windows.controllers.compactMap(\.window).first { $0 !== window && $0.isVisible } })
-        pageHostPool.noteLikely()
+        pageHostPool.onSpareReady = { [weak self] _ in self?.settingsWindow.kept.spareReady() } // Settings, made ahead of its key
+        newTabSpares.onPaneLayoutChange = { [weak self] in self?.settingsWindow.kept.warm() } // and drawn at the size of the pane it opens in
+        pageHostPool.noteLikely(); settingsWindow.kept.warm() // the launch's want of Settings: made once input is quiet, whatever the terminals print
     }
 }

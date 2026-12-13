@@ -14,6 +14,9 @@ use super::*;
 #[path = "transfer_precopy.rs"]
 mod transfer_precopy;
 
+#[path = "transfer_duress.rs"]
+mod transfer_duress;
+
 /// The `text` of every record of `kind` in a session's log.
 pub(super) async fn texts(c: &mut TestClient, id: &str, kind: &str) -> Vec<String> {
     let page = c
@@ -86,6 +89,39 @@ async fn busy_chat(c: &mut TestClient, queued: &[(&str, &str)]) -> String {
 
 fn prompt(id: &str, prompt_id: &str, text: &str) -> Value {
     json!({"sessionId": id, "prompt": [{"type": "text", "text": text}], "_meta": {"acpmux": {"promptId": prompt_id}}})
+}
+
+/// The hybrid driver moves between turns. A model rejecting the very first prompt
+/// leaves no live turn to cut and no reply to resume on the destination.
+#[tokio::test]
+async fn transfer_begin_after_a_failed_first_prompt_with_no_output() {
+    let (_hub, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let session =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = session["sessionId"].as_str().unwrap();
+    let error = src
+        .request(method::SESSION_PROMPT, prompt(id, "p-first", "fail: HTTP 403 Forbidden"))
+        .await
+        .unwrap_err();
+    assert!(error.contains("403"), "{error}");
+    let results = records(&mut src, id, "turn_result").await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0]["status"], "failed", "{results:?}");
+    let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert!(info["turn"].is_null(), "{info}");
+
+    let begin = src
+        .request("_acpmux/transfer_begin", json!({"sessionId": id, "interrupt": true}))
+        .await
+        .unwrap();
+    assert_eq!(begin["sessionId"], id, "{begin}");
+    assert!(records(&mut src, id, "auto_resume_scheduled").await.is_empty());
+    src.request(
+        "_acpmux/transfer_abort",
+        json!({"sessionId": id, "transferId": begin["transferId"], "epoch": begin["epoch"]}),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -162,7 +198,7 @@ async fn a_moved_chat_keeps_its_history_queue_and_draft_and_each_queued_prompt_r
     assert!(draft["draft"].is_null(), "the source keeps no draft: {draft}");
 }
 
-/// A running turn moves with its chat (Leo, 2026-11-21: "you're supposed to be able to move shit
+/// A running turn moves with its chat (Leo, 2026-11-21: "you're supposed to be able to move stuff
 /// while it's running"): `atToolBoundary` refuses while a tool call runs, so its work is never
 /// cut, and once the call's result is in the chat it stops the turn and the turn goes on there.
 #[tokio::test]
@@ -444,6 +480,143 @@ async fn a_move_whose_client_goes_away_before_the_bundle_is_read_gives_the_chat_
     assert_eq!(aborted[0]["reason"], "stalled", "{aborted:?}");
     let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
     assert_eq!(info["transferBlocked"], false, "watchdog abort restores authority: {info}");
+}
+
+/// A mover killed at its timeout (`timeout 120 acpmux session move`) hangs up on the source:
+/// the chat ends its move within seconds and takes prompts again, not after the whole lease.
+#[tokio::test]
+async fn a_move_whose_client_hangs_up_before_the_bundle_is_read_gives_the_chat_back_in_seconds() {
+    let (a, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let mut mover = connect(&a).await;
+    let begin = mover
+        .request("_acpmux/transfer_begin", json!({"sessionId": id, "interrupt": true}))
+        .await
+        .unwrap();
+    let path = begin["files"][0]["path"].clone();
+    let read = json!({"transferId": begin["transferId"], "path": path, "offset": 0, "limit": 1, "epoch": begin["epoch"]});
+    mover.request("_acpmux/transfer_read", read).await.unwrap();
+    // The lease stays at its default (minutes): only the hang-up can end the move this soon.
+    drop(mover);
+
+    src.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "echo: a").await;
+    src.request(method::SESSION_PROMPT, prompt(&id, "p-again", "again")).await.unwrap();
+    let aborted = records(&mut src, &id, "transfer_aborted").await;
+    assert_eq!(aborted.len(), 1, "{aborted:?}");
+    assert_eq!(aborted[0]["reason"], "client_gone", "{aborted:?}");
+}
+
+/// A client that hangs up but reads on over a new connection keeps its move.
+#[tokio::test]
+async fn a_move_whose_client_comes_back_on_a_new_connection_goes_on() {
+    let (a, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let mut mover = connect(&a).await;
+    let begin = mover
+        .request("_acpmux/transfer_begin", json!({"sessionId": id, "interrupt": true}))
+        .await
+        .unwrap();
+    drop(mover);
+    let path = begin["files"][0]["path"].clone();
+    let read = json!({"transferId": begin["transferId"], "path": path, "offset": 0, "limit": 1, "epoch": begin["epoch"]});
+    // It came back: a read on another connection once the hang-up was seen, then past the
+    // grace (`CLIENT_GONE_GRACE`, 5 s).
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    src.request("_acpmux/transfer_read", read.clone()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    src.request("_acpmux/transfer_read", read).await.unwrap();
+    let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert!(records(&mut src, &id, "transfer_aborted").await.is_empty(), "{info}");
+}
+
+/// A mover that read the whole bundle and hung up: the source asks the target within seconds
+/// (`CLIENT_GONE_ASK_GRACE`, 10 s, after nothing read), not after the lease (minutes). The target
+/// took the chat, so the move commits on its own.
+#[tokio::test]
+async fn a_move_whose_client_hangs_up_after_the_target_took_the_chat_commits_in_seconds() {
+    let (a, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let (b, mut dst) = setup(PermissionPolicy::ApproveAll).await;
+    let socket = listen(&b).await;
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let mut mover = connect(&a).await;
+    let begin = mover
+        .request(
+            "_acpmux/transfer_begin",
+            json!({"sessionId": id, "interrupt": true, "to": {"socket": &socket.0}}),
+        )
+        .await
+        .unwrap();
+    let received =
+        dst.request("_acpmux/transfer_receive", json!({"manifest": begin})).await.unwrap();
+    let receive_id = received["receiveId"].as_str().unwrap().to_owned();
+    copy_bundle(&mut mover, &mut dst, &begin, &receive_id).await;
+    dst.request(
+        "_acpmux/transfer_finish",
+        json!({"receiveId": receive_id, "epoch": begin["epoch"]}),
+    )
+    .await
+    .unwrap();
+    // The lease stays at its default (minutes): only the hang-up can end the move this soon.
+    drop(mover);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    while records(&mut src, &id, "transferred").await.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "the move never committed");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    wait_status(&mut src, &id, "closed").await;
+    let committed = records(&mut src, &id, "transferred").await;
+    assert_eq!(committed.len(), 1, "{committed:?}");
+    assert!(records(&mut src, &id, "transfer_aborted").await.is_empty());
+    let there = dst.request(method::MUX_INFO, json!({"sessionId": id})).await;
+    assert!(there.is_ok(), "the target keeps the chat it took: {there:?}");
+}
+
+/// The same hang-up before the target finished: the target drops its receive when asked, the
+/// chat runs here again within seconds (`client_gone`), and a late finish there is refused.
+#[tokio::test]
+async fn a_move_whose_client_hangs_up_before_the_target_finished_gives_the_chat_back_in_seconds() {
+    let (a, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let (b, mut dst) = setup(PermissionPolicy::ApproveAll).await;
+    let socket = listen(&b).await;
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let mut mover = connect(&a).await;
+    let begin = mover
+        .request(
+            "_acpmux/transfer_begin",
+            json!({"sessionId": id, "interrupt": true, "to": {"socket": &socket.0}}),
+        )
+        .await
+        .unwrap();
+    let received =
+        dst.request("_acpmux/transfer_receive", json!({"manifest": begin})).await.unwrap();
+    let receive_id = received["receiveId"].as_str().unwrap().to_owned();
+    copy_bundle(&mut mover, &mut dst, &begin, &receive_id).await;
+    drop(mover);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    while records(&mut src, &id, "transfer_aborted").await.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "the move never ended");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let aborted = records(&mut src, &id, "transfer_aborted").await;
+    assert_eq!(aborted[0]["reason"], "client_gone", "{aborted:?}");
+    // Its queue runs here again (polled: a request here passes over notifications).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !texts(&mut src, &id, "user_message").await.contains(&"a".to_owned()) {
+        assert!(tokio::time::Instant::now() < deadline, "the queue never ran here");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    src.request(method::SESSION_PROMPT, prompt(&id, "p-again", "again")).await.unwrap();
+    let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["transferBlocked"], false, "{info}");
+    let late = dst
+        .request(
+            "_acpmux/transfer_finish",
+            json!({"receiveId": receive_id, "epoch": begin["epoch"]}),
+        )
+        .await;
+    assert!(late.as_ref().is_err_and(|e| e.contains("transfer.unknown")), "{late:?}");
 }
 
 #[tokio::test]
@@ -1054,11 +1227,12 @@ async fn a_stale_move_is_ended_now_on_asking_and_a_live_one_is_not() {
 }
 
 /// A daemon taken over mid-copy (`acpmux daemon run --take-over`, 2026-11-22: the move died on
-/// `transfer_read` and its abort died the same way) leaves the move whole: the new daemon still
-/// holds the chat frozen in it, the copy goes on from the offset it reached against the new one,
-/// and the move commits with every prompt once on the target.
+/// `transfer_read` and its abort died the same way) never leaves the chat frozen: a bundle not
+/// read to its end cannot have landed, so the new daemon gives the chat back at once (RFD 0063
+/// item 3, #54328), the old copy's reads are refused, and a move begun anew commits with every
+/// prompt once on the target.
 #[tokio::test]
-async fn a_move_whose_source_daemon_is_taken_over_mid_copy_goes_on_from_its_offset() {
+async fn a_move_whose_source_daemon_is_taken_over_mid_copy_is_given_back_and_moves_anew() {
     let dir = std::env::temp_dir().join(format!("acpmux-takeover-{}", uuid::Uuid::now_v7()));
     let hub = local_hub(&dir);
     let mut src = connect(&hub).await;
@@ -1091,15 +1265,32 @@ async fn a_move_whose_source_daemon_is_taken_over_mid_copy_goes_on_from_its_offs
     drop(hub);
     let hub = local_hub(&dir);
     let mut src = connect(&hub).await;
+    let started = std::time::Instant::now();
+    let aborted = loop {
+        let aborted = records(&mut src, &id, "transfer_aborted").await;
+        if !aborted.is_empty() {
+            break aborted;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "the unread move stayed frozen");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(aborted[0]["transferId"], transfer_id, "{aborted:?}");
+    assert_eq!(aborted[0]["reason"], "stalled", "{aborted:?}");
     let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
-    assert_eq!(info["moving"], true, "the new daemon holds the chat in its move: {info}");
-    let refused = src.request(method::SESSION_PROMPT, prompt(&id, "p-late", "late")).await;
-    assert!(refused.is_err(), "a chat in a move takes no prompt after a take-over: {refused:?}");
+    assert_eq!(info["moving"], false, "the new daemon gave the chat back: {info}");
+    let read = json!({"transferId": transfer_id, "path": path, "offset": reached, "limit": 4096, "epoch": epoch});
+    let stale = src.request("_acpmux/transfer_read", read).await;
+    assert!(stale.is_err(), "the old copy reads nothing from the new daemon: {stale:?}");
 
-    // The copy goes on from where it was, against the new daemon.
+    // The move begins anew against the new daemon and commits.
+    let begin = src.request("_acpmux/transfer_begin", json!({"sessionId": id})).await.unwrap();
+    let received =
+        dst.request("_acpmux/transfer_receive", json!({"manifest": begin})).await.unwrap();
+    let receive_id = received["receiveId"].as_str().unwrap().to_owned();
+    let (transfer_id, epoch) = (begin["transferId"].clone(), begin["epoch"].clone());
     for file in begin["files"].as_array().unwrap() {
         let path = file["path"].as_str().unwrap();
-        let mut offset = if path == midway["path"] { reached } else { 0 };
+        let mut offset = 0;
         loop {
             let read = json!({"transferId": transfer_id, "path": path, "offset": offset, "limit": 4096, "epoch": epoch});
             let part = src.request("_acpmux/transfer_read", read).await.unwrap();

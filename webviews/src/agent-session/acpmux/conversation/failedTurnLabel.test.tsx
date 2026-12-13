@@ -39,7 +39,7 @@ test("a failed turn's line says it failed, not that it worked", () => {
 
 test("every turn end reads as what it was", () => {
   expect(workedLabel(t, row({ status: "completed" }))).toContain("Worked for 15s");
-  expect(workedLabel(t, row({ status: "cancelled" }))).toContain("You stopped after 15s");
+  expect(workedLabel(t, row({ status: "cancelled", stopCause: "person" }))).toContain("You stopped after 15s");
   expect(workedLabel(t, row({ status: "error" }))).not.toContain("Worked for");
 });
 
@@ -88,7 +88,7 @@ test("a turn failed on a used-up usage limit draws the account card with its way
     </TurnActionsContext.Provider>,
   );
   expect(markup).toContain('data-failure-kind="usage-limit"');
-  expect(markup).toContain("Claude Code&#x27;s account hit its usage limit. It resets Nov 27, 7am (UTC)");
+  expect(markup).toContain("Claude Code&#x27;s account hit its usage limit; it resets Nov 27, 7am (UTC)");
   const useAnother = markup.indexOf(t("turn.failure.useAnotherAgent"));
   const otherAccount = markup.indexOf(t("turn.failure.signInAnotherAccount"));
   expect(useAnother).toBeGreaterThan(-1);

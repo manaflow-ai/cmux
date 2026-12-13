@@ -104,7 +104,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
 
 fn repo_root() -> PathBuf {
     // cmux-tui/crates/acpmux
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap().to_path_buf()
+    Path::new(crate::manifest_dir()).ancestors().nth(3).unwrap().to_path_buf()
 }
 
 #[test]
@@ -158,7 +158,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("rpc.rs", "\"session/list\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/sessions\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/watch\"", 1, "the method's name"),
-    ("capabilities.rs", "method::MUX_SESSIONS", 5, "the capability ids, no read"),
+    ("capabilities.rs", "method::MUX_SESSIONS", 7, "the capability ids, no read"),
     ("capabilities.rs", "method::MUX_WATCH", 3, "the capability ids and the batch wire, no read"),
     ("pairing/read_only.rs", "method::SESSION_LIST", 1, "a paired device's read-only methods"),
     ("pairing/read_only.rs", "method::MUX_SESSIONS", 1, "a paired device's read-only methods"),
@@ -171,7 +171,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     // The peer link's reads: row 8's, which moves them to the list stream on the link.
     ("peer.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
     ("peer_list_read.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
-    ("peer.rs", "method::MUX_WATCH", 4, "row 8: the peer link's watch"),
+    ("peer.rs", "method::MUX_WATCH", 3, "row 8: the peer link's watch"),
     ("peer_runtime_io.rs", "method::MUX_WATCH", 1, "row 8: the link's watch, page by page"),
     // `deliver::sessions` has no caller outside its own test.
     ("deliver.rs", "method::MUX_SESSIONS", 3, "`deliver::sessions` and its test; no caller"),
@@ -196,6 +196,12 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("cli/place.rs", "method::MUX_SESSIONS", 1, "7b part two: placement"),
     ("cli/run/session_move.rs", "method::MUX_SESSIONS", 1, "7b part two: a session's move"),
     ("cli/run/rebalance.rs", "method::MUX_SESSIONS", 1, "7b part two: rebalance's local rows"),
+    (
+        "cli/run/session_move_cleanup.rs",
+        "method::MUX_SESSIONS",
+        1,
+        "7b part two: a move's exclusive check on its source",
+    ),
 ];
 
 /// v1 while a hub machine is listed (decision 210): the one read that says whether the daemon
@@ -230,7 +236,7 @@ fn the_hub_machines_read_is_named_once() {
 const SERVES_THE_METHODS: &[&str] = &["server/", "hub/"];
 
 fn crate_sources() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = Path::new(crate::manifest_dir()).join("src");
     sources_from(&src, std::slice::from_ref(&src))
 }
 

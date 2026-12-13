@@ -108,6 +108,9 @@ impl Mux {
         if let Some(around) = spawn.around {
             fields.insert(AROUND_SPLIT_FIELD.into(), Value::from(around));
         }
+        if let Some(sizing) = spawn.sizing {
+            sizing.insert_field(fields);
+        }
         if let Some(argv) = spawn.argv {
             fields
                 .insert("argv".into(), Value::Array(argv.into_iter().map(Value::String).collect()));
@@ -279,7 +282,7 @@ impl Mux {
         let index = state.workspace_index_by_key(workspace_key)?;
         let workspace = state.workspaces[index].id;
         let decorations = self.workspace_tree_decorations_in_state(state, index);
-        let entity = crate::server::tree_entity_json(state, &decorations, kind, workspace)?;
+        let entity = crate::tree_wire::tree_entity_json(state, &decorations, kind, workspace)?;
         Some(TreeDelta {
             kind,
             workspace,

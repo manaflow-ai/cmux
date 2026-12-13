@@ -389,6 +389,12 @@ OUTSIDE = ("docs/readme.md", "web/app/page.tsx", "cmux-tui/crates/cmux-daemon/sr
            "scripts/ci/unrelated_tool.py", "iosapp/Notes.txt", "ws/crates/other/src/lib.rs")
 
 
+# The Mac jobs that key the whole tree; the Release compile keys the product closure.
+WHOLE_TREE_JOBS = ("swift-test", "generated-files")
+# Of OUTSIDE, the paths PRODUCT_EXCLUDES names: they cannot reach the app, so the Release compile reuses across them.
+PRODUCT_EXCLUDED = ("docs/readme.md", "plans/other/notes.md")
+
+
 class MacJobInputs(unittest.TestCase):
     """swift test, the Release compile and generated files key the whole tree; their input lists stay listed."""
 
@@ -429,9 +435,12 @@ class MacJobInputs(unittest.TestCase):
         self.repo.commit()
 
     def test_a_change_outside_the_input_list_still_changes_the_key(self):
-        # No false pass: a base move the input list does not name is still a new tree.
+        # No false pass: a base move the input list does not name is still a new tree. The Release compile keys
+        # the product closure instead, so only the paths PRODUCT_EXCLUDES names leave its key alone (below).
         for job in MAC_JOBS:
             for name in OUTSIDE + ("notes/new-file.txt",):
+                if job == "release-compile" and name in PRODUCT_EXCLUDED:
+                    continue
                 with self.subTest(job=job, name=name):
                     before = self.key(job)
                     self.edit(name)
@@ -439,11 +448,33 @@ class MacJobInputs(unittest.TestCase):
 
     def test_the_key_names_the_tree(self):
         tree = git(self.repo.root, "rev-parse", "HEAD^{tree}").strip()
-        for job in MAC_JOBS:
+        for job in WHOLE_TREE_JOBS:
             with self.subTest(job=job):
                 key, stderr = self.run_job(job)
                 self.assertTrue(key, stderr[-2000:])
                 self.assertIn(f"tree {tree}", stderr)
+
+    def test_the_release_compile_keys_the_product_closure_and_fails_closed(self):
+        # A change only PRODUCT_EXCLUDES covers (docs, tests, another workflow) keeps the key: the compile that
+        # built the same app sources answers it. Any path no rule names is an input, so a new top-level
+        # directory, a file under one or a script changes it: a wrong declaration runs the compile, never skips it.
+        key, stderr = self.run_job("release-compile")
+        self.assertTrue(key, stderr[-2000:])
+        self.assertNotIn("tree ", stderr.split("workflow ")[0].splitlines()[0])
+        self.assertRegex(stderr, r"inputs \d+ paths")
+        for name in PRODUCT_EXCLUDED + ("docs/new-page.md", "tests/test_new.py",
+                                        "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTests.swift",
+                                        ".github/workflows/other.yml", "README.md"):
+            with self.subTest(kept=name):
+                before = self.key("release-compile")
+                self.edit(name)
+                self.assertEqual(before, self.key("release-compile"), f"{name} cannot reach the app")
+        for name in ("brand-new-dir/file.txt", "web/app/page.tsx", "scripts/ci/unrelated_tool.py",
+                     "docs/read-by-tests.json", ".github/workflows/cmux-next.yml", "LICENSE"):
+            with self.subTest(input=name):
+                before = self.key("release-compile")
+                self.edit(name)
+                self.assertNotEqual(before, self.key("release-compile"), f"{name} is a Release compile input")
 
     def test_a_change_to_any_listed_input_changes_the_key(self):
         for job in MAC_JOBS:
@@ -540,7 +571,9 @@ class MacJobInputs(unittest.TestCase):
         def norm(path: str) -> str:
             return path.rstrip("*").rstrip("/")
 
-        for job in MAC_JOBS:
+        # The Release compile lists its product closure's entries at the rev (every path but PRODUCT_EXCLUDES), not
+        # a declared list; test_the_release_compile_keys_the_product_closure_and_fails_closed covers it.
+        for job in WHOLE_TREE_JOBS:
             with self.subTest(job=job):
                 inputs = listed(job)
                 for path in route.FULL_INPUTS + route.VENDORED_PINS:
@@ -562,6 +595,74 @@ class MacJobInputs(unittest.TestCase):
                     args += ["--extra", f"{name}={value}"]
                 result = subprocess.run(args, capture_output=True, text=True, timeout=120)
                 self.assertIn(f"key=job-pass-{job}-", result.stdout, result.stderr[-2000:])
+
+
+class IosFastVerdictInputs(unittest.TestCase):
+    """ios-fast-verdict keys the ios-kit step's routed paths (ci/steps.toml at the rev), its own files and the plan."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        git(self.root, "init", "-q")
+        files = {
+            "ci/steps.toml": (ROOT / "ci/steps.toml").read_text(),
+            ".github/workflows/pr-pipeline.yml": "jobs: {}\n",
+            "scripts/ci/ios_fast_verdict.sh": "echo\n",
+            "cmux-next-ios/App/App.swift": "app\n",
+            "cmux-next-ios/verify/note.txt": "evidence\n",
+            "Packages/Shared/CmuxTheme/Sources/Theme.swift": "theme\n",
+            "Packages/macOS/Other/Sources/Other.swift": "mac only\n",
+            "cmux-next-ios/App/README.md": "prose\n",
+            "docs/readme.txt": "docs\n",
+        }
+        for name, text in files.items():
+            self.write(name, text)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "c")
+
+    def key(self, plan: str = '{"app":true,"build":false,"tests":[]}', xcode_app: str = "") -> str:
+        key, stderr = run("ios-fast-verdict", self.root, {"plan": plan, "xcode_app": xcode_app})
+        self.assertTrue(key.startswith("job-pass-ios-fast-verdict-"), stderr[-2000:])
+        return key
+
+    def test_a_routed_ios_input_changes_the_key(self):
+        for name in ("cmux-next-ios/App/App.swift", "Packages/Shared/CmuxTheme/Sources/Theme.swift",
+                     "scripts/ci/ios_fast_verdict.sh", ".github/workflows/pr-pipeline.yml", "ci/steps.toml",
+                     "cmux-next-ios/App/New.swift"):
+            with self.subTest(name=name):
+                before = self.key()
+                current = self.root / name
+                self.write(name, (current.read_text() if current.exists() else "") + "# changed\n")
+                self.assertNotEqual(before, self.key())
+
+    def test_a_path_ios_kit_does_not_route_reuses_the_pass(self):
+        # A base move or push that touches nothing the iOS build reads keeps the key: that is the reuse.
+        for name in ("Packages/macOS/Other/Sources/Other.swift", "docs/readme.txt", "cmux-next-ios/verify/note.txt",
+                     "cmux-next-ios/App/README.md"):
+            with self.subTest(name=name):
+                before = self.key()
+                self.write(name, (self.root / name).read_text() + "changed\n")
+                self.assertEqual(before, self.key())
+
+    def test_the_plan_and_xcode_app_are_keyed(self):
+        base = self.key()
+        self.assertNotEqual(base, self.key(plan='{"app":false,"build":false,"tests":["CmuxThemeTests"]}'))
+        self.assertNotEqual(base, self.key(xcode_app="/Applications/Xcode-beta.app"))
+
+    def test_no_steps_table_is_no_key(self):
+        git(self.root, "rm", "-q", "ci/steps.toml")
+        git(self.root, "commit", "-q", "-m", "c")
+        key, stderr = run("ios-fast-verdict", self.root, {"plan": "{}", "xcode_app": ""})
+        self.assertEqual(key, "")
+        self.assertIn("No reuse for ios-fast-verdict", stderr)
 
 
 if __name__ == "__main__":

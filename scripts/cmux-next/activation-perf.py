@@ -263,6 +263,7 @@ class App:
         self.scratch = tempfile.mkdtemp(prefix=f"activation-{self.tag}-")
         self.config = os.path.join(self.scratch, "cmux.json")
         self.hang_ms, self.process, self.teardown = hang_ms, None, None
+        self.extra_env = {}  # a caller's own launch variables (burst-bench: CMUX_IN_TREE_PAGES)
 
     def launch(self):
         with open(self.config, "w") as f:
@@ -276,7 +277,7 @@ class App:
                "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1440,900",
                "CMUX_NEXT_CONFIG_FILE": self.config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
                "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(self.scratch, "chief"),
-               "CMUX_NEXT_HANG_THRESHOLD_MS": str(self.hang_ms), "ACPMUX_AGENT_LAUNCH": "deny"}
+               "CMUX_NEXT_HANG_THRESHOLD_MS": str(self.hang_ms), "ACPMUX_AGENT_LAUNCH": "deny", **self.extra_env}
         try:
             from tag_teardown import TagTeardown
             self.teardown = TagTeardown(self.bundle)

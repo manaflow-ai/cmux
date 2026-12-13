@@ -7,6 +7,7 @@ import {
   signsInRemotely,
   terminalSignIn,
   harnessLoginAgent,
+  loginFailure,
 } from "./cloudAgentLogin";
 import { peerAgentLoginFromStatus } from "./environments";
 
@@ -61,11 +62,13 @@ test("a Codex chat on another machine gets the card too", () => {
   expect(cloudAgentLogin(options({ elsewhere: true }, "codex").login)?.agent).toBe("codex");
 });
 
-test("an Antigravity chat on Cloud signs in with Gemini's key, the key Cloud's Gemini gateway serves it with", () => {
-  expect(harnessLoginAgent("antigravity")).toBe("gemini");
+test("an Antigravity chat on Cloud signs in directly as antigravity (Google OAuth or Gemini API key)", () => {
+  expect(harnessLoginAgent("antigravity")).toBe("antigravity");
   expect(harnessLoginAgent("gemini")).toBe("gemini");
   expect(harnessLoginAgent("pi")).toBeUndefined();
-  expect(cloudAgentLogin(options({ machineID: "vm-1", elsewhere: true }, "antigravity").login)?.agent).toBe("gemini");
+  expect(cloudAgentLogin(options({ machineID: "vm-1", elsewhere: true }, "antigravity").login)?.agent).toBe(
+    "antigravity",
+  );
 });
 
 test("a Cloud chat keeps its card", () => {
@@ -231,4 +234,13 @@ test("an older Cloud machine offers Sign in again only for a login that finishes
       onCloud: false,
     });
   }
+});
+
+// Leo 2026-12-01: "eg do we have this kidn of path for codex? i think we mostly kinda do. but what
+// about the device thing?" Codex's device flow names why it stopped; the card words each.
+test("device flow refusals keep their own reason", () => {
+  expect(loginFailure({ reason: "device_auth_off" })).toBe("device_auth_off");
+  expect(loginFailure({ reason: "denied" })).toBe("denied");
+  expect(loginFailure({ reason: "expired" })).toBe("expired");
+  expect(loginFailure({ reason: "no_url" })).toBe("failed");
 });

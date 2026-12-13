@@ -17,13 +17,18 @@ use crate::kitty::{
     MAX_KITTY_IMAGE_BYTES, MAX_KITTY_IMAGES, MAX_KITTY_PLACEMENTS,
 };
 use crate::mouse::{MouseModeProbe, MouseModeSignature, MouseWireFormat};
-use crate::render::{Cell, CellWidth, CursorShape, read_grid_ref_cell, terminal_palette};
+use crate::render::{
+    Cell, CellWidth, CursorShape, GridCellReader, read_grid_ref_cell, terminal_palette,
+};
 use crate::{Error, Result, check};
 
 pub(crate) mod byte_scan;
 mod fast_write;
 
+mod resize_rules;
+
 mod prompt_semantic;
+pub use prompt_semantic::PromptPhases;
 use prompt_semantic::*;
 
 mod vt_boundary;
@@ -67,8 +72,15 @@ mod logical_text;
 
 mod clear_history;
 
+mod history_runs;
+#[cfg(test)]
+use history_runs::*;
+
 mod command_output;
 pub use command_output::CommandOutput;
+
+// The input of the command the shell just started.
+mod latest_input;
 
 mod program_status;
 pub use program_status::{
@@ -511,21 +523,7 @@ impl Terminal {
             unsafe { sys::ghostty_terminal_free(raw) };
             return Err(error);
         }
-        // A resize's prompt clear (OSC 133 redraw=1) waits for the shell's
-        // next byte and runs only if the grid then differs from the grid
-        // the shell drew at. A bounce (34 -> 35 -> 34 columns) whose
-        // SIGWINCHes the shell reads as one keeps its prompt: zsh redraws
-        // nothing for an unchanged size, so an immediate clear left a new
-        // pane empty (close-then-type P0). The host and the daemon's
-        // mirror get the same bytes and resizes, so both stay the same.
-        let prompt_clear_waits = true;
-        if let Err(error) = check(unsafe {
-            sys::ghostty_terminal_set(
-                raw,
-                sys::GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL,
-                (&prompt_clear_waits as *const bool).cast(),
-            )
-        }) {
+        if let Err(error) = resize_rules::configure(raw) {
             unsafe { sys::ghostty_terminal_free(raw) };
             return Err(error);
         }
@@ -1437,71 +1435,6 @@ impl Terminal {
             )
     }
 
-    /// Plain text of the newest block of shell input on the primary screen:
-    /// the cells OSC 133 marks as input (after `B`, until `C`), in the
-    /// contiguous rows that hold input nearest above or at the cursor,
-    /// scanning at most `max_rows` rows up. Ghostty assigns the semantic as
-    /// it parses each byte, so the result does not depend on how output was
-    /// chunked (typeahead, redraws) and survives reflow. `None` on the
-    /// alternate screen or when no input cell is found.
-    pub fn latest_input_text(&mut self, max_rows: u32) -> Option<String> {
-        if self.active_screen() == Screen::Alternate {
-            return None;
-        }
-        let scrollbar = self.scrollbar()?;
-        let (_, cursor_y) = self.cursor_position()?;
-        let active_top = scrollbar.total.checked_sub(u64::from(self.rows()))?;
-        let cursor_row = active_top + u64::from(cursor_y);
-        let lowest = cursor_row.saturating_sub(u64::from(max_rows));
-        let cols = self.cols();
-        let mut first: Option<(u16, u64)> = None;
-        let mut last: Option<(u16, u64)> = None;
-        let mut row = cursor_row;
-        loop {
-            match (self.input_span(row, cols), last) {
-                (Some((start, end)), None) => {
-                    first = Some((start, row));
-                    last = Some((end, row));
-                }
-                (Some((start, _)), Some(_)) => first = Some((start, row)),
-                (None, Some(_)) => break,
-                (None, None) => {}
-            }
-            if row <= lowest {
-                break;
-            }
-            row -= 1;
-        }
-        self.selection_text_absolute(first?, last?)
-    }
-
-    /// First and last column of the cells OSC 133 marks as input in screen
-    /// row `row`.
-    fn input_span(&self, row: u64, cols: u16) -> Option<(u16, u16)> {
-        let mut first = None;
-        let mut last = None;
-        for x in 0..cols {
-            let grid_ref = self.grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, x, row)?;
-            let mut cell = sys::GhosttyCell::default();
-            if check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut cell) }).is_err() {
-                continue;
-            }
-            let mut semantic = sys::GHOSTTY_CELL_SEMANTIC_OUTPUT;
-            let read = check(unsafe {
-                sys::ghostty_cell_get(
-                    cell,
-                    sys::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT,
-                    (&mut semantic as *mut sys::GhosttyCellSemanticContent).cast(),
-                )
-            });
-            if read.is_ok() && semantic == sys::GHOSTTY_CELL_SEMANTIC_INPUT {
-                first.get_or_insert(x);
-                last = Some(x);
-            }
-        }
-        Some((first?, last?))
-    }
-
     /// Monotonic revision of recognized OSC 133 prompt-phase markers.
     pub fn prompt_semantic_revision(&self) -> u64 {
         self.prompt_semantic.revision()
@@ -1580,6 +1513,25 @@ impl Terminal {
     /// empty page. This uses Ghostty's read-only history-coordinate grid refs;
     /// it never scrolls the shared viewport or updates a render state.
     pub fn styled_history_rows(&self, start: u32, count: u16) -> Result<Vec<Vec<Cell>>> {
+        let palette = terminal_palette(self.raw, sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?;
+        let mut reader = GridCellReader::new(&palette);
+        self.styled_history_rows_with(start, count, |grid_ref| reader.read(grid_ref))
+    }
+
+    /// [`Self::styled_history_rows`] as it was before page runs and the
+    /// batched reader: two history lookups a row, then the per-cell read,
+    /// field by field. The oracle (and the bench's "before") the fast path is
+    /// held to.
+    #[cfg(test)]
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "test-only oracle: the old loop kept verbatim; end > start and cols > 0 are checked before each subtraction"
+    )]
+    pub(crate) fn styled_history_rows_per_cell(
+        &self,
+        start: u32,
+        count: u16,
+    ) -> Result<Vec<Vec<Cell>>> {
         let total = self.history_rows();
         if count == 0 || start >= total {
             return Ok(Vec::new());
@@ -1593,13 +1545,6 @@ impl Terminal {
 
         for y in start..end {
             let mut row = Vec::with_capacity(cols as usize);
-            // A history lookup walks the page list from the top of the
-            // history, so the row is looked up once and each cell is the same
-            // row's ref at its column. The row's last column is looked up too:
-            // only when both ends resolve to the same page row is every
-            // column in between on it; a row whose page is narrower than the
-            // terminal (a reflow not done yet) takes the checked lookup for
-            // each cell, as before.
             let first = if cols == 0 { None } else { Some(self.history_grid_ref(0, y)?) };
             let whole_row = first.filter(|first| {
                 cols == 1
@@ -1619,6 +1564,58 @@ impl Terminal {
         Ok(rows)
     }
 
+    fn styled_history_rows_with(
+        &self,
+        start: u32,
+        count: u16,
+        mut read: impl FnMut(&sys::GhosttyGridRef) -> Result<Cell>,
+    ) -> Result<Vec<Vec<Cell>>> {
+        let total = self.history_rows();
+        if count == 0 || start >= total {
+            return Ok(Vec::new());
+        }
+
+        let end = start.saturating_add(u32::from(count)).min(total);
+        let cols = self.cols();
+        let mut rows = Vec::with_capacity(end.saturating_sub(start) as usize);
+        if cols == 0 {
+            rows.resize_with(end.saturating_sub(start) as usize, Vec::new);
+            return Ok(rows);
+        }
+
+        #[cfg(test)]
+        let runs = if FORCE_BISECT_RUNS.with(std::cell::Cell::get) {
+            self.history_row_runs_bisect(start, end)?
+        } else {
+            self.history_row_runs(start, end)?
+        };
+        #[cfg(not(test))]
+        let runs = self.history_row_runs(start, end)?;
+        for run in runs {
+            // Every row of a run is on one page, and a page's rows are all
+            // as wide as the page, so the run tells whether each column is
+            // on its row. A page narrower than the terminal (a reflow not
+            // done yet) takes the checked lookup for each cell, as before.
+            let whole_rows = run.wide;
+            for offset in 0..run.len {
+                let y = run.start.saturating_add(u32::from(offset));
+                let first =
+                    sys::GhosttyGridRef { y: run.first.y.saturating_add(offset), ..run.first };
+                let mut row = Vec::with_capacity(usize::from(cols));
+                for x in 0..cols {
+                    let grid_ref = if whole_rows {
+                        sys::GhosttyGridRef { x, ..first }
+                    } else {
+                        self.history_grid_ref(x, y)?
+                    };
+                    row.push(read(&grid_ref)?);
+                }
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
     /// The grid ref of history cell (`x`, `y`), `y` from the oldest
     /// retained row.
     fn history_grid_ref(&self, x: u16, y: u32) -> Result<sys::GhosttyGridRef> {
@@ -1630,6 +1627,8 @@ impl Terminal {
         #[cfg(test)]
         HISTORY_GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         check(unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) })?;
+        #[cfg(test)]
+        record_lookup_node(&grid_ref);
         Ok(grid_ref)
     }
 
@@ -2618,7 +2617,13 @@ impl Terminal {
             value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
         };
         let mut out = sys::GhosttyGridRef::default();
+        #[cfg(test)]
+        GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         let result = unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut out) };
+        #[cfg(test)]
+        if result == sys::GHOSTTY_SUCCESS {
+            record_lookup_node(&out);
+        }
         (result == sys::GHOSTTY_SUCCESS).then_some(out)
     }
 
@@ -3296,8 +3301,12 @@ thread_local! {
     static REPLAY_TEXT_LAYOUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Tests: lay the text out twice, as before the reuse.
     static FORCE_TWO_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: read history by the old bisection, the bench's "before".
+    static FORCE_BISECT_RUNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tests: history grid lookups `styled_history_rows` made.
     static HISTORY_GRID_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests: grid lookups (`grid_ref`, each a page-list walk) since the thread started.
+    pub(crate) static GRID_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

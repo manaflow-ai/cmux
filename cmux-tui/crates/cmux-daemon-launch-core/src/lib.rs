@@ -17,6 +17,9 @@
 //!   session and tag names and the binary's resolution;
 //! - [`failure`]: a full disk, a stuck owner, and how one ensure's outcome
 //!   moves the restart gate ([`failure::note_outcome`]);
+//! - [`launch_gate`]: when a failed start may run again (one launch per
+//!   socket, backoff, an untrusted file only once it changes) and whether
+//!   the person is told (RFD 0112's row for a start that fails);
 //! - [`watch`]: the unresponsive-owner watch's state machine (the app runs
 //!   its timer and the replace task);
 //! - [`terminal_env`], [`login_env`], [`shell_integration`]: the allowlisted
@@ -42,6 +45,7 @@ pub mod ffi;
 pub mod fs;
 pub mod handoff;
 pub mod install_key;
+pub mod launch_gate;
 pub mod legacy;
 pub mod lines;
 pub mod login_env;
@@ -88,18 +92,5 @@ pub(crate) fn join(base: &str, component: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_read_as_foundation_reads_them() {
-        assert_eq!(last_component("/bin/zsh"), "zsh");
-        assert_eq!(last_component("zsh"), "zsh");
-        assert_eq!(last_component("/usr/bin/"), "bin");
-        assert_eq!(last_component("/"), "/");
-        assert_eq!(parent_path("/a/b/ghostty"), "/a/b");
-        assert_eq!(parent_path("/ghostty"), "/");
-        assert_eq!(parent_path("ghostty"), "");
-        assert_eq!(join("/s/", "a/b/"), "/s/a/b");
-    }
-}
+#[path = "tests.rs"]
+mod tests;

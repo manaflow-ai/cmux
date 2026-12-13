@@ -395,7 +395,8 @@ struct ExecArgs {
     /// The values of `env_names`, read from the environment before the request (not a flag)
     #[arg(skip)]
     env_values: Vec<(String, String)>,
-    /// The command; several words are joined with spaces (put them after `--`)
+    /// The command (put it after `--`): one word is a shell line as written; several keep their
+    /// argv, each shell-quoted, so `-- sh -c 'cat > f'` runs as typed
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     command: Vec<String>,
 }
@@ -457,6 +458,16 @@ struct CreateArgs {
     /// Allow public outbound traffic; requires vm:network
     #[arg(long)]
     public_egress: bool,
+    /// Lock the VM's outbound traffic to an allowlist: a preset (npm, pypi, rust, github,
+    /// anthropic, openai, openrouter, opencode) or an exact HTTPS host name; repeatable.
+    /// `--egress-allow npm` is registry-only: the VM reaches registry.npmjs.org and the names
+    /// every cmux VM needs (its CLI downloads, GitHub releases), and nothing else, not DNS
+    #[arg(
+        long = "egress-allow",
+        value_name = "PRESET|HOST",
+        conflicts_with = "public_egress"
+    )]
+    egress_allow: Vec<String>,
     /// Seconds without network activity before the VM pauses; -1 never pauses
     #[arg(long, value_name = "SECONDS", allow_negative_numbers = true)]
     idle_timeout: Option<i64>,
@@ -475,6 +486,39 @@ struct CreateArgs {
     /// Reuse this key when retrying, so the VM is created only once [default: a new random key]
     #[arg(long, value_name = "KEY")]
     idempotency_key: Option<String>,
+}
+
+/// The preset ids the VM API expands (workers/cmux-vm/src/egress-allowlist.ts EGRESS_PRESETS).
+const EGRESS_PRESETS: [&str; 8] = [
+    "anthropic",
+    "openai",
+    "openrouter",
+    "opencode",
+    "github",
+    "npm",
+    "pypi",
+    "rust",
+];
+
+/// `create`'s `initialNetwork`: public egress, an allowlist (`--egress-allow`, each word a
+/// preset id or an exact host name), or none (the API's default).
+fn initial_network(public_egress: bool, egress_allow: &[String]) -> Option<Value> {
+    if public_egress {
+        return Some(json!({ "publicEgress": true }));
+    }
+    if egress_allow.is_empty() {
+        return None;
+    }
+    let (presets, domains): (Vec<&str>, Vec<&str>) = egress_allow
+        .iter()
+        .flat_map(|word| word.split(','))
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .partition(|word| EGRESS_PRESETS.contains(word));
+    Some(json!({
+        "publicEgress": false,
+        "egress": { "mode": "allowlist", "presets": presets, "domains": domains },
+    }))
 }
 
 /// `KEY=VALUE` of `create --label`, both sides non-empty.
@@ -823,23 +867,60 @@ async fn execute(
 fn stored_token(
     config_flag: bool,
     env: &dyn Fn(&str) -> Option<String>,
-    json: bool,
-    stderr: &mut dyn Write,
+    _json: bool,
+    _stderr: &mut dyn Write,
 ) -> Result<Option<token::StoredToken>, CliError> {
+    // An explicit config or API key is the complete credential choice. Skip
+    // the stored token entirely: on macOS merely reading the login Keychain
+    // can prompt, and the explicit credential must not be shadowed by a
+    // broken or expired agent token.
+    if config_flag
+        || ["CMUX_VM_API_KEY", "CMUX_VM_CONFIG"]
+            .iter()
+            .any(|name| env(name).is_some_and(|value| !value.is_empty()))
+    {
+        return Ok(None);
+    }
     match token::load(env) {
         Ok(token) => Ok(token),
-        Err(problem)
-            if config_flag
-                || ["CMUX_VM_API_KEY", "CMUX_VM_CONFIG"]
-                    .iter()
-                    .any(|name| env(name).is_some_and(|value| !value.is_empty())) =>
-        {
-            error::report_warning(&problem, json, stderr);
-            Ok(None)
-        }
         Err(problem) => Err(CliError::unauthenticated(format!(
             "the stored VM token cannot be used: {problem}; fix it, run `cmux vm token create` again, or set CMUX_VM_API_KEY"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn explicit_credentials_skip_a_broken_stored_token() {
+        let root = std::env::temp_dir().join(format!("cmux-vm-auth-{}", std::process::id()));
+        let store = root.join("cmux");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("vm-token.json"), b"not json").unwrap();
+        let xdg = root.to_string_lossy().into_owned();
+
+        for (config_flag, api_key, config) in [
+            (true, None, None),
+            (false, Some("cmuxvm_sk_explicit"), None),
+            (false, None, Some("/tmp/explicit-vm.json")),
+        ] {
+            let env = |name: &str| match name {
+                "XDG_CONFIG_HOME" => Some(xdg.clone()),
+                "CMUX_VM_API_KEY" => api_key.map(str::to_owned),
+                "CMUX_VM_CONFIG" => config.map(str::to_owned),
+                _ => None,
+            };
+            let mut stderr = Vec::new();
+            assert!(stored_token(config_flag, &env, false, &mut stderr)
+                .unwrap()
+                .is_none());
+            assert!(stderr.is_empty(), "explicit auth read the store: {stderr:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
@@ -924,7 +1005,7 @@ async fn dispatch(
                 "snapshotId": args.snapshot,
                 "idleTimeoutSeconds": args.idle_timeout,
                 "image": image,
-                "initialNetwork": args.public_egress.then(|| json!({ "publicEgress": true })),
+                "initialNetwork": initial_network(args.public_egress, &args.egress_allow),
                 "resources": requested_resources(args.vcpus, args.memory_mib, args.disk_mib),
                 "labels": (!args.labels.is_empty())
                     .then(|| {
@@ -936,10 +1017,10 @@ async fn dispatch(
             }))?;
             let key_text = args.idempotency_key.unwrap_or_else(new_idempotency_key);
             let key = parse_key::<types::VmsCreateVmIdempotencyKey>(&key_text)?;
-            let vm = fetch_body(client.vms_create_vm(Some(&key), None, &body))
+            let vm = fetch_body(client.vms_create_vm(Some(&key), None, None, None, &body))
                 .await
                 .map_err(|e| e.with_idempotency_hint(&key_text))?;
-            if args.image.is_some() || args.public_egress {
+            if args.image.is_some() || args.public_egress || !args.egress_allow.is_empty() {
                 let response: Option<Value> = serde_json::from_slice(&vm).ok();
                 let confirmed = response.as_ref().is_some_and(|value| {
                     let image_confirmed = args.image.as_deref().is_none_or(|expected| {
@@ -952,7 +1033,12 @@ async fn dispatch(
                             .pointer("/initialNetwork/publicEgress")
                             .and_then(Value::as_bool)
                             == Some(true);
-                    image_confirmed && network_confirmed
+                    let egress_confirmed = args.egress_allow.is_empty()
+                        || value
+                            .pointer("/initialNetwork/allowedDomains")
+                            .and_then(Value::as_array)
+                            .is_some_and(|names| !names.is_empty());
+                    image_confirmed && network_confirmed && egress_confirmed
                 });
                 if !confirmed {
                     let public_id = serde_json::from_slice::<types::Vm>(&vm)
@@ -1084,7 +1170,7 @@ async fn dispatch(
             out.vm_list(&page)
         }
         Command::Start(VmArg { vm_id }) => {
-            let vm = fetch_body(client.vms_start_vm(&vm_id, None))
+            let vm = fetch_body(client.vms_start_vm(&vm_id, None, None))
                 .await
                 .map_err(|e| e.for_vm(&vm_id, "start"))?;
             out.vm(&vm)
@@ -1116,13 +1202,13 @@ async fn dispatch(
             out.identity(&body)
         }
         Command::Stop(VmArg { vm_id }) => {
-            let vm = fetch_body(client.vms_stop_vm(&vm_id, None))
+            let vm = fetch_body(client.vms_stop_vm(&vm_id, None, None))
                 .await
                 .map_err(|e| e.for_vm(&vm_id, "stop"))?;
             out.vm(&vm)
         }
         Command::Pause(VmArg { vm_id }) => {
-            let vm = fetch_body(client.vms_pause_vm(&vm_id, None))
+            let vm = fetch_body(client.vms_pause_vm(&vm_id, None, None))
                 .await
                 .map_err(|e| e.for_vm(&vm_id, "pause"))?;
             out.vm(&vm)
@@ -1157,7 +1243,7 @@ async fn dispatch(
                 .map(|(name, value)| (name, Value::String(value)))
                 .collect();
             let body: types::ExecRequest = request_body(json!({
-                "command": args.command.join(" "),
+                "command": run::command_line(&args.command),
                 "timeoutMs": args.timeout_ms,
                 "env": (!env.is_empty()).then_some(env),
             }))?;
@@ -1167,7 +1253,7 @@ async fn dispatch(
             out.exec(&result)
         }
         Command::Resume(VmArg { vm_id }) => {
-            let vm = fetch_body(client.vms_resume_vm(&vm_id, None))
+            let vm = fetch_body(client.vms_resume_vm(&vm_id, None, None))
                 .await
                 .map_err(|e| e.for_vm(&vm_id, "resume"))?;
             out.vm(&vm)

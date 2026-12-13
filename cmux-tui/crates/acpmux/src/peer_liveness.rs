@@ -53,6 +53,18 @@ pub fn timers() -> Vec<Timer> {
             decides: "the most the budget grows to for a peer that answers late",
         },
         Timer {
+            name: "silence budget (slow peer)",
+            value: SilenceBudget::SLOW_PEER,
+            source: "peer_link::SilenceBudget::SLOW_PEER",
+            decides: "the least a peer gets once a link dropped for silence opened straight back",
+        },
+        Timer {
+            name: "slow peer hold",
+            value: t.slow_hold,
+            source: "LinkTimings::slow_hold",
+            decides: "that budget is kept this long; a drop inside it doubles both",
+        },
+        Timer {
             name: "ssh keepalive",
             value: Duration::from_secs(SSH_ALIVE_INTERVAL_SECS * SSH_ALIVE_COUNT_MAX),
             source: "peer::SSH_ALIVE_INTERVAL_SECS x SSH_ALIVE_COUNT_MAX",
@@ -137,6 +149,15 @@ pub fn worst_cases() -> Vec<WorstCase> {
             sum: format!("silence cap {}", s(cap)),
         },
         WorstCase {
+            case: "dead link noticed, peer proved slow",
+            bound: SilenceBudget::SLOW_PEER,
+            sum: format!(
+                "slow peer budget {}, for {} after the drop that proved it",
+                s(SilenceBudget::SLOW_PEER),
+                s(t.slow_hold)
+            ),
+        },
+        WorstCase {
             case: "first redial attempt gives up",
             bound: budget + wait + connect,
             sum: format!(
@@ -202,7 +223,7 @@ pub fn markdown() -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
@@ -211,7 +232,7 @@ mod tests {
 
     #[test]
     fn the_doc_table_matches_the_constants() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/peer-liveness.md");
+        let path = crate::manifest_path("/docs/peer-liveness.md");
         let doc = std::fs::read_to_string(path).expect("docs/peer-liveness.md");
         let start = doc.find(BEGIN).expect("begin marker") + BEGIN.len();
         let end = doc.find(END).expect("end marker");
@@ -233,7 +254,7 @@ mod tests {
     fn a_dead_link_is_noticed_in_seconds_and_redial_starts_under_ten() {
         let cases = worst_cases();
         let bound = |name: &str| cases.iter().find(|c| c.case == name).expect(name).bound;
-        assert_eq!(bound("dead link noticed"), Duration::from_secs(6));
+        assert_eq!(bound("dead link noticed"), Duration::from_secs(2));
         assert!(bound("first redial attempt gives up") < Duration::from_secs(12));
         assert!(
             bound("first redial gives up, slow banner") > Duration::from_secs(20),

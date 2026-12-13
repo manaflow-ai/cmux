@@ -76,7 +76,7 @@ use crate::resource::{
     BrowserPublicId, ContentPublicId, PanePublicId, RequestEnvelope, ResourceError,
     ResourceOperation, ScreenPublicId, TabPublicId, WorkspacePublicId,
 };
-use crate::server::FRONTEND_BROWSER_TABS_CAPABILITY;
+use crate::server_protocol::FRONTEND_BROWSER_TABS_CAPABILITY;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 use crate::workspace_registry::FrontendBrowserRecord;
 use crate::{Mux, PaneId, ResourceSelectors, ResourceTarget, Surface, SurfaceId, SurfaceKind};
@@ -137,7 +137,7 @@ fn open(
     if let Some(created) = frontend_created_before(mux, &steps, workspace)? {
         return Ok(created);
     }
-    let frontend = mux.control_clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY);
+    let frontend = mux.clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY);
     let candidates = mux.with_state(|state| right_side(state, workspace));
     let Some(candidates) = candidates else {
         return Err(ResourceError::not_found("workspace", workspace.as_str()));

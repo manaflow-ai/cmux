@@ -94,6 +94,22 @@ fn an_author_is_read_checked_and_stamped() {
     }
 }
 
+#[test]
+fn only_an_explicit_driver_skips_the_hold_through_queue_restore() {
+    for (role, held) in [("view", true), ("talk", true), ("future", true), ("drive", false)] {
+        let guest = author(&with(json!({"id": "guest:s.g", "name": "Sam", "role": role})))
+            .unwrap()
+            .unwrap();
+        assert_eq!(guest.awaits_owner, held, "{role}");
+        assert_eq!(awaits_owner(Some(&guest.provenance())), held, "{role}");
+    }
+    let held = author(&with(json!({"id": "guest:s.g", "name": "Sam", "role": "drive",
+        "approval": "owner"})))
+    .unwrap()
+    .unwrap();
+    assert!(held.awaits_owner && awaits_owner(Some(&held.provenance())));
+}
+
 /// A signed-in guest's picture rides its author into the provenance (`fromAvatar`) and the
 /// queue listing (`avatar`); the agent reads who sent a person's prompt, never the owner's.
 #[test]
@@ -166,6 +182,7 @@ fn a_persons_answer_adds_id_and_name_beside_a_devices() {
         node: None,
         avatar: None,
         awaits_owner: false,
+        owner_login: false,
     };
     let device = json!({"device": "phone-1", "feedItem": "f-1"});
     assert_eq!(answered_by(None, None), None);
@@ -175,4 +192,67 @@ fn a_persons_answer_adds_id_and_name_beside_a_devices() {
         answered_by(Some(device), Some(&ana)),
         Some(json!({"device": "phone-1", "feedItem": "f-1", "id": "user_1", "name": "Ana"}))
     );
+}
+
+#[test]
+fn with_auto_cloud_off_a_members_prompt_runs_as_before() {
+    let bo = author(&with(json!({"id": "user_42", "name": "Bo"}))).unwrap();
+    let bo = on_owner_login(bo, || false).unwrap();
+    assert!(!bo.awaits_owner && !bo.owner_login);
+    let provenance = bo.provenance();
+    assert!(!awaits_owner(Some(&provenance)));
+    assert!(!owner_login(Some(&provenance)));
+    assert_eq!(provenance, json!({"kind": "person_message", "from": "user_42", "fromName": "Bo"}));
+}
+
+#[test]
+fn with_auto_cloud_on_every_persons_prompt_waits_for_the_owner_on_the_owners_login() {
+    let member = author(&with(json!({"id": "tailnet:bo@example.com", "name": "Bo"}))).unwrap();
+    let drive = author(&with(json!({"id": "guest:k3x9", "name": "Cy", "role": "drive"}))).unwrap();
+    for person in [member, drive] {
+        let person = on_owner_login(person, || true).unwrap();
+        assert!(person.awaits_owner && person.owner_login, "{person:?}");
+        let provenance = person.provenance();
+        assert!(awaits_owner(Some(&provenance)), "{provenance}");
+        assert!(owner_login(Some(&provenance)), "{provenance}");
+        assert_eq!(provenance["approval"], "owner");
+        assert_eq!(provenance["hold"], OWNER_LOGIN);
+    }
+    assert!(OWNER_LOGIN_HINT.contains("start your own Cloud chat"));
+}
+
+#[test]
+fn the_owners_own_prompt_never_reads_the_setting() {
+    assert_eq!(on_owner_login(None, || panic!("read for the owner")), None);
+}
+
+#[test]
+fn a_forwarded_owner_login_hold_is_kept_and_a_bad_one_refused() {
+    // The forwarding daemon had `cloud.autoCloud` on; this one may not.
+    let held =
+        author(&with(json!({"id": "user_42", "name": "Bo", "hold": "owner_login"}))).unwrap();
+    let held = on_owner_login(held, || false).unwrap();
+    assert!(held.awaits_owner && held.owner_login);
+    let refused = author(&with(json!({"id": "user_42", "name": "Bo", "hold": "later"})));
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_held_prompt_names_its_owner_login_hold_on_the_answer_and_to_a_peer() {
+    let mut forwarded = serde_json::Map::new();
+    mark_forward_hold(&mut forwarded, Some(true));
+    assert_eq!(Value::Object(forwarded), json!({"approval": "owner", "hold": OWNER_LOGIN}));
+    let mut guest = serde_json::Map::new();
+    mark_forward_hold(&mut guest, Some(false));
+    assert_eq!(Value::Object(guest), json!({"approval": "owner"}));
+    assert_eq!(forward_hold(false, &json!({})).unwrap(), (None, false));
+    let held = json!({"kind": "person_message", "from": "user_42", "fromName": "Bo",
+        "approval": "owner", "hold": OWNER_LOGIN});
+    let mut accepted = json!({"queued": true});
+    mark_awaiting(&mut accepted, Some(&held));
+    assert_eq!(accepted["awaitingOwner"], true);
+    assert_eq!(accepted["ownerLogin"], OWNER_LOGIN_HINT);
+    let mut plain = json!({"queued": true});
+    mark_awaiting(&mut plain, None);
+    assert_eq!(plain, json!({"queued": true, "awaitingOwner": true}));
 }

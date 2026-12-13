@@ -679,9 +679,26 @@ const RD_SANDBOX = [
 ] as const;
 
 /**
+ * The OpenH264 unit's start bound: three tries (each at most a 30 s connect and 30 s reads,
+ * cmux-encode cisco.rs) and the backoff between them.
+ */
+export const RD_OPENH264_START_TIMEOUT_S = 210;
+
+/**
+ * `cmux-rd openh264-install`, tried three times with a 5 s then 15 s backoff: Cisco's license covers
+ * only a binary each machine downloads from Cisco, so it cannot be baked, and one failed download
+ * (roll 48852573583) left the host unable to start for that connection. No `$`, `%` or `'`: it is
+ * the single-quoted argument of the unit's `/bin/sh -c`, where systemd would expand them.
+ */
+export function rdOpenh264InstallCommand(hostBin: string, backoffSeconds: readonly [number, number] = [5, 15]): string {
+  const install = `${hostBin} openh264-install`;
+  return `${install} || { sleep ${backoffSeconds[0]}; ${install}; } || { sleep ${backoffSeconds[1]}; ${install}; }`;
+}
+
+/**
  * `cmux-rd openh264-install` as RD_USER into its state dir, once (the marker): Cisco's binary,
- * downloaded over HTTPS from Cisco, never bundled. The host itself opens no TCP socket, and UDP
- * only for a session's datagram link (rdUnit).
+ * downloaded over HTTPS from Cisco, never bundled, retried with a bound (rdOpenh264InstallCommand).
+ * The host itself opens no TCP socket, and UDP only for a session's datagram link (rdUnit).
  */
 export function rdOpenh264Unit(hostBin: string): string {
   return [
@@ -697,9 +714,9 @@ export function rdOpenh264Unit(hostBin: string): string {
     `Environment=XDG_DATA_HOME=${RD_STATE_DIR}`,
     `StateDirectory=${RD_USER}`,
     "StateDirectoryMode=0700",
-    `ExecStart=${hostBin} openh264-install`,
+    `ExecStart=/bin/sh -c '${rdOpenh264InstallCommand(hostBin)}'`,
     `ExecStartPost=/usr/bin/touch ${RD_OPENH264_MARKER}`,
-    "TimeoutStartSec=120",
+    `TimeoutStartSec=${RD_OPENH264_START_TIMEOUT_S}`,
     ...RD_SANDBOX,
     // HTTPS to Cisco (and the resolver).
     "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
@@ -898,22 +915,44 @@ export function imageToolsSmokeCommand(): string {
  */
 export const WORK_USER_CMUX_JSON_TEXT = `${JSON.stringify({ mcp: { enabled: true }, agents: { cmuxMcp: "on" } }, null, 2)}\n`;
 
+/**
+ * One check of a bake step, named on stderr when it fails: `test` and `! systemctl is-active` fail
+ * without a word, and rolls 46227523819 and 46228478948 died at agent-tools-link with stderr empty.
+ * `diag` runs only on failure and adds what the check saw.
+ */
+export function namedCheck(step: string, label: string, cmd: string, diag?: string): string {
+  const say = `echo ${sq(`${step}: check failed: ${label}`)} >&2`;
+  return `{ ${cmd}; } || { ${say};${diag ? ` { ${diag}; } >&2 2>&1 || true;` : ""} exit 1; }`;
+}
+
 /** Links the tool dir and writes cmux.json; the wrapper and units are written as files first (installFiles). */
 export function agentToolsLinkCommand(chromium?: string): string {
   const configDir = WORK_USER_CMUX_JSON.slice(0, WORK_USER_CMUX_JSON.lastIndexOf("/"));
+  const c = (label: string, cmd: string, diag?: string) => namedCheck("agent-tools-link", label, cmd, diag);
   return [
-    ...(chromium ? [browserLinkCommand(chromium)] : []),
-    `install -d -m 0755 ${AGENT_TOOLS_BIN}`,
-    `ln -sfn ${CURRENT_BIN}/cmux-tui ${AGENT_TOOLS_BIN}/cmux`,
-    `test -x ${AGENT_TOOLS_BIN}/cmux && test -x ${AGENT_TOOLS_BIN}/cmux-cua && test -x ${CURRENT_BIN}/cmux-cua`,
-    `sh -n ${DESKTOP_STARTER} && test "$(stat -c '%U:%G %a' ${DESKTOP_STARTER} /etc/cmux | tr '\\n' ' ')" = 'root:root 755 root:root 755 '`,
-    `bash -n ${A11Y_SCRIPT} && python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' ${ROOT_PROPERTY_SCRIPT} && test -x ${AT_SPI_BUS_LAUNCHER} && command -v dbus-daemon >/dev/null && command -v dbus-send >/dev/null`,
-    `install -d -o ${DEVBOX_WORK_USER} -g ${DEVBOX_WORK_USER} ${DEVBOX_WORK_HOME}/.config ${configDir}`,
-    `if [ ! -e ${WORK_USER_CMUX_JSON} ]; then printf '%s' ${sq(WORK_USER_CMUX_JSON_TEXT)} > ${WORK_USER_CMUX_JSON} && chown ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${WORK_USER_CMUX_JSON}; fi`,
-    "systemctl daemon-reload",
-    `! systemctl is-active --quiet ${DISPLAY_UNIT} && ! systemctl is-active --quiet ${CUA_UNIT}`,
-    `${AGENT_TOOLS_BIN}/cmux --version`,
+    ...(chromium ? [c("browser link and headless run", browserLinkCommand(chromium))] : []),
+    c("tool dir", `install -d -m 0755 ${AGENT_TOOLS_BIN}`),
+    // The link may dangle here: in a layered bake the agents layer runs before the app layer installs this
+    // lock's cmux-tui (roll 46228478948). agentToolsCmuxCheckCommand checks it once cmux-tui is wired.
+    c("cmux link", `ln -sfn ${CURRENT_BIN}/cmux-tui ${AGENT_TOOLS_BIN}/cmux`),
+    c("cmux-cua executable", `test -x ${AGENT_TOOLS_BIN}/cmux-cua && test -x ${CURRENT_BIN}/cmux-cua`, `ls -lL ${AGENT_TOOLS_BIN}/cmux-cua ${CURRENT_BIN}/cmux-cua`),
+    c("desktop starter parses, root-owned 755", `sh -n ${DESKTOP_STARTER} && test "$(stat -c '%U:%G %a' ${DESKTOP_STARTER} /etc/cmux | tr '\\n' ' ')" = 'root:root 755 root:root 755 '`, `stat -c '%n %U:%G %a' ${DESKTOP_STARTER} /etc/cmux`),
+    c("a11y scripts parse, at-spi and dbus present", `bash -n ${A11Y_SCRIPT} && python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' ${ROOT_PROPERTY_SCRIPT} && test -x ${AT_SPI_BUS_LAUNCHER} && command -v dbus-daemon >/dev/null && command -v dbus-send >/dev/null`, `ls -l ${AT_SPI_BUS_LAUNCHER}; command -v dbus-daemon dbus-send`),
+    c("work user config dir", `install -d -o ${DEVBOX_WORK_USER} -g ${DEVBOX_WORK_USER} ${DEVBOX_WORK_HOME}/.config ${configDir}`),
+    c("work user cmux.json", `if [ ! -e ${WORK_USER_CMUX_JSON} ]; then printf '%s' ${sq(WORK_USER_CMUX_JSON_TEXT)} > ${WORK_USER_CMUX_JSON} && chown ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${WORK_USER_CMUX_JSON}; fi`),
+    c("systemctl daemon-reload", "systemctl daemon-reload"),
+    c("display and cua units not running at bake", `! systemctl is-active --quiet ${DISPLAY_UNIT} && ! systemctl is-active --quiet ${CUA_UNIT}`, `systemctl is-active ${DISPLAY_UNIT} ${CUA_UNIT}; systemctl status --no-pager -n 5 ${DISPLAY_UNIT} ${CUA_UNIT}`),
     "echo agent-tools-linked",
+  ].join(" && ");
+}
+
+/** The tool dir's cmux runs: after wireCmuxTui, when this lock's cmux-tui is in place (the agents layer is too early). */
+export function agentToolsCmuxCheckCommand(): string {
+  const c = (label: string, cmd: string, diag?: string) => namedCheck("agent-tools-cmux", label, cmd, diag);
+  return [
+    c(`${AGENT_TOOLS_BIN}/cmux executable`, `test -x ${AGENT_TOOLS_BIN}/cmux`, `ls -lL ${AGENT_TOOLS_BIN}/cmux ${CURRENT_BIN}/cmux-tui`),
+    c("cmux --version", `${AGENT_TOOLS_BIN}/cmux --version`),
+    "echo agent-tools-cmux-ok",
   ].join(" && ");
 }
 

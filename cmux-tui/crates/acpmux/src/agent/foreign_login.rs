@@ -313,7 +313,7 @@ const RUNNERS: [&str; 7] = ["npx", "bunx", "pnpx", "node", "bun", "uvx", "env"];
 
 /// The executables of leaf agents and their families: `derive_family`'s and
 /// the launchers discovery finds (`config/discover.rs`).
-const EXECUTABLES: [(&str, &str); 21] = [
+const EXECUTABLES: [(&str, &str); 22] = [
     ("codex", "codex"),
     ("codex-acp", "codex"),
     ("claude", "claude"),
@@ -332,6 +332,7 @@ const EXECUTABLES: [(&str, &str); 21] = [
     ("cursor-agent", "cursor"),
     ("hermes", "hermes"),
     ("openclaw", "openclaw"),
+    ("kiro-cli", "kiro"),
     ("muse", "muse"),
     ("muse-acp", "muse"),
     ("deepseek", "deepseek"),
@@ -359,6 +360,6 @@ pub(crate) fn scrub(cmd: &mut Command, name: &str, profile: &HarnessProfile) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "foreign_login_tests.rs"]
 mod tests;

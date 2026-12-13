@@ -8,7 +8,8 @@
 //! with a bound session, carry no command-bearing or session params, prompts
 //! are one text block, and permission answers name only a request acpmux
 //! announced on the attachment.
-use super::agent_session_attach::AGENT_SESSION_ATTACH_CAPABILITY;
+use super::agent_session_attach::{AGENT_SESSION_ATTACH_CAPABILITY, MuxAgentSessionAttachExt};
+use super::remote_relay::{MuxRemoteRelayExt, MuxRemoteRelayTestExt, revocation::MuxRevocationExt};
 use super::*;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -19,6 +20,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub(super) const WAIT: Duration = Duration::from_secs(5);
+/// How long a request may go unanswered before its test reports a hung daemon (`Client::answer`).
+const NO_ANSWER: Duration = Duration::from_secs(120);
 pub(super) const SESSION: &str = "acp_session_1";
 
 // MARK: Fake acpmux
@@ -203,6 +206,8 @@ impl Drop for FakeAcpmux {
 /// own, and sessions after the watch answer's own.
 #[derive(Clone, Default)]
 pub(super) struct Fixture {
+    /// The fake acpmux handles the chat-scoped Claude sign-in methods.
+    pub(super) scoped_claude_login: bool,
     /// Enable the first-chat catalog/new-session fixture, with this trust decision.
     pub(super) start_folder_trusted: Option<bool>,
     pub(super) page: Vec<Value>,
@@ -326,6 +331,18 @@ fn serve(
         let _ = frames.send(frame.clone());
         let id = frame["id"].clone();
         let params = &frame["params"];
+        if !fixture.scoped_claude_login
+            && matches!(
+                frame["method"].as_str(),
+                Some("_acpmux/agent_login/recover_start" | "_acpmux/agent_login/recover_finish")
+            )
+        {
+            let reply = json!({"jsonrpc":"2.0","id":id,"error":{
+                "code":-32601,"message":"method not found"
+            }});
+            writeln!(writer, "{reply}").unwrap();
+            continue;
+        }
         let view = frame["method"] == json!("_acpmux/view");
         let reply = match frame["method"].as_str().unwrap_or_default() {
             "initialize" => {
@@ -560,12 +577,16 @@ fn serve(
                 Some(json!({"loginId": "login_2", "url": "https://accounts.x.ai/device",
                     "userCode": "WDJB-MJHT", "needsCode": false}))
             }
-            "_acpmux/agent_login/start" => Some(json!({"loginId": "login_1",
-                "url": "https://claude.ai/oauth/authorize", "needsCode": true})),
+            "_acpmux/agent_login/start" | "_acpmux/agent_login/recover_start" => {
+                Some(json!({"loginId": "login_1",
+                "url": "https://claude.ai/oauth/authorize", "needsCode": true}))
+            }
             "_acpmux/agent_login/finish" if params["code"] == json!("wrong") => {
                 Some(json!({FAKE_ERROR: "bad code", FAKE_ERROR_DATA: {"reason": "bad_code"}}))
             }
-            "_acpmux/agent_login/finish" => Some(json!({"signedIn": true, "restarted": true})),
+            "_acpmux/agent_login/finish" | "_acpmux/agent_login/recover_finish" => {
+                Some(json!({"signedIn": true, "restarted": true}))
+            }
             "_acpmux/agent_login/api_key" => Some(json!({"saved": true, "restarted": true})),
             "_acpmux/agent_login/cancel" => Some(json!({})),
             // The owner's refreshed credential (agent_session_credentials_tests.rs).
@@ -606,9 +627,12 @@ fn serve(
                 if let Some(delay) = fixture.accept_after {
                     std::thread::sleep(delay);
                 }
+                let provenance =
+                    acpmux::author::of_prompt(params).unwrap().map(|author| author.provenance());
+                let held = acpmux::author::awaits_owner(provenance.as_ref());
                 let accepted = json!({"jsonrpc":"2.0","method":"_acpmux/prompt_accepted","params":{
-                    "sessionId": params["sessionId"], "promptId": params["_meta"]["acpmux"]["promptId"],
-                    "turnId": "turn_1", "queued": false}});
+                    "sessionId": params.get("sessionId"), "promptId": params.pointer("/_meta/acpmux/promptId"),
+                    "turnId": "turn_1", "queued": held, "awaitingOwner": held}});
                 writeln!(writer, "{accepted}").unwrap();
                 None
             }
@@ -847,16 +871,20 @@ impl Client {
         id
     }
 
-    /// The answer to request `id`.
+    /// The answer to request `id`: the daemon answers every request or ends the connection, so
+    /// this waits for that, not for a wall-clock budget. A 5 s budget here failed requests that
+    /// ran slow on a loaded machine. `NO_ANSWER` only ends a test whose daemon hung.
     pub(super) fn answer(&mut self, id: u64) -> Value {
-        self.answer_within(id, WAIT)
+        self.answer_within(id, NO_ANSWER)
     }
 
     /// The answer to request `id`, waiting at most `timeout`.
     pub(super) fn answer_within(&mut self, id: u64, timeout: Duration) -> Value {
         let deadline = Instant::now() + timeout;
         loop {
-            let line = self.read_line(deadline).expect("no response before the deadline");
+            let line = self.read_line(deadline).unwrap_or_else(|| {
+                panic!("no answer to request {id} within {timeout:?}, or the connection ended")
+            });
             if line.get("event").is_some() {
                 self.events.push_back(line);
             } else if line["id"] == json!(id) {
@@ -902,6 +930,35 @@ impl Client {
             }
         }
         false
+    }
+
+    /// Every line this connection gets until the daemon ends it (buffered events first), or
+    /// `None` when it is still open at `timeout`: what a client ever saw, with no time window.
+    pub(super) fn lines_until_end(&mut self, timeout: Duration) -> Option<Vec<Value>> {
+        let mut lines: Vec<Value> = self.events.drain(..).collect();
+        let deadline = Instant::now() + timeout;
+        let mut line = String::new();
+        while Instant::now() < deadline {
+            match self.reader.read_line(&mut line) {
+                Ok(0) => return Some(lines),
+                Ok(_) if line.ends_with('\n') => {
+                    lines.push(serde_json::from_str(&line).unwrap());
+                    line.clear();
+                }
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                // A reset is the connection ending too.
+                Err(_) => return Some(lines),
+            }
+        }
+        None
     }
 
     /// The next `agent-session-*` event (buffered first).
@@ -977,9 +1034,11 @@ pub(super) fn assert_code(reply: &Value, code: &str) {
 include!("agent_session_observe_tests.rs");
 include!("agent_session_answers_tests.rs");
 include!("agent_session_children_tests.rs");
+include!("agent_session_wake_echo_tests.rs");
 include!("agent_session_context_tests.rs");
 include!("agent_session_media_tests.rs");
 include!("agent_session_real_acpmux_tests.rs");
+include!("agent_session_host_call_tests.rs");
 
 // MARK: Capability and trust
 
@@ -1007,7 +1066,7 @@ fn the_remote_relay_denies_every_agent_session_verb() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     for frame in every_verb(surface) {
         assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
         remote_relay::handle_frame(&mux, client, &frame.to_string(), &writer);
@@ -1050,10 +1109,10 @@ fn every_verb_is_refused_on_every_untrusted_connection() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     // A Unix connection that carries a paired install's link stamp is remote.
     mux.record_remote_check("inst_peer").unwrap();
-    let stamped = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let stamped = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_peer".into(),
         user: "42".into(),
@@ -1658,6 +1717,68 @@ fn login_steps_go_to_acpmux_on_the_pinned_session() {
     fake.no_frame();
 }
 
+#[test]
+fn owner_cloud_chat_login_forwards_non_claude_providers() {
+    let fake = FakeAcpmux::start("owner-card");
+    let mux = mux_with(&fake, "asa-owner-card");
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let outbound = Arc::new(BoundedOutbound::default());
+    let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
+    let peer = crate::remote_relay_state::LinkPeer {
+        install: "inst_owner_card".into(),
+        user: "42".into(),
+        team: "team_a".into(),
+    };
+    mux.record_remote_check(&peer.install).unwrap();
+    mux.bind_remote_peer_checked(client, &peer, true).unwrap();
+    mux.control_clients().state.lock().unwrap().clients.get_mut(&client).unwrap().native_vm_kind =
+        Some(Some(cmux_link::token::VmKind::Owner));
+    let surface = agent_tab(&mux, Some(SESSION));
+    let send = |id: u64, mut request: Value| {
+        request["id"] = json!(id);
+        assert_eq!(
+            native_owner::try_handle(&mux, client, &request.to_string(), &writer),
+            Some(true)
+        );
+        let deadline = Instant::now() + WAIT;
+        loop {
+            while let Some(line) = outbound.try_pop() {
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                if reply["id"] == id {
+                    return reply;
+                }
+            }
+            assert!(Instant::now() < deadline, "no reply for request {id}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let reply = send(
+        1,
+        json!({"cmd":"agent-session-attach","surface":surface,"limit":400,"kinds":["transcript"]}),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let _ = fake.frame();
+    for (id, op, agent, key) in [
+        (2, "start", "codex", None),
+        (3, "api_key", "gemini", Some("gemini-fixture")),
+        (4, "api_key", "opencode", Some("opencode-fixture")),
+    ] {
+        let mut request =
+            json!({"cmd":"agent-session-login","surface":surface,"op":op,"agent":agent});
+        if let Some(key) = key {
+            request["key"] = json!(key);
+        }
+        let reply = send(id, request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        let sent = fake.frame();
+        assert_eq!(sent["method"], format!("_acpmux/agent_login/{op}"));
+        assert_eq!(sent["params"]["sessionId"], SESSION);
+        assert_eq!(sent["params"]["agent"], agent);
+        assert_eq!(sent["params"]["key"], json!(key));
+    }
+}
+
 /// An unbound agent tab of this store (a new chat whose start has not made a session, or whose
 /// start was refused).
 fn unbound_store_tab(mux: &Arc<Mux>, harness: &str) -> SurfaceId {
@@ -1752,6 +1873,104 @@ fn a_new_chat_signs_its_agent_in_on_this_machine_without_a_session() {
             "agent_session.not_attached",
         );
     }
+    fake.no_frame();
+}
+
+#[test]
+fn settings_claude_login_routes_only_to_owner_cloud() {
+    let fake = FakeAcpmux::start_with(
+        "settings-claude",
+        Fixture { scoped_claude_login: true, ..Default::default() },
+    );
+    let mux = mux_with(&fake, "asa-settings-claude");
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let mut owner = Client::connect(&mux, "settings-claude");
+    let start = json!({"cmd":"agent-session-login-settings","surface":0,"op":"start",
+                       "agent":"claude", "vm_kind":"owner"});
+    for (frame, method, params) in [
+        (
+            start.clone(),
+            "_acpmux/agent_login/start",
+            json!({"agent":"claude","reuseExisting":true}),
+        ),
+        (
+            json!({"cmd":"agent-session-login-settings","surface":0,"op":"start",
+                "agent":"claude","vm_kind":"owner","reauthenticate":true}),
+            "_acpmux/agent_login/start",
+            json!({"agent":"claude","reuseExisting":false}),
+        ),
+        (
+            json!({"cmd":"agent-session-login-settings","surface":0,"op":"finish",
+                "login_id":"login_1","vm_kind":"owner"}),
+            "_acpmux/agent_login/finish",
+            json!({"loginId":"login_1"}),
+        ),
+        (
+            json!({"cmd":"agent-session-login-settings","surface":0,"op":"recover_start",
+                "agent":"claude","vm_kind":"owner","recovery_session":"chat-b"}),
+            "_acpmux/agent_login/recover_start",
+            json!({"agent":"claude","reuseExisting":true,"recoverySession":"chat-b"}),
+        ),
+        (
+            json!({"cmd":"agent-session-login-settings","surface":0,"op":"recover_finish",
+                "login_id":"login_1","vm_kind":"owner","recovery_session":"chat-b"}),
+            "_acpmux/agent_login/recover_finish",
+            json!({"loginId":"login_1","recoverySession":"chat-b"}),
+        ),
+        (
+            json!({"cmd":"agent-session-login-settings","surface":0,"op":"cancel",
+                "login_id":"login_1","vm_kind":"owner"}),
+            "_acpmux/agent_login/cancel",
+            json!({"loginId":"login_1"}),
+        ),
+    ] {
+        let reply = owner.request(frame);
+        assert_eq!(reply["ok"], true, "{reply}");
+        let sent = fake.frame();
+        assert_eq!(sent["method"], method);
+        assert_eq!(sent["params"], params);
+    }
+    let mut no_owner = start.clone();
+    no_owner.as_object_mut().unwrap().remove("vm_kind");
+    assert_eq!(owner.request(no_owner)["data"]["refused"]["reason"], "shared_machine");
+    let mut other_agent = start.clone();
+    other_agent["agent"] = json!("codex");
+    assert_code(&owner.request(other_agent), "agent_session.bad_request");
+    let mut phone = Client::connect(&mux, "settings-claude-phone");
+    assert_eq!(
+        phone.request(json!({"cmd":"set-client-info","kind":"ios","capabilities":[agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY]}))["ok"],
+        true
+    );
+    // A paired phone never reaches the handler: the remote relay denies this command by default.
+    assert_code(&phone.request(start.clone()), "remote_denied");
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::TeamVm));
+    assert_eq!(owner.request(start)["data"]["refused"]["reason"], "shared_machine");
+    fake.no_frame();
+}
+
+#[test]
+fn settings_claude_recovery_refuses_an_older_acpmux() {
+    let fake = FakeAcpmux::start("old-claude");
+    let mux = mux_with(&fake, "asa-old-claude");
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let mut owner = Client::connect(&mux, "old-claude");
+    let mut request = json!({"cmd":"agent-session-login-settings","surface":0,"op":"start",
+                             "agent":"claude","vm_kind":"owner"});
+    let ordinary = owner.request(request.clone());
+    assert_eq!(ordinary["data"]["loginId"], "login_1");
+    assert_eq!(fake.frame()["method"], "_acpmux/agent_login/start");
+
+    request["op"] = json!("recover_start");
+    request["recovery_session"] = json!("chat-b");
+    let start = owner.request(request);
+    assert_eq!(start["data"]["refused"]["reason"], "unsupported", "{start}");
+    assert_eq!(fake.frame()["method"], "_acpmux/agent_login/recover_start");
+
+    let finish = owner.request(json!({"cmd":"agent-session-login-settings","surface":0,
+        "op":"recover_finish","login_id":"login_1","vm_kind":"owner","recovery_session":"chat-b"
+    }));
+    assert_eq!(finish["data"]["refused"]["reason"], "unsupported", "{finish}");
+    assert_eq!(fake.frame()["method"], "_acpmux/agent_login/recover_finish");
     fake.no_frame();
 }
 
@@ -1944,8 +2163,8 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
 
 // MARK: Presence
 
-/// Chat multiplayer (hq#4389): the person's typing and view go to acpmux on the tab's own session,
-/// and who is in the chat comes back as `agent-session-presence`, for that session only.
+/// Chat multiplayer (hq#4389): typing and view go to acpmux on the tab's own session, and who
+/// is in the chat comes back as `agent-session-presence`, for that one only.
 #[test]
 fn typing_and_view_go_to_the_pinned_session_and_presence_streams_back() {
     let mut fake = FakeAcpmux::start("presence");
@@ -2143,20 +2362,21 @@ fn detach_and_disconnect_close_the_acpmux_link() {
     let second = agent_tab(&mux, Some(SESSION));
     let mut client = Client::connect(&mux, "detach");
     assert_eq!(attach(&mut client, first)["ok"], json!(true));
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 1);
     assert_eq!(
         client.request(json!({"cmd":"agent-session-detach","surface":first}))["ok"],
         json!(true)
     );
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
     assert_eq!(fake.frame()["method"], json!("_acpmux/attach"));
     assert_eq!(attach(&mut client, second)["ok"], json!(true));
     drop(client);
     let deadline = Instant::now() + WAIT;
-    while mux.control_clients.agent_sessions.attachment_count() != 0 && Instant::now() < deadline {
+    while mux.control_clients().agent_sessions.attachment_count() != 0 && Instant::now() < deadline
+    {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
 }
 
 #[test]
@@ -2168,7 +2388,7 @@ fn attachments_past_the_old_caps_of_8_per_connection_and_64_in_all_attach() {
         let surface = agent_tab(&mux, Some(SESSION));
         assert_eq!(attach(&mut client, surface)["ok"], json!(true));
     }
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 72);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 72);
 }
 
 #[test]
@@ -2201,7 +2421,7 @@ fn a_record_that_names_a_session_only_by_prefix_is_not_attached() {
     let surface = agent_tab(&mux, Some("acp_sess"));
     let mut client = Client::connect(&mux, "prefix");
     assert_code(&attach(&mut client, surface), "agent_session.unknown_tab");
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
 }
 
 #[test]
@@ -2342,11 +2562,51 @@ fn a_side_chat_forks_the_pinned_session_tags_it_and_prompts_it() {
     fake.no_frame();
 }
 
+/// Fork of a Cloud chat (the turn footer's Fork, and Fork Conversation of a working chat):
+/// acpmux on the chat's machine forks the tab's own session through a turn, or as it is now with
+/// `live` (`agent-session-fork-live-v1`), and the fork stays an untagged chat of that machine.
+#[test]
+fn a_fork_goes_through_a_turn_or_live_on_the_pinned_session() {
+    let fake = FakeAcpmux::start("fork-live");
+    let mux = mux_with(&fake, "asa-fork-live");
+    let identity = run(&mux, json!({"cmd":"identify"}));
+    assert!(
+        identity["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY)
+    );
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut client = Client::connect(&mux, "fork-live");
+    assert_eq!(attach(&mut client, surface)["ok"], json!(true));
+    let _ = fake.frame();
+    let reply =
+        client.request(json!({"cmd":"agent-session-fork","surface":surface,"through_seq":4}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(reply["data"]["sessionId"], json!("acp_side_1"));
+    let fork = fake.frame();
+    assert_eq!(fork["method"], json!("acp.session.fork"));
+    assert_eq!(fork["params"], json!({"sessionId": SESSION, "throughSeq": 4}));
+    fake.no_frame();
+    let reply = client.request(json!({"cmd":"agent-session-fork","surface":surface,"live":true}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(fake.frame()["params"], json!({"sessionId": SESSION, "live": true}));
+    fake.no_frame();
+    for bad in [
+        json!({"cmd":"agent-session-fork","surface":surface}),
+        json!({"cmd":"agent-session-fork","surface":surface,"through_seq":0}),
+        json!({"cmd":"agent-session-fork","surface":surface,"through_seq":4,"live":true}),
+    ] {
+        assert_code(&client.request(bad), "agent_session.bad_request");
+    }
+    fake.no_frame();
+}
+
 /// A phone on the Cloud carrier never gets a side chat with a looser asking policy than its chat:
 /// its channel reaches only hostd's adapter commands (`phone_carrier.rs`, cmux-next-ios/SECURITY.md),
-/// and `agent-session-side` is not one of them (a side chat is a fork, which that channel is
-/// refused). The side chat is refused `remote_denied` and nothing reaches acpmux. Should a phone's
-/// side chat be allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
+/// not `agent-session-side` (a fork). It is refused `remote_denied`; nothing reaches acpmux. If
+/// allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
 #[test]
 fn a_phones_side_chat_is_refused_on_its_carrier_channel() {
     let fake = FakeAcpmux::start("side-phone");

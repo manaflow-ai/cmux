@@ -1,4 +1,4 @@
-import { isModelRouterKind } from "../routerKinds";
+import { isPickerHarness } from "../routerKinds";
 import type { AcpmuxSnapshot, StartSource } from "../model";
 import { agentName } from "../agents";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../shared/harnessIcons";
@@ -44,6 +44,8 @@ export function catalogModel(model: any): AcpmuxSnapshot["catalog"][number]["mod
     name: typeof model?.name === "string" ? model.name : undefined,
   };
   if (typeof model?.unavailable === "string") entry.unavailable = model.unavailable;
+  if (entry.unavailable && typeof model?.codexUpdateVersion === "string")
+    entry.codexUpdateVersion = model.codexUpdateVersion;
   for (const key of ["curated", "declared"] as const) if (typeof model?.[key] === "boolean") entry[key] = model[key];
   for (const key of ["shortName", "family", "defaultEffort"] as const)
     if (typeof model?.[key] === "string" && model[key]) entry[key] = model[key];
@@ -68,16 +70,33 @@ function harnessEntries(harnesses: Record<string, unknown>, preferred: unknown):
 /// known fields.
 function harnessStart(value: unknown): AcpmuxSnapshot["catalog"][number]["start"] {
   if (!value || typeof value !== "object") return undefined;
-  const { model, effort, modelSource, effortSource } = value as Record<string, unknown>;
+  const { model, effort, modelSource, effortSource, newTab, effortUnfit } = value as Record<string, unknown>;
   const source = (raw: unknown) =>
     raw === "saved" || raw === "profile" || raw === "catalog" ? (raw as StartSource) : undefined;
+  const own = newTab && typeof newTab === "object" ? (newTab as Record<string, unknown>) : undefined;
   const start = {
+    ...(own
+      ? {
+          newTab: {
+            ...(typeof own.model === "string" && own.model ? { model: own.model } : {}),
+            ...(source(own.modelSource) ? { modelSource: source(own.modelSource) } : {}),
+          },
+        }
+      : {}),
     ...(typeof model === "string" && model ? { model } : {}),
     ...(typeof effort === "string" && effort ? { effort } : {}),
     ...(source(modelSource) ? { modelSource: source(modelSource) } : {}),
     ...(source(effortSource) ? { effortSource: source(effortSource) } : {}),
+    ...(unfitEffort(effortUnfit) ? { effortUnfit: unfitEffort(effortUnfit)! } : {}),
   };
   return start.model || start.effort ? start : undefined;
+}
+
+/// acpmux's `effortUnfit`: the person's level the start model does not offer (start_defaults.rs).
+function unfitEffort(raw: unknown): { effort: string; model: string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { effort, model } = raw as Record<string, unknown>;
+  return typeof effort === "string" && effort && typeof model === "string" && model ? { effort, model } : undefined;
 }
 
 export function normalizeCatalog(value: any): AcpmuxSnapshot["catalog"] {
@@ -119,9 +138,7 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // Terminals and model routers are not chat harness choices. A real launcher can still have
     // a cmux-prefixed ID: only the declared kind determines whether it belongs in the picker.
     // acpmux's `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
-    ...(harness.kind === "terminal" || isModelRouterKind(harness.kind) || harness.pickerHidden === true
-      ? { pickable: false }
-      : {}),
+    ...(isPickerHarness(harness) ? {} : { pickable: false }),
     ...(harnessStart(harness.start) ? { start: harnessStart(harness.start) } : {}),
     // Its chats report no permission modes (`reported`): a new chat on it draws no Mode chip.
     ...(reportsNoModes(harness.reported) ? { modeless: true as const } : {}),

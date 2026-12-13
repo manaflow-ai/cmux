@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import CmuxNextWakeups
 public import Foundation
 
@@ -17,21 +18,36 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     private var maxSeconds: Double = 0
     private let clock: any Clock<Duration>
     private let load: Loader
+    private let alertSound: @MainActor () -> String?
+    /// Where ``nsSound(_:_:on:)`` sounds load and play, off the main thread.
+    private let lane: SoundLane
 
     /// - Parameters:
     ///   - clock: The stop deadlines' clock; tests pass their own.
     ///   - load: Makes a sound; `NSSound` by default.
-    public init(clock: any Clock<Duration> = ContinuousClock(), load: @escaping Loader = NotificationSoundPlayer.nsSound) {
+    ///   - alertSound: The file of the person's alert sound, which `"default"` plays when no banner
+    ///     carries it; nil falls back to `NSSound.beep()`.
+    public init(clock: any Clock<Duration> = ContinuousClock(),
+                load: Loader? = nil,
+                alertSound: @escaping @MainActor () -> String? = NotificationSoundPlayer.systemAlertSound) {
         self.clock = clock
-        self.load = load
+        self.alertSound = alertSound
+        let lane = SoundLane()
+        self.lane = lane
+        self.load = load ?? { name, file in NotificationSoundPlayer.nsSound(name, file, on: lane) }
     }
 
     public func play(_ name: String, volume: Double, banner: Bool) {
         guard name != "none", !name.isEmpty else { return }
-        guard name != "default" else {
-            if !banner { NSSound.beep() }
-            return
-        }
+        guard name == "default" else { return start(name, volume: volume) }
+        // A banner carries its own sound; without one the person's alert sound plays here, at
+        // `notifications.sounds.volume` like every other sound (#66101), or the beep stands in.
+        guard !banner else { return }
+        guard let alert = alertSound() else { return NSSound.beep() }
+        start(alert, volume: volume)
+    }
+
+    private func start(_ name: String, volume: Double) {
         guard let sound = sound(named: name) else { return }
         sound.stop()
         sound.volume = Float(min(max(volume, 0), 1))
@@ -44,6 +60,15 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         stops[name] = timer
         timer.schedule(after: .milliseconds(Int((maxSeconds * 1_000).rounded()))) { @MainActor [weak self] in
             self?.sounds[name]?.stop()
+        }
+    }
+
+    /// A sound still playing (or kept for its next play) follows the new master volume at once, keeping
+    /// its own share of it (https://github.com/manaflow-ai/cmux/issues/66101).
+    public func retune(from old: Double, to new: Double) {
+        for sound in sounds.values {
+            let share = old > 0 ? Double(sound.volume) / old : 1
+            sound.volume = Float(min(max(share * new, 0), 1))
         }
     }
 
@@ -63,13 +88,51 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         return sound
     }
 
-    /// The app's loader: a kept file or a path by reference (NSSound reads the file when it plays);
-    /// a name is the system's cached lookup, copied so this instance's volume never changes another
-    /// player's.
-    public static func nsSound(_ name: String, _ file: URL?) -> (any NotificationSoundOutput)? {
-        if let file { return NSSound(contentsOf: file, byReference: true) }
+    /// The person's alert sound file (System Settings > Sound > Alert sound), nil when they never
+    /// picked one.
+    public static func systemAlertSound() -> String? {
+        UserDefaults.standard.string(forKey: "com.apple.sound.beep.sound").flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The app's loader: a sound on ``SoundLane``, loaded and played off the main thread
+    /// (https://github.com/manaflow-ai/cmux/issues/79960). A kept file or a path loads by reference
+    /// (NSSound reads the file when it plays); a name is the system's cached lookup, copied so this
+    /// instance's volume never changes another player's.
+    static func nsSound(_ name: String, _ file: URL?, on lane: SoundLane) -> (any NotificationSoundOutput)? {
         let path = (name as NSString).expandingTildeInPath
-        return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        return LaneSound(lane: lane) {
+            if let file { return NSSound(contentsOf: file, byReference: true) }
+            return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        }
+    }
+}
+
+/// A ``NotificationSoundOutput`` whose `NSSound` lives on ``SoundLane``: loading and playing it never
+/// waits on the main thread. Its calls run on the lane in the order they were made.
+final class LaneSound: NotificationSoundOutput {
+    private let key = "notification." + UUID().uuidString
+    private let lane: SoundLane
+    private let load: @Sendable () -> NSSound?
+
+    var volume: Float = 1 {
+        didSet { lane.setVolume(key, volume) }
+    }
+
+    init(lane: SoundLane, load: @escaping @Sendable () -> NSSound?) {
+        self.lane = lane
+        self.load = load
+    }
+
+    deinit { lane.forget(key) }
+
+    @discardableResult func play() -> Bool {
+        lane.play(key, volume: volume, load: load)
+        return true
+    }
+
+    @discardableResult func stop() -> Bool {
+        lane.stop(key)
+        return true
     }
 }
 

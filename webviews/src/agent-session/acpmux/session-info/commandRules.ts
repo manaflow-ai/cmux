@@ -669,7 +669,7 @@ export const COMMAND_RULES: readonly CommandRule[] = [
         .trim();
       return inner
         ? { key: "commandRules.onHost", values: { host }, inner }
-        : { key: "commandRules.connecting", values: { host } };
+        : { key: "commandRules.ssh", values: { host } };
     },
   },
 ];
@@ -748,7 +748,7 @@ const TERSE_WORDS = 2;
 
 /// A description, or, when it is only a word or two (Claude's Monitor calls, which an agent names
 /// "hold" or "review result"), what the command does first and the agent's name for it after:
-/// "Waiting 14m · hold" (Leo, 2026-11-04, on a tray of lines reading "Command hold": "wtf are these
+/// "Waiting 14m · hold" (Leo, 2026-11-04, on a tray of lines reading "Command hold": "what are these
 /// holds"). A long description stays as it is; so does a short one when the command says no more
 /// (Claude named the task only by its description, which then stands for the command too).
 function describedLabel(description: string, command: string, reading: string | undefined): string {

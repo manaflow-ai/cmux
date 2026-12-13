@@ -1,4 +1,4 @@
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster / whatever it takes / desktop gui, ios, remote, cloud, etc".
 //
 // A daemon restart or an update's handoff drops every page's link for a few seconds. The pages here said
@@ -14,7 +14,12 @@ import { teardownDom } from "../../../test/support/domTeardown";
 import { installVirtualSizes } from "../../../test/support/virtualSizes";
 import { createStrings } from "./i18n";
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+// A frame clock (`pretendToBeVisual`): the Bookmarks tree draws only its visible lines (#46207), and
+// its virtualizer reconciles a scroll to the selected row on the next animation frame, as in a browser.
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+  url: "http://localhost/",
+  pretendToBeVisual: true,
+});
 // jsdom draws no layout, so it has no scrollIntoView; the Bookmarks tree reveals its selected row with it.
 dom.window.HTMLElement.prototype.scrollIntoView = () => undefined;
 const globals = globalThis as Record<string, unknown>;

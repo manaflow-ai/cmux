@@ -1,17 +1,23 @@
 /* Needs you (needsYou/NeedsYou.tsx, JumpPill.tsx): the header badge, its pinned list, and the
-   chat's Needs your input pill. One mark says "this needs you" everywhere: the dot the
-   window sidebar draws for a workspace that waits on you (the badge, the pill, the Chief dock).
-   Its colour, --acpmux-needs-you-mark, is the theme's attention colour, defined once in
-   ../styles.css with every other surface's needs-input mark. */
+   chat's Needs your input pill. One mark says "this needs you" everywhere (NeedsYouMark.tsx): the
+   question card's own icon (`status.question`) in the muted ink, never a coloured dot. Its colour,
+   --acpmux-needs-you-mark, is defined once in ../styles.css with every other surface's
+   needs-input mark. */
 
+.acpmux-needs-you-mark {
+  flex: none;
+  color: var(--acpmux-needs-you-mark);
+}
+
+/* The Chief dock keeps its attention dot (ChiefDock.tsx), in the theme's attention colour. */
 .acpmux-needs-you-dot {
   flex: none;
   display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acpmux-needs-you-mark) 18%, transparent);
+  background: var(--acpmux-attention-mark);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acpmux-attention-mark) 18%, transparent);
 }
 
 /* The badge: the header's tool button, widened by the count while asks are open. The count keeps the
@@ -31,11 +37,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--text-detail--letter-spacing);
 }
-.acpmux-needs-you-count .acpmux-needs-you-dot {
-  width: 6px;
-  height: 6px;
-  box-shadow: none;
-}
+
 
 /* The pinned list (restyled Leo 2026-10-21): one layer of the shared
    popup glass (Popover's .ui-popup.ui-glass; ui/popupSurface.css), never a fill of its own, with
@@ -118,8 +120,10 @@
   padding: var(--ds-space-2);
   border-radius: var(--ds-radius-control);
 }
-.acpmux-needs-you-item + .acpmux-needs-you-item {
-  margin-top: 1px;
+/* Rows are placed by the list's window (VirtualList), each measured whole: the 1px between two
+   rows is the lower row's own padding, not a margin the measure would miss. */
+.acpmux-needs-you-slot:not([aria-posinset="1"]) {
+  padding-top: 1px;
 }
 /* The ask a link opened the list on: a wash of the needs-you mark, no ring. */
 .acpmux-needs-you-item[data-focused] {
@@ -424,8 +428,9 @@
 }
 
 /* The Needs your input pill: Jump to latest's glass (tint, rim, hover wash), widened to a small-radius
-   rect (no capsule: agent-pane-no-capsules). It reads as the question card's pill (QuestionCard.tsx .acpmux-question-status): the Needs you dot, the words in the mark's colour at regular weight, a muted chevron
-   (Leo 2026-11-05, of the bold block it was: "kind of ugly"). */
+   rect (no capsule: agent-pane-no-capsules). It reads as the question card's folded pill
+   (QuestionCard.tsx .acpmux-question-status): the muted question icon, the words in the text's ink at
+   regular weight, a muted chevron (Leo 2026-11-05, of the bold block it was: "kind of ugly"). */
 .acpmux-jump-latest.acpmux-needs-you-pill {
   display: inline-flex;
   gap: var(--ds-space-2);
@@ -433,7 +438,7 @@
   height: var(--ds-control-primary);
   padding: 0 var(--ds-space-3);
   border-radius: var(--ds-radius-popup);
-  color: var(--acpmux-needs-you-ink);
+  color: var(--agent-text);
   font-family: var(--font-ui);
   font-size: var(--text-control);
   font-weight: var(--weight-regular);
@@ -445,7 +450,7 @@
   color: var(--agent-muted);
 }
 
-/* A reply's `cmux://needs-you/<id>` link (conversation/Markdown.tsx): the dot, then its text. */
+/* A reply's `cmux://needs-you/<id>` link (conversation/Markdown.tsx): the mark, then its text. */
 .cv-link.is-needs-you {
   display: inline-flex;
   align-items: center;
@@ -454,11 +459,6 @@
   border: 0;
   background: none;
   font: inherit;
-}
-.cv-link.is-needs-you .acpmux-needs-you-dot {
-  width: 6px;
-  height: 6px;
-  box-shadow: none;
 }
 
 /* The expanded row's next steps: its context, and the ways to open another chat (on the right,

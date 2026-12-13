@@ -20,7 +20,7 @@
 //! Codex's `turn/interrupt`, ACP `session/cancel`), and if the turn is still open [`INTERRUPT_GRACE`]
 //! later acpmux ends its process (its own process group, `ChildAgent::kill`), ends the turn,
 //! and starts it again on the same conversation before the next turn can start
-//! (`turns.rs` `finish_turn`). Until the turn ends the row reads `stopping`; what the ended
+//! (`turns/finish.rs` `finish_turn`). Until the turn ends the row reads `stopping`; what the ended
 //! process still had in flight never reaches the next turn (`permissions.rs`).
 //!
 //! Stop never ends a process that runs background work (2026-10-31: a Stop for one tool call
@@ -63,6 +63,10 @@
 //! turn reads `stopping`, and its prompt never reaches the agent that comes (`turns.rs`).
 
 use super::*;
+
+/// An Antigravity chat's Stop stops only its main agent (`antigravity_stop.rs`).
+#[path = "antigravity_stop.rs"]
+pub(in crate::hub) mod antigravity_stop;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::AtomicU64;
 
@@ -82,6 +86,7 @@ const INTERRUPT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// (`tools.rs`), the end of a hosted agent whose link does not answer. A Stop that waited on it
 /// never answered and its turn never ended (freeze map, ask-bb427cbcae). Past this the Stop is
 /// taken all the same and its escalation ends the turn itself (`stop_escalated` `slot_held`).
+// timeout: past it the Stop is taken anyway and its escalation ends the turn (slot_held).
 const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Another operation held the agent slot through [`SLOT_WAIT`].
@@ -269,15 +274,26 @@ impl Hub {
         );
         let deadline = tokio::time::Instant::now() + INTERRUPT_GRACE;
         // Bounded: an agent that stopped reading its input is ended all the same.
-        if let Some(sid) = session.meta().agent_session_id {
-            let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
-            match tokio::time::timeout_at(deadline, cancel).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(session = %session.id, "second cancel: {e}"),
-                Err(_) => tracing::debug!(session = %session.id, "second cancel: not written"),
+        // Antigravity takes a cancel of its main agent only, and may keep the prompt open while
+        // its subagents run: then only acpmux's turn ends, now (`antigravity_stop.rs`).
+        let mut main_only = false;
+        if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
+            main_only =
+                tokio::time::timeout_at(deadline, Self::cancel_main_only(&session, &child, &sid))
+                    .await
+                    .unwrap_or(false);
+            if !main_only {
+                let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
+                match tokio::time::timeout_at(deadline, cancel).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::debug!(session = %session.id, "second cancel: {e}"),
+                    Err(_) => tracing::debug!(session = %session.id, "second cancel: not written"),
+                }
             }
         }
-        tokio::time::sleep_until(deadline).await;
+        if !main_only {
+            tokio::time::sleep_until(deadline).await;
+        }
         let Some(current) = open() else { return };
         let child = match slot_agent(&session).await {
             Ok(Some(child)) => child,
@@ -300,7 +316,10 @@ impl Hub {
             .sent
             .values()
             .any(|steer| steer.needs_withdrawal);
-        let spare = if self.runs_background_work(&session) {
+        let spare = if main_only {
+            // Its subagents and background commands run on in this process: never restarted.
+            Some("main_only")
+        } else if self.runs_background_work(&session) {
             Some("background_work")
         } else if pending_steers {
             Some("pending_steers")
@@ -493,6 +512,8 @@ impl Hub {
             }
             // First: a prompt about to be written sees it (`turns.rs`).
             session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
+            super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).
             session.start_retry_wake.notify_waiters();
             turn.clone()
@@ -502,6 +523,9 @@ impl Hub {
         if expected_prompt.is_none() {
             self.stop_auto_resume(session);
             self.stop_subagent_retries(session, false);
+            if turn.is_none() && !self.continuation_pending(session) {
+                self.restore_after_capacity(session, false);
+            }
         }
         // The exact prompt path already fenced only its own continuation before matching.
         // The turn was captured with its fence before waiting for the child writer.
@@ -648,6 +672,9 @@ impl Hub {
             }
         });
         let sent = if unwritten {
+            Ok(())
+        } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
+            // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             Ok(())
         } else {
             // Preserve the compaction snapshot even if the old boundary clears while

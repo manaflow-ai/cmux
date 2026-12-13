@@ -919,10 +919,6 @@
   padding-inline-start: calc(var(--lg-pad) + 3 * (var(--lg-mark) + var(--ds-space-2)));
   background-position: calc(var(--lg-pad) + 2 * (var(--lg-mark) + var(--ds-space-2)) + var(--lg-mark) / 2 - 0.5px) 0;
 }
-.lg-sheet .hc-thread-replying {
-  padding: 0 0 var(--ds-space-1);
-}
-
 /* ---------- Empty ---------- */
 .lg-empty {
   display: flex;
@@ -1605,6 +1601,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* A message's only image is its whole picture in its own shape (AttachmentViews.tsx singleImageStyle):
+   a box reserved from a size that turns out wrong letterboxes it, never crops or stretches it. */
+.hc-att-image.single img {
+  object-fit: contain;
 }
 .hc-att-image.loading {
   background: var(--lg-fill-strong);

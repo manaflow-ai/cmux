@@ -1,3 +1,6 @@
+/* The pane's own tokens (--agent-*): the sheet once named --text-primary, --text-secondary, --accent and
+   --border, which no page sets, so its rows drew a fixed grey that read 3.72:1 on Catppuccin Mocha
+   (control-contrast autosize-row-upgrade). */
 .autosize-rows {
   display: flex;
   flex-direction: column;
@@ -8,9 +11,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-detail);
   line-height: 1.4;
-  color: var(--text-secondary, rgba(127, 127, 127, 0.95));
+  color: var(--agent-muted);
   min-width: 0;
 }
 
@@ -23,11 +26,11 @@
 }
 
 .autosize-row[data-kind="grow"] .autosize-row-mark {
-  background: var(--accent, #4a8cff);
+  background: var(--agent-accent);
 }
 
 .autosize-row[data-kind="hold"] .autosize-row-mark {
-  background: var(--warning, #d99a2b);
+  background: var(--agent-warning);
 }
 
 .autosize-row-body {
@@ -39,7 +42,7 @@
 }
 
 .autosize-row-title {
-  color: var(--text-primary, inherit);
+  color: var(--agent-text);
   font-weight: 500;
 }
 
@@ -65,24 +68,19 @@
   margin-left: auto;
   font: inherit;
   font-weight: 500;
-  padding: 2px 10px;
+  padding: var(--grid-half-step) 10px;
   border-radius: 6px;
-  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
-  background: var(--surface-raised, transparent);
-  color: var(--text-primary, inherit);
-  cursor: pointer;
-}
-
-.autosize-row-upgrade:disabled {
-  cursor: default;
+  border: 1px solid var(--agent-border-strong);
+  background: transparent;
+  color: var(--agent-text);
 }
 
 /* chip: one centered pill per row, like a timestamp divider */
 .autosize-row[data-look="chip"] {
   align-self: center;
   padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.1));
+  border-radius: var(--ds-radius-full, 999px);
+  background: color-mix(in srgb, var(--agent-text) 10%, transparent);
   max-width: 100%;
 }
 
@@ -96,9 +94,9 @@
   align-items: flex-start;
   flex-wrap: wrap;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.06));
+  border-radius: var(--surface-card-radius);
+  border: 1px solid var(--agent-border);
+  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
 }
 
 .autosize-row[data-look="card"] .autosize-row-mark {
@@ -108,7 +106,7 @@
 .autosize-row[data-look="card"] .autosize-row-body {
   flex: 1 1 200px;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--grid-half-step);
 }
 
 .autosize-row[data-look="card"] .autosize-row-why::before,
@@ -117,5 +115,26 @@
 }
 
 .autosize-row[data-look="card"] .autosize-row-title {
-  font-size: 13px;
+  font-size: var(--text-body);
+}
+
+/* the fold over the composer: "N earlier" above the newest row */
+.autosize-fold {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+
+.autosize-fold-toggle {
+  align-self: flex-start;
+  font: inherit;
+  font-size: var(--text-detail);
+  color: var(--agent-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.autosize-dock {
+  padding: var(--grid-half-step) 0;
 }

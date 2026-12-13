@@ -98,7 +98,10 @@ test("an unknown id is named, never a silent General", () => {
 });
 
 test("existing links keep landing where they did", () => {
-  expect(resolveSettingsLink("cloud", "cloud.claude")).toMatchObject({ section: "cloud", focus: "cloud.claude" });
+  expect(resolveSettingsLink("cloud", "cloud.claude")).toMatchObject({
+    section: "cloud",
+    focus: "cloudModels.add.claude",
+  });
   expect(resolveSettingsLink("machines", undefined)).toMatchObject({ section: "accounts", card: "machines" });
   expect(resolveSettingsLink("models", "models.add")).toMatchObject({
     section: "models",
@@ -122,4 +125,32 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   const ms = performance.now() - started;
   console.log(`Duress: ${resolved} links resolved in ${ms.toFixed(1)} ms (${ids.length} ids)`);
   expect(ms).toBeLessThan(5_000);
+});
+
+test("Environments deep links open Settings > Environments on the chat's project subpage and section", () => {
+  const { section, focus } = splitSettingsPath("projects/env_01JABC-network");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC-network",
+    missing: null,
+  });
+  expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC",
+    missing: null,
+  });
+});
+
+test("the Environments category and card links resolve directly to projects", () => {
+  expect(resolveSettingsLink("projects", undefined)).toMatchObject({
+    section: "projects",
+    missing: null,
+  });
+  const { section, focus } = splitSettingsPath("projects/cloudEnvironments");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "projects",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
+    missing: null,
+  });
 });

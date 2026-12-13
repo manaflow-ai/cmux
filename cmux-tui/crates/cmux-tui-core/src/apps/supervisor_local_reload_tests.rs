@@ -374,6 +374,7 @@ fn an_asked_pass_names_a_refused_folder() {
 fn local_reload_stress_one_save_among_many_apps() {
     let bundle = "x".repeat(256 * 1024);
     let mut rows = Vec::new();
+    let mut one_app_save = None;
     for apps in [1usize, 50, 200] {
         let f = fixture();
         let local = f.state.join("apps/local");
@@ -398,8 +399,20 @@ fn local_reload_stress_one_save_among_many_apps() {
         for save in 0..30 {
             save_version(&local.join("s0"), &format!("1.0.{}", save + 1));
             let start = Instant::now();
-            prints = f.supervisor.reload_local_apps_saved(&prints, [local.join("s0")]);
+            let (next, work) = super::super::catalog::work::of(|| {
+                f.supervisor.reload_local_apps_saved(&prints, [local.join("s0")])
+            });
             samples.push(start.elapsed());
+            prints = next;
+            // The pass a save makes fingerprints the saved folder only, and validates as many
+            // packages with 200 apps as with 1: counted, not timed, so a loaded machine cannot
+            // fail it.
+            assert_eq!(
+                work.folders_fingerprinted, 1,
+                "{apps} apps: save {save} fingerprinted {work:?}"
+            );
+            let first = *one_app_save.get_or_insert(work);
+            assert_eq!(work, first, "{apps} apps: save {save} did more than a save with 1 app");
         }
         // A pass over every folder (`cmux ext reload`, a lost event), for the table.
         let start = Instant::now();
@@ -427,15 +440,9 @@ fn local_reload_stress_one_save_among_many_apps() {
         );
         rows.push((apps, p50, warns));
     }
-    let (_, one, _) = rows[0];
-    for (apps, p50, warns) in &rows {
+    for (apps, _, warns) in &rows {
         // A malformed folder is said once, not again on every other app's save.
         assert!(*warns <= 10, "{apps} apps: {warns} warn lines for 5 malformed folders");
-        // One save costs about what it costs with one app; 3x room for noise.
-        assert!(
-            *p50 <= one * 3 + Duration::from_millis(2),
-            "{apps} apps: one save took {p50:?} vs {one:?} with one app"
-        );
     }
 }
 
@@ -564,4 +571,43 @@ fn a_save_redraws_an_open_pane() {
 fn a_customize_section_save_redraws_each_time() {
     let ms = ten_saves_redraw_the_open_view("cmux.section/1");
     eprintln!("section save to scene ms: {ms:?}");
+}
+
+/// Scene state (`cmux.state`) survives a hot reload: the restarted host is
+/// sent the values the old one kept as `init.state`, and an over-cap object
+/// (the VM is untrusted, so the supervisor checks again) is refused with a
+/// warn line while the last kept values stay.
+#[test]
+fn a_save_hands_the_kept_scene_state_to_the_restarted_host() {
+    let f = fixture();
+    let prints = f.supervisor.reload_local_apps(&Default::default());
+    f.install("local/spy");
+    f.mount(
+        "m1",
+        "local/spy",
+        "cmux.section/1",
+        json!({ "keep": { "scroll": 120, "open": ["row-2"] } }),
+    );
+    let many: serde_json::Map<String, Value> =
+        (0..300).map(|i| (format!("k{i}"), json!(1))).collect();
+    f.mount("m2", "local/spy", "cmux.section/1", json!({ "keep": Value::Object(many) }));
+    let messages = |f: &Fixture| -> Vec<String> {
+        f.supervisor.logs(CLIENT, "local/spy", false)["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["message"].as_str().map(String::from))
+            .collect()
+    };
+    assert!(messages(&f).iter().any(|m| m.contains("256 key cap")), "{:?}", messages(&f));
+    save_spy_version(&f.state, "1.0.1");
+    f.supervisor.reload_local_apps(&prints);
+    f.wait("the remount's scene", |e| {
+        e["event"] == "apps-scene" && e["mount_id"] == "m1" && e["ops"][0]["op"] == "create"
+    });
+    let lines = messages(&f);
+    let line =
+        lines.iter().find(|m| m.starts_with("init-state ")).unwrap_or_else(|| panic!("{lines:?}"));
+    let kept: Value = serde_json::from_str(line.trim_start_matches("init-state ")).unwrap();
+    assert_eq!(kept, json!({ "scroll": 120, "open": ["row-2"] }), "{line}");
 }

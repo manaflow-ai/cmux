@@ -38,9 +38,12 @@
 //! what the classes above send never waits behind it in the path either.
 //! Its backlog waits here, behind them. An interactive connection is never
 //! held.
+//!
+//! Ranks between bulk connections ([`Pacer::set_port_rank`], off unless a
+//! caller sets them): see [`ranks`].
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -48,6 +51,16 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::delay_window::DelayWindow;
+
+#[path = "pacing_outage.rs"]
+mod outage;
+#[path = "pacing_ranks.rs"]
+mod ranks;
+#[cfg(test)]
+use ranks::LINGER;
+pub(crate) use ranks::STARVE_AFTER;
+pub use ranks::{ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, STRICT_RANKS, UNRANKED};
+use ranks::{GUARD_MAX, GuardShare, Holders, VTIME_SCALE, rank_of, weight_of};
 
 /// Pacing gain over the measured rate (the usual slow-start pacing ratio).
 const GAIN: f64 = 2.0;
@@ -236,6 +249,8 @@ struct Connection {
     /// Highest sequence end the stack emitted, and highest that left.
     snd_emitted: Option<u32>,
     snd_max: Option<u32>,
+    /// `snd_emitted` when an outage ended ([`Connection::mark_recovery`]).
+    recover_to: Option<u32>,
     snd_una: Option<u32>,
     /// The window the peer advertised with its latest `snd_una`.
     una_window: Option<u16>,
@@ -257,14 +272,27 @@ struct Connection {
     /// [`Pacer::pop_held_ack`]).
     ack_out: Option<(u32, u16)>,
     ack_left: Option<u32>,
+    /// Its place among the bulk connections ([`Pacer::set_port_rank`]); lower goes first.
+    rank: u8,
+    /// When data last left on it (its creation before any did).
+    data_left: Instant,
+    /// When more than [`INTERACTIVE_QUEUE`] packets last waited here ([`ranks::LINGER`]).
+    backlog: Option<Instant>,
+    /// Its bytes sent over its weight, for a rank past [`STRICT_RANKS`].
+    vtime: u64,
 }
 
 impl Connection {
     fn new(now: Instant) -> Self {
         Self {
+            rank: UNRANKED,
+            data_left: now,
+            backlog: None,
+            vtime: 0,
             queue: VecDeque::new(),
             next_free: now,
             snd_emitted: None,
+            recover_to: None,
             snd_max: None,
             snd_una: None,
             una_window: None,
@@ -303,13 +331,16 @@ impl Connection {
         if self.interactive() {
             return true;
         }
-        let Some(head) = self.queue.front().and_then(|packet| segment(packet)) else {
-            return true;
-        };
-        let end = head.seq.wrapping_add(head.len);
-        let fresh = head.len > 0 && self.snd_max.is_none_or(|max| after(end, max));
+        let Some(head) = self.fresh_head() else { return true };
         let flight = self.wire_flight();
-        !fresh || flight == 0 || flight.saturating_add(head.len) <= window
+        flight == 0 || flight.saturating_add(head) <= window
+    }
+
+    /// The length of the queue's head when it is fresh data (never on the wire before).
+    fn fresh_head(&self) -> Option<u32> {
+        let head = self.queue.front().and_then(|packet| segment(packet))?;
+        let end = head.seq.wrapping_add(head.len);
+        (head.len > 0 && self.snd_max.is_none_or(|max| after(end, max))).then_some(head.len)
     }
 
     /// Whether the connection is interactive now (see `INTERACTIVE_QUEUE`).
@@ -342,6 +373,7 @@ impl Connection {
     fn sent(&mut self, segment: &Segment, len: usize, now: Instant) {
         self.last_seen = now;
         if segment.len > 0 {
+            self.data_left = now;
             let end = segment.seq.wrapping_add(segment.len);
             if self.snd_max.is_none_or(|max| after(end, max)) {
                 self.snd_max = Some(end);
@@ -371,6 +403,7 @@ impl Connection {
     /// [`opens_again`]). The smoothed RTT is kept: same path.
     fn restart(&mut self) {
         self.snd_emitted = None;
+        self.recover_to = None;
         self.snd_max = None;
         self.snd_una = None;
         self.una_window = None;
@@ -411,11 +444,13 @@ impl Connection {
     /// ends wait on each other and only retransmissions move (the
     /// upload-under-duress stall: smoltcp ignores a retransmission below
     /// its window and the ACK it carries, and the link times out).
-    fn ack_held(&self, now: Instant) -> bool {
+    fn ack_held(&self, now: Instant, holders: Holders) -> bool {
         let Some((ack, _)) = self.ack_out else { return false };
         !self.queue.is_empty()
             && self.ack_left.is_none_or(|left| after(ack, left))
-            && (!self.window_open() || self.next_free > now + MAX_ACK_HOLD)
+            && (!self.window_open()
+                || self.next_free > now + MAX_ACK_HOLD
+                || self.outranked(holders, now))
     }
 
     /// Bring a departing segment's ACK and window up to the newest the stack
@@ -579,12 +614,22 @@ pub(crate) struct Pacer {
     bulk_lead: i64,
     /// Packets from the TCP stack (connection queues and `other`).
     queued: usize,
-    /// Segments the stack sent again (lost, or so TCP thinks) since the last
-    /// [`Pacer::take_resent`]; a keepalive is not one.
-    resent: u64,
+    /// Segments the stack sent again (lost, or so TCP thinks) and not yet
+    /// taken by [`Pacer::take_loss_resent`]; a keepalive is not one.
+    resent: outage::Resends,
     /// The stack was told the path changed (see [`Pacer::path_changed`]):
     /// what it sends again now is forced, not lost.
     forced: bool,
+    /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
+    /// is [`UNRANKED`], and nothing is held for rank.
+    port_ranks: Vec<(u16, u8)>,
+    /// The virtual time of the weighted connection that sent last: where one that had
+    /// nothing to send starts from.
+    vclock: u64,
+    /// Bytes banked for the strict ranks a strict rank past [`ABSOLUTE_RANKS`] holds.
+    guard: u64,
+    /// The share those bytes are banked at ([`GUARD_SHARE_PERCENT`]).
+    guard_share: GuardShare,
 }
 
 impl Pacer {
@@ -623,8 +668,34 @@ impl Pacer {
         out
     }
 
+    /// Test support: the delay window's base delay of the connection from
+    /// port `local` to port `remote`.
+    #[cfg(test)]
+    pub(crate) fn delay_base(&self, local: u16, remote: u16) -> Option<Duration> {
+        self.connections
+            .iter()
+            .find(|(flow, _)| flow.1 == local && flow.3 == remote)
+            .and_then(|(_, connection)| connection.delay.base())
+    }
+
     pub(crate) fn has_room(&self) -> bool {
         self.queued < MAX_QUEUED
+    }
+
+    /// Fresh bytes of the connection from `local` to `remote` that the stack
+    /// emitted and that still wait here, held by the pace or the delay
+    /// window. To smoltcp they are sent; to a frame written after them they
+    /// are a queue like its socket's unsent bytes ([`crate::send_gate`]).
+    pub(crate) fn held(&self, local: SocketAddr, remote: SocketAddr) -> usize {
+        let flow = (local.ip(), local.port(), remote.ip(), remote.port());
+        self.connections
+            .get(&flow)
+            .and_then(|connection| {
+                let emitted = connection.snd_emitted?;
+                let left = connection.snd_max?;
+                after(emitted, left).then(|| emitted.wrapping_sub(left) as usize)
+            })
+            .unwrap_or(0)
     }
 
     /// The peer was silent and is heard again (a parked phone woke, a
@@ -718,7 +789,17 @@ impl Pacer {
                     || now.saturating_duration_since(connection.last_seen) < FORGET_AFTER
             });
         }
-        let connection = self.connections.entry(flow).or_insert_with(|| Connection::new(now));
+        let rank = rank_of(&self.port_ranks, flow.1, flow.3);
+        let vclock = self.vclock;
+        let connection = self.connections.entry(flow).or_insert_with(|| {
+            let mut connection = Connection::new(now);
+            connection.rank = rank;
+            connection
+        });
+        // One that had no backlog banks no credit for the time it sent nothing.
+        if connection.queue.is_empty() || connection.interactive() {
+            connection.vtime = connection.vtime.max(vclock);
+        }
         if opens_again(&segment, connection.snd_emitted) {
             connection.restart();
         }
@@ -732,8 +813,10 @@ impl Pacer {
             && segment.len > 0
             && connection.snd_una.is_some_and(|una| after(end, una))
         {
-            self.resent += 1;
             connection.delay.resent();
+            if !self.resent.recovering(now, connection.timeout()) {
+                self.resent.count(now);
+            }
         }
         // Everything but fresh data goes ahead of the fresh data queued here
         // (TCP takes it in any order): the delay window holds that data until
@@ -765,16 +848,32 @@ impl Pacer {
             return fresh;
         }
         connection.queue.push_back(packet);
+        if connection.queue.len() > INTERACTIVE_QUEUE {
+            connection.backlog = Some(now);
+        }
         fresh
     }
 
     /// Until [`Pacer::path_settled`], segments sent again are not counted
-    /// in [`Pacer::take_resent`]: the stack resends what is in flight because
+    /// in [`Pacer::take_loss_resent`]: the stack resends what is in flight because
     /// it was told the path changed (or a silence ended), not because the
     /// segments were lost. Counted, an idle link whose ends send at the same
     /// moment took it as loss and turned ultra mode's Auto on.
-    pub(crate) fn path_changed(&mut self) {
+    ///
+    /// On another route (`route`) each connection's delay window starts
+    /// over too: its base delay was the old route's
+    /// ([`DelayWindow::path_changed`]). A silence that ended on the same
+    /// route keeps it.
+    pub(crate) fn path_changed(&mut self, route: bool, now: Instant) {
         self.forced = true;
+        let mut open = 0;
+        for connection in self.connections.values_mut() {
+            open += u32::from(connection.mark_recovery());
+            if route {
+                connection.delay.path_changed();
+            }
+        }
+        self.resent.path_back(now, open);
     }
 
     /// The resends forced by [`Pacer::path_changed`] were pushed.
@@ -782,9 +881,10 @@ impl Pacer {
         self.forced = false;
     }
 
-    /// Segments sent again since the last call (for ultra mode's Auto).
-    pub(crate) fn take_resent(&mut self) -> u64 {
-        std::mem::take(&mut self.resent)
+    /// Segments sent again since the last call that were loss (for ultra mode's Auto), not
+    /// an outage's ([`outage`]). `heard`: when the peer's last data arrived.
+    pub(crate) fn take_loss_resent(&mut self, heard: Option<Instant>) -> u64 {
+        self.resent.take(heard)
     }
 
     /// A packet the stack received: its ACK feeds the sending connection.
@@ -802,6 +902,9 @@ impl Pacer {
         }
         if let Some(ack) = segment.ack {
             connection.acked(ack, segment.seq, segment.window, now);
+            if connection.recovered() {
+                self.resent.recovered(now);
+            }
         }
         let end = segment.seq.wrapping_add(segment.len);
         let fresh = segment.len > 0 && connection.rcv_max.is_none_or(|max| after(end, max));
@@ -911,13 +1014,22 @@ impl Pacer {
         }
         let bulk_free = self.bulk_next_free.filter(|_| !self.bulk.is_empty());
         let full = !self.has_room();
+        let holders = self.holders(now);
         let earliest = self
             .connections
             .values()
             // One the window holds waits for an ACK, not a time (unless the
             // pacer is full; see `pop_connection`).
             .filter(|connection| !connection.queue.is_empty() && (full || connection.window_open()))
-            .map(|connection| connection.next_free)
+            // One a better rank holds waits for its one packet of the starve rule (or for
+            // the better one's backlog to leave, which is a pop).
+            .map(|connection| {
+                if !full && connection.outranked(holders, now) {
+                    connection.next_free.max(connection.data_left + STARVE_AFTER)
+                } else {
+                    connection.next_free
+                }
+            })
             .chain(bulk_free)
             .min();
         earliest.map_or(Ok(None), Err)
@@ -975,6 +1087,7 @@ impl Pacer {
     /// sat at 4096 packets with nothing leaving for 60 s).
     fn pop_connection(&mut self, now: Instant, interactive: bool) -> Option<Vec<u8>> {
         let full = !self.has_room();
+        let holders = if interactive { Holders::default() } else { self.holders(now) };
         let flow = self
             .connections
             .iter()
@@ -982,12 +1095,43 @@ impl Pacer {
                 !connection.queue.is_empty()
                     && connection.interactive() == interactive
                     && connection.next_free <= now
-                    && (full || connection.window_open())
+                    && (full || (connection.window_open() && !connection.outranked(holders, now)))
             })
-            .min_by_key(|(_, connection)| connection.queue.len())
+            // One its rank holds that may leave all the same (the starve rule, or a head
+            // that is not fresh data) goes first: it is one packet. Then the strict ranks in
+            // order, then the weighted ones by virtual time, then the shortest queue.
+            // One on the guard goes before the rank that holds it: its share is banked.
+            .min_by_key(|(_, connection)| {
+                let tier = connection.rank.min(STRICT_RANKS.saturating_add(1));
+                let vtime = if connection.rank > STRICT_RANKS { connection.vtime } else { 0 };
+                let first = connection.held_by(holders) || connection.on_guard(holders);
+                (!first, tier, vtime, connection.queue.len())
+            })
             .map(|(flow, _)| *flow)?;
+        let ranked = !self.port_ranks.is_empty();
         let connection = self.connections.get_mut(&flow)?;
+        let on_guard = connection.on_guard(holders);
         let mut packet = connection.queue.pop_front()?;
+        if on_guard {
+            self.guard = self.guard.saturating_sub(packet.len() as u64);
+        } else if !interactive
+            && holders.strict == Some(connection.rank)
+            && connection.rank > ABSOLUTE_RANKS
+        {
+            // What the holder sends banks the held strict ranks their part; with none
+            // waiting nothing is banked.
+            self.guard = if holders.strict_waits {
+                (self.guard + self.guard_share.banked(packet.len() as u64)).min(GUARD_MAX)
+            } else {
+                0
+            };
+        }
+        if ranked && !interactive && connection.rank > STRICT_RANKS {
+            self.vclock = connection.vtime;
+            connection.vtime = connection
+                .vtime
+                .saturating_add(packet.len() as u64 * VTIME_SCALE / weight_of(connection.rank));
+        }
         // Only packets `segment` parsed are queued on a connection.
         if let Some(segment) = segment(&packet) {
             connection.sent(&segment, packet.len(), now);
@@ -1001,8 +1145,16 @@ impl Pacer {
     /// that cannot leave soon ([`Connection::ack_held`]); it leaves with
     /// the interactive class, unpaced (one per new ACK).
     fn pop_held_ack(&mut self, now: Instant) -> Option<Vec<u8>> {
+        let holders = self.holders(now);
         let connection =
-            self.connections.values_mut().find(|connection| connection.ack_held(now))?;
+            self.connections.values_mut().find(|connection| connection.ack_held(now, holders))?;
         connection.held_ack()
     }
 }
+
+#[cfg(test)]
+#[path = "pacing_outage_tests.rs"]
+mod outage_tests;
+#[cfg(test)]
+#[path = "pacing_rank_tests.rs"]
+mod rank_tests;

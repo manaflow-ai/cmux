@@ -8,7 +8,7 @@ legacy-identity requirement is a dispatch-time variable.
 
 - check-nightly-webviews runs the gating webview checks on the exact build commit beside the app build, and
   publish-nightly's Final publication gate refuses a build without them green (scripts/ci/nightly_publish_guard.py
-  webview-verdict).
+  webview-verdict) when NIGHTLY_COMPONENT_GATES is block; otherwise it publishes with a "Nightly stale part" warning.
 - .github/nightly-known-bad.json, read live from feat-cmux-next, holds a build whose commit contains a listed bad
   commit without its fix, in publish-nightly, before anything is uploaded.
   Held is not failed; an unreadable list publishes with a warning.
@@ -115,6 +115,8 @@ class KnownBadCommandTests(unittest.TestCase):
         (self.work / "list.json").write_text(json.dumps(
             {"pairs": [{"bad": self.commits["bad"], "fix": self.commits["fix"], "note": "test"}]}))
 
+    extra_env: dict = {}
+
     def tearDown(self):
         self.temp.cleanup()
 
@@ -122,14 +124,15 @@ class KnownBadCommandTests(unittest.TestCase):
         output = self.work / "output"
         output.write_text("")
         env = dict(os.environ, NIGHTLY_KNOWN_BAD_GIT_URL=f"file://{self.repo}", GITHUB_STEP_SUMMARY=str(self.work / "summary"),
-                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}")
+                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}", NIGHTLY_KNOWN_BAD_GIT_DIRS="")
+        env.update(self.extra_env)
         (self.work / "nogh").mkdir(exist_ok=True)
         fake = self.work / "nogh" / "gh"
         fake.write_text("#!/bin/sh\necho 'HTTP 503' >&2\nexit 1\n")
         fake.chmod(0o755)
         result = subprocess.run([sys.executable, str(GUARD), "known-bad", "--repo", "o/r", "--sha", sha,
                                  "--list-file", list_file or str(self.work / "list.json"), "--github-output", str(output)],
-                                env=env, capture_output=True, text=True)
+                                env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
 
     def test_a_tree_between_bad_and_fix_is_held(self):
@@ -145,6 +148,25 @@ class KnownBadCommandTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(out["skip"], "false", result.stdout)
 
+    def test_a_local_history_answers_without_a_fetch(self):
+        # No reachable URL: only the local repository can answer, as the host's mirror does.
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_URL": "file:///nonexistent", "NIGHTLY_KNOWN_BAD_GIT_DIRS": f"/nonexistent:{self.repo}"}
+        for name, skip in (("between", "true"), ("fix", "false"), ("base", "false")):
+            with self.subTest(name=name):
+                result, out = self.run_guard(self.commits[name])
+                self.assertEqual(out["skip"], skip, result.stdout)
+                self.assertNotIn("::warning", result.stdout)
+        self.assertTrue((self.repo / ".git").is_dir())
+
+    def test_a_local_history_missing_a_commit_or_shallow_is_skipped(self):
+        shallow = self.work / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo}", str(shallow)], check=True)
+        other = self.work / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_DIRS": f"{shallow}:{other}"}
+        result, out = self.run_guard(self.commits["between"])
+        self.assertEqual(out["skip"], "true", result.stdout)
+
     def test_an_unreadable_list_publishes_with_a_warning(self):
         result, out = self.run_guard(self.commits["between"], list_file=str(self.work / "missing.json"))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -157,7 +179,7 @@ class KnownBadCommandTests(unittest.TestCase):
         env = dict(os.environ, PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}", NIGHTLY_KNOWN_BAD_LIST_FILE="")
         self.run_guard(self.commits["between"])  # makes the fake gh
         result = subprocess.run([sys.executable, str(GUARD), "known-bad", "--repo", "o/r", "--sha", self.commits["between"],
-                                 "--github-output", str(output)], env=env, capture_output=True, text=True)
+                                 "--github-output", str(output)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skip=false", output.read_text())
         self.assertIn("known-bad list unreadable", result.stdout)
@@ -259,7 +281,7 @@ class GateTests(unittest.TestCase):
                        SHELF_CHECK=shelf, SHELF_CHECK_SHA=shelf_sha,
                        NIGHTLY_COMPONENT_GATES=gates,
                        NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "list.json"), NIGHTLY_KNOWN_BAD_GIT_URL="")
-            result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             result.output = dict(l.split("=", 1) for l in output.read_text().splitlines() if "=" in l)  # type: ignore[attr-defined]
             return result
 
@@ -344,12 +366,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         shelf = job["steps"][step_index(job, "Every Discover listing installs and shows something, on the build commit")]
         self.assertIn("scripts/ci/app-store-shelf-check.sh", shelf["run"])
+        self.assertTrue(shelf["continue-on-error"], "a shelf red is advisory and must not fail the nightly")
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", job["outputs"]["sha"])
+        self.assertEqual(job["outputs"]["red"], "${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}")
         # The App Store shelf workflow runs the same script, so the PR check and the nightly gate never drift.
         shelf_workflow = (ROOT / ".github/workflows/app-store-shelf.yml").read_text()
         self.assertIn("bash scripts/ci/app-store-shelf-check.sh", shelf_workflow)
         script = (ROOT / "scripts/ci/app-store-shelf-check.sh").read_text()
-        for test in ("every_shipped_store_listing_installs_and_has_something_to_open",
+        for test in ("every_shipped_store_listing_has_an_open_target_or_working_setting_switch",
                      "a_command_only_store_listing_has_nothing_to_open_after_install"):
             self.assertIn(test, script)
 
@@ -364,7 +388,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("shelf-verdict", gate)
         report = jobs()["report-nightly-shelf-red"]
         self.assertIn("check-nightly-app-store-shelf", report["needs"])
-        self.assertIn("needs.check-nightly-app-store-shelf.result == 'failure'", report["if"])
+        self.assertIn("needs.check-nightly-app-store-shelf.outputs.red == 'true'", report["if"])
+        self.assertNotIn("needs.check-nightly-app-store-shelf.result", report["if"])
 
     def test_the_legacy_order_step_skips_a_held_build(self):
         script = ROOT / "scripts/ci/nightly-steps/legacy-identity-publish-skip-published.sh"
@@ -372,10 +397,103 @@ class WorkflowTests(unittest.TestCase):
             output = Path(temp) / "output"
             env = dict(os.environ, KNOWN_BAD="true", NIGHTLY_BUILD="4900101", GITHUB_OUTPUT=str(output),
                        GITHUB_STEP_SUMMARY=str(Path(temp) / "summary"), NIGHTLY_NEXT_LEGACY_FEED_BASE="http://127.0.0.1:9")
-            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_text(), "skip=true\n")
 
+    def test_the_writer_read_retries_a_transient_error_but_not_a_refusal(self):
+        script = ROOT / "scripts/ci/nightly-steps/publish-final-gate.sh"
+
+        def run(fake_gh: str):
+            with tempfile.TemporaryDirectory() as temp:
+                bin_dir = Path(temp) / "bin"
+                bin_dir.mkdir()
+                gh = bin_dir / "gh"
+                gh.write_text("#!/usr/bin/env bash\n" + fake_gh.replace("@T", temp))
+                gh.chmod(0o755)
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next", WRITER_TOKEN="t",
+                           RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(Path(temp) / "out"),
+                           GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"), SOURCE="own", NIGHTLY_BUILD="1",
+                           BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0 0")
+                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                out = Path(temp) / "out"
+                calls = Path(temp) / "calls"
+                return result, out.read_text() if out.exists() else "", len(calls.read_text().split()) if calls.exists() else 0
+
+        # Two TLS timeouts, then the value "linux": the read recovers and the gate stands down for the writer.
+        result, out, calls = run('echo x >> @T/calls\nif [ "$(wc -w < @T/calls)" -le 2 ]; then echo "net/http: TLS handshake timeout" >&2; exit 1; fi\necho linux\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, 3)
+        self.assertNotIn("unreadable", out)
+        # Always timing out: refused as unreadable once the bound (three reads) is spent.
+        result, out, calls = run('echo x >> @T/calls; echo "net/http: TLS handshake timeout" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 3)
+        # A 403 is an answer, not a flake: refused at once, with no second read.
+        result, out, calls = run('echo x >> @T/calls; echo "HTTP 403" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 1)
+
+
+    def test_writer_switch_reader_hook_short_circuits_and_falls_back_on_exit_3(self):
+        script = ROOT / "scripts/ci/nightly-steps/publish-final-gate.sh"
+
+        with tempfile.TemporaryDirectory() as temp:
+            hook = Path(temp) / "switch-reader"
+            hook.write_text("#!/usr/bin/env bash\nif [ \"$1\" = read ] && [ \"$2\" = writer ]; then echo linux; exit 0; fi\nexit 1\n")
+            hook.chmod(0o755)
+            bin_dir = Path(temp) / "bin"
+            bin_dir.mkdir()
+            calls = Path(temp) / "gh-calls"
+            gh = bin_dir / "gh"
+            gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\nexit 1\n")
+            gh.chmod(0o755)
+            out_file = Path(temp) / "out"
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next",
+                       NIGHTLY_NEXT_SWITCH_READER=str(hook), RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r",
+                       GITHUB_OUTPUT=str(out_file), GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"),
+                       SOURCE="own", NIGHTLY_BUILD="1", BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0")
+            env.pop("WRITER_TOKEN", None)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out_file.read_text(), "refused=true\n")
+            self.assertIn("Publication stood down", result.stdout)
+            self.assertFalse(calls.exists())
+
+            # Exit 3 from hook falls back cleanly to WRITER_TOKEN + gh api.
+            hook.write_text("#!/usr/bin/env bash\nexit 3\n")
+            gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\necho linux\n")
+            out_file.unlink()
+            env["WRITER_TOKEN"] = "t"
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out_file.read_text(), "refused=true\n")
+            self.assertIn("Publication stood down", result.stdout)
+            self.assertTrue(calls.exists())
+
+    def test_read_list_prefers_local_git_mirror(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "mirror"
+            subprocess.run(["git", "init", "-b", "feat-cmux-next", str(repo)],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["git", "-C", str(repo), "config", "maintenance.auto", "false"],
+                           check=True, capture_output=True, timeout=30)
+            (repo / ".github").mkdir()
+            payload = '{"bad": []}\n'
+            (repo / ".github/nightly-known-bad.json").write_text(payload)
+            subprocess.run(["git", "-C", str(repo), "add", ".github/nightly-known-bad.json"],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-m", "init"], check=True, capture_output=True, timeout=30)
+            old = os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS")
+            os.environ["NIGHTLY_KNOWN_BAD_GIT_DIRS"] = str(repo)
+            try:
+                self.assertEqual(guard.read_list("o/r", "feat-cmux-next", ".github/nightly-known-bad.json"), payload)
+            finally:
+                if old is None:
+                    os.environ.pop("NIGHTLY_KNOWN_BAD_GIT_DIRS", None)
+                else:
+                    os.environ["NIGHTLY_KNOWN_BAD_GIT_DIRS"] = old
 
 if __name__ == "__main__":
     unittest.main()

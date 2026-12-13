@@ -1,7 +1,6 @@
 //! Dynamic machine catalog backed by a versioned external provider.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-#[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -183,8 +182,7 @@ impl ProviderNoticeIdentity {
                     let state_root = state_root.as_deref().ok_or_else(|| {
                         anyhow::anyhow!("cannot determine durable state directory").context(message)
                     })?;
-                    let acquired =
-                        crate::provider_notice_identity::acquire(state_root).map_err(|error| {
+                    let acquired = acquire_notice_identity_lease(state_root).map_err(|error| {
                             let message = if error
                                 .downcast_ref::<crate::provider_notice_identity::ProviderNoticeIdentityInUse>()
                                 .is_some()
@@ -213,6 +211,33 @@ impl ProviderNoticeIdentity {
             Self::Persisted { lease, .. } => lease.as_ref().map(|identity| identity.consumer_id()),
         }
     }
+}
+
+/// How long a connection waits for another runtime's notice identity lease:
+/// a runtime of this process that is shutting down (a reconnect, a provider
+/// switch) drops its lease within moments, so that race is waited out; a
+/// lease that another live window holds stays refused.
+const NOTICE_IDENTITY_LEASE_PATIENCE: Duration = Duration::from_millis(1500);
+
+fn acquire_notice_identity_lease(
+    state_root: &Path,
+) -> anyhow::Result<crate::provider_notice_identity::ProviderNoticeIdentityLease> {
+    use cmux_tui_core::retry::{Attempt, Patience};
+    Patience::new("the machine provider connection", NOTICE_IDENTITY_LEASE_PATIENCE)
+        .quiet()
+        .spaced(Duration::from_millis(25), Duration::from_millis(250))
+        .run(|| {
+            crate::provider_notice_identity::acquire(state_root).map_err(|error| {
+                if error
+                    .downcast_ref::<crate::provider_notice_identity::ProviderNoticeIdentityInUse>()
+                    .is_some()
+                {
+                    Attempt::Retry(error)
+                } else {
+                    Attempt::Fail(error)
+                }
+            })
+        })
 }
 
 /// Owns the provider control connection and stable process-local machine keys.
@@ -659,8 +684,13 @@ impl ProviderMachineRuntime {
             });
             scope_matches && machine_matches
         });
-        let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(&self.client, &snapshot)?;
-        let workspace_snapshot = load_workspace_snapshot(&self.client, &snapshot)?;
+        let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(
+            &self.client,
+            &snapshot,
+            Some(&self.machine_lifecycle_snapshot),
+        )?;
+        let workspace_snapshot =
+            load_workspace_snapshot(&self.client, &snapshot, self.workspace_snapshot.as_ref())?;
         self.snapshot = snapshot;
         self.machine_lifecycle_snapshot = machine_lifecycle_snapshot;
         self.workspace_snapshot = workspace_snapshot;
@@ -721,14 +751,17 @@ impl ProviderMachineRuntime {
                     workspace_snapshot: self.workspace_snapshot.clone(),
                 };
                 self.snapshot.selected_machine_id = Some(machine_id);
-                self.workspace_snapshot =
-                    match load_workspace_snapshot(&self.client, &self.snapshot) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => {
-                            self.restore_selection(rollback);
-                            return Err(error);
-                        }
-                    };
+                self.workspace_snapshot = match load_workspace_snapshot(
+                    &self.client,
+                    &self.snapshot,
+                    self.workspace_snapshot.as_ref(),
+                ) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        self.restore_selection(rollback);
+                        return Err(error);
+                    }
+                };
                 let (session, label, open, reused) = match self.open_selected_candidate() {
                     Ok(candidate) => candidate,
                     Err(error) => {
@@ -940,6 +973,7 @@ impl ProviderMachineRuntime {
                             runtime.workspace_snapshot = load_workspace_snapshot(
                                 &runtime.client,
                                 &runtime.snapshot,
+                                runtime.workspace_snapshot.as_ref(),
                             )?;
                         }
                         crate::client_log::info(
@@ -1247,8 +1281,8 @@ impl ProviderMachineRuntime {
             (initial_machine_lifecycle, initial_workspace)
         } else {
             (
-                load_machine_lifecycle_snapshot(&client, &snapshot)?,
-                load_workspace_snapshot(&client, &snapshot)?,
+                load_machine_lifecycle_snapshot(&client, &snapshot, None)?,
+                load_workspace_snapshot(&client, &snapshot, None)?,
             )
         };
         let selection_applied = if let Some(intent) = self.accepted_selection.as_ref() {
@@ -1786,7 +1820,7 @@ fn connect_client(
     let client_descriptor = protocol::ClientDescriptor {
         name: "cmux-tui".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        supported_versions: vec![protocol::PROTOCOL_VERSION],
+        supported_versions: protocol::ProtocolRange::OURS.versions(),
     };
     let (client, _hello) =
         ProviderClient::connect_authenticated_with(connector, client_descriptor)?;
@@ -1795,8 +1829,8 @@ fn connect_client(
         client.subscribe_notices(consumer_id)?;
     }
     let snapshot = client.snapshot(None)?;
-    let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(&client, &snapshot)?;
-    let workspace_snapshot = load_workspace_snapshot(&client, &snapshot)?;
+    let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(&client, &snapshot, None)?;
+    let workspace_snapshot = load_workspace_snapshot(&client, &snapshot, None)?;
     Ok((client, snapshot, machine_lifecycle_snapshot, workspace_snapshot))
 }
 
@@ -1844,6 +1878,7 @@ fn reconcile_snapshot_selection(
 fn load_machine_lifecycle_snapshot(
     client: &ProviderClient,
     snapshot: &protocol::SnapshotResult,
+    previous: Option<&protocol::MachineLifecycleSnapshotResult>,
 ) -> anyhow::Result<protocol::MachineLifecycleSnapshotResult> {
     if !client.supports_capability(protocol::MACHINE_LIFECYCLE_CAPABILITY)? {
         return Ok(protocol::MachineLifecycleSnapshotResult {
@@ -1852,12 +1887,18 @@ fn load_machine_lifecycle_snapshot(
             machines: Vec::new(),
         });
     }
-    client.machine_lifecycle_snapshot(snapshot.selected_scope_id.clone(), None).map_err(Into::into)
+    let known_revision = previous
+        .filter(|previous| previous.scope_id == snapshot.selected_scope_id)
+        .map(|previous| previous.revision);
+    client
+        .machine_lifecycle_snapshot(snapshot.selected_scope_id.clone(), known_revision)
+        .map_err(Into::into)
 }
 
 fn load_workspace_snapshot(
     client: &ProviderClient,
     snapshot: &protocol::SnapshotResult,
+    previous: Option<&protocol::WorkspaceSnapshotResult>,
 ) -> anyhow::Result<Option<protocol::WorkspaceSnapshotResult>> {
     if !client.supports_capability(protocol::WORKSPACE_LIFECYCLE_CAPABILITY)? {
         return Ok(None);
@@ -1871,7 +1912,10 @@ fn load_workspace_snapshot(
     if !matches!(machine.workspace_create, protocol::WorkspaceCreatePolicy::Provider { .. }) {
         return Ok(None);
     }
-    client.workspace_snapshot(machine_id.clone(), None).map(Some).map_err(Into::into)
+    let known_revision = previous
+        .filter(|previous| previous.machine_id == *machine_id)
+        .map(|previous| previous.revision);
+    client.workspace_snapshot(machine_id.clone(), known_revision).map(Some).map_err(Into::into)
 }
 
 impl Drop for ProviderMachineRuntime {

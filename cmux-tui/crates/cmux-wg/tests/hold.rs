@@ -17,8 +17,20 @@ const PHONE: &str = "192.0.2.100:51820";
 const MAC: &str = "192.0.2.101:51820";
 /// Where the Mac moves to after a network change.
 const MAC_MOVED: &str = "192.0.2.102:51820";
-/// Not the link port: these connections have the 60 s user timeout.
-const PORT: u16 = 7420;
+/// Not a link port (`LINK_PORTS`: 4100 and the phone link's own ports, 10 min):
+/// these connections have the 60 s user timeout, which is what a hold lifts.
+const PORT: u16 = 7000;
+
+/// The tests below that say "60 s user timeout" are only about it on a port
+/// outside `LINK_PORTS`. 7420 became a link port (10 min) in #70609 while
+/// this file still dialed it, and the unheld test failed from then on.
+#[test]
+fn the_port_dialed_here_has_the_sixty_second_user_timeout() {
+    assert!(
+        !cmux_wg::LINK_PORTS.contains(&PORT),
+        "{PORT} is a link port: its connections outlive 60 s without any hold"
+    );
+}
 
 fn addr(text: &str) -> SocketAddr {
     text.parse().expect("literal address")
@@ -384,6 +396,48 @@ async fn a_connection_accepted_after_the_hold_is_held_too() {
     assert!(
         alive(&mut lane, &mut lane_accepted).await,
         "the late connection ended during the hold"
+    );
+    pair.phone.shutdown().await;
+    pair.mac.shutdown().await;
+}
+
+/// The Mac's last send before the park goes unanswered (the phone is
+/// already gone). boringtun starts a handshake when data it sent has heard
+/// nothing for 15 s, and a held tunnel's peer answers nothing on purpose:
+/// on a fresh session the held Mac must not retry handshakes at it. Real
+/// time, not paused: boringtun's timers read their own clock.
+#[tokio::test]
+async fn a_held_tunnel_does_not_rekey_after_an_unanswered_last_send() {
+    let mut pair = pair().await;
+    pair.sim.set_link(addr(PHONE), addr(MAC), link(true));
+    pair.accepted.write_all(b"unanswered").await.unwrap();
+    pair.dialed.write_all(b"unanswered").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    pair.mac.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
+    pair.phone.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
+    let sent = |sim: &SimNet| sim.sent_from(addr(MAC)) + sim.sent_from(addr(PHONE));
+    let before = sent(&pair.sim);
+    tokio::time::sleep(Duration::from_secs(22)).await;
+    let held = sent(&pair.sim) - before;
+    println!("unanswered last send: held 22 s: {held} datagrams");
+    assert_eq!(held, 0, "a held Mac retried a handshake at its suspended phone: {held} datagrams");
+
+    pair.sim.set_link(addr(PHONE), addr(MAC), link(false));
+    pair.phone.refresh().await.unwrap();
+    pair.mac.hold(None).await.unwrap();
+    pair.phone.hold(None).await.unwrap();
+    let mut late = [0u8; 10];
+    tokio::time::timeout(Duration::from_secs(10), pair.dialed.read_exact(&mut late))
+        .await
+        .expect("the held output arrives after the release")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), pair.accepted.read_exact(&mut late))
+        .await
+        .expect("the held input arrives after the release")
+        .unwrap();
+    assert!(
+        alive(&mut pair.dialed, &mut pair.accepted).await,
+        "the connection ended at the release"
     );
     pair.phone.shutdown().await;
     pair.mac.shutdown().await;

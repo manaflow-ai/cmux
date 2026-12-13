@@ -24,7 +24,7 @@ public final class FirstRunImportCardView: NSView {
     static let width: CGFloat = 360
 
     private let stack = NSStackView()
-    private let destination = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let destination = ThemedPopUpButton(frame: .zero, pullsDown: false)
     private var checkboxes: [ImportDataKind: NSButton] = [:]
     private let replaceLine = OnboardingLabel.make(OnboardingStrings.firstRunImportReplacesCookies,
                                                    font: Typography.system(size: TypeScale.caption), color: Palette.textSecondary, lines: 0)
@@ -53,7 +53,7 @@ public final class FirstRunImportCardView: NSView {
         stack.spacing = Metrics.space2
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let glass = Glass.makeSurface(.card, cornerRadius: Metrics.surfaceCornerRadius)
+        let glass = Glass.makeSurface(.card, cornerRadius: Metrics.buttonContainer(padding: 16).outerRadius)
         addSubview(glass)
         addSubview(stack)
         NSLayoutConstraint.activate([

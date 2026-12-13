@@ -75,6 +75,11 @@ pub struct Producer {
     history: VecDeque<Change>,
     history_cap: usize,
     store: BlobStore,
+    /// Each row's index by `tab_id` (RFD 0189: an observation finds its row
+    /// in one lookup, not a scan). Rebuilt on the next lookup after a close
+    /// or a reorder moved rows (`by_id_stale`); a new row adds itself.
+    by_id: HashMap<String, usize>,
+    by_id_stale: bool,
 }
 
 impl Producer {
@@ -95,7 +100,23 @@ impl Producer {
             history: VecDeque::new(),
             history_cap,
             store: BlobStore::new(recent_blob_cap),
+            by_id: HashMap::new(),
+            by_id_stale: false,
         }
+    }
+
+    /// The index of `tab_id`'s row, as `rows.iter().position` finds it.
+    fn index_of(&mut self, tab_id: &str) -> Option<usize> {
+        if self.by_id_stale {
+            self.by_id.clear();
+            for (i, row) in self.rows.iter().enumerate() {
+                self.by_id.entry(row.tab_id.clone()).or_insert(i);
+            }
+            self.by_id_stale = false;
+            #[cfg(test)]
+            tests_index::ROWS_VISITED.with(|c| c.set(c.get() + self.rows.len()));
+        }
+        self.by_id.get(tab_id).copied()
     }
 
     pub fn epoch(&self) -> &str {
@@ -122,7 +143,7 @@ impl Producer {
     /// rev). The same content again changes nothing, even with a newer
     /// `capturedAtMs`.
     pub fn observe(&mut self, obs: Observation) -> bool {
-        let index = self.rows.iter().position(|r| r.tab_id == obs.tab_id);
+        let index = self.index_of(&obs.tab_id);
         let old = index.and_then(|i| self.rows.get(i)).cloned();
         let old = old.as_ref();
         let new = self.row_for(old, obs);
@@ -140,7 +161,10 @@ impl Producer {
         let old_hashes: Vec<_> = old.map(|r| r.hashes().collect()).unwrap_or_default();
         match index.and_then(|i| self.rows.get_mut(i)) {
             Some(slot) => *slot = new.row,
-            None => self.rows.push(new.row),
+            None => {
+                self.by_id.insert(new.row.tab_id.clone(), self.rows.len());
+                self.rows.push(new.row);
+            }
         }
         for hash in old_hashes {
             self.store.release(hash);
@@ -159,6 +183,8 @@ impl Producer {
                 self.store.release(hash);
             }
         }
+        self.by_id.clear();
+        self.by_id_stale = false;
         self.epoch = epoch.into();
         self.rev = self.rev.saturating_add(1);
         self.oldest_base = self.rev;
@@ -167,10 +193,11 @@ impl Producer {
 
     /// Closes a tab. Returns false when no such tab is known.
     pub fn remove(&mut self, tab_id: &str) -> bool {
-        let Some(index) = self.rows.iter().position(|r| r.tab_id == tab_id) else {
+        let Some(index) = self.index_of(tab_id) else {
             return false;
         };
         let row = self.rows.remove(index);
+        self.by_id_stale = true;
         for hash in row.hashes() {
             self.store.release(hash);
         }
@@ -185,6 +212,7 @@ impl Producer {
         if !reorder(&mut self.rows, order) {
             return false;
         }
+        self.by_id_stale = true;
         self.record(Vec::new(), Vec::new(), true);
         true
     }
@@ -316,3 +344,7 @@ struct NewRow {
 #[cfg(test)]
 #[path = "producer_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "producer_index_tests.rs"]
+mod tests_index;

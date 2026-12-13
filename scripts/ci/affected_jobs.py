@@ -22,8 +22,10 @@ head's tree by scripts/ci/cargo_test_verdict.py's crate_inputs (the same graph t
 It never trades a test for speed. Every job runs when:
 
   - the event is not a pull request (a push to feat-cmux-next is the safety net: it runs everything), or the pull
-    request carries the full-ci label (with --full-ci-follows-graph, the label runs every job the change can affect,
-    the pull_request_skip ones too, and no job whose inputs it leaves as they are at the base);
+    request carries the full-ci label and changes more than CI and tooling files (scripts/ci/tooling_only.py: a
+    tooling-only change under full-ci routes by the graph like any other, so a job whose inputs it never touches
+    is skipped; with --full-ci-follows-graph, the label runs every job the change can affect, the
+    pull_request_skip ones too, and no job whose inputs it leaves as they are at the base);
   - there is no usable base, or git cannot list the change, or the graph cannot be read;
   - the change touches this router, its map, or what it reads the graph with (SELF);
   - a changed path under cmux-tui/ is in no Cargo package, is no job's input, and is not a Markdown file: a path
@@ -55,6 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_test_verdict  # noqa: E402
 import git_tree  # noqa: E402
+import tooling_only  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MAP = "scripts/ci/affected-jobs.json"
@@ -64,11 +67,15 @@ SELF = (
     MAP, "scripts/ci/affected_jobs.py", "scripts/ci/cargo_test_verdict.py", "scripts/ci/git_tree.py",
     "scripts/ci/affected_jobs_replay.py", "tests/test_ci_affected_jobs.py",
     "scripts/ci/tree_result.py", ".github/actions/tree-result/action.yml", "tests/test_ci_tree_result.py",
+    "scripts/ci/tooling_only.py",
 )
 FULL_LABEL = "full-ci"
-# The only base whose pull requests skip pull_request_skip jobs: its push runs them. A pull request into any other
-# base (main) runs them, since no push of its base would.
+# The bases whose pull requests skip pull_request_skip jobs: feat-cmux-next, whose push runs them, and branches stacked
+# toward it (feat-cmux-next-*, lane/*), which reach it through a pull request that skips them too, so the feat-cmux-next
+# push that lands the stack runs them. A pull request into any other base (main) runs them, since no push of its base
+# would; a lane/ branch that targets main runs them on its pull request into main.
 SKIP_BASE = "feat-cmux-next"
+SKIP_BASES = (SKIP_BASE, "lane/")
 
 # result_key's version: a change to what the key hashes bumps it, so no old green answers a new key.
 KEY_VERSION = "tree-result-v1"
@@ -125,7 +132,7 @@ class Route:
 # skips them, unless it carries the full-ci label; the push that lands it runs them (the safety net), and a red
 # there names the pull requests in its range. `check` holds each one to that: the job's `if:` carries PR_SKIP_IF,
 # its workflow starts on a feat-cmux-next push, and no job that needs it would be skipped with it.
-PR_SKIP_IF = "(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci'))"
+PR_SKIP_IF = "(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))"
 # A job that runs on a pull request only when its change touches the push paths: the workflow's `changes` job runs
 # cmux-tui-spec-changed.py, which reads the push trigger's own `paths:`, so the push covers every change it runs on.
 PUSH_PATHS_GATE = "needs.changes.outputs.run == 'true'"
@@ -243,7 +250,7 @@ def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: st
         jobs_here = jobs
     result = Route()
     for key in skipped_here:
-        result.pr_skip[key] = event != "pull_request" or not base_ref.startswith(SKIP_BASE) or FULL_LABEL in (labels or [])
+        result.pr_skip[key] = event != "pull_request" or not base_ref.startswith(SKIP_BASES) or FULL_LABEL in (labels or [])
 
     def everything(why: str) -> Route:
         result.everything = why
@@ -254,7 +261,7 @@ def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: st
 
     if event != "pull_request":
         return everything(f"a {event} runs every job (the safety net)")
-    if FULL_LABEL in (labels or []) and not full_ci_follows_graph:
+    if FULL_LABEL in (labels or []) and not full_ci_follows_graph and not tooling_only.tooling_only(changed):
         return everything(f"the {FULL_LABEL} label")
     if changed is None or tree is None:
         return everything("no usable base: the change cannot be listed")
@@ -358,10 +365,11 @@ def gate(root: Path, changed: list[str] | None, workflow: str, *, event: str = "
          full_ci_follows_graph: bool = False) -> tuple[bool, str]:
     """Whether the change needs the crate graph at all (`route` and `check` on a full checkout), and why. A pull
     request whose every changed path is outside gate_globs needs neither: every routed job of WORKFLOW is false and
-    `check` reads the same files as at the base (the feat-cmux-next push still runs both). Everything else (a push, the full-ci label, an unlistable change) needs it."""
+    `check` reads the same files as at the base (the feat-cmux-next push still runs both). Everything else (a push, the full-ci label on a change
+    that is not tooling-only, an unlistable change) needs it."""
     if event != "pull_request":
         return True, f"a {event} reads the graph"
-    if FULL_LABEL in (labels or []) and not full_ci_follows_graph:
+    if FULL_LABEL in (labels or []) and not full_ci_follows_graph and not tooling_only.tooling_only(changed):
         return True, f"the {FULL_LABEL} label"
     if changed is None:
         return True, "no usable base: the change cannot be listed"
@@ -406,6 +414,17 @@ def glob_matches(glob: str, path: str) -> bool:
 def output_key(job_id: str) -> str:
     """The router's $GITHUB_OUTPUT key for a job: its id with `-` as `_`, so `needs.X.outputs.KEY` reads it."""
     return job_id.replace("-", "_")
+
+
+# A step's `name:` is prose and an action's `path:` is where it writes (RFD 0284's `Lay ci-stable scripts/ci` step
+# downloads cmux-infra's scripts/ci into `path: scripts/ci`): neither is a file the job runs, so neither may make a
+# tree path an input. Reading them as references made every job that lays the overlay red at once (#78543).
+NOT_A_RUN_LINE = re.compile(r"^\s*(?:-\s+)?(?:name|path):")
+
+
+def command_lines(block: str) -> str:
+    """BLOCK without its step `name:` and action `path:` lines: the text whose paths are files the job runs."""
+    return "\n".join(line for line in block.splitlines() if not NOT_A_RUN_LINE.match(line))
 
 
 def job_block(text: str, job_id: str) -> str | None:
@@ -495,6 +514,10 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
 
 # A script or local action a job's steps run: an input of the job that its crates do not name.
 JOB_REFERENCE = re.compile(r"(?<![\w/.-])(?:\./)?((?:scripts|\.github/actions|\.github/scripts|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+STEP_START = re.compile(r"(?m)(?=^      - )")
+STEP_NAME = re.compile(r"(?m)^(?:      - |        )name:[^\n]*")
+DOWNLOAD_ARTIFACT = re.compile(r"(?m)^(?:      - |        )uses: actions/download-artifact@")
+DOWNLOAD_PATH = re.compile(r"(?m)^          path:[^\n]*")
 ROUTED_IF = "outputs.{key} != 'false'"
 # A job another router decides reads that router's output (Job.router_output).
 ROUTER_IF = "outputs.{key} == 'true'"
@@ -553,6 +576,25 @@ def tree_result_problems(job: Job, block: str) -> list[str]:
 
 
 BATCH_SHORT = "its post-merge batch suite's paths (.github/post-merge-batch.json)"
+
+
+def job_references(block: str) -> set[str]:
+    """Return source scripts and actions named by a job, excluding downloaded overlay paths."""
+    steps = STEP_START.split(block)
+    downloaded = set()
+    for step in steps:
+        if not DOWNLOAD_ARTIFACT.search(step):
+            continue
+        for line in DOWNLOAD_PATH.findall(step):
+            downloaded.add(line.split(":", 1)[1].strip().strip("'\"").rstrip("/"))
+
+    references = set()
+    for step in steps:
+        for named in JOB_REFERENCE.findall(STEP_NAME.sub("", step)):
+            if any(under(named, destination) for destination in downloaded):
+                continue
+            references.add(named)
+    return references
 
 
 def add_workflow_paths(text: str, event: str, globs: list[str]) -> str:
@@ -690,7 +732,7 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(set(JOB_REFERENCE.findall(block))):
+        for named in sorted(job_references(block)):
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
             if any(under(named, step) for step in job.routed_elsewhere):

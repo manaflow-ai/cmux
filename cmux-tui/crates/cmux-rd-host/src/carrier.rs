@@ -511,6 +511,22 @@ pub struct TurnSetup {
     pub addr: String,
     pub username: String,
     pub password: String,
+    /// `udp` (the default), `tcp` or `tls`: the setup line's `turn_stream` relays, for a
+    /// network that blocks UDP.
+    #[serde(default)]
+    pub transport: String,
+}
+
+/// The relays a session uses, in order: the UDP ones (`turn`), then the TCP and TLS ones
+/// (`turn_stream`), so a network that blocks UDP still reaches a relay.
+#[cfg(feature = "link")]
+pub fn turn_servers_with_stream(
+    udp: &[TurnSetup],
+    stream: &[TurnSetup],
+) -> Vec<cmux_rd_link::net::TurnServer> {
+    let mut all = turn_servers(udp);
+    all.extend(turn_servers(stream));
+    all
 }
 
 #[cfg(feature = "link")]
@@ -525,6 +541,7 @@ pub fn turn_servers(setups: &[TurnSetup]) -> Vec<cmux_rd_link::net::TurnServer> 
                 addr,
                 username: t.username.clone(),
                 password: t.password.clone(),
+                transport: cmux_rd_link::net::TurnTransport::from_setup(&t.transport, &t.addr)?,
             })
         })
         .collect()
@@ -596,6 +613,33 @@ mod path_tests {
         assert!(now.is_empty() && later.is_none());
     }
 
+    #[test]
+    fn turn_stream_relays_come_after_the_udp_ones_with_their_transport() {
+        use cmux_rd_link::net::TurnTransport;
+        let line: Vec<TurnSetup> = serde_json::from_value(serde_json::json!([
+            {"addr": "127.0.0.1:3478", "username": "u", "password": "p"},
+        ]))
+        .expect("udp");
+        let stream: Vec<TurnSetup> = serde_json::from_value(serde_json::json!([
+            {"addr": "127.0.0.1:3478", "username": "u", "password": "p", "transport": "tcp"},
+            {"addr": "localhost:5349", "username": "u", "password": "p", "transport": "tls"},
+            {"addr": "127.0.0.1:9", "username": "u", "password": "p", "transport": "quic"},
+        ]))
+        .expect("stream");
+        let all = turn_servers_with_stream(&line, &stream);
+        let transports: Vec<TurnTransport> = all.iter().map(|t| t.transport.clone()).collect();
+        assert_eq!(
+            transports,
+            vec![
+                TurnTransport::Udp,
+                TurnTransport::Tcp,
+                TurnTransport::Tls { server_name: "localhost".to_owned() },
+            ],
+            "an unknown transport is skipped, not taken as UDP"
+        );
+        assert_eq!(all[0].addr, all[1].addr, "UDP and TCP on one port are two relays");
+    }
+
     fn carrier() -> LinkCarrier {
         let net = Net::start(NetConfig {
             role: Role::Responder,
@@ -639,57 +683,5 @@ mod path_tests {
 }
 
 #[cfg(test)]
-mod departure_tests {
-    use super::*;
-    use std::os::unix::net::UnixStream;
-
-    #[test]
-    fn socket_departure_receipts_bound_storage_and_preserve_success_metadata() {
-        let (mut stream, _peer_stream) = UnixStream::pair().unwrap();
-        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let mut reader = FrameReader::default();
-        let mut carrier = SocketCarrier::new(
-            &mut stream,
-            &mut reader,
-            None,
-            DatagramOut::Udp { sock: socket, peer: peer.local_addr().unwrap() },
-        );
-        let header = DatagramHeader {
-            flags: 0,
-            kind: cmux_rd_proto::DatagramKind::Video,
-            stream: 9,
-            frame: 20,
-            index: 0,
-            count: 1,
-            fec_count: 0,
-            transport_seq: 200,
-        };
-        let packet = header.encode();
-        let before = crate::clock::now_ns() / 1000;
-        for _ in 0..MAX_DEPARTURE_RECEIPTS + 2 {
-            carrier.send_datagram(&packet).unwrap();
-        }
-        let after = crate::clock::now_ns() / 1000;
-        assert_eq!(carrier.departure_overflows(), 2);
-        let mut receipts = Vec::new();
-        carrier.drain_departures(&mut receipts);
-        assert_eq!(receipts.len(), MAX_DEPARTURE_RECEIPTS);
-        assert!(receipts.iter().all(|r| r.header == header
-            && r.wire_bytes == packet.len()
-            && (before..=after).contains(&r.departed_us)));
-        // An oversized UDP send fails, and cannot be counted as a departure.
-        let mut oversized = packet.to_vec();
-        oversized.resize(65_536, 0);
-        assert!(carrier.send_datagram(&oversized).is_err());
-        receipts.clear();
-        carrier.drain_departures(&mut receipts);
-        assert!(receipts.is_empty());
-
-        let input = DatagramHeader { kind: cmux_rd_proto::DatagramKind::Input, ..header }.encode();
-        carrier.send_datagram(&input).unwrap();
-        receipts.clear();
-        carrier.drain_departures(&mut receipts);
-        assert!(receipts.is_empty(), "control/input datagrams never become media receipts");
-    }
-}
+#[path = "carrier_departure_tests.rs"]
+mod departure_tests;
