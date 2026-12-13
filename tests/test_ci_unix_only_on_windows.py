@@ -198,6 +198,25 @@ class Finds(unittest.TestCase):
         # the bare `hub::` and `machines(` beside their declarations.
         self.assertEqual(sorted(found), sorted([hub] * 4 + [machines] * 2))
 
+    def test_last_entry_of_a_use_group(self):
+        # 2026-12-13, batch job 151002380725: `use crate::agent_host::{self, Liveness, tree};` in
+        # acpmux's process_owner.rs broke the Windows check while this gate stayed green. The group's
+        # last entry was read with its closing brace (`tree}`), so it matched no module.
+        found = scan(
+            """
+            mod host;
+            mod owner;
+            """,
+            {
+                "crates/app/src/host/mod.rs": "#[cfg(unix)]\npub(crate) mod tree;\npub struct Live;\n",
+                "crates/app/src/host/tree.rs": "pub fn all() {}\n",
+                "crates/app/src/owner.rs": "use crate::host::{self, Live, tree};\n",
+            },
+        )
+        self.assertEqual(
+            found, ["`host::tree` is declared only under a cfg Windows does not set (crates/app/src/host/mod.rs:2)"]
+        )
+
 class Quiet(unittest.TestCase):
     def test_items_behind_cfg_unix(self):
         self.assertEqual(scan("""
