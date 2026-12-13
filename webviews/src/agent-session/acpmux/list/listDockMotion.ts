@@ -378,44 +378,7 @@ export function watchDockMotion(
     if (detail.outside) return;
     growths++;
     growth = { field: target, to: detail.to };
-    // After the edit's own task (the editor's update, the composer's render), before the frame.
-    queueMicrotask(() => {
-      const rows = thread();
-      if (!rows || growth?.field !== target) return;
-      // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
-      release(false);
-      const top = drawnAt(rows);
-      const before = top();
-      // perf-hot: no render in the key's frame composer-field-growth. The room under the rows takes the
-      // field's end height once, as the field lands, not in the frame the key draws: the rows ride the
-      // field's curve up to where that room puts them on the compositor meanwhile, so every frame of
-      // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
-      // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
-      // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
-      const start = deferred?.from ?? target.getBoundingClientRect().height;
-      const whole = detail.to - start;
-      // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-      if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
-        const drawn = rise ? before - (rise.cancel(), top()) : 0;
-        rise = undefined;
-        deferred = { detail, from: start };
-        playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
-        return;
-      }
-      // Else as it always played: the room takes the end height now and the rows go home from where
-      // they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same
-      // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
-      // drew nothing, so the rows started a line off: a 8.6 px bounce on a shrink).
-      const from = top();
-      if (held) takeRoom();
-      else deferred = undefined;
-      rise?.cancel();
-      rise = undefined;
-      measure(toGrow());
-      const delta = from - top();
-      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-      playRise(rows, detail, growthTranslate(detail, delta), "none");
-    });
+    growthFrames.schedule({ target, detail });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
   return {

@@ -24,6 +24,7 @@ import { chromium, webkit, type Browser, type BrowserType, type Page } from "pla
 import { installPaintedFrames } from "./support/paintedFrames";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { mountedTranscript } from "./support/mountedTranscript";
 import { COMPOSER_MD, COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/composerSelectors";
 
 type Frame = {
@@ -243,7 +244,14 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     await page.evaluate(() => window.cmuxPaintFrame());
   };
 
-  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number, hash: string) => {
+  const measure = async (
+    name: string,
+    engine: BrowserType,
+    throttle: number,
+    prefill: number,
+    hash: string,
+    renderer: string,
+  ) => {
     if (!(await probeEngineOrSkip(`composer-shift-enter-load ${name}`, name, engine))) return undefined;
     const browser: Browser = await engine.launch({ headless: true });
     try {
@@ -256,6 +264,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         ...(video ? { recordVideo: { dir: videoDir, size: { width: 1100, height: 820 } } } : {}),
       });
       const page = await context.newPage();
+      page.on("pageerror", (error) => console.error(`SHIFT-ENTER-PAGE-ERROR ${name} ${renderer}: ${error.message}`));
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
       // A page that does not come up (the dev server busy compiling on a loaded host) is loaded again, up
@@ -272,6 +281,8 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       }
       const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(60))) as Record<string, any>;
       expect(seeded.error).toBeUndefined();
+      await page.locator(".acpmux-scroll").waitFor();
+      expect(await page.evaluate(mountedTranscript, undefined), "mounted transcript implementation").toBe(renderer);
       // The app's pane theme fades the agent chat's thumbs at rest (paneTheme.ts); the mock page may not.
       await page.evaluate(() => document.documentElement.setAttribute("data-cmux-scroller-fade", ""));
       await installPaintedFrames(page);
@@ -488,17 +499,19 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     ["chromium", chromium, 4],
     ["webkit", webkit, 1],
   ] as const)
-    // The default list (TanStackTranscript, list/listDockMotion.ts), and VirtualTranscript's own
-    // TranscriptView (`#anchoredList=0`, listFlag.ts), which takes the growth's room on its own.
-    for (const [draft, prefill, hash] of [
-      ["one line", 0, ""],
-      ["past the cap", 24, ""],
-      ["one line, TranscriptView", 0, "#anchoredList=0"],
+    // Each implementation is selected explicitly and checked against the mounted React owner.
+    for (const [draft, prefill, hash, renderer] of [
+      ["one line", 0, "#tanstackVirtual=1", "TanStackTranscript"],
+      ["past the cap", 24, "#tanstackVirtual=1", "TanStackTranscript"],
+      ["one line, AnchoredList", 0, "#tanstackVirtual=0&anchoredList=1", "AnchoredList"],
+      ["past the cap, AnchoredList", 24, "#tanstackVirtual=0&anchoredList=1", "AnchoredList"],
+      ["one line, TranscriptView", 0, "#tanstackVirtual=0&anchoredList=0", "TranscriptView"],
+      ["past the cap, TranscriptView", 24, "#tanstackVirtual=0&anchoredList=0", "TranscriptView"],
     ] as const)
       test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): frames in budget, no thumb flashes, one transcript render a key`, async () => {
         const results: ReturnType<typeof report>[] = [];
         for (let index = 0; index < RUNS; index++) {
-          const run = await measure(name, engine, throttle, prefill, hash);
+          const run = await measure(name, engine, throttle, prefill, hash, renderer);
           if (!run) return;
           results.push(report(`${name} ${draft}`, run));
         }
