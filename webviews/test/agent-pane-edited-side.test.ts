@@ -186,6 +186,7 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
       expect(await chevron.getAttribute("aria-expanded")).toBe("false");
       const fold = card.locator(".cv-anchored-collapse[data-fold-clip]");
       await fold.waitFor();
+      expect(await fold.getAttribute("class")).toContain("cv-fold");
       expect(await fold.evaluate((node) => getComputedStyle(node).contain.includes("paint"))).toBe(true);
       expect(await fold.evaluate((node) => node.getBoundingClientRect().height)).toBe(0);
       await card.locator(".acpmux-edited-stack").waitFor({ state: "detached" });
