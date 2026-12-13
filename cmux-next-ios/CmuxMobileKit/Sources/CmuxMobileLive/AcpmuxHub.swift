@@ -79,6 +79,9 @@ public final class AcpmuxHub {
     /// ``AcpmuxConnection/endedByRestart``): ``onDown`` reopens at once, not on its backoff
     /// (RFD 0082 path 5). Cleared by the next bind.
     @ObservationIgnored public internal(set) var downByRestart = false
+    /// A chat with a tab here turned out to be gone from the Mac (`AcpmuxHub+ChatPresence.swift`).
+    /// `nothingShown`: its tab never showed a record of it (a tab opened on a chat already gone).
+    @ObservationIgnored public var onChatGone: (@MainActor (_ sessionID: String, _ nothingShown: Bool) -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
