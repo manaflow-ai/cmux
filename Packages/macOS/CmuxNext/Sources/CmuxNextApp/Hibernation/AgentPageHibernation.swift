@@ -23,8 +23,6 @@ import os
 /// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use
 /// the warm-page cap and keep their native context; edited New Tabs stay loaded. New Tabs,
 /// Chief chats and crashed pages do not freeze.
-/// Background commands and subagents remain owned by acpmux when this Mac lets a hidden chat page
-/// go or freezes it; only a foreground turn or a prompt waiting for the person needs the renderer.
 @MainActor
 final class AgentPageHibernation: HiddenChatPagesHost {
     static var minimumHidden: Double { HiddenChatPages<AgentPageHibernation>.minimumHidden }

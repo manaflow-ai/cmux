@@ -64,10 +64,9 @@ package protocol HiddenChatPagesHost: AnyObject {
 ///   chats cost the drawn pages plus that set (Leo, 2026-11-16: "the dream is infinite chats of infinite length
 ///   with flat or no growth in cpu/memory/even disk"). The least recently seen goes first.
 ///
-/// Proven idle: the turn watch is up, no foreground turn runs or waits on the person, and no other
-/// page-owned reason keeps it. A background command or subagent may still run: acpmux owns that work,
-/// so the page can freeze or go while the same session continues. A pinned tab (unless
-/// `browser.hibernation` includes it) and what the App keeps (``HiddenChatPagesHost/pageMayRelease(_:onScreen:)``)
+/// Proven idle: the turn watch is up, no foreground turn runs or waits on the person, and no other page-owned
+/// reason keeps it. A background command or subagent may still run: acpmux owns that work, so the page can
+/// freeze or go while the same session continues. A pinned tab (unless `browser.hibernation` includes it) and what the App keeps (``HiddenChatPagesHost/pageMayRelease(_:onScreen:)``)
 /// keep their page; one holding an unsaved send or edit stays and is asked again. Draft, chips, shell text and scroll
 /// place return when the chat shows. No page goes before ``minimumHidden`` (the composer's last keys reach acpmux);
 /// events only, one deadline. Untouched New Tabs past the shared cap go after it and follow `browser.hibernation`.
