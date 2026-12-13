@@ -125,6 +125,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::AgentHost);
         return crate::agent_host::host::main();
     }
+    #[cfg(target_os = "macos")]
+    if let Some(run) = crate::warm_shell::subcommand(&args) {
+        return run;
+    }
     // A background task's runner (`bg_run.rs`): one task, no CLI.
     if args.first().is_some_and(|a| a == crate::bg_run::RUN_ARG) {
         crate::oom_rank::raise_agent();
@@ -292,6 +296,9 @@ const TOOLS_MCP_WORKERS: usize = 1;
 /// that takes no bytes must not keep a stopped daemon from exiting.
 // timeout: a hang breaker on a local log write at exit, not a wait for a slow path; lines not written in time are dropped
 const LOG_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+/// The final flush's least wait: the lines are in memory, so this is one write, not a disk sync.
+// timeout: a log writer stuck on a full or hung disk; the process exits regardless.
+const LOG_FLUSH_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The worker count `args` (without the program name) runs with: None is
 /// tokio's default, one per core.
@@ -636,7 +643,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // The lines logged so far reach the log before the process ends, and the counts of
             // the repeats held back since their last summary.
             crate::log_repeats::say_pending();
-            crate::log_sink::flush(crate::daemon::shutdown_time_left().unwrap_or(LOG_FLUSH_BUDGET));
+            // At least a short wait past the deadline: a stop that ran over lost its own
+            // "shutdown took" and "stopped" lines, the ones that say where its time went.
+            crate::log_sink::flush(
+                crate::daemon::shutdown_time_left()
+                    .unwrap_or(LOG_FLUSH_BUDGET)
+                    .max(LOG_FLUSH_FLOOR),
+            );
             if let Err(error) = result {
                 // A systemd start can race the daemon that is handing over
                 // this home. Keep its lock refusal a distinct, prevented
@@ -768,6 +781,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        Some(Command::Who(args)) => {
+            let json_out = cli.json;
+            match crate::cli::who::run(args, json_out).await {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
         Some(Command::WhoElse(args)) => {
             let json_out = cli.json;
             match crate::cli::who_else::run(args, json_out).await {
@@ -803,6 +823,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        Some(Command::Hooks(cmd)) => match crate::cli::hooks::run(cmd, cli.json).await {
+            0 => Ok(()),
+            code => errors::exit_code(code),
+        },
         Some(Command::Forum(cmd)) => {
             let json_out = cli.json;
             match crate::cli::forum::run(cmd, json_out).await {

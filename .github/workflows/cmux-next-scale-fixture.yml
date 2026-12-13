@@ -87,9 +87,11 @@ jobs:
     needs: harness
     # Same-repo pull requests only: a fork's head never reaches a fleet Mac.
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 120
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.

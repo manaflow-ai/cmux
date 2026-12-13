@@ -104,7 +104,9 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
         ],
-        "copilot" => vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")],
+        "copilot" | "github-copilot-cli" => {
+            vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
+        }
         "grok" => vec![
             dir("GROK_HOME", home.join(".grok")).join("auth.json"),
             home.join(".grok/user-settings.json"),
@@ -221,13 +223,8 @@ pub(super) fn file_auth(
         }),
         "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
             let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-            let config = read_json(&file)?;
-            let user = config.get("lastLoggedInUser").is_some_and(|u| u.is_object())
-                || config
-                    .get("loggedInUsers")
-                    .and_then(Value::as_array)
-                    .is_some_and(|users| !users.is_empty());
-            user.then(|| signed_in(format!("{} names a signed-in user", file.display())))
+            copilot_has_user(&file)
+                .then(|| signed_in(format!("{} names a signed-in user", file.display())))
         }),
         "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
             let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
@@ -305,6 +302,18 @@ fn dotenv_sets(file: &Path, keys: &[&str]) -> Option<(Auth, Option<String>)> {
         keys.iter().find(|k| **k == key.trim() && !value.is_empty())
     })?;
     Some(signed_in(format!("{} sets {key}", file.display())))
+}
+
+pub(crate) fn copilot_has_user(file: &Path) -> bool {
+    let Some(config) = read_json(file) else { return false };
+    let named = |user: &Value| {
+        user.get("login").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+    };
+    config.get("lastLoggedInUser").is_some_and(named)
+        || config
+            .get("loggedInUsers")
+            .and_then(Value::as_array)
+            .is_some_and(|users| users.iter().any(named))
 }
 
 fn signed_in(detail: String) -> (Auth, Option<String>) {

@@ -6106,7 +6106,20 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     return findings
 
 
-def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Finding]:
+def scan_git_fixture_exit_traps(rel_posix: str, text: str) -> list[Finding]:
+    """Exactly the exit-trap findings from scan_text, without evaluating unrelated rules."""
+    suffix = pathlib.PurePosixPath(rel_posix).suffix
+    if suffix != ".sh":
+        return []
+    raw_lines = text.splitlines()
+    return [
+        Finding(rel_posix, line + 1, RULE_GIT_FIXTURE_EXIT_TRAP, raw_lines[line].strip())
+        for line in detect_git_fixture_exit_trap([], suffix, text)
+    ]
+
+
+def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
+                     exit_traps_only: bool = False) -> list[Finding]:
     findings: list[Finding] = []
     for root in roots:
         root_path = repo_root / root
@@ -6115,8 +6128,11 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
         if root_path.is_file():
             candidates = [root_path]
         else:
-            candidates = sorted(p for p in root_path.rglob("*") if p.is_file())
+            pattern = "*.sh" if exit_traps_only else "*"
+            candidates = sorted(p for p in root_path.rglob(pattern) if p.is_file())
         for path in candidates:
+            if exit_traps_only and path.suffix != ".sh":
+                continue
             try:
                 rel_posix = path.relative_to(repo_root).as_posix()
             except ValueError:
@@ -6129,7 +6145,8 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            findings.extend(scan_text(rel_posix, text))
+            scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
+            findings.extend(scanner(rel_posix, text))
     findings.sort(key=lambda f: (f.path, f.line, f.rule))
     return findings
 
@@ -9112,17 +9129,48 @@ def _self_test() -> int:
     failures: list[str] = []
 
     for name, src, expected in positives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         missing = expected - rules
         if missing:
             failures.append(f"POSITIVE {name}: missing {sorted(missing)} (got {sorted(rules)})")
 
     for name, src in negatives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         if rules:
             failures.append(f"NEGATIVE {name}: unexpected {sorted(rules)}")
 
     failures += _isolated_import_self_test()
+    # Check the narrow file inventory too: default and explicit roots, overlapping
+    # roots, package Tests filtering, Rust-only roots, and an ignored directory.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        shell = 'source "./lib/git-fixture.sh"\ntrap cleanup EXIT\n'
+        for rel in ("tests/trap.sh", "scripts/cmux-next/tests/trap.sh",
+                    "Packages/P/Tests/trap.sh", "Packages/P/Sources/trap.sh",
+                    "cmux-tui/crates/trap.sh", "tests/node_modules/trap.sh",
+                    "tests/trap.py", "scripts/other/tests/trap.sh"):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(shell)
+        for roots in (DEFAULT_ROOTS, GIT_FIXTURE_ONLY_ROOTS,
+                      ("tests", "tests/trap.sh", "Packages", "cmux-tui/crates")):
+            expected = [f for f in collect_findings(root, roots) if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP]
+            actual = collect_findings(root, roots, exit_traps_only=True)
+            if actual != expected or not expected:
+                failures.append(f"EXIT TRAP ONLY ROOTS {roots}: {actual!r} != {expected!r}")
+        if not collect_findings(root, ("tests/trap.sh",), exit_traps_only=True):
+            failures.append("EXIT TRAP ONLY: explicit shell file was missed")
     isolated_fixtures = 6
 
     if failures:
@@ -9205,12 +9253,19 @@ def main(argv: list[str]) -> int:
         help="run built-in detector fixtures and exit",
     )
     parser.add_argument(
+        "--git-fixture-exit-trap-only",
+        action="store_true",
+        help="scan only git-fixture-exit-trap (for its dedicated fixture guard)",
+    )
+    parser.add_argument(
         "--guard-checks",
         action="store_true",
         help=f"append each active (path, rule) as a red check to ${GUARD_CHECK_RESULTS_ENV} (the guard runner's file)",
     )
     args = parser.parse_args(argv)
 
+    if args.git_fixture_exit_trap_only and args.write_allowlist:
+        parser.error("--git-fixture-exit-trap-only cannot regenerate the full allowlist")
     if args.self_test:
         return _self_test()
 
@@ -9220,16 +9275,18 @@ def main(argv: list[str]) -> int:
     )
     roots = _resolve_roots(repo_root, args.roots)
 
-    findings = collect_findings(repo_root, roots)
+    findings = collect_findings(repo_root, roots, exit_traps_only=args.git_fixture_exit_trap_only)
     if args.roots is None:
         findings += [
             finding
-            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS)
+            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS,
+                                            exit_traps_only=args.git_fixture_exit_trap_only)
             if finding.rule in GIT_FIXTURE_RULES
         ]
-        findings += collect_predictable_tmp_extra_findings(repo_root)
-        if args.strict:
-            findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
+        if not args.git_fixture_exit_trap_only:
+            findings += collect_predictable_tmp_extra_findings(repo_root)
+            if args.strict:
+                findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
 
     if args.write_allowlist:
         write_allowlist(allowlist_path, findings)

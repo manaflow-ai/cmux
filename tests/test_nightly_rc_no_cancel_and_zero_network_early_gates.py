@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC no-cancel concurrency, redundant-only guard, and zero-network early gates in nightly.yml.
+"""RC no-cancel concurrency, publication evidence, and zero-network early gates in nightly.yml.
 
 2026-12-11: rc/v2.0.0 push run 48751133849 was fake-cancelled because nightly-handoff-gate had
 timeout-minutes: 2 while running actions/checkout and *ci-infra-scripts (network git fetch / codeload).
@@ -12,14 +12,12 @@ This test verifies:
      zero network calls, and falls back non-blockingly to in-tree scripts/ci when none is present.
   4. nightly.yml gives every rc/**, rc-dry/**, and rc_dry=intel run a unique per-run concurrency group
      so newer pushes never displace or cancel pending RC runs.
-  5. decide's rc-redundant step skips ONLY when another push run for the exact same branch+SHA is
-     already active (with lower run id) or succeeded, never for a different SHA or failed/cancelled run,
-     and fails open when the API is unread.
+  5. The existing publication-marker and app-input digest checks own build eligibility; workflow status
+     alone cannot veto an eligible RC build.
   6. ci-pr-superseded-cancel.yml skips rc/** and rc-dry/** PR head refs.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -33,12 +31,29 @@ ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 PR_CANCEL = ROOT / ".github/workflows/ci-pr-superseded-cancel.yml"
 SHA_A = "a" * 40
-SHA_B = "b" * 40
 INFRA_SHA = "d" * 40
 
 
 def load_nightly() -> dict:
     return yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))
+
+
+def handoff_job(doc: dict) -> dict:
+    caller = doc["jobs"]["nightly-handoff-gate"]
+    assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
+    assert caller["permissions"] == {} and "secrets" not in caller, caller
+    callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
+    trigger = callee.get("on", callee.get(True))
+    assert set(trigger) == {"workflow_call"}, trigger
+    inputs = trigger["workflow_call"]["inputs"]
+    assert set(inputs) == set(caller["with"]), (inputs, caller)
+    assert all(spec == {"type": "string", "required": True} for spec in inputs.values()), inputs
+    for key, flag in (("nightly_build_only", "build_only"), ("nightly_seed_only", "seed_only"), ("nightly_fast", "fast")):
+        assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
+    assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
+    job = callee["jobs"]["nightly-handoff-gate"]
+    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    return job
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -51,7 +66,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
     def test_early_gates_have_no_network_overlay_and_adequate_timeouts(self) -> None:
         doc = load_nightly()
         for name in self.EARLY_GATES:
-            job = doc["jobs"][name]
+            job = handoff_job(doc) if name == "nightly-handoff-gate" else doc["jobs"][name]
             timeout = int(re.search(r"\d+", str(job["timeout-minutes"])).group(0))
             self.assertGreaterEqual(timeout, 10, f"{name} timeout {timeout} < 10")
             for step in job.get("steps") or []:
@@ -60,7 +75,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     step_name.startswith("Run cmux-infra's CI scripts"),
                     f"{name} must not run the network-fetching *ci-infra-scripts step",
                 )
-        handoff = doc["jobs"]["nightly-handoff-gate"]
+        handoff = handoff_job(doc)
         self.assertEqual(
             [s.get("uses", "") for s in handoff["steps"] if "actions/checkout" in str(s.get("uses", ""))],
             [],
@@ -69,7 +84,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
 
     def test_handoff_gate_passes_rc_and_fails_loudly_on_main_without_network(self) -> None:
         doc = load_nightly()
-        script = doc["jobs"]["nightly-handoff-gate"]["steps"][0]["run"]
+        script = handoff_job(doc)["steps"][0]["run"]
         with tempfile.TemporaryDirectory() as tmp:
             # Point mirror at a nonexistent path so the inline zero-network fallback runs.
             base_env = {
@@ -165,6 +180,14 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-host\n")
 
+            # A malformed explicit pin must behave like the later network-capable
+            # overlay: use the in-tree scripts, never the unpinned host install.
+            proc, ws = run_local({"CMUX_INFRA_LOCAL_DIR": str(host), "CI_INFRA_PIN": "bad-pin"}, "invalid-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
+            self.assertIn("CI_INFRA_PIN is not a full commit sha", proc.stdout)
+            self.assertFalse((tmp / "env-invalid-pin").exists())
+
             # 3. Local tool-cache -> overlays locally with zero network.
             tc = tmp / "tc-warm"
             entry = tc / "cmux-ci-infra" / SHA_A
@@ -175,6 +198,18 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc)}, "cache")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # A valid pin takes its exact cache key even with a host install present.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": SHA_A}, "pinned-cache")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # An unavailable valid pin must not silently select the unpinned host/cache.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": "e" * 40}, "missing-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
 
             # 4. Local git mirror -> archives locally with zero network.
             mirror_root = tmp / "mirror-dir"
@@ -192,7 +227,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-mirror\n")
 
 
-class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
+class RcNoCancelAndPublicationEvidence(unittest.TestCase):
     def test_rc_and_rc_dry_get_unique_per_run_concurrency_groups(self) -> None:
         doc = load_nightly()
         group = doc["concurrency"]["group"]
@@ -201,83 +236,16 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("startsWith(github.ref, 'refs/heads/rc-dry/')", group)
         self.assertIn("format('rc-run-{0}', github.run_id)", group)
 
-    def test_rc_redundant_guard_skips_only_exact_same_sha_active_or_green(self) -> None:
-        doc = load_nightly()
-        decide = doc["jobs"]["decide"]
-        self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
-        step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
-        self.assertTrue(step.get("continue-on-error"))
-        self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
-        self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
-
-        def run_guard(payload: dict | None, *, run_id: int = 200) -> tuple[int, str, str]:
-            with tempfile.TemporaryDirectory() as tmp_s:
-                tmp = Path(tmp_s)
-                bin_dir = tmp / "bin"
-                bin_dir.mkdir()
-                out_file = tmp / "out"
-                if payload is None:
-                    (bin_dir / "curl").write_text("#!/bin/bash\nexit 22\n")
-                else:
-                    body = tmp / "body.json"
-                    body.write_text(json.dumps(payload))
-                    (bin_dir / "curl").write_text(f"#!/bin/bash\ncat '{body}'\n")
-                (bin_dir / "curl").chmod(0o755)
-                env = {
-                    **os.environ,
-                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "GH_TOKEN": "tok",
-                    "GITHUB_API_URL": "https://api.github.com",
-                    "GITHUB_REPOSITORY": "manaflow-ai/cmux",
-                    "GITHUB_REF_NAME": "rc/v2.0.0",
-                    "GITHUB_RUN_ID": str(run_id),
-                    "HEAD_SHA": SHA_A,
-                    "GITHUB_OUTPUT": str(out_file),
-                }
-                proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
-                out_text = out_file.read_text() if out_file.exists() else ""
-                return proc.returncode, proc.stdout + proc.stderr, out_text
-
-        # Exact same SHA already in_progress with lower run id -> skip as redundant.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "in_progress", "conclusion": None},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertIn("redundant=true", gh_out)
-
-        # Exact same SHA already succeeded -> skip as redundant.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 250, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "success"},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertIn("redundant=true", gh_out)
-
-        # Different SHA active or green -> MUST build.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_B, "event": "push", "status": "in_progress", "conclusion": None},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # Same SHA previously failed or cancelled -> MUST build.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "failure"},
-            {"id": 151, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "cancelled"},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # Newer run (higher id) in_progress -> tie-break keeps older run (run_id 200) building.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 250, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "in_progress", "conclusion": None},
-        ]}, run_id=200)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # API error -> fail open (build).
-        rc, out, gh_out = run_guard(None)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
+    def test_rc_build_decision_uses_publication_evidence_not_run_status(self) -> None:
+        # Keep the current app-input digest and saved-data checks while
+        # forbidding a status-only veto of an otherwise eligible RC build.
+        decide = load_nightly()["jobs"]["decide"]
+        self.assertEqual(decide["outputs"]["should_build"],
+                         "${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && "
+                         "steps.saved-data.outcome != 'failure' && "
+                         "steps.decide.outputs.should_build || 'false' }}")
+        self.assertFalse(any(s.get("id") == "rc-redundant" for s in decide["steps"]))
+        self.assertNotIn("scripts/nightly/rc-redundant-run.sh", NIGHTLY.read_text(encoding="utf-8"))
 
     def test_pr_superseded_cancel_skips_rc_branches(self) -> None:
         doc = yaml.safe_load(PR_CANCEL.read_text(encoding="utf-8"))

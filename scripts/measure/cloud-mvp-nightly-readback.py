@@ -114,8 +114,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         exe = info["CFBundleExecutable"]
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
+        # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
+            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+        )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
-                                    pwd.getpwuid(os.getuid()).pw_dir)
+                                    home)
         e2e.write_mac_session(store, session["refresh_token"])
     except SystemExit as stop:
         print(f"CMR FAIL rig: sign-in: {stop.code}")
@@ -171,7 +176,7 @@ WALK_TIMEOUT_MS = 8000
 # A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver can click). Run 46164486946
 # (NIGHTLY 4614691423701) got an empty `elements` and every row from the markdown, the composer "- [N] AXTextArea" among
 # them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
-MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)(?: = "([^"]*)")?(?: \(([^)]*)\))?')
 LAST_READ: dict = {}
 CUA_DRIVER = None
 
@@ -180,7 +185,10 @@ def cua(tool: str, args: dict, timeout: float = 90) -> dict:
     if CUA_DRIVER is None:
         return lkr.cua(tool, args, timeout=timeout)
     CUA_DRIVER.timeout = timeout
-    return CUA_DRIVER.call(tool, args)
+    reply = CUA_DRIVER.call(tool, args)
+    if reply.get("status") == "refused":
+        raise RigFailure(f"the driver refused {tool}")
+    return reply
 
 
 def markdown_nodes(markdown: str, window_id) -> list:
@@ -193,6 +201,10 @@ def markdown_nodes(markdown: str, window_id) -> list:
             words = [w for w in re.findall(r'"([^"]*)"', match.group(3)) if w.strip()]
             node = {"role": match.group(2), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
                     "_markdown": True}
+            if match.group(4):
+                node["value"] = match.group(4)
+            if match.group(5):
+                node["description"] = match.group(5)
             if match.group(1) is not None:
                 node["element_index"] = int(match.group(1))
             found.append(node)
@@ -231,18 +243,22 @@ def nodes(pid: int, window_id=None) -> list:
         if state.get("error"):
             read["errors"].append(f"window {window['window_id']}: {str(state['error'])[:200]}")
             continue
-        if state.get("truncated") or state.get("elements_complete") is False:
+        markdown = state.get("tree_markdown") or state.get("markdown")
+        rows = markdown_nodes(markdown, window["window_id"]) if isinstance(markdown, str) else []
+        pending = state.get("nodes_pending")
+        partial_elements_only = state.get("elements_complete") is False and not rows
+        if state.get("truncated") or (isinstance(pending, int) and pending > 0) or partial_elements_only:
             read["truncated"].append(window["window_id"])
+            read["cut_reason"] = ("truncated" if state.get("truncated") else
+                                  "partial elements without Markdown" if partial_elements_only else f"{pending} pending")
         before = len(found)
         visit(state.get("elements") or [], window["window_id"])
         read["elements"] += len(found) - before
-        indexed = {(str(e.get("role")), text_of(e)) for e in found[before:]}
-        markdown = state.get("tree_markdown") or state.get("markdown")
-        if isinstance(markdown, str):
-            extra = [n for n in markdown_nodes(markdown, window["window_id"])
-                     if (n["role"], n["label"]) not in indexed]
-            found.extend(extra)
-            read["markdown"] += len(extra)
+        structured = {(str(row.get("role")), text_of(row)) for row in found[before:]}
+        indexed = {(str(row.get("role")), text_of(row)) for row in found[before:] if clickable(row)}
+        extra = [row for row in rows if (row["role"], text_of(row)) not in (indexed if clickable(row) else structured)]
+        found.extend(extra)
+        read["markdown"] += len(extra)
         if window_id is not None and (snapshot_id := state.get("snapshot_id")):
             for row in found[before:]:
                 if "element_token" not in row and "element_index" in row:
@@ -786,12 +802,24 @@ def verdict(name: str, ok: bool, detail: str) -> None:
 
 
 def click_control(pid: int, window_id, label: str, role: str = "") -> None:
+    seen = []
+
     def control():
-        return find(nodes(pid, window_id), lambda text: text == label, role)
+        nonlocal seen
+        seen = nodes(pid, window_id)
+        return find(seen, lambda text: text == label, role)
+
     item = lkr.wait_for(control, 30, step=0.5)
     if item is None:
-        require_tree(nodes(pid, window_id), label)
-        raise ProductFailure(f"the composer never showed {label}")
+        require_tree(seen, label)
+        if LAST_READ.get("truncated"):
+            raise RigFailure(f"the driver returned an incomplete tree while looking for {label} "
+                             f"({len(seen)} AX nodes; {LAST_READ['cut_reason']})")
+        if any(role.lower() in str(row.get("role", "")).lower() and label in texts(row) for row in seen):
+            raise RigFailure(f"the driver showed {label} without a click target")
+        markers = ("This Mac", "Other devices", "Cloud", "Sign in", "Upgrade")
+        visible = [marker for marker in markers if has_text(seen, marker, exact=True)]
+        raise ProductFailure(f"the composer never showed {label} ({len(seen)} AX nodes; markers: {visible})")
     result = press(pid, item)
     if result.get("error") or result.get("isError"):
         raise RigFailure(f"the driver could not click {label}")
@@ -869,7 +897,8 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         raise ProductFailure("New Tab did not show the run picker")
     if not reconnect:
         proof["new_tab_s"] = round(time.monotonic() - setup_started, 1)
-        proof["initial_run_picker"] = text_of(current)
+        known = {f"{label} {place}" for label in run_labels for place in ("This Mac", "Cloud", "AutoCloud", "Sandboxed")}
+        proof["initial_run_picker"] = next((text for text in texts(current) if text in known), "Other")
     pick_started = time.monotonic()
     if not cloud_labels.intersection(texts(current)):
         selected = press(pid, current)

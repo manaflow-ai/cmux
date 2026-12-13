@@ -15,6 +15,10 @@ import Testing
 struct RightDockToggleTests {
     typealias Fixture = SidebarMultiViewWindowTests.Fixture
 
+    private func rim(of view: NSView) -> NSView? {
+        view.subviews.first { $0.identifier?.rawValue == "cmux.dock.rim" }
+    }
+
     // MARK: - Default shortcut, keybinding wiring & View menu item
 
     @Test func toggleRightDockDefaultsToCmdOptBWithNoConflictsAndRoutesInKeyTable() throws {
@@ -252,15 +256,18 @@ struct RightDockToggleTests {
         let view = NSView()
         view.applyDockedWorkspaceChrome(floating: false, docked: true)
         let layer = try #require(view.layer)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.cornerRadius > 0)
         #expect(layer.shadowOpacity == 0)
 
         view.applyDockedWorkspaceChrome(floating: true)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.shadowOpacity > 0)
 
         view.applyDockedWorkspaceChrome(floating: false)
+        #expect(rim(of: view) == nil)
         #expect(layer.borderWidth == 0)
         #expect(layer.cornerRadius == 0)
         #expect(layer.shadowOpacity == 0)
@@ -279,8 +286,8 @@ struct RightDockToggleTests {
         right.applyDockedWorkspaceChrome(workspace: "right", in: docks)
         float.applyDockedWorkspaceChrome(workspace: "float", in: docks)
         stage.applyDockedWorkspaceChrome(workspace: "stage", in: docks)
-        #expect(right.layer?.borderWidth == 1 && right.layer?.shadowOpacity == 0)
-        #expect(float.layer?.borderWidth == 1 && (float.layer?.shadowOpacity ?? 0) > 0)
-        #expect(stage.layer?.borderWidth == 0)
+        #expect(right.layer?.borderWidth == 0 && right.layer?.shadowOpacity == 0 && rim(of: right) != nil)
+        #expect(float.layer?.borderWidth == 0 && (float.layer?.shadowOpacity ?? 0) > 0 && rim(of: float) != nil)
+        #expect(stage.layer?.borderWidth == 0 && rim(of: stage) == nil)
     }
 }

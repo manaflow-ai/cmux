@@ -43,6 +43,21 @@ def no_verdict_branch(script: str) -> str:
     return script[start:end]
 
 
+class HeadCompileGatewayCheckout(unittest.TestCase):
+    def test_gateway_checks_out_ci_files_and_routes_from_git_history(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["compile-fleet"]["steps"]
+        _, checkout = step_named(steps, "Checkout the head")
+        _, plan = step_named(steps, "Plan the checks")
+        options = checkout["with"]
+        self.assertIs(options["sparse-checkout-cone-mode"], False)
+        self.assertEqual(options["sparse-checkout"].splitlines(), ["/scripts/ci/", "/.gitmodules"])
+        self.assertIs(options["submodules"], False)
+        self.assertEqual(options["ref"], "${{ inputs.head || github.sha }}")
+        self.assertIn("--filter=blob:none", plan["run"])
+        self.assertIn('git diff --no-renames --name-only "$base" "$HEAD_SHA"', plan["run"])
+        self.assertIn("scripts/ci/head_compile.py plan", plan["run"])
+
+
 class HeadCompileNoVerdictCancel(unittest.TestCase):
     def test_pool_tokens_are_minted_before_the_report_step(self):
         steps = report_steps()
