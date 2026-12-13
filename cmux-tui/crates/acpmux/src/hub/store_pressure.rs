@@ -260,7 +260,9 @@ impl PressureClock {
     pub(super) fn save(&self, path: &std::path::Path) {
         let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
         let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        if let Err(e) =
+            crate::home_fs::write(&tmp, text).and_then(|()| crate::home_fs::rename(&tmp, path))
+        {
             tracing::warn!("store pressure: keep the pass clock: {e}");
         }
     }
