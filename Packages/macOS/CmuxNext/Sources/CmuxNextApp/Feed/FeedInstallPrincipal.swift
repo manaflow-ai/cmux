@@ -62,7 +62,7 @@ final class FeedInstallPrincipal {
         let reply = try await FeedOwnerCall(baseURL: baseURL, credential: { token }, configuration: configuration, machineIO: machineIO(),
                                             clientVersion: identity.requestHeaders["x-cmux-client-version"]).call(route, body)
         if reply.status == 401 { await identity.invalidate() }
-        return reply.body
+        return try FeedOwnerCall.read(reply.body)
     }
 
     /// This Mac's context (environment, user, install from its token) and the
