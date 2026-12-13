@@ -815,7 +815,8 @@ class Workflow(unittest.TestCase):
                     "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
                     "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
                 }, "Plan", cwd=scratch)
-                self.assertEqual(done.returncode, 0, done.stderr)
+                expected_exit = 1 if mode in {"timeout", "engine-error"} else 0
+                self.assertEqual(done.returncode, expected_exit, done.stderr)
                 self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
                 self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
 
