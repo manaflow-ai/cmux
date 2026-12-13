@@ -80,7 +80,8 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
             if let storedKey { await keys.delete(storedKey, socket: socket) }
             return AgentPaneReply.failure(code: "account.failed", message: error.message)
         } catch AcpmuxStatusClient.Failure.rpc(let message) {
-            if let storedKey { await keys.delete(storedKey, socket: socket) }
+            // With detailed replies, a daemon refusal is AcpmuxRPCError. A local reply-size
+            // failure leaves the result unknown, so keep the credential.
             return AgentPaneReply.failure(code: "account.failed", message: message)
         } catch {
             // No answer (a timeout, a dropped socket): acpmux may still write the route, so the key
@@ -136,10 +137,10 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
             await keys.delete(reference, socket: socket)
             return AgentPaneReply.failure(code: "account.failed", message: error.message)
         } catch AcpmuxStatusClient.Failure.rpc(let message) {
-            await keys.delete(reference, socket: socket)
+            // A local reply-size failure is not a daemon refusal.
             return AgentPaneReply.failure(code: "account.failed", message: message)
         } catch {
-            await keys.delete(reference, socket: socket)
+            // As with an API key, the daemon may have saved the route before its reply was lost.
             return AgentPaneModel.transportFailure(.noConnection)
         }
     }
