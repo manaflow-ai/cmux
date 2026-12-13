@@ -7,7 +7,7 @@
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
 // Nothing runs until the reader presses Run: a fence is text the reader may only want to read. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { ArtifactContext } from "./artifactPreview";
@@ -18,6 +18,38 @@ import type { RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
+
+export function RenderPageFrame({
+  frame,
+  endpoint,
+  title,
+  height,
+  onLeave,
+}: {
+  frame: Ref<HTMLIFrameElement>;
+  endpoint: string;
+  title: string;
+  height: number;
+  onLeave(): void;
+}) {
+  const loads = useRef(0);
+  return (
+    <iframe
+      ref={frame}
+      className="acpmux-render-card-frame"
+      src={endpoint}
+      title={title}
+      sandbox="allow-scripts"
+      allow=""
+      referrerPolicy="no-referrer"
+      onLoad={() => {
+        loads.current += 1;
+        if (loads.current > 2) onLeave();
+      }}
+      style={{ height }}
+    />
+  );
+}
 
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
@@ -32,12 +64,10 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const [expanded, setExpanded] = useState(false);
   const [running, setRunning] = useState(() => runKey !== undefined && ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
-  const loads = useRef(0);
   useEffect(() => {
     setRunning(runKey !== undefined && ranRenders.has(runKey));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
-    loads.current = 0;
   }, [runKey, call.html, call.path]);
   useEffect(() => {
     if (!running || effectiveHtml || !call.path) return;
@@ -64,7 +94,6 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   };
   const run = () => {
     if (runKey !== undefined) rememberRanRender(runKey);
-    loads.current = 0;
     setLeft(false);
     setRunning(true);
   };
@@ -124,21 +153,12 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       </div>
       {active && endpoint && effectiveHtml && (
         <div className="acpmux-render-card-well">
-          <iframe
-            ref={frame}
-            className="acpmux-render-card-frame"
-            src={endpoint}
+          <RenderPageFrame
+            frame={frame}
+            endpoint={endpoint}
             title={title}
-            sandbox="allow-scripts"
-            allow=""
-            referrerPolicy="no-referrer"
-            onLoad={() => {
-              // Load #1 is the bootstrap document; Load #2 is `document.open/write/close`. Any load
-              // after that indicates an unexpected navigation attempt, so unmount the frame.
-              loads.current += 1;
-              if (loads.current > 2) setLeft(true);
-            }}
-            style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
+            height={expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT)}
+            onLeave={() => setLeft(true)}
           />
         </div>
       )}
