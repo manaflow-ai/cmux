@@ -176,7 +176,12 @@ struct ChatRowView: View {
             // The thinking indicator beside the shimmering label, as the Chief's status line draws
             // its typing dots: the turn's first token has not come yet.
             HStack(spacing: 8) {
-                CmuxSpinner(size: 22, role: .thinking)
+                if CmuxMobileBrand.shared.isPrompt {
+                    // Prompt brand: the agent's block cursor, blinking where its reply will start.
+                    CmuxCursorMark(.working, height: 17).frame(width: 22, height: 22)
+                } else {
+                    CmuxSpinner(size: 22, role: .thinking)
+                }
                 WorkingLabel(label, since: since)
             }
             .frame(minHeight: 28)

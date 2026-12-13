@@ -71,6 +71,12 @@ struct ChatComposerField: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
+        // Prompt brand: the caret in cmux Blue (a live mark); the system tint otherwise.
+        let promptCaret = CmuxMobileBrand.shared.isPrompt
+        if context.coordinator.promptCaret != promptCaret {
+            context.coordinator.promptCaret = promptCaret
+            view.tintColor = promptCaret ? CmuxBrand.Palette.signal.uiColor : nil
+        }
         // Focus follows the binding both ways; the change waits for the
         // current update (a responder change inside it re-enters SwiftUI), and
         // reads the binding again when it runs (a later tap or send wins).
@@ -116,6 +122,8 @@ struct ChatComposerField: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ChatComposerField
         var lastTypeSize: DynamicTypeSize?
+        /// The caret is in cmux Blue (Prompt brand).
+        var promptCaret = false
 
         init(parent: ChatComposerField) { self.parent = parent }
 

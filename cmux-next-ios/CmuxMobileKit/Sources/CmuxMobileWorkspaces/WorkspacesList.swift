@@ -1867,9 +1867,12 @@ struct SectionTitle: View {
     static func leading(_ size: DynamicTypeSize) -> CGFloat { CmuxMobileListColumn.plain(size).text }
 
     var body: some View {
-        Text(title)
-            .font(theme.type.meta.weight(.semibold))
-            .foregroundStyle(theme.colors.label2)
+        // Prompt brand: a mono, tracked, upper-case label, a terminal's section line.
+        let prompt = CmuxMobileBrand.shared.isPrompt
+        Text(prompt ? title.uppercased() : title)
+            .font(prompt ? CmuxBrand.Typeface.label : theme.type.meta.weight(.semibold))
+            .tracking(prompt ? CmuxBrand.Typeface.labelTracking : 0)
+            .foregroundStyle(prompt ? CmuxBrand.Palette.ink2 : theme.colors.label2)
             .frame(maxWidth: .infinity, alignment: .leading)
             // At the rows' text column (the cell's margins put it at the screen edge).
             .padding(.leading, Self.leading(typeSize))
@@ -2212,7 +2215,7 @@ struct WorkspaceRow: View {
     @ViewBuilder private var time: some View {
         if workspace.hasActivityTime {
             Text(RelativeStamp(now: MinuteClock.shared.now).string(for: workspace.lastActivityAt))
-                .font(theme.type.meta)
+                .font(CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Typeface.stamp : theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
                 .fixedSize()
@@ -2220,6 +2223,44 @@ struct WorkspaceRow: View {
     }
 
     @ViewBuilder private var mark: some View {
+        if CmuxMobileBrand.shared.isPrompt, let panes = cursorPanes {
+            // Prompt brand: the block cursor is the agent. One block per agent at work in the
+            // workspace, split like cmux panes; blue and blinking at work, solid attention when it
+            // waits for you, hollow when done.
+            CmuxCursorMark(panes, height: Self.scaled(13, typeSize))
+                .accessibilityIdentifier(cursorIdentifier)
+        } else {
+            classicMark
+        }
+    }
+
+    /// The Prompt brand's cursor panes for this row, nil when the row shows no live mark.
+    private var cursorPanes: [CmuxCursorState]? {
+        switch status {
+        case .working, .needsYou:
+            let live: [CmuxCursorState] = workspace.tabStubs.compactMap { stub in
+                guard stub.isAgent, let state = stub.agentStatus else { return nil }
+                return state == .waiting ? .needsYou : .working
+            }
+            // The row's own status leads when the tabs don't say (an older Mac, a terminal agent).
+            if live.isEmpty { return [status == .needsYou ? .needsYou : .working] }
+            return live
+        case .creating: return [.working]
+        case .done: return [.done]
+        case .idle, .offline: return nil
+        }
+    }
+
+    private var cursorIdentifier: String {
+        switch status {
+        case .needsYou: "workspace.needs-you"
+        case .working: "workspace.working"
+        case .creating: "workspace.creating"
+        default: "workspace.done"
+        }
+    }
+
+    @ViewBuilder private var classicMark: some View {
         switch status {
         case .needsYou:
             Circle().fill(theme.colors.warning.color).frame(width: needsYouDisc, height: needsYouDisc)
@@ -2302,7 +2343,9 @@ struct StatusLine: View {
             case .creating:
                 Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
             case .idle, .offline:
+                // Prompt brand: a branch or a folder is a machine fact, set in mono.
                 Text(Self.place(workspace, macName: macName))
+                    .font(CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Typeface.machine : theme.type.rowSubtitle)
             }
         }
         .font(theme.type.rowSubtitle)
