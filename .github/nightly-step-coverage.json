@@ -1046,6 +1046,9 @@
         }
       },
       "verify-signed-nightly": {
+        "Empty the signed app and daemon asset download directories": {
+          "plumbing": true
+        },
         "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
@@ -1100,6 +1103,9 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Empty the final DMG download directory": {
+          "plumbing": true
+        },
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
