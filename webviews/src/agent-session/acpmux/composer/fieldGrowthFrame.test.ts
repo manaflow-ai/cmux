@@ -134,14 +134,11 @@ test("replays a held resize even when the next growth is already queued", () => 
       manual.frames.shift()?.(0);
       manual.timers.shift()?.();
     };
-    runOne();
-    runOne();
-    runOne();
-
-    expect(resized).toBe(1);
     while (manual.frames.length > 0 || manual.timers.length > 0) {
       runOne();
     }
+
+    expect(resized).toBe(1);
     controller.stop();
   } finally {
     manual.restore();
