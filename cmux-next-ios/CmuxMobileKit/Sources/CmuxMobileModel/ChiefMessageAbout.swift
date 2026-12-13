@@ -1,6 +1,6 @@
 import Foundation
 
-/// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): a message to the
+/// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): a message to the
 /// Chief that starts with a link to it, the way the Mac's Home message box gets a link chip.
 /// The link is the Mac's own grammar (`cmux://workspace/<ws_>`, `cmux://tab/<tab_>`), so the
 /// Chief opens what it names.
@@ -12,6 +12,10 @@ public struct ChiefMessageAbout: Identifiable, Hashable, Sendable {
     public var macID: String
 
     public var id: String { link }
+
+    /// The menus' title for it: it opens Chief with the link in its message box (Aziz,
+    /// 2026-12-06: say that it goes to Chief and references the tab there; was "Send Message…").
+    public static let menuTitle = "Mention in Chief…"
 
     public init(title: String, link: String, macID: String) {
         self.title = title
@@ -45,8 +49,8 @@ public struct ChiefMessageAbout: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Opens the message to the Chief for a workspace or a tab. The shell sets `compose`
-/// (it owns Home and the Chief); the menus offer Send Message… only while it is set.
+/// Opens the Chief with a message for a workspace or a tab in its message box. The shell sets
+/// `compose` (it owns Home and the Chief); the menus offer Mention in Chief… only while it is set.
 @MainActor
 public final class ChiefMessenger {
     public static let shared = ChiefMessenger()
@@ -61,7 +65,7 @@ public final class ChiefMessenger {
         compose?(subject)
     }
 
-    /// Message Chief (the Mac's Message the Chief from Any App): the message box to the Chief
+    /// Message Chief (the Mac's Message the Chief from Any App): the Chief's message box
     /// with `text` in it, ready to send. Set by the shell while it is on screen; a request that
     /// comes before (an App Intent opening the app) waits for it, briefly.
     public var composeText: ((String) -> Void)? {
@@ -85,12 +89,4 @@ public final class ChiefMessenger {
         }
         composeText(text)
     }
-}
-
-/// Message Chief's draft (the message box with no link chip).
-public struct ChiefTextDraft: Identifiable, Hashable, Sendable {
-    public let id = UUID()
-    public var text: String
-
-    public init(text: String) { self.text = text }
 }

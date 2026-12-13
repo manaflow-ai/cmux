@@ -43,14 +43,16 @@ fn a_mutation_records_the_actor_of_its_connection() {
 fn a_caller_cannot_forge_the_actor() {
     let mux = mux("actor-forged");
     let plain = connect(&mux);
-    let before = mutation_count(&mux);
     let forged = json!({"kind": "frontend", "id": "inst_forged"});
-    // An `actor` envelope member.
+    // An `actor` envelope member is no member of the envelope: a newer peer's unknown member is
+    // dropped unread (#49743), so the mutation runs as the connection's own actor.
     let mut envelope = create("forged-envelope");
     envelope["actor"] = forged.clone();
     let reply = send(&mux, &plain, &envelope);
-    assert_eq!(reply["error"]["code"], "validation.invalid", "{reply}");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(stored_actor(&mux, "forged-envelope").as_deref(), Some("user:user_local"));
     // An origin claim cannot raise a plain connection to the user's app.
+    let before = mutation_count(&mux);
     let mut claimed = create("forged-claim");
     claimed["origin"] = json!({"claim": "user"});
     assert_forbidden(&send(&mux, &plain, &claimed));

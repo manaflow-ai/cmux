@@ -58,6 +58,26 @@ first=$(sed -n 1p "$TMP/paths"); second=$(sed -n 2p "$TMP/paths")
 [[ ! -e "$TMP/existed" ]] || fail "a run started on a DerivedData that held earlier build state"
 [[ ! -e "$first" && ! -e "$second" ]] || fail "a run left its DerivedData behind"
 
+# 1b. In a fleet step (CI_JOB_DIR set) the fresh DerivedData goes in the step's job directory on the work
+#     volume, not in its TMPDIR, a small disk image per step (lib/build-scratch.sh: steps 7208bc34b3e6,
+#     163d9a39e69a, 54b87cad06b9 and 6d3b075b1117 failed with "No space left on device" on 2026-12-02), and is
+#     still removed. A job directory the step cannot write (a step run as another user) gives its tmp/;
+#     without a job directory it stays in TMPDIR.
+rm -f "$TMP/paths"; mkdir -p "$TMP/work/jobs/j1"
+run CMUX_CI_WORK_ROOT="$TMP/work" CI_JOB_DIR="$TMP/work/jobs/j1" || fail "fleet run exited $?"
+fleet=$(sed -n 1p "$TMP/paths")
+[[ "$fleet" == "$TMP/work/jobs/j1/cmux-next-release-compile."* ]] || fail "fleet DerivedData $fleet is not in the job directory"
+[[ ! -e "$fleet" ]] || fail "a fleet run left its DerivedData behind"
+grep -q "DerivedData $fleet (.* free on " "$TMP/out" || fail "the run did not log its DerivedData and free space"
+rm -f "$TMP/paths"; mkdir -p "$TMP/work/jobs/j2/tmp"; chmod 0555 "$TMP/work/jobs/j2"
+run CI_JOB_DIR="$TMP/work/jobs/j2" || { chmod 0755 "$TMP/work/jobs/j2"; fail "run with a read-only job directory exited $?"; }
+chmod 0755 "$TMP/work/jobs/j2"
+[[ "$(sed -n 1p "$TMP/paths")" == "$TMP/work/jobs/j2/tmp/cmux-next-release-compile."* ]] \
+  || fail "with a read-only job directory the DerivedData is $(sed -n 1p "$TMP/paths"), not in its tmp/"
+rm -f "$TMP/paths"
+run CMUX_CI_WORK_ROOT="$TMP/work" || fail "fleet run without CI_JOB_DIR exited $?"
+[[ "$(sed -n 1p "$TMP/paths")" == "$TMP/steptmp/"* ]] || fail "without a job directory the DerivedData left TMPDIR"
+
 # 2. A failed build keeps its exit status and still removes its DerivedData.
 rm -f "$TMP/paths"
 status=0; run STUB_XCODEBUILD_STATUS=65 || status=$?
@@ -226,6 +246,30 @@ checkout_clear "$MEASURE/../cmux-one"
 rm -rf "$MEASURE"; ln -s "$victim" "$MEASURE"
 checkout_clear "$MEASURE"
 [[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the measurement DerivedData cleared $victim (exit $status)"
+# An ios-live slot: its test checkout (SLOT/test-src) clears one folder of its own slot's SLOT/test-dd,
+# never test-dd itself, a folder below one, another slot's, or a link named like one.
+SLOT="$RT/slots/1"; mkdir -p "$SLOT/test-src/scripts/cmux-next" "$SLOT/test-dd/dd-ui/Build" "$SLOT/test-dd/dd-ui/SourcePackages" \
+  "$SLOT/test-dd/dd/Build/x" "$RT/slots/2/test-dd/dd-ui/Build" "$SLOT/checkout/scripts/cmux-next"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$SLOT/test-src/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$SLOT/checkout/scripts/cmux-next/"
+slot_clear() {
+  status=0
+  env -i PATH=/usr/bin:/bin /bin/bash "$1/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$2" >"$TMP/out" 2>&1 || status=$?
+}
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd-ui"
+[[ $status -eq 0 ]] || fail "the slot's own test DerivedData was refused (exit $status)"
+[[ ! -e "$SLOT/test-dd/dd-ui/Build" && -d "$SLOT/test-dd/dd-ui/SourcePackages" ]] || fail "the slot's dd-ui was not cleared to its packages"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build" ]] || fail "the slot's whole test-dd was cleared (exit $status)"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd/Build"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build/x" ]] || fail "a folder below one of test-dd's was cleared (exit $status)"
+slot_clear "$SLOT/test-src" "$RT/slots/2/test-dd/dd-ui"
+[[ $status -eq 2 && -d "$RT/slots/2/test-dd/dd-ui/Build" ]] || fail "another slot's DerivedData was cleared (exit $status)"
+slot_clear "$SLOT/checkout" "$SLOT/test-dd/dd"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build" ]] || fail "a checkout not named test-src cleared the slot's test-dd (exit $status)"
+rm -rf "$SLOT/test-dd/dd"; ln -s "$victim" "$SLOT/test-dd/dd"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd"
+[[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like a slot DerivedData cleared $victim (exit $status)"
 # An empty path and / are refused. These two run with a stand-in rm that only records its call, so a broken
 # guard removes nothing.
 mkdir -p "$TMP/norm"

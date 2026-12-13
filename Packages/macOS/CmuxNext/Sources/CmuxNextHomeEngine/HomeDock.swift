@@ -90,6 +90,14 @@ public final class HomeDock {
         dockRule("dock.page_is_docked", HomeRequest(home), fallback: false)
     }
 
+    /// The wait of a dock move that was sent: true once the tree shows `home`'s page in its dock, nil while it waits.
+    /// A Home that went away (its window closed meanwhile) ends it with false: nothing will show that dock, and the
+    /// settle's move in flight would hold every pane action until relaunch.
+    static func dockMoveShown(_ home: WorkspaceModel?) -> Bool? {
+        guard let home else { return false }
+        return pageIsDocked(in: home) ? true : nil
+    }
+
     /// Home shows from its saved state (launch-shell-first.md, piece 3): once `home`'s page is
     /// mounted in its dock (called after an on-screen workspace's apply), `.home` is ready. The page
     /// draws its list and last Chief from the Home cache, or its empty first frame on a first
@@ -109,22 +117,22 @@ public final class HomeDock {
     /// tabs (tabs with a conversation source, which only Home creates there) gone, since the page
     /// shows the Chief conversation. Returns the step for `debug.home`; a failure is that step too
     /// (logged), so the Chief conversation's own setup still runs. Reads the home from the live
-    /// tree each time (it changes while this waits).
+    /// tree each time (it changes while this waits). `settle` counts the dock move until the tree shows its dock.
     /// `mark` names each step as it lands (`home.dock_*` launch marks: the time from `ensure_home` to Home's reveal).
-    public func ensure(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID,
+    public func ensure(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle? = nil,
                        mark: @MainActor (String) -> Void = { _ in }, dock: Dock) async -> String {
         let needs = [DaemonCapability.pageTabs.rawValue, DaemonCapability.dockColumnRole.rawValue, DaemonCapability.tabColumnRespawn.rawValue]
         guard needs.allSatisfy({ store.supports($0) }) else { return "no home dock: the daemon lacks page tabs, dock roles or column respawn" }
         guard !moveInFlight else { return "home dock move in flight" }
         do {
-            return try await ensureDock(connection, store: store, home: home, mark: mark, dock: dock)
+            return try await ensureDock(connection, store: store, home: home, settle: settle, mark: mark, dock: dock)
         } catch {
             logger.error("home dock: \(String(describing: error), privacy: .public)")
             return "home dock failed: \(String(describing: error))"
         }
     }
 
-    private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID,
+    private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle?,
                             mark: @MainActor (String) -> Void, dock: Dock) async throws -> String {
         let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.workspaces.first { $0.resourceID == home } }
         guard let first = await shown(workspace) else { return "home workspace gone" }
@@ -133,13 +141,19 @@ public final class HomeDock {
         // left on its right (`pinned-dock-alone-v1`).
         let keepsLoneDock = store.supports(DaemonCapability.pinnedDock.rawValue) && store.supports(DaemonCapability.pinnedDockAlone.rawValue)
         var madeDocked = false
+        // A docked create moves the page like the dock move does: counted until the tree shows it (HomeDockSettle).
+        var createSettling = false
+        defer { if createSettling { settle?.moveLanded() } }
         if Self.pageTab(in: first) == nil {
             // Always the workspace (its active pane, or a first pane of an empty home), so a
             // retry under the same key names the same target and replays.
             var request = NewConversationTabRequest(page: Self.page, workspace: first.handle, origin: Self.origin, mutationID: "")
             // `conversation-tab-dock-v1`: the page tab is made in its pinned dock in the same request, so Home
             // shows from the first tree that has it, with no `move-tab-to-column` round trip after it.
-            if keepsLoneDock, store.supports(DaemonCapability.conversationTabDock.rawValue) { request.dock = Self.pinnedDock; request.width = 0.5 }
+            if keepsLoneDock, store.supports(DaemonCapability.conversationTabDock.rawValue) {
+                request.dock = Self.pinnedDock; request.width = 0.5
+                settle?.moveSent(); createSettling = true
+            }
             _ = try await key.ensure(chiefTabOpen: false) { mutationID in
                 request.mutationID = mutationID
                 madeDocked = try await connection.request(request).docked == true
@@ -152,6 +166,7 @@ public final class HomeDock {
         let waitsForDock = madeDocked
         guard let placed = await shown({ workspace().flatMap { home in Self.pageTab(in: home).flatMap { !waitsForDock || Self.pageIsDocked(in: home) ? $0 : nil } } }),
               !Task.isCancelled else { return "page tab not shown" }
+        if createSettling { createSettling = false; settle?.moveLanded() }
         mark("dock_tab_shown")
         // The Chief and legacy dock tabs to close, whether the page is docked, and what the move leaves (`dock.ensure_plan`).
         let plan = dockRule("dock.ensure_plan", HomeRequest(workspace(), store: store), fallback: EnsurePlan(step: "gone"))
@@ -169,14 +184,16 @@ public final class HomeDock {
         let respawn: SplitRespawn? = plan.respawnTerminal == true ? .terminal(SpawnOptions(workspace: workspace()?.key)) : nil
         moveInFlight = true
         defer { moveInFlight = false }
+        // The pane the page leaves may close: callers wait for the dock's pane until the tree shows it (HomeDockSettle).
+        settle?.moveSent()
         mark("dock_move_sent")
         let moved = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             dock(placed.tab, placed.pane, respawn, alone) { done.resume(returning: $0) }
         }
-        guard moved else { return "home dock move failed (see the app log)" }
-        mark("dock_move_replied")
         // Held until the tree shows the dock (or this run is cancelled), so a connect meanwhile reads it.
-        _ = await shown { workspace().flatMap { Self.pageIsDocked(in: $0) ? true : nil } }
+        if moved { mark("dock_move_replied"); _ = await shown { Self.dockMoveShown(workspace()) } }
+        settle?.moveLanded()
+        guard moved else { return "home dock move failed (see the app log)" }
         mark("dock_shown")
         _ = try await pin(connection, store: store, workspace: workspace)
         mark("dock_pinned")
@@ -318,7 +335,7 @@ public final class HomeDock {
         shown(view.mode)
         // task-owner: the dock view (cancelled by its close()); event-driven (Observation)
         view.tasks.append(Task { [weak view] in
-            for await enabled in ObservationStream({ DesignSettings.shared.homeChannelsEnabled }) where !enabled {
+            for await enabled in ObservationStream({ HomeTunables.peopleMessaging.value && DesignSettings.shared.homeChannelsEnabled }) where !enabled {
                 guard let view else { return }
                 // Not only when Channels shows now: a switch to it in flight lands first, then this one (in order).
                 view.switchTo(.messages)

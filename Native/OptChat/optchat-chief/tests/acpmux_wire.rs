@@ -302,7 +302,7 @@ fn a_turn_over_the_acpmux_wire() {
     assert_eq!(new["params"]["cwd"], json!(dir.path().join("session")));
     assert_eq!(
         new["params"]["_meta"]["acpmux"],
-        json!({"name": "optchat-0", "harness": "claude-sr", "policy": "approve-all"})
+        json!({"name": "optchat-0", "harness": "claude-sr", "policy": "approve-all", "tags": {"priority": "interactive"}})
     );
     let prompt = find("session/prompt");
     assert_eq!(prompt["params"]["sessionId"], "s-1");

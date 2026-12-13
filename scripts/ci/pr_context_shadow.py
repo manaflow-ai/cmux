@@ -5,7 +5,7 @@
     pr_context_shadow.py prs --repo OWNER/REPO --last 20            # the heads of the last N merged PRs
 
 A PR head carries 200-760 check contexts and about 90% are skipped jobs (2026-11-30). Leo, 2026-11-30: "then
-this needs to be fucking faster". Changes nothing: it reads each head's workflow runs (one call) and check runs
+this needs to be faster". Changes nothing: it reads each head's workflow runs (one call) and check runs
 (a few pages) and sorts every skipped job into:
 
   - whole_run_skipped: a workflow run whose every job skipped. A trigger or caller gate drops these to 0 or 1.

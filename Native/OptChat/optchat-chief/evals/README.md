@@ -131,7 +131,7 @@ Add a case = add a file. Never edit another owner's file.
   in "?"), `file_contains` (`path` under the case home, `re`), `judge`
   (`rubric`; Sonnet answers PASS/FAIL and a reason). A turn passes when all
   its checks pass; a case when all its turns pass.
-- Case fields: `person` (profile text; default `evals/person.md`), `files`
+- Case fields: `person` (profile text; default `evals/person.md`), `fresh_home: true` (a first-install Chief home: the default profile a new home gets and the skills cmux ships; the `firstrun-` group), `files`
   (path under the case home -> text), `channels: true` (the Chief reads
   every message of its group chats: the brain's Channels paragraph is in its
   prompt), `settle: false` (the first turn starts while the compactor still

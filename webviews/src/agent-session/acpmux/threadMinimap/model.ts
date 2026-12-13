@@ -70,6 +70,20 @@ export const ROW_PITCH = 10;
 export const ROW_WIDTH = 36;
 /// The tick's line box; a tick draws `tickLength(progress)` of it from the left.
 export const TICK_BOX = 26;
+
+/// The rail always has a painted surface, even when its ticks overlap transcript text. Occlusion only
+/// removes pointer capture until the edge strip, keyboard focus or an open card reveals the working rail.
+export function railVisibility(
+  overlapsText: boolean,
+  revealed: boolean,
+  focused: boolean,
+  cardOpen: boolean,
+  scrubbing: boolean,
+): { rendered: true; interactive: boolean; occluded: boolean } {
+  const interactive = !overlapsText || revealed || focused || cardOpen || scrubbing;
+  return { rendered: true, interactive, occluded: overlapsText && !interactive };
+}
+
 /// Pure pane-edge geometry; useRailPlacement reads CSS spacing tokens once per layout change.
 /// The inset is the widest spacing step while the pane's gutter leaves full room, so the sidebar
 /// toggle never moves the rail; it shrinks toward the narrowest only when the gutter runs short
@@ -641,7 +655,7 @@ export type MinimapTurns = {
   ticks: readonly MinimapTick[];
   /// Indexed prompts older than the held rows. Not in `turns` or `ticks`: the rail reads each from here only when drawing or looking one up (railRows.ts), so a long chat's index costs no object per prompt.
   earlier?: PromptHeads;
-  /// The held turns and ticks: `turns` and `ticks` themselves (ScrollMap reads these).
+  /// The held turns and ticks: `turns` and `ticks` themselves.
   loadedTurns?: readonly MinimapTurn[];
   loadedTicks?: readonly MinimapTick[];
   /// Rail row of the first held turn, past the indexed prompts (count-only ones come before both).
@@ -746,8 +760,28 @@ export function minimapTurns(
     const row = rows[index]!;
     // A "Worked for" folding its turn's prompt (other agents' messages, conversation/turns.ts `shapedTurn`) starts the turn in the prompt's place, open or closed; the prompt's copy drawn under an open fold starts none. The turn keeps its tick, key and prompt.
     const folded = row.foldedPrompt;
-    // A steer goes on with its turn (turnStart.ts): it starts no minimap turn.
-    if (folded || (opensTurn(row) && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
+    // Every prompt the person typed gets a rail tick, including steers and send-now continuations,
+    // so a visible user prompt bubble always has a tick that lights when on screen; carried hidden
+    // turn openers (`openCarriedTurn`, which keep the original steer row) stay folded onto the
+    // person steer they carry, while carried non-person openers and non-carried hidden openers
+    // still close the preceding turn so its summary/reply never leak across turns.
+    let continuesCarriedSteer = false;
+    if (row.incoming?.kind === "hidden" && row.carries !== undefined && user !== undefined) {
+      if (user.id === row.carries) {
+        continuesCarriedSteer = true;
+      } else if (user.steer !== undefined && sentByPerson(user)) {
+        for (let back = index - 1; back >= 0; back -= 1) {
+          const prior = rows[back]!;
+          if (prior.id === row.carries) {
+            continuesCarriedSteer = sentByPerson(prior);
+            break;
+          }
+          if (opensTurn(prior) && prior.steer === undefined) break;
+        }
+      }
+    }
+    const startsRailTurn = !continuesCarriedSteer && (opensTurn(row) || sentByPerson(row));
+    if (folded || (startsRailTurn && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
       close();
       user = folded ?? row;
       userIndex = index;
@@ -915,13 +949,24 @@ function ticksOf(turns: readonly MinimapTurn[], previous: readonly MinimapTick[]
 /// The turn the reader is in: the last prompt above a third of the way down the viewport.
 /// A row's layout top by index, undefined past the rows (an estimate's `tops[index]`, or a
 /// placement's index read for only the rows asked).
-export type RowTops = (index: number) => number | undefined;
+export type RowTops = ((index: number) => number | undefined) & {
+  /// Where a row's own box ends: its top and its height, without the gap the next row takes over
+  /// itself. Absent on a reader of tops alone, where the next row's top stands in (`visibleTurns`).
+  end?: (index: number) => number | undefined;
+};
 
 /// RowTops over a placed layout's geometry.
-export const rowTopsOf =
-  (geometry: { count: number; topAt: (index: number) => number }): RowTops =>
-  (index) =>
-    index >= 0 && index < geometry.count ? geometry.topAt(index) : undefined;
+export const rowTopsOf = (geometry: {
+  count: number;
+  topAt: (index: number) => number;
+  heightAt?: (index: number) => number;
+}): RowTops => {
+  const tops: RowTops = (index) => (index >= 0 && index < geometry.count ? geometry.topAt(index) : undefined);
+  const { heightAt } = geometry;
+  if (heightAt)
+    tops.end = (index) => (index >= 0 && index < geometry.count ? geometry.topAt(index) + heightAt(index) : undefined);
+  return tops;
+};
 
 export function currentTurn(
   turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
@@ -952,6 +997,20 @@ export function currentTurn(
 /// prompt is the first lit turn. A bubble draws THREAD_PADDING_TOP below its layout top, so the cutoff
 /// is a layout top at or above `scrollTop + LANDING_OFFSET`. At the bottom a turn counts once its
 /// bubble is on screen: our turns have no block above the bubble.
+///
+/// `first` to `last` is where the reader is: the rail keeps that band in its own view. `lit` is the
+/// first of them whose own message is in the view, and the rail lights `lit` to `end`: a reader deep
+/// in a long reply sees no prompt, so no tick is lit (`lit` is past `last`). A message counts until
+/// its box (`RowTops.end`) leaves the view's top, `cover` px of which are under a floating tab row.
+/// So `first` can be out (with every prompt below the view too), and a prompt before `first` can be
+/// in: two short prompts sent one after the other both show above the landing line.
+///
+/// `end` is the last lit tick: the last prompt whose box starts above the view's foot, `seen` px under
+/// the scroller's top (the bottom stack's top). That is not `last`: the band ends above the room under
+/// the last row, which is more than the stack, so a prompt shows just above the composer before the
+/// band holds it; and a stack that grew covers a prompt the band still holds. No tick is lit when
+/// `lit` is past `end`.
+export type TurnBand = { first: number; last: number; lit: number; end: number };
 export function visibleTurns(
   turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
   tops: RowTops,
@@ -959,14 +1018,47 @@ export function visibleTurns(
   scrollTop: number,
   viewportHeight: number,
   firstLoaded = 0,
-): { first: number; last: number } {
-  if (firstLoaded >= turns.length) return { first: 0, last: 0 };
+  cover = 0,
+  seen = viewportHeight,
+): TurnBand {
+  // No turn is loaded: no prompt is in the view, so no tick is lit.
+  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: -1 };
   const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
   const first = currentTurn(turns, tops, scrollTop + LANDING_OFFSET, 0, firstLoaded);
+  const topOf = (at: number) => tops(turns.at(at)!.index) ?? totalHeight;
   let last = first;
-  while (last + 1 < turns.length && (tops(turns.at(last + 1)!.index) ?? totalHeight) < bottom) last += 1;
-  return { first, last };
+  while (last + 1 < turns.length && topOf(last + 1) < bottom) last += 1;
+  // A row draws THREAD_PADDING_TOP under its layout top, so it starts in the view that much later.
+  const foot = scrollTop + seen - THREAD_PADDING_TOP;
+  let end = last;
+  while (end + 1 < turns.length && topOf(end + 1) < foot) end += 1;
+  while (end > first && topOf(end) >= foot) end -= 1;
+  const row = turns.at(first)!.index;
+  // As `currentTurn` reads a top: a turn newer than the rows is below them, a held one not placed yet is above.
+  const top = tops(row) ?? (row < 0 ? Infinity : 0);
+  // A row draws THREAD_PADDING_TOP under its layout top, so its end does too.
+  const edge = scrollTop + cover - THREAD_PADDING_TOP;
+  const endsInView = (at: number) => {
+    const index = turns.at(at)!.index;
+    return ((index < 0 ? undefined : (tops.end?.(index) ?? tops(index + 1))) ?? totalHeight) > edge;
+  };
+  if (top >= foot || !endsInView(first)) return { first, last, lit: first + 1, end };
+  let lit = first;
+  while (lit > firstLoaded && endsInView(lit - 1)) lit -= 1;
+  return { first, last, lit, end };
 }
+
+/// The rows the rail's own list keeps in its view, clear of its fades (`railScrollTop`): the band, and
+/// a lit tick past either end of it. A prompt shows above the bottom stack before the band holds it,
+/// and its lit tick is not left in the list's bottom fade.
+export const keptBand = (band: TurnBand): { first: number; last: number } =>
+  band.lit > band.end
+    ? { first: band.first, last: band.last }
+    : { first: Math.min(band.first, band.lit), last: Math.max(band.last, band.end) };
+
+/// Whether two bands draw the same rail: the same place and the same lit ticks.
+export const sameBand = (a: TurnBand, b: TurnBand): boolean =>
+  a.first === b.first && a.last === b.last && a.lit === b.lit && a.end === b.end;
 
 /// The scroll offset that lands a turn's prompt row (images, else bubble) LANDING_OFFSET below the viewport top.
 export function turnScrollTop(turn: MinimapTurn, tops: RowTops): number {

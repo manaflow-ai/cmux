@@ -162,7 +162,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 
@@ -833,7 +835,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
     let script = dir.join("broker");
     let body = format!(
         "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
-         n=$(ls \"$d\" | grep -c '^sent-')\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n         printf \"%s\\n\" \"${{ACPMUX_SEND_CLASS-}}\" > \"$d/class-$n.txt\"\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
          echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
         dir = dir.display()
     );
@@ -906,6 +908,27 @@ async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
     let sent = broker_sent(home.path());
     assert_eq!(sent.len(), 3, "each handed over once: {sent:?}");
     assert!(sent.iter().all(|s| s == "far-host/coord\nfrom a lane VM"), "{sent:?}");
+}
+
+/// A question that the hub does not know still reaches the target daemon through the broker
+/// with its class, so the target can wake locally instead of holding it as an FYI.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_question_class_is_preserved_when_the_broker_hands_over() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 0);
+    let mut script = vec![Answer::Fail(503, "mesh.unavailable")];
+    script.extend(vec![Answer::Fail(404, "mesh.unknown_recipient"); 4]);
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    hub.config.write().await.send_relay = Some(relay);
+    let mut params = request("far-host/coord", "prompt-question");
+    params["request"]["_meta"]["acpmux"]["class"] = json!("question");
+    let (answer, _, _) = timed_send(&hub, params).await;
+    let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+    let d = settled(&hub, &id, Duration::from_secs(1200)).await;
+    assert_eq!(d.state, State::Delivered, "{d:?}");
+    assert!(stub.held.lock().unwrap().is_empty(), "the hub did not take it");
+    assert_eq!(std::fs::read_to_string(home.path().join("class-0.txt")).unwrap(), "question\n");
 }
 
 /// A name the relay does not list either (a typo) waits out its attempts and fails as before:

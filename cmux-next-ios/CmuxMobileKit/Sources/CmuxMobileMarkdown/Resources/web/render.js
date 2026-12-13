@@ -106,6 +106,13 @@
     });
     return h;
   };
+  // Measuring off screen: the height a host's render posts, once the math font has loaded.
+  window.cmuxMobileMeasure = async function (markdown, compact) {
+    window.cmuxMobileRender(markdown, compact);
+    if (fontsLoading()) { await document.fonts.ready; }
+    fitMath();
+    return height();
+  };
   // Display math wider than the column scales down to fit (the views are not scrollable).
   function fitMath() {
     var blocks = content.querySelectorAll('.math-block');

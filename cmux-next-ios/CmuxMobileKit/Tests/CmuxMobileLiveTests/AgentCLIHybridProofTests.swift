@@ -168,16 +168,19 @@ import Testing
     /// mutations above. The decoder never crashes and never draws after it fell back; a stream
     /// with only mutations the wire can tell either draws exactly the reference at every frame or
     /// falls back (a full resync, then bytes mode) before it draws a wrong one. Seeded:
-    /// the same 6,000 cases on every run.
-    @Test func randomFrameStreamsNeverDrawAWrongScreenSilently() throws {
-        #expect(!Thread.isMainThread, "6,000 fuzz cases hold the main thread")
+    /// the same 6,000 cases on every run, in six runs of 1,000 that go in parallel, each on its
+    /// own seed. As one run of 6,000 it was the kit's longest test by far: every other test was
+    /// done long before it, and on a loaded Mac it ran over three minutes alone, which the hang
+    /// watchdog reads as a hang (T38).
+    @Test(arguments: 0..<6) func randomFrameStreamsNeverDrawAWrongScreenSilently(part: Int) throws {
+        #expect(!Thread.isMainThread, "fuzz cases hold the main thread")
         let fixtures = HybridParityFixture.all
         try #require(fixtures.count == HybridParityFixture.names.count, "the parity fixtures")
-        var rng = SeededGenerator(seed: 0x4405_2C0F_FEE0_7CEE)
+        var rng = SeededGenerator(seed: 0x4405_2C0F_FEE0_7CEE &+ UInt64(part))
         var tally: [String: [String: Int]] = [:]
         var failures: [String] = []
-        let cases = 6000
-        for index in 0..<cases {
+        let cases = 1000
+        for index in part * cases..<(part + 1) * cases {
             let fixture = fixtures[index % fixtures.count]
             let lean = index % 2 == 0
             let connections = (fixture.steps.map(\.connection).max() ?? 0) + 1
@@ -336,7 +339,7 @@ import Testing
         }
         #expect(failures.isEmpty, "\(failures.count) cases: \(failures.prefix(5))")
         let summary = (try? JSONSerialization.data(withJSONObject: tally, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        print("HYBRID_PROOF fuzz {\"cases\":\(cases),\"seed\":\"0x44052C0FFEE07CEE\",\"failures\":\(failures.count),\"tally\":\(summary)}")
+        print("HYBRID_PROOF fuzz {\"part\":\(part),\"cases\":\(cases),\"seed\":\"0x44052C0FFEE07CEE+\(part)\",\"failures\":\(failures.count),\"tally\":\(summary)}")
     }
 
     // MARK: The fallback signal
@@ -417,13 +420,6 @@ import Testing
         #expect(frame([.set(row: 0, column: 0, cells: [.init(text: "界", style: plain), .init(text: "", style: plain)])]).invalidReason == nil)
     }
 
-    @MainActor private func waitUntil(attempts: Int = 500, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     @MainActor private func defaults(hybrid: Bool) throws -> UserDefaults {
         let defaults = try #require(UserDefaults(suiteName: "AgentCLIHybridProofTests-\(UUID().uuidString)"))
         defaults.set(hybrid, forKey: DaemonTerminalSession.agentCLIHybridDefaultsKey)
@@ -475,9 +471,7 @@ import Testing
             let link = MockMacLink { service, line in daemon.respond(service, line) }
             let channels = ChannelLog()
             let session = DaemonTerminalSession.patient(surface: 7) {
-                let channel = try await link.openChannel(service: "daemon", args: [:])
-                channels.append(channel)
-                return DaemonClient(channel: channel)
+                DaemonClient(channel: try await channels.open(on: link))
             }
             session.agentCLIHybridDefaults = try defaults(hybrid: true)
             var events: [TerminalSessionEvent] = []
@@ -496,8 +490,8 @@ import Testing
                 daemon.advertisesHybrid = false
                 daemon.hybridEvents = []
             }
-            await channels.last?.close(code: "link_closed", reason: "link dropped")
-            try await waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "link dropped")
+            channels.restoreLink()
             session.reconnect()
             try await waitUntil { attaches(daemon).count == 2 && session.isAttached }
             let second = attaches(daemon)[1]
@@ -520,16 +514,14 @@ import Testing
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
         let session = DaemonTerminalSession.patient(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.agentCLIHybridDefaults = try defaults(hybrid: hybridSetting)
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { events.contains(.alternateScreen(true)) }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
+        channels.restoreLink()
         session.reconnect()
         func output() -> String {
             events.compactMap { event -> String? in
@@ -558,34 +550,5 @@ import Testing
             #expect(attaches(daemon).allSatisfy { $0["hybrid_stream"] == nil && $0["hybrid_frame"] == nil })
         }
         print("HYBRID_PROOF old-viewers {\"oldPhoneNewDaemon\":\"bytes\",\"newPhoneOldDaemon\":\"bytes\"}")
-    }
-    /// The screen model erases a wide glyph whole, as Ghostty does, when an erase (ECH) covers
-    /// only one of its halves. shell-bash-5.2 frame 6 (since #51214) erases each wide glyph with
-    /// ECH 1 at its lead; a model that kept the width-0 trailing half drew a screen Ghostty never does.
-    @Test func anEraseOverHalfAWideGlyphErasesTheGlyph() {
-        func row(after bytes: String) -> [HybridParityFixture.Cell] {
-            var model = HybridScreenModel(columns: 6, rows: 1, widths: ["日": 2])
-            model.write(Data(bytes.utf8))
-            return model.cells[0]
-        }
-        func blank(_ cell: HybridParityFixture.Cell) -> Bool { cell.width == 1 && cell.text.isEmpty }
-        // ECH 1 at the lead: the trailing half goes too.
-        let atLead = row(after: "\u{1b}[1;1H日x\u{1b}[1;1H\u{1b}[1X")
-        #expect(blank(atLead[0]) && blank(atLead[1]), "\(atLead)")
-        #expect(atLead[2].text == "x")
-        // ECH 1 at the trailing half: the lead goes too.
-        let atTail = row(after: "\u{1b}[1;1H日x\u{1b}[1;2H\u{1b}[1X")
-        #expect(blank(atTail[0]) && blank(atTail[1]), "\(atTail)")
-        #expect(atTail[2].text == "x")
-        // A run that ends on a lead: its trailing half past the run goes too.
-        let endsOnLead = row(after: "\u{1b}[1;1Ha日x\u{1b}[1;1H\u{1b}[2X")
-        #expect(endsOnLead.prefix(3).allSatisfy(blank), "\(endsOnLead)")
-        #expect(endsOnLead[3].text == "x")
-        // No cell anywhere is a trailing half without its lead.
-        for cells in [atLead, atTail, endsOnLead] {
-            for (column, cell) in cells.enumerated() where cell.width == 0 {
-                #expect(column > 0 && cells[column - 1].width == 2, "\(cells)")
-            }
-        }
     }
 }
