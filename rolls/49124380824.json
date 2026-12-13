@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49124380824",
+  "recorded_at": "2026-12-13T15:06:04Z",
+  "reason": "cmux-tui 437a2bdd4609 changes the image's cmux-tui (pinned 7a59266dafb6)",
+  "dry_run": false,
+  "cmux_tui": "437a2bdd46098d88e034a50d14c800d42cc02cb4",
+  "fixes": [
+    {
+      "sha": "911e297471c21a1f2a86c1d72e1b9cf6f185353c",
+      "mergedAt": "2026-12-13T06:30:00-08:00",
+      "subject": "cmux-tui: an agent's tab group colour reads the palette with get (panic ratchet base red) (#82280)"
+    },
+    {
+      "sha": "827d09902e356acb9084f5a88a9a0d0316a311c9",
+      "mergedAt": "2026-12-13T14:25:19Z",
+      "subject": "cmux-tui-spec base red: no sudo where bwrap already works; cmux-tui-lib panic ratchet back under its row (#81732)"
+    },
+    {
+      "sha": "81645311574eeecaef6c11a14571d97cb64a9267",
+      "mergedAt": "2026-12-13T14:17:58Z",
+      "subject": "projection: git compares only what the manifest carries, so a projected folder's first turn fetches no file (#72086)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T15:06:04Z",
+    "snapshot_id": "sh-d68d095fb0d84ed885436c2721901d4d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49124380824): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9c9646d903ad2c3902d4ce3d73f480e692731980",
+    "image": "cloud-native-auto-437a2bdd-49124380824-1",
+    "revision": "ci-49124380824-1",
+    "at": "2026-12-13T15:06:04Z"
+  },
+  "rolled_back": false
+}
