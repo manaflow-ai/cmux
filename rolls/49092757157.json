@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49092757157",
+  "recorded_at": "2026-12-13T09:44:25Z",
+  "reason": "cmux-tui b1121904f639 changes the image's cmux-tui (pinned fb8ab9c43f9e)",
+  "dry_run": false,
+  "cmux_tui": "b1121904f6393718f910c0cb95ac2439fb477c19",
+  "fixes": [
+    {
+      "sha": "0acc9c4514c89b5310d3e0ed74f97227dc12017d",
+      "mergedAt": "2026-12-13T08:55:30Z",
+      "subject": "acpmux: read subagent transcripts compressed in place (#79250)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T09:44:25Z",
+    "snapshot_id": "sh-937ff898221b486b8559a71475b0e5dc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49092757157): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "78b52e678aa0133ec6900de4782df0b1f4df0502",
+    "image": "cloud-native-auto-b1121904-49092757157-1",
+    "revision": "ci-49092757157-1",
+    "at": "2026-12-13T09:44:25Z"
+  },
+  "rolled_back": false
+}
