@@ -399,7 +399,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
@@ -425,6 +425,10 @@ class InstalledHelperRegression(unittest.TestCase):
             for index, (name, status, conclusion) in enumerate(extra_checks)
         )
         check_payload = shlex.quote(json.dumps([{"check_runs": checks}]))
+        # checks_after: the extra checks every check-runs read returns once the full gate's waiter ran.
+        later = [checks[0]] + [{"id": index + 2, "name": name, "status": status, "conclusion": conclusion}
+                               for index, (name, status, conclusion) in enumerate(checks_after or ())]
+        later_payload = shlex.quote(json.dumps([{"check_runs": later}]))
         runs_payload = shlex.quote(json.dumps({"total_count": len(cmux_next_runs), "workflow_runs": [
             {"id": 900 + index, "status": status, "conclusion": conclusion, "run_attempt": attempt, "head_sha": HEAD, "event": "pull_request"}
             for index, (status, conclusion, attempt) in enumerate(cmux_next_runs)]}))
@@ -528,7 +532,9 @@ class InstalledHelperRegression(unittest.TestCase):
             "if [ \"$1 $2\" = 'pr comment' ]; then printf '%s\\n' comment >> \"$EVENT_LOG\"; exit 0; fi\n"
             "if [ \"$1 $2\" = 'pr merge' ]; then printf '%s\\n' \"$*\" >> \"$MERGE_ARGS_LOG\"; printf '%s\\n' merge >> \"$EVENT_LOG\"; touch \"$MERGE_MARKER\"; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/check-runs'; then "
-            "printf '%s\\n' " + check_payload + "; exit 0; fi\n"
+            + ("if [ -e \"$MERGE_MARKER.waited\" ]; then "
+               "printf '%s\\n' " + later_payload + "; exit 0; fi; " if checks_after is not None else "")
+            + "printf '%s\\n' " + check_payload + "; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'workflows/cmux-next.yml/runs'; then "
             "printf '%s\\n' " + runs_payload + "; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'contents/.github/workflows/cmux-next.yml?ref=" + HEAD + "'; then "
@@ -560,8 +566,14 @@ class InstalledHelperRegression(unittest.TestCase):
             "exit 2\n"
         )
         gh.chmod(0o755)
+        # The full gate's one event-driven wait (cmux-gh wait pr ... --until landable --sha): logged, and the
+        # check-runs reads after it return checks_after.
+        waiter = Path(directory) / "waiter"
+        waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n")
+        waiter.chmod(0o755)
         argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *extra_args, "--squash"]
-        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0"}
+        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0",
+               "GH_MERGE_GREEN_WAITER": str(waiter)}
         if reviews is not None:
             env["GH_MERGE_GREEN_REVIEWS"] = reviews
         if reviews_final is not None:
@@ -1492,12 +1504,27 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("review receipt", result.stderr)
 
-    def test_main_does_not_need_a_review_receipt(self):
+    def test_every_base_needs_a_review_receipt(self):
+        """2026-12-12: cmux-infra#6626 merged into main at 73a12743 with no review verdict at all: its
+        router-review got no reviewer slot, the chain went on, and the receipt gate ran only into
+        feat-cmux-next. A head merges into any base only with an independent SHIP for that exact head."""
+        old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
+        for base in ("main", "release/next", "feat-cmux-next"):
+            for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
+                with self.subTest(base=base, receipt=name), tempfile.TemporaryDirectory() as directory:
+                    marker = Path(directory) / "merged"
+                    result = self.run_helper(directory, marker, full=False, base=base, reviews=reviews)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertIn("no SHIP review receipt", result.stderr)
+
+    def test_main_merges_on_a_receipt_for_the_head(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_helper(directory, marker, full=False, base="main", reviews=reviews_fixture())
+            result = self.run_helper(directory, marker, full=False, base="main")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
+            self.assertIn("review receipt", result.stderr)
 
     def test_a_test_run_without_the_reviews_fixture_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1529,6 +1556,55 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("cmux-next run", result.stderr)
+
+    def test_the_full_gate_waits_within_wait_for_a_check_still_in_progress(self):
+        """2026-12-12: `gh-merge-green --wait 1800` refused at once on an in-progress check, "waited
+        0m00s" (cmux-ci#1473, cmux#81718, cmux-infra#6662). It waits for the verdict, up to --wait."""
+        name = "cmux-next swift test"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
+                                     checks_after=[(name, "completed", "success")], event_log=Path(directory) / "events",
+                                     extra_args=("--wait", "600"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertIn(f"note: waiting (up to 600s in all) for '{name}' is in_progress/", result.stderr)
+            waits = [line for line in (Path(directory) / "events").read_text().splitlines() if line.startswith("waiter ")]
+            self.assertEqual(len(waits), 1, waits)
+            self.assertTrue(waits[0].startswith(f"waiter wait pr manaflow-ai/cmux#42 --until landable --sha {HEAD} --timeout "), waits)
+            summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+            self.assertEqual(len(summary), 1, result.stderr)
+            self.assertIn("gh-merge-green: merged", summary[0])
+
+    def test_the_full_gate_refuses_a_check_still_in_progress_once_wait_runs_out(self):
+        name = "cmux-next swift test"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
+                                     extra_args=("--wait", "1"))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn(f"not green: '{name}' is in_progress/ on {HEAD} (after waiting 1s, --wait)", result.stderr)
+            summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+            self.assertEqual(len(summary), 1, result.stderr)
+            self.assertIn("--wait 1s ran out with", summary[0])
+
+    def test_a_pr_already_merged_at_the_pinned_head_ends_merged_before_any_gate(self):
+        """2026-12-13: cmuxterm-hq#55887 merged at 00:15:36Z; gh-merge-green then ran the full gate on
+        it and ended "refused" on a check still in progress (cmux-infra#6644, cmux#81865 the same)."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            events = Path(directory) / "events"
+            result = self.run_helper(directory, marker, pr_fields={"state": "MERGED"}, event_log=events,
+                                     extra_checks=[("cmux-next swift test", "in_progress", "")],
+                                     extra_args=("--sha", HEAD, "--wait", "600"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists(), "an already merged PR is not merged again")
+            self.assertIn(f"is already merged at {HEAD} (before any gate)", result.stderr)
+            summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+            self.assertEqual(len(summary), 1, result.stderr)
+            self.assertTrue(summary[0].startswith("gh-merge-green: merged manaflow-ai/cmux#42"), summary[0])
+            self.assertNotIn("refused", result.stderr)
 
     def test_the_full_gate_also_prints_one_summary_line(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1766,7 +1842,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
     """Repositories without the aggregate workflow use all exact-head verdicts."""
 
     def run_case(self, *, workflow=False, probe_status=404, checks=None, statuses=None, app_workflow=False, files=None, workflow_body=None,
-                 raw_content=None, app_workflow_body=None, graphql_workflows=None, extra_args=()):
+                 raw_content=None, app_workflow_body=None, graphql_workflows=None, extra_args=(), labels=(),
+                 statuses_after_label=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -1775,7 +1852,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
                        "checks": checks if checks is not None else [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"}],
                        "statuses": statuses or [], "app_workflow": app_workflow, "files": files or [],
                        "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body,
-                       "graphql_workflows": graphql_workflows or {}}
+                       "graphql_workflows": graphql_workflows or {}, "labels": list(labels),
+                       "statuses_after_label": statuses_after_label}
             fixture = directory / "fixture.json"
             fixture.write_text(__import__("json").dumps(payload))
             gh = directory / "gh"
@@ -1786,7 +1864,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 a = sys.argv[1:]
                 with open(os.environ['QUERIES'], 'a') as f: f.write(' '.join(a) + '\n')
                 if a[:2] == ['pr', 'view']:
-                    print(json.dumps({'headRefOid': x['head'], 'baseRefName': 'main', 'state': 'OPEN'}))
+                    print(json.dumps({'headRefOid': x['head'], 'baseRefName': 'main', 'state': 'OPEN',
+                                      'labels': [{'name': n} for n in x['labels']]}))
                 elif a[:2] == ['pr', 'comment']:
                     pass
                 elif a[:2] == ['pr', 'merge']:
@@ -1815,16 +1894,63 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 elif a[0] == 'api' and any('/check-runs' in arg for arg in a):
                     print(json.dumps([{'check_runs': x['checks']}]))
                 elif a[0] == 'api' and any('/statuses' in arg for arg in a):
-                    print(json.dumps([x['statuses']]))
+                    labeled = Path(os.environ['MERGE_MARKER'] + '.labeled').exists()
+                    after = x['statuses_after_label']
+                    print(json.dumps([after if labeled and after is not None else x['statuses']]))
+                elif a[0] == 'api' and any('/issues/' in arg and '/labels' in arg for arg in a):
+                    if 'POST' in a: Path(os.environ['MERGE_MARKER'] + '.labeled').touch()
                 elif a[0] == 'api' and any('/files' in arg for arg in a):
                     if '.[].filename' in a: print('\n'.join(x['files']))
                 else:
                     sys.exit(2)
                 """))
             gh.chmod(0o755)
+            # The full gate's one event-driven wait: logged, never the host's real cmux-gh.
+            waiter = directory / "waiter"
+            waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$QUERIES\"\n")
+            waiter.chmod(0o755)
             result = subprocess.run([str(ROOT / 'scripts/gh-merge-green'), 'manaflow-ai/cmuxterm-hq#1254', *extra_args, '--squash'],
-                env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'FIXTURE': str(fixture), 'MERGE_MARKER': str(marker), 'QUERIES': str(queries), 'GH_MERGE_GREEN_NO_AUTO_UPDATE': '1'}, capture_output=True, text=True)
+                env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'FIXTURE': str(fixture), 'MERGE_MARKER': str(marker), 'QUERIES': str(queries), 'GH_MERGE_GREEN_NO_AUTO_UPDATE': '1',
+                     'GH_MERGE_GREEN_WAITER': str(waiter)}, capture_output=True, text=True)
             return result, marker.exists(), queries.read_text()
+
+    LAND_TIER_SAID = "Cheap tier: the full tier runs when ready-to-land (land asks), land-ci or full-ci is added"
+
+    def test_a_label_gated_land_tier_is_started_by_the_merge_ask_and_then_merges(self):
+        """LandTierOnAskRegression. cmuxterm-hq#56016 (2026-12-13): SHIP receipt, every check green, hq/land-tier
+        pending from 01:59Z with "Cheap tier: ... runs when ready-to-land (land asks), land-ci or full-ci is added".
+        With the land queue retired (Leo, 2026-12-11: "do not ever queue."), nothing added the label, so the merge
+        waited on a status no wait could end. The merge is the ask: it adds land-ci (hq's tier label), waits, merges."""
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        green = [{"id": 2, "context": "hq/land-tier", "state": "success", "description": "The full tier runs on this head"}]
+        result, merged, queries = self.run_case(statuses=pending, statuses_after_label=green)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(merged, result.stderr)
+        self.assertIn("repos/manaflow-ai/cmuxterm-hq/issues/1254/labels", queries)
+        self.assertIn("labels[]=land-ci", queries)
+        self.assertIn("started the land tier: added land-ci", result.stderr)
+        self.assertIn("waiter wait pr manaflow-ai/cmuxterm-hq#1254 --until landable --sha " + HEAD, queries)
+
+    def test_a_land_tier_label_already_on_is_pulsed_for_a_fresh_labeled_event(self):
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        result, merged, queries = self.run_case(statuses=pending, labels=("land-ci",), extra_args=("--wait", "1"))
+        self.assertFalse(merged)
+        delete = queries.index("-X DELETE repos/manaflow-ai/cmuxterm-hq/issues/1254/labels/land-ci")
+        self.assertLess(delete, queries.index("-X POST repos/manaflow-ai/cmuxterm-hq/issues/1254/labels"))
+
+    def test_an_ordinary_pending_status_adds_no_label(self):
+        pending = [{"id": 1, "context": "hq/fleet-verdict", "state": "pending", "description": "judging fleet-reconcilers-tests on the fleet"}]
+        result, merged, queries = self.run_case(statuses=pending)
+        self.assertFalse(merged)
+        self.assertNotIn("/labels", queries)
+        self.assertNotIn("started the land tier", result.stderr)
+
+    def test_dry_run_names_the_label_and_adds_none(self):
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        result, merged, queries = self.run_case(statuses=pending, extra_args=("--dry-run",))
+        self.assertFalse(merged)
+        self.assertNotIn("/labels", queries)
+        self.assertIn("'hq/land-tier' waits for land-ci", result.stderr)
 
     def test_no_ci_workflow_merges_all_green_checks(self):
         result, merged, queries = self.run_case()
@@ -3038,6 +3164,43 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotEqual(result.returncode, 75)
         self.assertIn("refused", result.stderr)
+
+    # The shim's stderr as cmux#81744 and cmux#81676 printed it (2026-12-12): its hub-wait progress, its chat-only
+    # handoff, then the land's state line. gh-merge-green read the first of these as gh's refusal reason.
+    SHIM_WAIT = "gh-quota: waiting up to 80s for the gh hub (pid 78144) to judge this call; the judgment runs there, not here\n"
+    SHIM_CHAT = ("gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here: "
+                 "cmux-gh land manaflow-ai/cmux#42 --wait 140 --max 140\n")
+
+    def shim_state(self, state):
+        return (f"gh-quota: manaflow-ai/cmux#42: {state}; do not re-run here (read it: cmux-gh land status manaflow-ai/cmux#42; "
+                "wait: cmux-gh wait pr manaflow-ai/cmux#42 --until merged)")
+
+    def test_a_merge_still_going_on_the_executor_ends_handed_off_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"))
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("handed off to the land executor", self.summary(result)[0])
+        self.assertIn("cmux-gh land status manaflow-ai/cmux#42", self.summary(result)[0])
+
+    def test_a_merge_kept_for_the_daemon_ends_queued_not_refused(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.SHIM_CHAT + self.shim_state("kept in this host's land requests; the daemon forwards it"))
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("queued in this host's land requests", self.summary(result)[0])
+
+    def test_a_land_stop_refuses_with_its_own_reason_not_the_shims_progress(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.SHIM_WAIT + self.SHIM_CHAT + "cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed\n"
+                        + self.shim_state("stopped (its reason is above)"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 75)
+        self.assertIn(f"refused manaflow-ai/cmux#42 at {HEAD}: cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed",
+                      result.stderr)
+        self.assertNotIn(f"at {HEAD}: gh-quota:", result.stderr)
 
     def test_a_refusal_prints_no_generic_trap_line(self):
         # bash 3.2 runs the ERR trap inside $(...) even under `if !`, so a failed base

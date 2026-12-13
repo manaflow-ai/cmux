@@ -9,6 +9,12 @@ Nothing is forced. If a later commit conflicts with the revert, the tool names t
 and stops, and pushes nothing. If a revert PR for NUMBER is already open, it lands that
 one instead of opening a second.
 
+gh-merge-green lands a head into any base only with an independent review's SHIP receipt for
+that exact commit (cmux#81883), a revert included. So before it lands the revert, the tool asks
+for that review: GH_REVERT_REVIEW_CMD, else router-review on PATH, run as
+`REVIEW OWNER/REPO NUMBER --post --head SHA`. With neither, it says what is missing and
+gh-merge-green refuses until a receipt is posted.
+
 Usage: gh-merge-green --revert OWNER/REPO#NUMBER [--checkout PATH] [--no-merge]
 """
 from __future__ import annotations
@@ -17,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +45,19 @@ def run(argv: list[str], cwd: Path | None = None, check: bool = True) -> subproc
 
 def gh_json(argv: list[str]):
     return json.loads(run(["gh", *argv]).stdout or "null")
+
+
+def request_review(repo: str, number: int) -> None:
+    """Ask for the review receipt gh-merge-green needs on the revert's exact head (cmux#81883)."""
+    head = (gh_json(["pr", "view", str(number), "--repo", repo, "--json", "headRefOid"]) or {}).get("headRefOid", "")
+    review = os.environ.get("GH_REVERT_REVIEW_CMD") or shutil.which("router-review")
+    if not review or not head:
+        print(f"revert: #{number} needs an independent review's SHIP receipt for its head {head or '(unknown)'} "
+              f"before gh-merge-green lands it; no reviewer here (set GH_REVERT_REVIEW_CMD or put router-review "
+              f"on PATH), so post one and rerun", file=sys.stderr)
+        return
+    print(f"revert: asking {Path(review).name} to review #{number} at {head[:11]}", file=sys.stderr)
+    subprocess.call([review, repo, str(number), "--post", "--head", head])
 
 
 def changelog(body: str, number: int) -> str:
@@ -108,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         # A red check is judged by gh-merge-green (base reds are excused there), so the
         # watch's own exit status does not decide.
         run(["gh", "pr", "checks", str(revert_number), "--repo", repo, "--watch", "--interval", "30"], check=False)
+        request_review(repo, revert_number)
         merge = os.environ.get("GH_REVERT_MERGE_CMD") or str(ROOT / "scripts" / "gh-merge-green")
         return subprocess.call([merge, f"{repo}#{revert_number}"])
     except RevertError as error:

@@ -11,7 +11,7 @@
 # Into feat-cmux-next, --wait also bounds the check-path gate's reruns of the fast gates
 # (scripts/ci/merge_check_paths.py): they get what the fast gate and the merged-tree checks left of it.
 # --full keeps the wait for every check (main, classic), as does every base other than
-# feat-cmux-next. Every feat-cmux-next merge, on either gate, also needs an independent review's SHIP
+# feat-cmux-next. Every merge, into any base and on either gate, also needs an independent review's SHIP
 # receipt for the exact head (scripts/ci/review_receipt.py), which nothing waives.
 # One `gh-merge-green:` line at exit says what was checked and how long it waited.
 set -Eeuo pipefail
@@ -248,6 +248,7 @@ trap 'outcome="stopped by SIGTERM (check the PR)"; exit 143' TERM
 fix=0
 full=0
 wait_seconds=2400
+wait_explicit=0
 override_reason=''
 trust_fork_head=''
 expected_head=''
@@ -302,6 +303,7 @@ while [ "$#" -gt 0 ]; do
         'not green: --wait requires a number of seconds' \
         'pass --wait followed by the most seconds the fast gate and the check-path reruns may wait, for example --wait 1800'
       wait_seconds="$2"
+      wait_explicit=1
       shift
       ;;
     --freeze-token|--window-token)
@@ -386,11 +388,45 @@ refuse_rate_limited() {
 rest_pull_request_metadata() {
   local raw
   raw=$(gh api "repos/$repo/pulls/$num") || return 1
-  jq -c '{headRefOid:(.head.sha // ""), baseRefName:(.base.ref // ""), labels:(.labels // []), isCrossRepository:(((.head.repo.full_name // "") != (.base.repo.full_name // ""))), headRepositoryOwnerLogin:(.head.repo.owner.login // ""), headRepositoryNameWithOwner:(.head.repo.full_name // ""), title:(.title // ""), body:(.body // ""), mergeable:(if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end), mergeStateStatus:((.mergeable_state // "unknown") | ascii_upcase)}' <<<"$raw"
+  jq -c '{state:(if .merged == true then "MERGED" elif .state == "closed" then "CLOSED" else "OPEN" end), headRefOid:(.head.sha // ""), baseRefName:(.base.ref // ""), labels:(.labels // []), isCrossRepository:(((.head.repo.full_name // "") != (.base.repo.full_name // ""))), headRepositoryOwnerLogin:(.head.repo.owner.login // ""), headRepositoryNameWithOwner:(.head.repo.full_name // ""), title:(.title // ""), body:(.body // ""), mergeable:(if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end), mergeStateStatus:((.mergeable_state // "unknown") | ascii_upcase)}' <<<"$raw"
 }
 
+# True when the PR is merged and its head is the pinned head: a merge whose answer was lost, or
+# one the land executor or another session made while this one waited.
+merged_at_pinned_head() {
+  local state
+  state=$(gh pr view "$num" --repo "$repo" --json state,headRefOid 2>/dev/null | jq -r '.state + " " + .headRefOid') || return 1
+  [ "$state" = "MERGED $sha" ]
+}
+# A PR merged at the pinned head is done: say so, exit 0, and run no further gate. 2026-12-13:
+# cmuxterm-hq#55887 merged at 00:15:36Z and `cmux-gh wait` said so, then this ran the full gate on
+# it and ended "refused" on a check still in progress; cmux-infra#6644 and cmux#81865 the same.
+end_already_merged() { # WHEN
+  outcome=merged
+  gate_waiting_since=''
+  gate_checked="${gate_checked:+$gate_checked, }already merged at the pinned head ($1); nothing more checked"
+  printf 'note: %s is already merged at %s (%s); nothing to check or merge\n' "$ref" "$sha" "$1" >&2
+  exit 0
+}
+# A full-gate check with no verdict yet: within --wait, note it and let full_gate end this pass
+# (the caller returns); past it, refuse with the same words as before, naming the wait.
+gate_pending() { # MESSAGE FIX
+  if [ "$full_gate_final" -eq 0 ] && [ "$full_wait" -gt 0 ]; then
+    full_gate_pending=$1
+    return 0
+  fi
+  gate_waiting_since=''
+  waited_seconds=$(( $(date +%s) - full_wait_since ))
+  gate_checked="--wait ${full_wait}s ran out with ${1#not green: }"
+  refuse "$1 (after waiting ${full_wait}s, --wait)" "$2"
+}
+full_wait_since=$(date +%s)
+full_gate_pending=''
+full_gate_final=0
+full_wait=$wait_seconds
+
 graphql_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
-if ! pr_json=$(gh pr view "$num" --repo "$repo" --json headRefOid,baseRefName,labels,isCrossRepository,headRepositoryOwner,headRepository,title,body,mergeable,mergeStateStatus 2>"$graphql_error_file"); then
+if ! pr_json=$(gh pr view "$num" --repo "$repo" --json state,headRefOid,baseRefName,labels,isCrossRepository,headRepositoryOwner,headRepository,title,body,mergeable,mergeStateStatus 2>"$graphql_error_file"); then
   if graphql_quota_error "$graphql_error_file"; then
     if ! pr_json=$(rest_pull_request_metadata 2>"$graphql_error_file"); then
       if graphql_quota_error "$graphql_error_file"; then
@@ -449,6 +485,10 @@ if [ -n "$expected_head" ] && [ "${sha#"$expected_head"}" = "$sha" ]; then
     "not green: $ref head is $sha, not the expected $expected_head; nothing was checked or merged" \
     'review the current head, then retry with its SHA'
 fi
+# Merged already at this head (the head check above pinned it): done before any gate reads or waits.
+if [ "$(jq -r '.state // ""' <<<"$pr_json" 2>/dev/null | tr '[:lower:]' '[:upper:]')" = MERGED ]; then
+  end_already_merged 'before any gate'
+fi
 # A pull request GitHub reports as conflicting cannot merge, and every fast-gates run of it is red:
 # refuse before any gate waits or dispatches (2026-11-09: the #39027 try spent 4m39s and dispatched
 # the fast gates, then gh pr merge refused "the merge commit cannot be cleanly created"). GitHub
@@ -500,12 +540,13 @@ fi
 if [ "$fast" -eq 1 ] && [ "$(python3 "$script_dir/ci/gh_rate_limit.py" --exhausted graphql 2>/dev/null || true)" = spent ]; then
   refuse_rate_limited "GitHub's GraphQL quota is spent, and the fast gate polls the pull request through it"
 fi
-# Into feat-cmux-next a head merges only with an independent review's SHIP receipt for that
+# Into any base a head merges only with an independent review's SHIP receipt for that
 # exact commit (scripts/ci/review_receipt.py), the rule next-autoland applies: cmux#22899 merged
 # before its re-review, which then found cmux#22988 (2026-10-21). Like a red risk evidence,
 # nothing waives a missing receipt, --override included. It is read before the gate waits and
 # again before the merge, ahead of any merge-override comment, so a BLOCK posted during the
-# wait stops it. Pass `final` for that second read.
+# wait stops it. Pass `final` for that second read. Every base since 2026-12-12: cmux-infra#6626
+# merged into main with no review verdict, its review having found no reviewer slot.
 review_receipt_gate() {
   local receipt_args=("$repo" "$num" "$sha") receipt_out receipt_err receipt_status=0 fixture
   # Tests hand the checker a recorded read. GH_MERGE_GREEN_TEST left set in a real shell
@@ -534,9 +575,7 @@ review_receipt_gate() {
   fi
   printf 'note: review receipt on %s: %s\n' "$sha" "${receipt_out#receipt=}" >&2
 }
-if [ "$base" = feat-cmux-next ]; then
-  review_receipt_gate
-fi
+review_receipt_gate
 if [ "$fix" -eq 1 ]; then
   validator="$script_dir/ci/main_fix_evidence.py"
   if [ ! -f "$validator" ]; then
@@ -833,9 +872,10 @@ while IFS=$'\t' read -r name st co; do
   lowered=$(tr '[:upper:]' '[:lower:]' <<<"$name")
   [[ "$lowered" =~ god[\ -]?files?|l10n|locali[sz]ation|concurrency|^risk\ evidence$ ]] || continue
   if [ "$st" != completed ]; then
-    refuse \
+    gate_pending \
       "not green: '$name' is $st/$co on $sha; --override cannot bypass a lint or risk evidence check that has not finished" \
       "wait for '$name' to complete on the exact head, then retry"
+    return 0
   fi
   case "$co" in
     success|neutral|skipped) ;;
@@ -881,9 +921,10 @@ if [ "$base" = feat-cmux-next ]; then
       'restore GitHub API access, then retry the exact-head check'
   fi
   if [ -n "$next_pending" ]; then
-    refuse \
+    gate_pending \
       "not green: cmux-next run still pending on $sha ($(tr '\n' ';' <<<"$next_pending" | sed 's/;$//')); --override cannot bypass a run that has not finished" \
       "wait for the cmux-next workflow run to complete on the exact head, then retry"
+    return 0
   fi
   # A cancelled run is completed too: heads merged between cancelling stale runs
   # and rerunning them (#17653, #18079, #18080, #18083) with no native job run.
@@ -919,9 +960,10 @@ if [ "$base" = feat-cmux-next ]; then
         'check .github/workflows/cmux-next.yml on the exact head, then retry'
     fi
     if [ -n "$next_covered" ]; then
-      refuse \
+      gate_pending \
         "not green: no cmux-next run on $sha yet, but it changes paths the workflow covers ($(head -n 3 <<<"$next_covered" | tr '\n' ' ' | sed 's/ $//')); --override cannot bypass a run that does not exist" \
         "wait for GitHub to create and finish the cmux-next run on the exact head, then retry"
+      return 0
     fi
   fi
   while IFS= read -r verdict; do
@@ -988,6 +1030,42 @@ if [ "$has_ci" -eq 0 ]; then
   ' <<<"$statuses_json" 2>/dev/null); then
     refuse "not green: cannot parse status contexts for $sha" 'retry after GitHub returns valid status metadata'
   fi
+  # Land tier on ask (2026-12-13): a pending status whose own description says a label starts it ("Cheap tier: the
+  # full tier runs when ready-to-land (land asks), land-ci or full-ci is added", cmuxterm-hq hq-land-tier.yml) never
+  # finishes by waiting: only that label's `labeled` event runs the tier. With the land queue retired (Leo, 2026-12-11:
+  # "do not ever queue."), nothing asked for it, so every cmuxterm-hq PR with a SHIP receipt sat refused on hq/land-tier
+  # pending until someone added a label by hand (hq#56016, pending from 01:59Z). This merge is the ask: past the review
+  # receipt gate, the first pass adds the repo's tier label (takes it off and adds it again when it is on, so a fresh
+  # `labeled` event runs at this head), then waits for the tier within --wait like any running check
+  # (default 2400 s when no --wait was given). Detector: tests/test_gh_merge_green.py
+  # test_a_label_gated_land_tier_is_started_by_the_merge_ask_and_then_merges; cmuxterm-hq docs/handbook/required-check-pending-with-nothing-running.md.
+  if [ "$full_gate_final" -eq 0 ] && [ -z "${land_tier_started:-}" ]; then
+    land_tier_gate=$(jq -r '
+      (add // []) | sort_by(.context, .id) | group_by(.context)[] | last
+      | select(.state == "pending")
+      | select((.description // "") | test("runs? when\\b.{0,120}?(^|[^\\w-])(ready-to-land|land-ci)([^\\w-]|$).{0,120}?\\bis added\\b"; "is"))
+      | .context' <<<"$statuses_json" 2>/dev/null | head -1 || true)
+    if [ -n "$land_tier_gate" ]; then
+      land_tier_started=1
+      case "$repo" in
+        manaflow-ai/cmuxterm-hq) land_tier_label=land-ci ;;  # hq-land-tier.yml: land-ci runs the suites and posts success
+        *) land_tier_label=ready-to-land ;;
+      esac
+      if [ "$dry_run" -eq 1 ]; then
+        echo "note: '$land_tier_gate' waits for $land_tier_label; a merge (not --dry-run) adds it at $sha" >&2
+      else
+        if jq -e --arg l "$land_tier_label" 'any(.labels[]?; .name == $l)' <<<"$pr_json" >/dev/null 2>&1; then
+          gh api -X DELETE "repos/$repo/issues/$num/labels/$land_tier_label" >/dev/null 2>&1 || true
+        fi
+        if gh api -X POST "repos/$repo/issues/$num/labels" -f "labels[]=$land_tier_label" >/dev/null 2>&1; then
+          echo "note: started the land tier: added $land_tier_label to $repo#$num at $sha ('$land_tier_gate' waits for it)" >&2
+          if [ "$full_wait" -eq 0 ]; then full_wait=$wait_seconds; full_wait_since=$(date +%s); fi
+        else
+          echo "note: could not add $land_tier_label to $repo#$num ('$land_tier_gate' waits for it); add it by hand: gh pr edit $num -R $repo --add-label $land_tier_label" >&2
+        fi
+      fi
+    fi
+  fi
   vercel_reported=0
   while IFS=$'\t' read -r name _ _; do
     [ -n "$name" ] || continue
@@ -1029,9 +1107,10 @@ if [ "$has_ci" -eq 0 ]; then
       continue
     fi
     if [ "$st" != completed ]; then
-      refuse \
+      gate_pending \
         "not green: '$name' is $st/$co on $sha (no ci-status workflow on base $base)" \
         "wait for or repair '$name'; every reported exact-head check must complete without the aggregate workflow"
+      return 0
     fi
     case "$co" in
       success|neutral|skipped) ;;
@@ -1053,9 +1132,12 @@ if [ "$has_ci" -eq 0 ]; then
         ;;
     esac
   done <<<"$all_verdicts"
-  [ "$reported" -gt 0 ] || refuse \
-    "not green: no checks have reported on $sha" \
-    'run the repository pull request checks before merging'
+  if [ "$reported" -eq 0 ]; then
+    gate_pending \
+      "not green: no checks have reported on $sha" \
+      'run the repository pull request checks before merging'
+    return 0
+  fi
 fi
 
 bad_required=()
@@ -1064,13 +1146,15 @@ for name in "${must[@]+"${must[@]}"}"; do
   if [ -z "$line" ]; then
     fix="run the pull request checks for $sha"
     [ "$name" = ci-status ] && fix='run CI for the pull request head, then retry the exact-head check'
-    refuse "not green: '$name' has not run on $sha" "$fix"
+    gate_pending "not green: '$name' has not run on $sha" "$fix"
+    return 0
   fi
   st=$(cut -f2 <<<"$line"); co=$(cut -f3 <<<"$line")
   if [ "$st" != completed ]; then
     fix="wait for '$name' to complete on the exact head, then retry"
     [ "$name" = ci-status ] && fix='wait for CI to complete on the pull request head, then retry the exact-head check'
-    refuse "not green: '$name' is $st/$co on $sha" "$fix"
+    gate_pending "not green: '$name' is $st/$co on $sha" "$fix"
+    return 0
   fi
   case "$co" in
     success|neutral|skipped) ;;
@@ -1292,7 +1376,38 @@ check_paths_gate() {
 if [ "$fast" -eq 1 ]; then
   fast_gate
 else
+  # The full gate reads every check once. A check with no verdict yet (queued, in progress, not
+  # created) does not refuse at once while --wait has time left: one event-driven wait on the exact
+  # head (`cmux-gh wait pr ... --until landable --sha`, never a polling loop: the polling guard),
+  # then one final pass, which refuses on whatever still has no verdict.
+  # 2026-12-12: --wait 1800 refused at once on one in-progress check ("waited 0m00s": cmux-ci#1473,
+  # cmux#81718, cmux-infra#6662). A PR that merged meanwhile (the land executor, another session)
+  # ends merged, not refused. With no waiter on PATH (a CI job) it refuses at once, as before.
+  # Only an explicit --wait waits here; without it the full gate judges once, as before
+  # (GH_MERGE_GREEN_FULL_WAIT may set its own wait).
+  [ "$wait_explicit" -eq 1 ] || full_wait=${GH_MERGE_GREEN_FULL_WAIT:-0}
+  [[ "$full_wait" =~ ^[0-9]+$ ]] || full_wait=$wait_seconds
+  full_wait_since=$(date +%s)
+  full_gate_pending=''
   full_gate
+  if [ -n "$full_gate_pending" ]; then
+    waiter=${GH_MERGE_GREEN_WAITER:-$(type -P cmux-gh || type -P glaeda-gh || true)}
+    full_left=$(( full_wait - ($(date +%s) - full_wait_since) ))
+    if [ -n "$waiter" ] && [ "$full_left" -gt 0 ]; then
+      printf 'note: waiting (up to %ss in all) for %s\n' "$full_wait" "${full_gate_pending#not green: }" >&2
+      gate_waiting_since=$full_wait_since
+      "$waiter" wait pr "$repo#$num" --until landable --sha "$sha" --timeout "$full_left" >&2 || true
+      gate_waiting_since=''
+      if merged_at_pinned_head; then
+        end_already_merged 'during the full gate wait'
+      fi
+    fi
+    full_gate_final=1
+    full_gate_pending=''
+    full_gate
+  fi
+  waited_seconds=$(( $(date +%s) - full_wait_since ))
+  gate_waiting_since=''
 fi
 # gate_mode, not $fix: full_gate reuses `fix` for a refusal's advice.
 if [ "$base" = feat-cmux-next ] && [ "$gate_mode" != main-fix ]; then
@@ -1543,7 +1658,7 @@ merged_tree_checks() {
   fi
 }
 merged_tree_gate
-[ "$base" != feat-cmux-next ] || review_receipt_gate final
+review_receipt_gate final
 if [ "$dry_run" -eq 1 ]; then
   printf 'dry-run: every gate passes for %s at %s; would run: gh pr merge %s --repo %s --match-head-commit %s%s\n' \
     "$ref" "$sha" "$num" "$repo" "$sha" "$(printf ' %q' "$@")"
@@ -1597,7 +1712,7 @@ if ! current=$(gh pr view "$num" --repo "$repo" --json headRefOid,baseRefName,st
     # Handled here: only the REST fallback's own rate limit (gh() records it) makes this a rate limit.
     fallback_answered
     if ! current_raw=$(gh api "repos/$repo/pulls/$num" 2>"$graphql_error_file") || \
-       ! current=$(jq -c '{headRefOid:(.head.sha // ""),baseRefName:(.base.ref // ""),state:(.state // "")}' <<<"$current_raw"); then
+       ! current=$(jq -c '{headRefOid:(.head.sha // ""),baseRefName:(.base.ref // ""),state:(if .merged == true then "merged" else (.state // "") end)}' <<<"$current_raw"); then
       rm -f "$graphql_error_file"
       refuse \
         "not merged: GraphQL verification was rate-limited and REST verification failed for $ref" \
@@ -1623,6 +1738,9 @@ if [ "$current_base" != "$base" ]; then
   refuse \
     "not merged: $ref base moved from $base to ${current_base:-unknown} before the merge" \
     'retry, so the gate for the current base runs'
+fi
+if [ "$current_state" = merged ]; then
+  end_already_merged 'by the time of the merge'
 fi
 if [ -n "$current_state" ] && [ "$current_state" != open ]; then
   refuse \
@@ -1656,12 +1774,6 @@ rest_merge_method() {
   printf '%s\n' "$method"
 }
 
-# True when the PR is merged and its head is the pinned head: a merge whose answer was lost.
-merged_at_pinned_head() {
-  local state
-  state=$(gh pr view "$num" --repo "$repo" --json state,headRefOid 2>/dev/null | jq -r '.state + " " + .headRefOid') || return 1
-  [ "$state" = "MERGED $sha" ]
-}
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
   if graphql_quota_error "$merge_error_file"; then
@@ -1684,8 +1796,16 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
   else
     merge_error=$(cat "$merge_error_file")
     rm -f "$merge_error_file"
-    # The shim's own progress notes ("gh-quota: waiting up to 80s for the gh hub ...") are not gh's reason.
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)' | head -n 1 || true)
+    # The shim's own lines ("gh-quota: waiting up to 80s for the gh hub ...", "... is chat-only ...", "...: still
+    # going on the executor ...") are its progress and handoff, never gh's reason: cmux#81744 refused "gh pr merge
+    # refused ...: gh-quota: waiting up to 80s ..." (2026-12-12). The reason is gh's or the land's first line; only
+    # when there is none, the shim's own last verdict line.
+    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | head -n 1 || true)
+    [ -n "$merge_reason" ] || merge_reason=$(grep '^gh-quota: ' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)| is chat-only ' | tail -n 1 || true)
+    # The shim's handoff lines: the land took the merge and has not answered (no answer in its bound, still going
+    # on the executor) or this host kept it for the daemon to forward. cmux#81676 (2026-12-12) printed "still going
+    # on the executor; do not re-run here" and then "refused".
+    land_handoff=$(grep -E 'gave no answer in [0-9]+s; .* may be on the land queue|^gh-quota: [^ ]+: (still going on the executor|kept in this host.s land requests)' <<<"$merge_error" | tail -n 1 || true)
     # gh pr merge's answer can be lost while the merge goes on: on a chat-only host the gh-quota shim hands
     # the merge to the land executor and stops listening after its bound. cmux-infra#6606 merged at
     # 22:12:35Z while this printed "not merged ... refused" (2026-12-12). Read the PR before refusing:
@@ -1693,13 +1813,16 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     # verdict), never on "refused".
     if merged_at_pinned_head; then
       echo "note: gh pr merge gave no clean answer ($merge_reason), but $ref is merged at $sha" >&2
-    elif grep -Eq 'gave no answer in [0-9]+s; .* may be on the land queue' <<<"$merge_error"; then
-      # Only the shim's own "no answer, may be on the land queue" is a handoff; an executor that answered
-      # with a refusal still refuses below. No wait here: the executor owns it now and a poll would spend
+    elif [ -n "$land_handoff" ]; then
+      # Only the shim's own handoff lines are a handoff; an executor that answered with a refusal ("stopped",
+      # "refused") still refuses below. No wait here: the executor owns it now and a poll would spend
       # the shared API budget; the waker line names where its answer lands.
-      waker=$(grep -Eo 'cmux-gh land status [^ )]+' <<<"$merge_error" | head -n 1 || true)
-      outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)"
-      printf 'note: %s is with the land executor: %s\n' "$ref" "$merge_reason" >&2
+      waker=$(grep -Eo 'cmux-gh land status [^ );]+' <<<"$merge_error" | head -n 1 || true)
+      case "$land_handoff" in
+        *"kept in this host"*) outcome="queued in this host's land requests at $sha, not merged yet; the daemon forwards it to the land executor (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
+        *) outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
+      esac
+      printf 'note: %s is with the land executor: %s\n' "$ref" "$land_handoff" >&2
       exit 75
     else
       refuse_with_details \

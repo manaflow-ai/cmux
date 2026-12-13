@@ -74,3 +74,48 @@ jobs:
         env:
           CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: scripts/ci/guards-local.sh --no-stamp --jobs 8
+
+  publish-bundle:
+    # The gh-merge-green release bundle a Mac that runs no test suites installs with no git
+    # (scripts/install-gh-merge-green.sh, scripts/ci/gh_merge_green_bundle.py): published only for a main
+    # commit whose fast guards, which run the gh-merge-green tests, passed, and never over a newer one.
+    name: Publish the gh-merge-green bundle
+    needs: fast-guards
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    concurrency:
+      group: gh-merge-green-bundle
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: gh-merge-green-bundle
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gmg-bundle"
+          python3 -I scripts/ci/gh_merge_green_bundle.py build --root . --sha "$GITHUB_SHA" --out "$out"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "gh-merge-green bundle" --notes "The pinned gh-merge-green, installed with no git (scripts/install-gh-merge-green.sh)."
+          fi
+          old="$(gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p release.json -O - 2>/dev/null |
+            python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("sha", ""))' 2>/dev/null || true)"
+          if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ]; then
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$GITHUB_SHA" --jq .status 2>/dev/null || echo unknown)"
+            if [ "$status" != ahead ]; then
+              echo "::notice::the bundle at ${old:0:10} is not behind ${GITHUB_SHA:0:10} ($status); left it"
+              exit 0
+            fi
+          fi
+          # The archive first: a reader between the two uploads sees a digest mismatch and keeps its install.
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/gh-merge-green.tar.gz"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/release.json"
