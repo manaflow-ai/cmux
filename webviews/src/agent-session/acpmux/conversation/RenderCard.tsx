@@ -7,6 +7,7 @@
 // loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
@@ -23,18 +24,45 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const t = useT();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
-  const runKey = renderRunKey(sessionId, call.html);
+  const contentKey = call.path ? `path:${call.path}` : call.html;
+  const runKey = renderRunKey(sessionId, contentKey);
   const endpoint = renderFrameURL();
-  const { frame, height } = useRenderFrame(call.html, onAction ? { onAction } : undefined);
+  const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
+  const effectiveHtml = call.html || loadedHtml || "";
+  const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
   const [expanded, setExpanded] = useState(false);
   const [running, setRunning] = useState(() => ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
   useEffect(() => {
     setRunning(ranRenders.has(runKey));
+    setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
     loads.current = 0;
-  }, [runKey]);
+  }, [runKey, call.html]);
+  useEffect(() => {
+    if (!running || effectiveHtml || !call.path) return;
+    let cancelled = false;
+    void readRenderPage(call.path).then((html) => {
+      if (!cancelled && html) setLoadedHtml(html);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [running, effectiveHtml, call.path]);
+  const openArtifact = () => {
+    if (!open) return;
+    if (effectiveHtml) {
+      open({ kind: "html", lang: "html", code: effectiveHtml, ...(card && { render: card }) });
+      return;
+    }
+    if (!call.path) return;
+    void readRenderPage(call.path).then((html) => {
+      if (!html) return;
+      setLoadedHtml(html);
+      open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
+    });
+  };
   const run = () => {
     rememberRanRender(runKey);
     loads.current = 0;
@@ -87,7 +115,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
               className="cv-iconbtn cv-iconbtn--compact"
               aria-label={t("artifact.open")}
               title={t("artifact.open")}
-              onClick={() => open({ kind: "html", lang: "html", code: call.html, ...(card && { render: card }) })}
+              onClick={openArtifact}
             >
               <Expand />
             </button>
@@ -95,7 +123,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {actions}
         </span>
       </div>
-      {active && endpoint && (
+      {active && endpoint && effectiveHtml && (
         <div className="acpmux-render-card-well">
           <iframe
             ref={frame}
@@ -128,5 +156,7 @@ export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["too
   const page = pages?.get(tool.id);
   if (page && page.first !== tool.id) return null;
   const shown = page?.calls.at(-1) ?? renderCall(tool);
-  return shown ? <RenderCard key={`${sessionId ?? ""}:${shown.html}`} call={shown} card={page?.first} /> : null;
+  return shown ? (
+    <RenderCard key={`${sessionId ?? ""}:${shown.path ?? shown.html}`} call={shown} card={page?.first} />
+  ) : null;
 }

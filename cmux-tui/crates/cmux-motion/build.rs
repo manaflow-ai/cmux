@@ -53,7 +53,8 @@ const LOOPS: [&str; 3] = ["spinner", "pulse", "flash"];
 fn main() {
     let path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join(TOKENS);
-    println!("cargo:rerun-if-changed={}", path.display());
+    // Package-relative path so warm targets reused across checkouts/slots stay fresh.
+    println!("cargo:rerun-if-changed={TOKENS}");
     println!("cargo:rerun-if-changed=build-support/json.rs");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let doc = json::parse(&text).unwrap_or_else(|e| panic!("design-tokens.json: {e}"));

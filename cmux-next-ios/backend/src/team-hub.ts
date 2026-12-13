@@ -5,6 +5,7 @@ import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
 import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
 import { FREE_MAILBOX_LIMITS, type MailboxLimits } from "./mailbox-limits.ts";
+import { failureLog, mayServeStale, MEMBER_TTL_MS, NON_MEMBER_TTL_MS } from "./membership.ts"
 import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
@@ -333,6 +334,20 @@ export const FRESH_MS = 18_000
  */
 export const GONE_MS = 90_000
 
+/**
+ * How long a Mac whose signaling socket closed without a `going_offline` is still listed online (`holdOffline`):
+ * a Mac that reconnects within it is never announced offline. A signaling socket is a TCP connection that resets
+ * a few times an hour on an ordinary network while the link beside it (peer to peer, or its own relay) is fine,
+ * and the host reconnects at once: of 1,780 such reconnects in the host logs of one Mac (2026-10-21 to
+ * 2026-12-10) half took under 1.8 s, 91% under 5 s and 95% under 8 s. Each announced blip made every phone
+ * probe its working link with a 1.5 s deadline and close or redial it when a slow path missed that
+ * ("Reconnecting" on a link that had not failed). A Mac that is really gone is announced this much later; one
+ * that says why it goes (quit, sleep, sign-out) is announced at once, as before.
+ */
+export const OFFLINE_GRACE_MS = 8_000
+/** The most `OFFLINE_GRACE_MS` may be set to: past this a phone would dial a Mac that is long gone. */
+export const MAX_OFFLINE_GRACE_MS = 30_000
+
 /** The flip alarm comes this long after the verdict can change, so a ping that was in flight is counted. */
 export const FLIP_GRACE_MS = 1_000
 
@@ -372,8 +387,6 @@ export interface SeedMac {
 // "WebSocket relay"); forwarded like any signal of the session, and carrying nothing else.
 const SIGNAL_KINDS = new Set(["webrtc-offer", "webrtc-answer", "webrtc-ice", "wg-init", "wg-resp", "wg-endpoints", "wg-relay", "tailnet-init", "tailnet-resp", "bye"])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const MEMBER_TTL_MS = 60_000
-const NON_MEMBER_TTL_MS = 15_000
 const SESSION_TTL_MS = 24 * 3600_000
 const MAX_TEXT_FRAME = 64 * 1024
 /**
@@ -447,6 +460,8 @@ export const bytesToUuid = (b: Uint8Array): string => {
 export class TeamHub extends DurableObject<Env> {
   private readonly sql: SqlStorage
   private readonly members = new Map<string, { ok: boolean; at: number }>()
+  /** Test only: `setOfflineGraceForTest`. */
+  private offlineGraceForTest: number | undefined
   private readonly buckets = new WeakMap<WebSocket, { text: { t: number; at: number }; binary: { t: number; at: number } }>()
   private readonly sessions = new Map<string, SessionRow>()
   /** The owner's relay budget (`relayBudget`), loaded from storage after a wake, so a wake grants no fresh minute. */
@@ -503,6 +518,8 @@ export class TeamHub extends DurableObject<Env> {
     // Why the Mac said it was going offline and when (ms), until its next socket connects (`goingOffline`).
     addColumn("macs", "offline_reason")
     addColumn("macs", "offline_at", "INTEGER")
+    // When a Mac whose socket closed without a word is announced offline (ms), unless it connects first (`holdOffline`).
+    addColumn("macs", "offline_due", "INTEGER")
     // Devices deleted here, so a database read that raced the deletion cannot seed them back.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS forgotten (device_id TEXT PRIMARY KEY)`)
     // The last turn-ending push per Mac and session (`turnPushAllowed`); rows older than the window go.
@@ -561,7 +578,8 @@ export class TeamHub extends DurableObject<Env> {
     const reapAt = this.reapSilentMacs(Date.now())
     const flipAt = this.announceFlips(Date.now())
     const standbyAt = this.reapSilentStandby(Date.now())
-    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity, flipAt ?? Infinity, standbyAt ?? Infinity)
+    const offlineAt = this.announceHeldOffline(Date.now())
+    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity, flipAt ?? Infinity, standbyAt ?? Infinity, offlineAt ?? Infinity)
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
 
@@ -677,14 +695,28 @@ export class TeamHub extends DurableObject<Env> {
     if (current === null || current > at) await this.ctx.storage.setAlarm(at)
   }
 
-  /** Team membership through Stack, cached 60 s (15 s for a refusal) per team. Throws when Stack fails. */
+  /**
+   * Team membership through Stack, cached 60 s (15 s for a refusal) per team. Throws when Stack fails, unless the
+   * rule in membership.ts lets this hub's last "member" answer stand in (`MEMBERSHIP_STALE_OK_MS`, 0 by default:
+   * never). The cache is this hub's memory: it is the answer Stack gave this same user for this team.
+   */
   async isMember(teamId: string, caller: Caller, owner: HubOwner): Promise<boolean> {
     this.bind(owner)
     const hit = this.members.get(teamId)
     const now = Date.now()
     if (hit && now - hit.at < (hit.ok ? MEMBER_TTL_MS : NON_MEMBER_TTL_MS)) return hit.ok
-    const ok = (await userTeams(this.env, caller)).includes(teamId)
-    this.members.set(teamId, { ok, at: now })
+    let ok: boolean
+    try {
+      ok = (await userTeams(this.env, caller)).includes(teamId)
+    } catch (e) {
+      if (hit?.ok && mayServeStale(this.env, e, hit.at, Date.now())) {
+        console.log(failureLog(e, "stale", Date.now() - hit.at))
+        return true
+      }
+      console.log(failureLog(e, "none"))
+      throw e
+    }
+    this.members.set(teamId, { ok, at: Date.now() })
     return ok
   }
 
@@ -1487,7 +1519,7 @@ export class TeamHub extends DurableObject<Env> {
       this.sql.exec(
         `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, last_seen_at = excluded.last_seen_at, model_kind = COALESCE(excluded.model_kind, macs.model_kind),
-           offline_reason = NULL, offline_at = NULL`,
+           offline_reason = NULL, offline_at = NULL, offline_due = NULL`,
         att.deviceId,
         att.name,
         att.userId,
@@ -1569,11 +1601,11 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
-    this.gone(ws)
+    await this.gone(ws)
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
-    this.gone(ws)
+    await this.gone(ws)
   }
 
   // ---- internals -------------------------------------------------------------------------------
@@ -1635,7 +1667,7 @@ export class TeamHub extends DurableObject<Env> {
     this.attachments.set(ws, att)
   }
 
-  private gone(ws: WebSocket) {
+  private async gone(ws: WebSocket) {
     if (this.standbyOf(ws)) return this.closeStandby(ws, 1000, "bye")
     const att = this.attach(ws)
     try {
@@ -1644,9 +1676,55 @@ export class TeamHub extends DurableObject<Env> {
     if (!att || att.replaced || att.kind !== "mac") return
     this.recordPing(ws, att.deviceId)
     if (this.open(att.deviceId, ws)) return
-    this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, Date.now(), att.deviceId)
+    const now = Date.now()
+    this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, now, att.deviceId)
     const mac = this.macRow(att.deviceId)
-    if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+    if (!mac) return
+    // A Mac that said why it goes (`going_offline`) is gone on purpose: say so now. One that said nothing lost a
+    // connection, and nearly always has a new one within seconds (`OFFLINE_GRACE_MS`): hold the word until then.
+    const grace = isOfflineReason(mac.offline_reason) ? 0 : this.offlineGraceMs()
+    if (grace > 0) {
+      this.sql.exec(`UPDATE macs SET offline_due = ? WHERE device_id = ?`, now + grace, att.deviceId)
+      await this.armReap(now + grace)
+      return
+    }
+    this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+  }
+
+  /** `OFFLINE_GRACE_MS` as configured (the variable, else the default), within 0...`MAX_OFFLINE_GRACE_MS`. */
+  private offlineGraceMs(): number {
+    if (this.offlineGraceForTest !== undefined) return this.offlineGraceForTest
+    const raw = this.env.OFFLINE_GRACE_MS
+    const n = raw === undefined || raw === "" ? OFFLINE_GRACE_MS : Number(raw)
+    return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX_OFFLINE_GRACE_MS) : 0
+  }
+
+  /** Test only (ENVIRONMENT=test): this hub's grace, whatever the variable says (the suite runs with 0). */
+  async setOfflineGraceForTest(ms: number | undefined): Promise<void> {
+    if (this.env.ENVIRONMENT !== "test") throw new Error("test only")
+    this.offlineGraceForTest = ms
+  }
+
+  /**
+   * Announces offline every Mac whose held word is due and that has not connected since (a connect clears
+   * `offline_due`), and returns when the next one is due (undefined: none held). Run by the alarm `gone` armed.
+   */
+  private announceHeldOffline(now: number): number | undefined {
+    let next: number | undefined
+    for (const r of this.sql.exec<{ device_id: string; offline_due: number }>(`SELECT device_id, offline_due FROM macs WHERE offline_due IS NOT NULL`).toArray()) {
+      if (this.open(r.device_id)) {
+        this.sql.exec(`UPDATE macs SET offline_due = NULL WHERE device_id = ?`, r.device_id)
+        continue
+      }
+      if (now < r.offline_due) {
+        next = Math.min(next ?? Infinity, r.offline_due)
+        continue
+      }
+      this.sql.exec(`UPDATE macs SET offline_due = NULL WHERE device_id = ?`, r.device_id)
+      const mac = this.macRow(r.device_id)
+      if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(r.device_id) }))
+    }
+    return next
   }
 
   /** The open, non-replaced socket of a device (excluding `except`). */
@@ -1823,8 +1901,9 @@ export class TeamHub extends DurableObject<Env> {
         model_kind: string | null
         offline_reason: string | null
         offline_at: number | null
+        offline_due: number | null
       }>(
-        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind, offline_reason, offline_at FROM macs WHERE device_id = ?`,
+        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind, offline_reason, offline_at, offline_due FROM macs WHERE device_id = ?`,
         deviceId
       )
       .toArray()[0]
@@ -1847,11 +1926,14 @@ export class TeamHub extends DurableObject<Env> {
     // What the Mac said before it let go: for an offline Mac, and for an online one only when it said `sleep` (its socket
     // stays half open while it sleeps). A `quit` still on an open socket is the moment before its close.
     const reason = isOfflineReason(r.offline_reason) && (!ws || r.offline_reason === "sleep") ? r.offline_reason : undefined
+    // Its socket closed without a word moments ago and the word is still held (`gone`): listed as it was, so a
+    // list read meanwhile (`hello`, `/v1/me/macs`) does not say what the presence frames are holding back.
+    const held = !ws && r.offline_due !== null && now < r.offline_due
     return {
       deviceId,
       name: r.name,
       teamId: r.team_id ?? "",
-      online: !!ws,
+      online: !!ws || held,
       lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
       ownerUserId: r.owner_user_id,
       machineId: r.machine_id ?? null,

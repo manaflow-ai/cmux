@@ -250,6 +250,7 @@ import { promptSurfaceMeta } from "./surfaces/promptSurface";
 import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
 import { type StartMode, fullAccessTicket, rememberFullAccess, startModeChanged } from "./startMode";
 import { harnessModeName, highestMode } from "./harnessModes";
+import { openCodePolicy } from "./openCodePolicy";
 import { insertRunChange, type RunChange, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
 import { pasteRanges } from "./conversation/promptCollapse";
@@ -394,6 +395,7 @@ import {
   queuedInbox,
   recordImages,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   DELIVERY_RANK,
   deliveryHop,
@@ -468,11 +470,13 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
   queuedInbox,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   deliveryHop,
   mergeQueue,
@@ -1020,11 +1024,13 @@ const LEFT_ROWS_KEPT = 8;
 /// Unshown recent chats kept folded ahead (`warmedRows`).
 const WARMED_ROWS_KEPT = 4;
 
-/// Chat folded while idle (`warmRows`): first-open rows, fold family.
+/// Chat folded while idle (`warmRows`): first-open rows, fold family, and model/harness identity.
 export interface WarmedChat {
   sessionId: string;
   rows: readonly AcpmuxRow[];
   family: string | undefined;
+  harness?: string;
+  model?: string;
 }
 /// Max hold of a chat's offline copy (whole) while its machine's page and gap are read
 /// (`reattachPeerCopy`; the page alone has a hole). Ends when both land or either fails.
@@ -1370,6 +1376,9 @@ export class AcpmuxDirectClient {
   /// Coalesces each frame's event snapshots; set by main.tsx (``nextFrame``), unset snapshots
   /// per event.
   static scheduleFrame: ((run: () => void) => (() => void) | void) | undefined;
+  /// Commits a frame's snapshot before that frame paints (frameCommit.ts `commitInFrame`); unset, the
+  /// renderer commits a task after the frame.
+  static commitInFrame: ((draw: () => void) => void) | undefined;
   /// Queued snapshot's state.
   private frameSnapshot?: string;
   /// Another chat changed while hidden.
@@ -1768,7 +1777,7 @@ export class AcpmuxDirectClient {
   private turnOpen = false;
   /// Kept tail's turn acpmux lists ended: drawn ended (`endKeptTurn`) until a record
   /// reopens it (`reopenKeptTurn`) to end in place.
-  private keptTurnEnd?: { id: string; turnId: string; startedAt?: number; promptAt?: number };
+  private keptTurnEnd?: { id: string; turnId?: string; startedAt?: number; promptAt?: number };
   /// The pane's fold saw its last turn end (`turn_end`, `turn_result`, or acpmux holding none,
   /// ``hostEndedTurn``) and no turn start since. It is the one "turn ended" signal every end path
   /// sets: a summary that still says "running" without naming a turn the pane has not seen end is
@@ -1838,6 +1847,7 @@ export class AcpmuxDirectClient {
   /// Drew a kept tail pre-attach (`drawKeptTail`); first paint shows it unfaded
   /// (tailCache.ts, AgentPaneView+Loading.swift).
   private drewKeptTail = false;
+  private keptStoreTurn?: string;
   /// Attach's `settled-attach-v1` view for its chat/selection, drawn first; host told on paint
   /// (App.tsx `pane.painted`).
   private settled?: SettledView & { sessionId: string; generation: number };
@@ -2459,7 +2469,19 @@ export class AcpmuxDirectClient {
       // ends: shrinks to WARMED_ROWS_KEPT
       while (this.warmedRows.size > WARMED_ROWS_KEPT) this.warmedRows.delete(this.warmedRows.keys().next().value!);
       const family = client.summary?.family;
-      return { sessionId, rows, family: typeof family === "string" ? family : undefined };
+      const harness = client.summary?.harness ?? client.summary?.sessionStart?.harness;
+      const configModel = client.summary?.configOptions?.find(
+        (opt) => opt.category === "model" || opt.id === "model",
+      )?.currentValue;
+      const model =
+        client.summary?.model ?? client.summary?.confirmedModel ?? client.summary?.sessionStart?.model ?? configModel;
+      return {
+        sessionId,
+        rows,
+        family: typeof family === "string" ? family : undefined,
+        ...(typeof harness === "string" && { harness }),
+        ...(typeof model === "string" && { model }),
+      };
     } finally {
       client.dispose();
     }
@@ -2490,11 +2512,17 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// Ends `fed`: no draws, even queued frames.
+  /// Ends `fed`: no draws, even queued frames. Its row store's host leaves the document's chat-rows
+  /// receiver too: the constructor added it (`ChatSource`), and a host left there kept the whole client,
+  /// its folded rows and records alive for the page's life. `warmRows` folds one fed client per idle
+  /// slot for each listed chat that ran on, so a New Tab page or warm spare beside busy chats grew its
+  /// renderer without bound (about 130 KB a warm on the state-growth probe; GBs within the hour on a
+  /// host with dozens of running agents), and every row change was routed past every leaked host.
   dispose(): void {
     this.disposed = true;
     this.frameSnapshot = undefined;
     this.stopPageListeners();
+    this.chatRows.dispose();
   }
 
   /// Folds `fed` records. `snapshot` replaces; `older` prepends, refolds; `live` folds newer, one
@@ -2525,8 +2553,20 @@ export class AcpmuxDirectClient {
     if (this.frameSnapshot !== undefined) return;
     this.frameSnapshot = "connected";
     schedule(() => {
-      if (this.frameSnapshot !== undefined && !this.disposed) this.emit();
+      if (this.frameSnapshot !== undefined && !this.disposed) this.drawFrame(() => this.emit());
     });
+  }
+
+  /// Draws the frame's snapshot (`draw`) in the frame that delivers it, so a record is on screen in
+  /// the next frame and not the one after (CMUX-571). A turn's start or end is the exception: it draws
+  /// as the renderer schedules it, a task after the frame, because the send's motion and the turn
+  /// end's fold (conversation/turnEndFold.ts) read the rows drawn before the swap and start their
+  /// clocks on the frame after it; committed inside the frame, the fold's first frames went by in
+  /// the work that follows the swap (turn-end-fold-browser: the copy's fade skipped from 1 to 0).
+  private drawFrame(draw: () => void): void {
+    const commit = AcpmuxDirectClient.commitInFrame;
+    if (commit && this.workingNow() === this.drawnWorking) commit(draw);
+    else draw();
   }
 
   /// All transcript events, for replay.
@@ -3256,6 +3296,7 @@ export class AcpmuxDirectClient {
     this.olderDelay.cancel();
     // Nothing drawn, so no kept tail drawn.
     this.drewKeptTail = false;
+    this.keptStoreTurn = undefined;
     this.settled = undefined;
     this.earlyTail = undefined;
     this.tailMidTurn = undefined;
@@ -3913,9 +3954,9 @@ export class AcpmuxDirectClient {
     // Unlisted yet: draws running (`tailMidTurn`) until acpmux's list or attach says.
     this.tailMidTurn =
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
-    // Not a paused queue's failure, nor a turn the tail can't name.
-    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
-      this.endKeptTurn(this.runningTurnId);
+    // Not a paused queue's failure. Even when `turn_started` scrolled off the kept tail so
+    // `runningTurnId` is absent, ending the open turn keeps its tool calls folded until attach lands.
+    if (keptMidTurn && keptTurnFinished(listed)) this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only attach's `session.pending` is pending; replayed asks are history, their row marks
     // stand till attach.
@@ -3940,20 +3981,22 @@ export class AcpmuxDirectClient {
   }
 
   /// Kept tail stops in a turn acpmux's list says ended: drawn as is, calls show open until
-  /// `turn_result` folds them (#50987). End it under `summary-<turnId>` so it draws folded; the
-  /// attach fills in the rest under the same keys.
-  private endKeptTurn(turnId: string): void {
+  /// `turn_result` folds them (#50987). End it under a provisional summary so it draws folded; the
+  /// attach fills in the rest under the real turn summary.
+  private endKeptTurn(turnId?: string): void {
     let at = this.turnStartedAtMs ?? 0;
     for (const row of this.rows.values()) at = Math.max(at, row.at);
     const turnStartedAtMs = this.turnStartedAtMs;
-    const id = `summary-${turnId}`;
+    const id = turnId ? `summary-${turnId}` : `summary-kept-${this.turnOpenedSeq ?? this.lastSeq}`;
+    this.rows.delete("typing");
+    this.rows.delete(TURN_RETRY);
     this.rows.set(id, {
       id,
       version: 1,
       at,
       kind: "turnSummary",
       ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
-      turnId,
+      ...(turnId ? { turnId } : {}),
       ...this.turnTotals(at, turnStartedAtMs),
       status: "completed",
     });
@@ -7335,6 +7378,12 @@ export class AcpmuxDirectClient {
       latest !== undefined &&
       (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
     if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
+    // An attach whose `settledAppend` was empty left any provisional kept-tail end in place: reopen
+    // it if the host now says the turn still runs, else finalize so later records do not drop it.
+    if (this.keptTurnEnd) {
+      if (hostTurnState(this.summary) === "runs") this.reopenKeptTurn();
+      else this.keptTurnEnd = undefined;
+    }
     // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
     // says (hostTurnState.ts).
     this.settleTurnWithHost();
@@ -7689,9 +7738,12 @@ export class AcpmuxDirectClient {
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
+      // acpmux leaves `capacityWait` out of a row without a wait: its absence ends the wait (the
+      // continuation's model answered), never the old wait kept until the turn ends.
       this.summary = {
         ...this.summary,
         ...session,
+        capacityWait: session.capacityWait,
         composerStatus: readComposerStatus(session.composerStatus),
         loopEpisode: session.loopEpisode ?? null,
       };
@@ -9192,7 +9244,7 @@ export class AcpmuxDirectClient {
       schedule(() => {
         if (this.frameRequest === request) this.frameRequest = undefined;
         const pending = this.frameSnapshot;
-        if (pending !== undefined && !this.closed) this.emit(pending);
+        if (pending !== undefined && !this.closed) this.drawFrame(() => this.emit(pending));
       }) ?? undefined;
   }
 
@@ -9204,6 +9256,22 @@ export class AcpmuxDirectClient {
     // Listed non-running ends the guess; running waits on the turn's state (rows never flip).
     const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
     return listed === undefined || listed.status === "running";
+  }
+
+  /// Drawn tail's open turn was awaiting list status (`tailMidTurn`) and the list now says the chat
+  /// is no longer running: end the kept turn provisionally so its tool calls stay folded until attach
+  /// brings the real `turn_result`.
+  private settleTailMidTurn(): void {
+    const mid = this.tailMidTurn;
+    if (!mid || mid.sessionId !== this.selectedSessionId || mid.generation !== this.selectionGeneration) return;
+    if (this.attachedGeneration === this.selectionGeneration) {
+      this.tailMidTurn = undefined;
+      return;
+    }
+    const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
+    if (listed === undefined || listed.status === "running") return;
+    this.tailMidTurn = undefined;
+    if (keptTurnFinished(listed) && !this.keptTurnEnd) this.endKeptTurn(this.runningTurnId);
   }
 
   /// Whether the open turn is a `/compact` (with or without instructions): it ends with its compaction.
@@ -9394,7 +9462,9 @@ export class AcpmuxDirectClient {
     const inFlight = new Set(this.optimisticPromptRows.values());
     // Those rows keep their place in the order.
     const keep = (row: AcpmuxRow) => row.failed === true || inFlight.has(row.id);
-    // Past a cut, refold only below it.
+    // Past a cut, refold only below it. Drop any provisional kept-tail end first so a partial
+    // rebuild never leaves it behind alongside the real `turn_result`.
+    if (this.keptTurnEnd) this.rows.delete(this.keptTurnEnd.id);
     if (frozenBefore === undefined) {
       this.rows.retain(keep);
       this.rows.forgetChanges();
@@ -11304,6 +11374,12 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
+            // Who or what stopped it (hub/stop_cause.rs); a stall is acpmux's own stop.
+            ...(typeof msg.stopCause === "string" && msg.stopCause
+              ? { stopCause: msg.stopCause }
+              : stalledEnd
+                ? { stopCause: "stalled" }
+                : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
@@ -12081,6 +12157,16 @@ export class AcpmuxDirectClient {
 
   /// acpmux holds no turn while the pane holds one open: its end never reached the pane. The turn closes as its end would, with no summary row (no Stop, no typing dots). A late end record still settles it (`turn_end`, `turn_result`).
   private hostEndedTurn(): void {
+    // Still showing a pre-attach kept tail whose turn acpmux now reports ended (`session_changed`
+    // arrived before `_acpmux/attach` landed): end it provisionally so tool calls stay folded until
+    // attach brings `turn_result`.
+    if (
+      this.drewKeptTail &&
+      this.attachedGeneration !== this.selectionGeneration &&
+      keptTurnFinished(this.summary) &&
+      !this.keptTurnEnd
+    )
+      this.endKeptTurn(this.runningTurnId);
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
@@ -12380,6 +12466,7 @@ export class AcpmuxDirectClient {
           status: summary.status,
           ...stuckAttention(summary),
           enforcement: sessionEnforcement(summary.enforcement),
+          openCodeAccess: summary.enforcement?.openCodeAccess === true,
           // Pi-style option copies are no modes.
           modes: permissionModes(liveModes(summary.modes, summary.currentModeId), summary.configOptions),
           configOptions: summary.configOptions,
@@ -12515,6 +12602,7 @@ export class AcpmuxDirectClient {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
     }
+    this.settleTailMidTurn();
     const summary = this.summary;
     const limits = subsessionLimits(summary?.subsessionLimits);
     const working = this.workingNow(summary);
@@ -12529,7 +12617,16 @@ export class AcpmuxDirectClient {
     // Store chats: rows/chatSource.ts.
     const fromStore = this.chatRows.view(this.selectedSessionId);
     this.noteReadWork(working, fromStore !== undefined);
-    const actualRows = fromStore?.rows ?? this.rows.sorted();
+    const actualRows =
+      fromStore !== undefined
+        ? fromStore.tailTurnId !== undefined &&
+          fromStore.tailTurnId === this.keptStoreTurn &&
+          !working &&
+          keptTurnFinished(summary) &&
+          summary?.turn === null
+          ? withKeptStoreTurnEnd(fromStore.rows, fromStore.tailTurnId)
+          : fromStore.rows
+        : this.rows.sorted();
     // Only rail-jump windows have placeholders.
     const placeholders = this.indexedPlaceholders;
     const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
@@ -12717,6 +12814,11 @@ export class AcpmuxDirectClient {
   /** The session this pane shows, if any. */
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
+  }
+  /// A held send must still own the selected chat and the chat the pane acts on.
+  /// During an attach hold these can differ, so neither is sufficient alone.
+  matchesForkSource(sessionId: string): boolean {
+    return this.selectedSessionId === sessionId && this.actingSessionId === sessionId;
   }
   /** `send`'s `shown`; none mid-start. */
   get startedSession(): string | undefined {
@@ -13045,7 +13147,7 @@ export class AcpmuxDirectClient {
         attachedImages(attachments),
         undefined,
         undefined,
-        inline?.parts,
+        queuedInlineParts(shown, inline?.parts),
       );
       this.queue = [...this.queue.filter((each) => each.id !== promptId), entry];
       this.aheadDrawn.set(promptId, entry);
@@ -13334,7 +13436,16 @@ export class AcpmuxDirectClient {
     if (waits) {
       this.queue = [
         ...this.queue.filter((entry) => entry.id !== promptId),
-        queuedEntry(promptId, text, false, true, attachedImages(attachments), undefined, undefined, inline?.parts),
+        queuedEntry(
+          promptId,
+          text,
+          false,
+          true,
+          attachedImages(attachments),
+          undefined,
+          undefined,
+          queuedInlineParts(attachments, inline?.parts),
+        ),
       ];
       // Queued Retry drops its bubble.
       this.rows.delete(rowId);
@@ -14889,9 +15000,9 @@ export class AcpmuxDirectClient {
     }
   }
   /// Routes (`_acpmux/route/list`) with `sessionId`'s active one, for the composer's Account menu.
-  /// Each says whether it `serves` the session's harness family.
-  async routes(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/route/list", { sessionId });
+  /// Each says whether it `serves` the session's harness family; omitting `sessionId` reads global/family bindings.
+  async routes(sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
@@ -14904,8 +15015,9 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
-  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
-  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
+  /// the family binding when `routeId` is null.
+  async setFamilyRoute(family: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
@@ -15119,6 +15231,10 @@ export class AcpmuxDirectClient {
     // current state over it (Leo: "instant if cached"). Relisted while held prefers its full loaded
     // tail. A chat left on the store draws its kept window instead of its v1 tail.
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
+    if (keptWindow) {
+      this.seedListedSummary();
+      this.keptStoreTurn = this.chatRows.view(sessionId)?.tailTurnId;
+    }
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
     let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
     let detachedPrevious = false;
@@ -16121,6 +16237,16 @@ export class AcpmuxDirectClient {
       cwd,
       release: true,
     }).catch(() => undefined);
+  }
+  /// acpmux's picker rule (`_acpmux/pick/next`, pick_rule.rs): the next pick for one change over
+  /// `offers`. Undefined when acpmux predates it or could not be asked.
+  nextPick(current: RulePick, change: RuleChange, offers: readonly RouteOffer[]): Promise<RuleOutcome | undefined> {
+    return askNextPick(
+      (method, params) => this.request(method, params as Record<string, unknown>),
+      current,
+      change,
+      offers,
+    );
   }
   /// The permission mode acpmux would start a new chat on `harness` in `cwd` with (cx-wx93i);
   /// undefined when it sets none, does not know, or predates the method.
@@ -17219,12 +17345,21 @@ export class AcpmuxDirectClient {
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
   /// as `_meta.cmuxGesture`, stripped by the host before acpmux.
   async setMode(modeId: string, ticket?: string): Promise<void> {
-    if (this.actingSessionId)
-      await this.request("session/set_mode", {
-        sessionId: this.actingSessionId,
-        modeId,
-        ...gestureMeta(ticket),
-      });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return;
+    const generation = this.selectionGeneration;
+    const result = await this.request("session/set_mode", { sessionId, modeId, ...gestureMeta(ticket) });
+    // A cmux permission pick returns the saved policy, not a change of OpenCode agent.
+    if (generation !== this.selectionGeneration || sessionId !== this.selectedSessionId) return;
+    const policy = openCodePolicy(modeId);
+    if (!policy) return;
+    const enforcement = sessionEnforcement(result?.enforcement);
+    if (enforcement?.policy !== policy || result?.enforcement?.openCodeAccess !== true) {
+      // l10n-allow: protocol diagnostic for an invalid session/set_mode reply.
+      throw new Error("OpenCode permission change was not confirmed");
+    }
+    this.summary = { ...this.summary, enforcement };
+    this.emit();
   }
   /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
   /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
@@ -19465,4 +19600,56 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+function keptTurnFinished(summary: Record<string, unknown> | undefined): boolean {
+  return (
+    summary?.status === "idle" &&
+    !summary.watching &&
+    summary.queuePaused !== true &&
+    (summary.turn === undefined || hostTurnState(summary) === "ended")
+  );
+}
+
+const keptStoreTurnEnds = new WeakMap<readonly AcpmuxRow[], AcpmuxRow[]>();
+
+function withKeptStoreTurnEnd(rows: AcpmuxRow[], turnId: string): AcpmuxRow[] {
+  const cached = keptStoreTurnEnds.get(rows);
+  if (cached) return cached;
+  let lastAt = 0;
+  let toolCount = 0;
+  let hasWork = false;
+  let start: AcpmuxRow | undefined;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "turnSummary") return rows;
+    if (row.kind === "user" && !continuesTurn(row)) {
+      if (row.pending || row.failed || row.turnId !== turnId) return rows;
+      start = row;
+      break;
+    }
+    if (row.at > lastAt) lastAt = row.at;
+    if (row.kind === "activity") {
+      hasWork = true;
+      for (const item of row.items ?? []) if (item.tool !== undefined) toolCount += 1;
+    }
+  }
+  start ??= rows[0];
+  if (!hasWork || !start) return rows;
+  const at = Math.max(start.at, lastAt);
+  const result: AcpmuxRow[] = [
+    ...rows,
+    {
+      id: `summary-kept-store-row-${turnId}`,
+      turnId,
+      version: 1,
+      at,
+      kind: "turnSummary",
+      durationMs: at - start.at,
+      toolCount,
+      status: "completed",
+    },
+  ];
+  keptStoreTurnEnds.set(rows, result);
+  return result;
 }

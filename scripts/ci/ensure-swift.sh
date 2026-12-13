@@ -35,12 +35,10 @@ if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; t
   missing=()
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
-  for try in 1 2 3; do
-    timeout 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
-      timeout 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
-    [ "$try" = 3 ] && { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
-    sleep $((try * 5))
-  done
+  # apt-retry.sh bounds the package-list refresh and the install, rotates mirrors on a mid-sync mirror and heals an
+  # interrupted dpkg (tests/test_ci_workflow_apt_mirror_sync.py), so this script keeps no retry loop of its own.
+  bash "$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh" -y -qq --no-install-recommends "${missing[@]}" ||
+    { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
 fi
 
 if [ -z "$bin" ]; then

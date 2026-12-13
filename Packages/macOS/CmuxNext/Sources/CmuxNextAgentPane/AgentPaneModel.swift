@@ -35,6 +35,9 @@ public final class AgentPaneModel {
     public internal(set) var paintedSettled = false
     /// The first reveal came from the page's after-render report, rather than the watchdog.
     @ObservationIgnored var pageReportedPaint = false
+    /// A New Tab page reported a frame before its lazy screen drew (`newTabDrawn == false`). The 10 s
+    /// "not loaded" line says so: a page stuck at `connected` with this set is waiting on its New Tab chunk.
+    @ObservationIgnored var newTabPaintHeld = false
     @ObservationIgnored var paintWaiters: [() -> Void] = []; @ObservationIgnored var bootPaint = AgentPaneBootPaint()
     /// Told each paint report of a page reloading under its picture (``AgentPaneView/reloadUnderCover(_:)``),
     /// with whether that frame drew the chat as it stands (a kept tail or the settled view).
@@ -201,6 +204,7 @@ public final class AgentPaneModel {
     public private(set) var tabRowTools: [PaneTabRowTool] = []
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
+    @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
     /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
@@ -555,7 +559,9 @@ public final class AgentPaneModel {
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
         handshakeCwd = nil
-        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false); bootPaint.reset()
+        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false)
+        newTabPaintHeld = false
+        bootPaint.reset()
         // The chat's open starts here: the page's own load and connection ran before any tab asked.
         openWaits = AgentPaneOpenWaits()
         return true
@@ -574,7 +580,7 @@ public final class AgentPaneModel {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
         case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
-             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
+             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
         // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
@@ -647,7 +653,11 @@ public final class AgentPaneModel {
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn, let boot):
-            if newTab != nil ? newTabDrawn == false : seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
+            if newTab != nil, newTabDrawn == false {
+                newTabPaintHeld = true
+                return AgentPaneReply.success()
+            }
+            if newTab == nil, seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
             if boot { if let newTab, newTab.parked != true { AgentPaneLaunchTimings.shared.mark("agent_pane.newtab_boot_painted"); bootPaint.mark() }; return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }
@@ -859,7 +869,7 @@ public final class AgentPaneModel {
             } catch {
                 return AgentPaneReply.failure(code: "btw_failed", message: "Inline side question failed")
             }
-        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
+        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
         case .appAction(let id):
             // A row the page lists, never a person-only action (``AgentPaneOmnibar/Action/pageMayRun(_:)``): checked again here.
             guard AgentPaneOmnibar.Action.pageMayRun(id), let shown = newTab?.omnibar.actions.first(where: { $0.id == id }), let onAppAction else { return Self.unsupported("app.action") }

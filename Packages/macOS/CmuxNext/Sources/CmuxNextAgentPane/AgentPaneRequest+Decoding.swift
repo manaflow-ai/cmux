@@ -282,6 +282,11 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.dismissesHarnessHint = true
                 self = .rememberNewTab(pick)
+            } else if params?["postOnboardingAgents"] as? String == "dismissed" {
+                // Post-onboarding one-time agent list consumed or dismissed on New Tab.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesPostOnboardingAgents = true
+                self = .rememberNewTab(pick)
             } else {
                 self = .unsupported(method)
             }
@@ -359,6 +364,7 @@ extension AgentPaneRequest {
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
+        case "pane.tabRowTools.popupClosed": self = AgentPaneTabRowPopups.request(params) ?? .unsupported(method)
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }

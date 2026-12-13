@@ -6,7 +6,7 @@ import Synchronization
 import Testing
 @testable import CmuxMobileLive
 
-/// Issue #69230: the New Chat button (`NewWorkspaceButton`) on Workspaces must enable as soon as
+/// Issue #69230: the New Workspace compose button (`WorkspaceComposeButton`) on Workspaces must enable as soon as
 /// the daemon channel binds and open an agent chat in the Mac's default project folder even while
 /// `acpmux` is still connecting or rebinding (`readyAgents()` waits up to `readyGrace`).
 @MainActor

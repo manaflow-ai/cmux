@@ -443,6 +443,8 @@ export type QueuedPrompt = {
 /// `width`/`height` are its natural size when recorded, so the thumbnail is shaped before loading.
 export type PromptImage = {
   id: string;
+  /// Stable composer attachment identity preserved across acpmux echo so the <img> node does not remount.
+  attachmentId?: string;
   mimeType: string;
   name?: string;
   width?: number;
@@ -932,6 +934,12 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+  /// `person` (the person's Stop or Esc), `requested` (another agent or client), `message` (its agent
+  /// was interrupted to read a message and went on in the next turn), `moved`, `quit`, `restart`,
+  /// `agent` (its harness ended it). The fold says "You stopped after" only for `person`
+  /// (conversation/turns.ts `turnTimeKey`).
+  stopCause?: string;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -1557,6 +1565,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;

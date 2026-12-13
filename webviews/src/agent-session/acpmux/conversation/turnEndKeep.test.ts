@@ -192,7 +192,6 @@ test("with no rows on screen to read, the end hides nothing", () => {
   keep.keptFor("chat", false, [prompt, thinking(false), reply, summary]);
   expect(keep.hidden.size).toBe(0);
 });
-
 test("a Stop over work the live turn never drew holds it at zero height in its turn, which keeps the fold's header", () => {
   // As the live app runs a turn stopped mid-call: the reader saw the prompt and "Working for" over the
   // live line, never the thought or the call. Dropping both would leave the fold empty and take its

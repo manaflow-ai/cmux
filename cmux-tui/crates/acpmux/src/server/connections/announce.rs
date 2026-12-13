@@ -19,6 +19,9 @@ async fn announce(hub: &Arc<Hub>, only_changed: bool) {
 
 /// `announce` without holding up the caller's answer.
 pub(crate) fn announce_later(hub: &Arc<Hub>) {
+    // An account added, removed or edited: the account watch reads the accounts again, so it
+    // follows the new account's files too (`account_sign_in/watch.rs`).
+    crate::server::account_sign_in::watch::wake();
     let hub = hub.clone();
     announce_scope()
         .spawn_named("connections announce", async move { announce(&hub, false).await });
