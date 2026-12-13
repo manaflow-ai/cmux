@@ -121,12 +121,14 @@ jobs:
             # The caller already resolved the range. An API refusal here used to
             # narrow it to HEAD^, skipping Swift changes earlier in the batch.
             base="${FORCED_BASE:-$(git rev-parse HEAD^1)}"
-          else
+          elif [ -n "$FORCED_BASE" ]; then
+            # A dispatch's base is the range asked for. An API refusal (the job's
+            # token budget spent) used to drop it for HEAD^1 and plan nothing; a
+            # bad sha now fails the fetch below instead.
             base="$FORCED_BASE"
-            if [ -z "$base" ]; then
-              base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-tip-test-compile.yml/runs?branch=feat-cmux-next&status=success&per_page=1" \
-                --jq '.workflow_runs[0].head_sha // ""' || true)"
-            fi
+          else
+            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-tip-test-compile.yml/runs?branch=feat-cmux-next&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""' || true)"
             ancestor() {
               [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
               [ "$1" = "$HEAD_SHA" ] && return 0
