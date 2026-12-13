@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -82,88 +83,27 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
   };
   const A = chat("0190a000-0000-7000-8000-0000000000f1", "Uploader retry", "Retry added.", "bypassPermissions");
   const B = chat("0190a000-0000-7000-8000-0000000000f2", "Docs pass", "Docs updated.", "default");
-  const C = (() => {
-    const sessionId = "0190a000-0000-7000-8000-0000000000f3";
-    const listed = {
-      sessionId,
-      cwd: "/home/dev/uploader",
-      title: "Finished tools",
-      harness: "claude",
-      family: "claude",
-      model: "claude-sonnet",
-      status: "idle",
-      turnCount: 1,
-      updatedAt: START,
-      currentModeId: "default",
-    };
-    const update = (sessionUpdate: string, body: Record<string, unknown>) => ({
+  const finished = chat("0190a000-0000-7000-8000-0000000000f3", "Check the files", "Both files checked.", "default");
+  const tools = ["first.ts", "second.ts"].map((file, index) => ({
+    sessionId: finished.listed.sessionId,
+    seq: index + 3,
+    at: START + (index + 2) * 1000,
+    dir: "in",
+    kind: "tool_call",
+    msg: {
       method: "session/update",
-      params: { sessionId, update: { sessionUpdate, ...body } },
-    });
-    const steps: [string, string, Record<string, unknown>][] = [
-      ["mux", "user_message", { text: "Fix the collapse flicker", promptId: "p-finished" }],
-      ["mux", "turn_started", { turnId: "t-finished", promptId: "p-finished" }],
-      [
-        "in",
-        "tool_call",
-        update("tool_call", {
-          toolCallId: "call-read",
-          title: "Read direct.ts",
-          kind: "read",
-          status: "in_progress",
-          rawInput: { file_path: "direct.ts" },
-        }),
-      ],
-      [
-        "in",
-        "tool_call_update",
-        update("tool_call_update", {
-          toolCallId: "call-read",
-          status: "completed",
-          content: [{ type: "content", content: { type: "text", text: "ok" } }],
-        }),
-      ],
-      [
-        "in",
-        "tool_call",
-        update("tool_call", {
-          toolCallId: "call-test",
-          title: "Run tests",
-          kind: "execute",
-          status: "in_progress",
-          rawInput: { command: "bun test" },
-        }),
-      ],
-      [
-        "in",
-        "tool_call_update",
-        update("tool_call_update", {
-          toolCallId: "call-test",
-          status: "completed",
-          content: [{ type: "content", content: { type: "text", text: "15 passed" } }],
-        }),
-      ],
-      [
-        "in",
-        "agent_message_chunk",
-        update("agent_message_chunk", {
-          messageId: "m-finished",
-          content: { type: "text", text: "Fixed and verified." },
-        }),
-      ],
-      ["mux", "turn_result", { turnId: "t-finished", stopReason: "end_turn", status: "completed" }],
-    ];
-    const events = steps.map(([dir, kind, msg], index) => ({
-      sessionId,
-      seq: index + 1,
-      at: START + index * 1000,
-      dir,
-      kind,
-      msg,
-    }));
-    return { listed, attached: { ...listed, modes: modes("default") }, events };
-  })();
-  const chats = new Map([A, B, C].map((entry) => [entry.listed.sessionId, entry]));
+      params: {
+        sessionId: finished.listed.sessionId,
+        update: { sessionUpdate: "tool_call", toolCallId: file, title: `Read ${file}`, kind: "read", status: "completed" },
+      },
+    },
+  }));
+  finished.events.splice(2, 0, ...tools);
+  finished.events.forEach((event, index) => {
+    event.seq = index + 1;
+    event.at = START + index * 1000;
+  });
+  const chats = new Map([A, B, finished].map((entry) => [entry.listed.sessionId, entry]));
 
   let attaches = 0;
   let malformedAttachFor: string | undefined;
@@ -358,93 +298,63 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
 
   test("a cached finished chat paints its tool calls folded before attach completes", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
-    await installPaintedFrames(page);
-    await page.goto(url(A.listed.sessionId));
-    await page.getByText("Retry added.").waitFor();
-
-    const actions = async (sessionId: string) =>
-      page.evaluate(
-        (id) =>
-          (
-            window as unknown as {
-              cmuxAcpmuxActions?: Record<string, (params: object) => Promise<unknown>>;
-            }
-          ).cmuxAcpmuxActions?.["chat.select"]?.({ sessionId }),
-        sessionId,
+    try {
+      await installRenderedFrames(page);
+      await page.goto(url(A.listed.sessionId));
+      await page.getByText("Retry added.").waitFor();
+      const frames = await page.evaluate(
+        ({ sessionId, tail }) => {
+          const actions = window.cmuxAcpmuxActions!;
+          actions["chat.tail.get"] = async (params) => (params.sessionId === sessionId ? tail : null);
+          const samples: { at: number; answer: boolean; folded: boolean; tools: number }[] = [];
+          const start = performance.now();
+          return new Promise<typeof samples>((resolve, reject) => {
+            window.cmuxFrameSnapshots(
+              () => {
+                const text = document.body.innerText;
+                if (!text.includes("Check the files") || text.includes("Retry added.")) return;
+                return {
+                  at: Math.round(performance.now() - start),
+                  answer: text.includes("Both files checked."),
+                  folded: !!document.querySelector('button.cv-worked[aria-expanded="false"]'),
+                  tools: document.querySelectorAll(".cv-tool").length,
+                };
+              },
+              (frame) => {
+                if (frame) samples.push(frame);
+                if (!frame?.answer) return true;
+                resolve(samples);
+                return false;
+              },
+            );
+            void actions["chat.select"]!({ sessionId }).catch(reject);
+          });
+        },
+        {
+          sessionId: finished.listed.sessionId,
+          tail: {
+            events: tools,
+            turnOpener: finished.events[0],
+            summary: { ...finished.listed, status: "running" },
+            historyExhausted: false,
+          },
+        },
       );
-    await actions(C.listed.sessionId);
-    await page.getByText("Fixed and verified.").waitFor();
-    await page.locator('button.cv-worked[aria-expanded="false"]').last().waitFor();
-    await actions(A.listed.sessionId);
-    await page.getByText("Retry added.").waitFor();
-
-    await page.evaluate(() => {
-      const frames: {
-        at: number;
-        old: boolean;
-        target: boolean;
-        tools: number;
-        expanded: boolean;
-        text: string;
-      }[] = [];
-      (window as unknown as { cachedFinishedFrames: typeof frames }).cachedFinishedFrames = frames;
-      const start = performance.now();
-      window.cmuxAfterPaint(() => {
-        const text = document.body.innerText;
-        const worked = [...document.querySelectorAll<HTMLButtonElement>("button.cv-worked")];
-        frames.push({
-          at: performance.now() - start,
-          old: text.includes("Retry added."),
-          target: text.includes("Fixed and verified."),
-          tools: document.querySelectorAll(".cv-tool").length,
-          expanded: worked.some((button) => button.getAttribute("aria-expanded") === "true"),
-          text: text.slice(0, 180).replace(/\s+/g, " "),
-        });
-        return performance.now() - start < 1500;
-      });
-      void (
-        window as unknown as {
-          cmuxAcpmuxActions?: Record<string, (params: object) => Promise<unknown>>;
-        }
-      ).cmuxAcpmuxActions?.["chat.select"]?.({ sessionId: "0190a000-0000-7000-8000-0000000000f3" });
-    });
-    await page.getByText("Fixed and verified.").waitFor();
-    await page.waitForFunction(() => {
-      const frames = (window as unknown as { cachedFinishedFrames: { at: number }[] }).cachedFinishedFrames;
-      return frames.length > 0 && frames.at(-1)!.at >= 1400;
-    });
-    const frames = await page.evaluate(
-      () =>
-        (
-          window as unknown as {
-            cachedFinishedFrames: {
-              at: number;
-              old: boolean;
-              target: boolean;
-              tools: number;
-              expanded: boolean;
-              text: string;
-            }[];
-          }
-        ).cachedFinishedFrames,
-    );
-    const targetFrames = frames.filter((frame) => frame.target && !frame.old);
-    const expandedFrames = targetFrames.filter((frame) => frame.tools > 0 || frame.expanded);
-    const firstTarget = targetFrames[0]?.at ?? -1;
-    console.log(
-      `cached-finished: ${frames.length} painted frames, ${targetFrames.length} target frames, ` +
-        `${expandedFrames.length} expanded target frames, first target at ${firstTarget.toFixed(0)} ms` +
-        (expandedFrames.length ? ` (first: ${JSON.stringify(expandedFrames[0])})` : ""),
-    );
-    expect(targetFrames.length).toBeGreaterThan(0);
-    expect(expandedFrames).toEqual([]);
-
-    const fold = page.locator('button.cv-worked[aria-expanded="false"]').last();
-    await fold.click();
-    await page.locator(".cv-tool").first().waitFor();
-    expect(await fold.getAttribute("aria-expanded")).toBe("true");
-    expect(await page.locator(".cv-tool").count()).toBeGreaterThan(0);
-    await page.close();
+      const before = frames.filter((frame) => !frame.answer);
+      const exposed = frames.filter((frame) => !frame.folded || frame.tools > 0);
+      console.log(
+        `cached-finished: ${before.length} before attach, ${exposed.length} exposed, ` +
+          `first at ${frames[0]?.at} ms, answer at ${frames.at(-1)?.at} ms`,
+      );
+      expect(before.length).toBeGreaterThan(0);
+      expect(exposed).toEqual([]);
+      const fold = page.locator("button.cv-worked").last();
+      await fold.click();
+      await page.locator(".cv-tool").first().waitFor();
+      expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      await page.close();
+    }
   });
 
   test("opening an old chat from New Tab does not flash its new-chat hero", async () => {
