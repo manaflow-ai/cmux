@@ -101,11 +101,10 @@ app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 [ -n "$app" ] && [ -d "$app" ] || { echo "reload printed no tagged app path" >&2; exit 1; }
 
 socket="/tmp/cmux-debug-$tag.sock"
-deadline=$((SECONDS + 90))
-while [ ! -S "$socket" ]; do
-  [ "$SECONDS" -lt "$deadline" ] || { echo "timed out waiting for $socket" >&2; exit 1; }
-  sleep 1
-done
+glaeda-gh wait file "$socket" --exists --timeout 90 || {
+  echo "timed out waiting for $socket" >&2
+  exit 1
+}
 CMUX_TAG="$tag" scripts/cmux-debug-cli.sh sidebar select "$tag"
 CMUX_TAG="$tag" scripts/cmux-debug-cli.sh sidebar open "$tag"
 
@@ -116,17 +115,16 @@ cpu_file="$work/cpu.txt"
 sample_status=0
 /usr/bin/sample "$app_pid" "$duration" -mayDie -file "$sample_file" >/dev/null 2>&1 &
 sample_pid=$!
-while kill -0 "$sample_pid" 2>/dev/null; do
-  ps -p "$app_pid" -o %cpu= 2>/dev/null | awk '{ if ($1 != "") print $1 }' >> "$cpu_file" || true
-  sleep 1
-done
+/usr/bin/top -l "$duration" -s 1 -pid "$app_pid" -stats pid,cpu > "$cpu_file" 2>&1 &
+cpu_pid=$!
 wait "$sample_pid" || sample_status=$?
+wait "$cpu_pid" || true
 
 sample_count="$(awk '/Total number of samples:/ {print $5; exit}' "$sample_file" 2>/dev/null || true)"
 sample_count="${sample_count:-0}"
 attributegraph_samples="$(grep -c 'AttributeGraph' "$sample_file" 2>/dev/null || true)"
 attributegraph_percent="$(awk -v count="$attributegraph_samples" -v total="$sample_count" 'BEGIN { if (total > 0) printf "%.2f", 100 * count / total; else print "0.00" }')"
-cpu_average="$(awk '{sum += $1; count += 1} END {if (count) printf "%.2f", sum / count; else print "0.00"}' "$cpu_file")"
+cpu_average="$(awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9.]+$/ {sum += $2; count += 1} END {if (count) printf "%.2f", sum / count; else print "0.00"}' "$cpu_file")"
 machine="$(scutil --get ComputerName 2>/dev/null || hostname)"
 macos="$(sw_vers -productVersion)"
 
