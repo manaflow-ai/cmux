@@ -30,7 +30,12 @@ A file red without naming the test (a timeout) says nothing about it; a missing 
 Only a first replay that passed the test (by name, or its whole file) makes a later failure a flake. With no named
 first result (a first replay whose file timed out or failed without naming it), later replays that name the test
 red, every one that names it, make it red on the base too (kind `base`), as a first replay's named red does
-(cmux#50088); one that passes it, or names nothing, leaves it the change's.
+(cmux#50088); one that passes it leaves it the change's. When no replay names it: a first replay that named other
+tests of the file ran it or got past it, so the red stays the change's; a first replay whose file is red with no
+test of it named at all (its beforeAll threw: a gallery frame that never mounted, a module that failed to load) ran
+none of its tests, so the red has no base result (kind `unknown`, deferred to the merge gate). cmux#81642 (job
+150992721590) was charged with 35 layout reds of an overloaded head shard whose files' gallery frame never mounted
+on the base replay.
 ci-web.yml replays the files of the reds a compare would still charge, at most two more times (its base_again).
 
 --new-files prints, one a line, the file of each red this compare would charge to the change (the part of a
@@ -293,9 +298,17 @@ def main(argv: list[str]) -> int:
             return test_file(step) in base
         return False
 
+    files_named = {test_file(name) for name in base if " > " in name}
+
+    def ran_no_test(step: str) -> bool:
+        """Whether every replay left STEP unnamed and the first failed its whole file without running any of its tests."""
+        file = test_file(step)
+        return (" > " in step and step not in base and base.get(file) is False and file not in files_named
+                and not any(step in found for found in again))
+
     red = sorted(step for step, ok in head.items() if not ok and base.get(step, True) and step not in explained)
-    unknown = [step for step in red if not has_base_result(step)]
-    comparable = [step for step in red if has_base_result(step)]
+    unknown = [step for step in red if not has_base_result(step) or ran_no_test(step)]
+    comparable = [step for step in red if step not in unknown]
     # Another base replay that fails the step by name: the base passed and failed it, so it flakes there. Only when the
     # first replay passed it (by name, or its whole file): a missing first result, or a file that timed out there,
     # says nothing, and a later red alone would turn "no base result is the change's" into a pass (#41414 review).
