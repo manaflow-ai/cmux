@@ -115,8 +115,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-machine-channel
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
   # the channel's build runs on the first feat-cmux-next push of each CI_POSTMERGE_BATCH_MINUTES window (default 30),
