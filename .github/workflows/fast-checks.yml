@@ -515,12 +515,12 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: ".fast-checks-checkout/scripts/ci"
+          path: ".fast-checks-tools/scripts/ci"
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "contains(inputs.command, 'swift')"
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: chmod -R +x ".fast-checks-checkout/scripts/ci" 2>/dev/null || true
+        run: chmod -R +x ".fast-checks-tools/scripts/ci" 2>/dev/null || true
       - name: Prefetch SwiftPM binary artifacts
         if: contains(inputs.command, 'swift')
         env:
@@ -556,12 +556,12 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: ".fast-checks-checkout/scripts/ci"
+          path: ".fast-checks-venv-tool/scripts/ci"
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))"
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: chmod -R +x ".fast-checks-checkout/scripts/ci" 2>/dev/null || true
+        run: chmod -R +x ".fast-checks-venv-tool/scripts/ci" 2>/dev/null || true
       - name: Provide Python test dependencies
         if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
         timeout-minutes: 3

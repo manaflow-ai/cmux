@@ -418,6 +418,28 @@ def test_script_under_a_working_directory_default_is_read_there():
     assert not [f for f in lint.lint(wf(dyn), d, None) if f["rule"] == "script-missing"]
 
 
+def test_missing_script_can_be_supplied_by_a_prior_ci_overlay():
+    from tempfile import TemporaryDirectory
+
+    checkout = {"uses": "actions/checkout@v6"}
+    lay = {"uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
+    run = {"run": "python3 scripts/ci/delta_since_green.py"}
+
+    nested_lay = {"uses": "manaflow-ai/cmux/.github/actions/ci-infra-lay@sha",
+                  "with": {"path": "other/scripts/ci"}}
+    nested_run = {**run, "working-directory": "other"}
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for steps, expected in (([checkout, lay, run], 0), ([checkout, run, lay], 1),
+                                ([checkout, lay, checkout, run], 1)):
+            findings = lint.lint(wf(*steps), root, None)
+            assert sum(f["rule"] == "script-missing" for f in findings) == expected, findings
+        job = {"steps": [checkout, nested_lay, nested_run]}
+        assert not list(lint.missing_scripts(job, nested_run, 2, root))
+        assert list(lint.missing_scripts(job, run, 2, root))
+
+
 def test_script_under_a_working_directory_resolves_from_it():
     # ci-web.yml runs ./scripts/run-tests.sh with working-directory: web; it is web/scripts/run-tests.sh.
     step = {"name": "web tests", "working-directory": "web", "run": "./scripts/run-tests.sh"}

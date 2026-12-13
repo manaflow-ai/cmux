@@ -222,12 +222,12 @@ jobs:
       # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.touched-early.outputs.web != 'false'"
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && steps.touched-early.outputs.web != 'false'"
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: web-source/scripts/ci
 
@@ -270,7 +270,7 @@ jobs:
       # Seconds, before any install: the parse-class break (a binding imported twice in one statement) fails here, not
       # after the 2-3 min build.
       - name: Fast fail - no webviews import names a binding twice
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         run: python3 -I tests/test_webviews_no_duplicate_import_names.py
 
       - name: Source key of the web bundles
@@ -282,7 +282,7 @@ jobs:
       # Equal keys share one build. Different keys require separate builds; never relabel their artifacts.
       - name: Compare the live-base web sources with the consumer tree
         id: live-web-key
-        if: steps.touched.outputs.web == 'true' && inputs.source_ref != '' && inputs.validate_live_base
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && inputs.source_ref != '' && inputs.validate_live_base
         env:
           CONSUMER_KEY: ${{ steps.web-bundle-key.outputs.key }}
         run: |
@@ -325,7 +325,7 @@ jobs:
 
       - name: Look up the web bundles in R2
         id: web-bundle-r2
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         # A miss (or an unreachable bucket) builds; only a hit stands in for the build.
         timeout-minutes: 3
         continue-on-error: true
@@ -369,7 +369,7 @@ jobs:
           no-cache: true
 
       - name: Give this job its own bun
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         run: scripts/cmux-next/private-bun.sh
 
       - name: Restore pinned Node from the CI cache bucket
