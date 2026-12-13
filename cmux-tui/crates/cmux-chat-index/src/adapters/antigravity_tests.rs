@@ -159,11 +159,15 @@ fn index_follows_wal_updates_and_keeps_rows_on_read_failure() {
     index.paths_changed(std::slice::from_ref(&wal));
     assert!(index.chats().is_empty());
     conn.execute(
-        "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris, nesting_depth)
-         VALUES ('replacement', '2026-10-01 11:00:00Z', '[]', 0)",
+        "INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris)
+         VALUES ('replacement', 'Replacement chat', 1, '2026-10-01 11:00:00Z', '[]')",
         [],
     )
     .unwrap();
+    let replacement = read_store(root.path()).unwrap();
+    assert_eq!(replacement.len(), 1);
+    assert_eq!(replacement[0].session_id, "replacement");
+    assert!(crate::scan::is_person_chat(&replacement[0]));
     index.paths_changed(std::slice::from_ref(&wal));
     assert_eq!(index.chats().len(), 1);
     drop(conn);
