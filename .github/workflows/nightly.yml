@@ -7675,6 +7675,7 @@ jobs:
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - *gh-app-token-write
       - *gh-app-install-tooling
+      - *wait-through-github-api-rate-l-2
       - *x80
       - *x81
       - *x82

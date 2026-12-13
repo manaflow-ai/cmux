@@ -27,7 +27,7 @@ APP_JOBS = {
     "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
     "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
-    "publish-nightly-next-github": "write", "nightly-next-one": "write",
+    "publish-nightly-next-github": "write", "nightly-next-one-publish": "write",
     # Mints the read token before its download of the published variant (#54859).
     "nightly-next-pkg": "read",
 }
@@ -39,6 +39,11 @@ RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "nightly-next-one": (
+        "builds, signs and notarizes on the signing Mac and hands the build to nightly-next-one-publish (RFD 0217), "
+        "which publishes; it mints the release App token only for its warm checkout's git fetch and writes nothing "
+        "to a release"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"
@@ -97,9 +102,9 @@ APP_TOKEN_EXEMPT = {
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
-# nightly-next-one builds before it publishes: its build steps' gh calls already wait through a rate limit
-# (the budget wrapper goes on PATH before the build), and it mints the App token only for publication.
-BUDGET_FIRST = {"nightly-next-one"}
+# A job that builds before it publishes installs the budget wrapper before its App mint. nightly-next-one was one
+# until it handed publication to nightly-next-one-publish (RFD 0217).
+BUDGET_FIRST: set[str] = set()
 # A gh command in a step's run: `gh`, then a space, at a word start.
 GH_CALL = re.compile(r"(?:^|[\s;|&(`])gh\s", re.M)
 

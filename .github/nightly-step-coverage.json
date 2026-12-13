@@ -3239,6 +3239,9 @@
         "Send this job's gh calls as the release App, github.token as the fallback": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"
         },
+        "Wait through GitHub API rate limits in this job's gh calls": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
+        },
         "Require every DMG to match a tested digest": {
           "nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the signed DMGs; no pull-request dry run yet. Follow-up: tests/test_nightly_tested_dmg_gate.py runs this run block on fixture DMGs"
         },
