@@ -8,6 +8,10 @@ docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
 """
 from __future__ import annotations
 
+import base64
+import datetime as dt
+import gzip
+import json
 import os
 import subprocess
 import tempfile
@@ -39,11 +43,17 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         sha = git(ROOT, "rev-parse", "HEAD")
         objects = git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-        for layout in ("mirror", "sparse", "picker"):
-            job = "pick-nightly-build-runner" if layout == "picker" else "runner-preflight"
+        for layout in ("mirror", "sparse", "picker", "signer"):
+            job = {"picker": "pick-nightly-build-runner", "signer": "pick-nightly-next-signer"}.get(
+                layout, "runner-preflight")
             steps = jobs[job]["steps"]
-            overlay = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
-            self.assertFalse(overlay.get("continue-on-error"))
+            # The signer uses checked-in scripts directly (#79728). Exercise its actual pick before ci-stable.
+            if layout == "signer":
+                step = next(s for s in steps if s.get("id") == "pick")
+                self.assertTrue(step.get("continue-on-error"))
+            else:
+                step = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
+                self.assertFalse(step.get("continue-on-error"))
             with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 workspace = root / "workspace"
@@ -69,27 +79,31 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     git_fixture_env.init_repo(root / "cmux.git", "--bare", cwd=root, env=env)
                     (root / "cmux.git/glaeda-verified").touch()
                     read = next(s for s in steps if s.get("id") == "preflight-src")
-                    self.assertLess(steps.index(read), steps.index(overlay))
+                    self.assertLess(steps.index(read), steps.index(step))
                     # Keep a runner's real Linux mirror out of this isolated replay.
                     command = read["run"].replace("/var/lib/cmux-git", '"$RUNNER_TEMP/no-linux-mirror"')
                     self.assertIn("git mirror", run("bash", "-eo", "pipefail", "-c", command))
                     self.assertIn("ok=true", (root / "out").read_text().splitlines())
                 else:
                     action = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
-                    self.assertLess(steps.index(action), steps.index(overlay))
+                    self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
                     self.assertEqual(inputs["ref"], "${{ github.sha }}")
                     checkout = workspace / inputs.get("path", "")
-                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout == "picker" else workspace)
+                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
                     cone = "--no-cone" if str(inputs.get("sparse-checkout-cone-mode")).lower() == "false" else "--cone"
                     run("git", "sparse-checkout", "set", cone, "--stdin", cwd=checkout, stdin=inputs["sparse-checkout"])
                     run("git", "checkout", "-q", "--detach", sha, cwd=checkout)
 
+                if layout == "signer":
+                    self.check_signer(checkout, env, run, step["run"])
+                    continue
+
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
                 original = target.read_bytes()
-                command = ("bash", "-eo", "pipefail", "-c", overlay["run"])
+                command = ("bash", "-eo", "pipefail", "-c", step["run"])
                 env["CI_INFRA_PIN"] = "1" * 40
                 self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
                 self.assertIn("no local copy", run(*command))
@@ -129,6 +143,51 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 if layout == "picker":
                     env["GITHUB_REF"] = "refs/heads/main"  # This ref intentionally skips checkout.
                     run(*command)
+
+    def check_signer(self, checkout, env, run, command):
+        # Earlier pick B has finished, but its build is not listed. Replaying on the newer
+        # census gives it A instead and wrongly queues this build on B (run 49109905917).
+        label = "glaeda-trusted-next-signing"
+        runners = [{"id": i, "name": name, "os": "macOS", "status": "online", "busy": False,
+                    "labels": [{"name": label}, {"name": "glaeda-runner-" + name}]}
+                   for i, name in enumerate(("a-glaeda", "b-glaeda"), 1)]
+        census = {"schema": "runner-state/v1", "repository": env["GITHUB_REPOSITORY"], "complete": True,
+                  "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "repository_runners": runners,
+                  "runner_groups": {"glaeda-minis": []}, "scale_sets": {}}
+        env.update(GITHUB_TOKEN="fixture", GITHUB_RUN_ID="2", NIGHTLY_NEXT_SIGNER_ORDER="a,b",
+                   CI_RUNNER_STATE=base64.b64encode(gzip.compress(json.dumps(census).encode())).decode())
+        # Only the transport is a fixture. Run the workflow's own command and sparse helper.
+        transport = checkout / "scripts/ci/deadline_http.py"
+        self.assertTrue(transport.is_file())
+        with transport.open("a") as file:
+            file.write("""
+def request(req, timeout, **kwargs):
+    import json, os
+    path = req.full_url.split("?")[0]
+    if path.endswith("/actions/jobs/11/logs"):
+        assert "Authorization" not in req.headers and kwargs["follow_redirects"]
+        if os.environ.get("LOG_MISSING"):
+            raise OSError("no log")
+        return 200, b'nightly-next signer: host=b pin=["glaeda-trusted-next-signing","glaeda-runner-b-glaeda"]', {}
+    if path.endswith("/nightly.yml/runs"):
+        data = {"workflow_runs": [{"id": 1, "head_branch": "nightly-next", "event": "push", "status": "in_progress"}]}
+    else:
+        earlier = path.endswith("/runs/1/jobs")
+        data = {"jobs": [{"id": 11 if earlier else 12, "name": "pick-nightly-next-signer",
+                          "started_at": "2026-12-13T12:00:00Z", "status": "completed" if earlier else "in_progress"}]}
+    return 200, json.dumps(data).encode(), {}
+""")
+        # A stale root checkout must never win over the sparse checkout.
+        stale = Path(env["GITHUB_WORKSPACE"]) / "scripts/ci/nightly_next_signer_pick.py"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("raise SystemExit(47)")
+        output = Path(env["GITHUB_OUTPUT"])
+        for missing, host in (("", "a"), ("1", "b")):
+            env["LOG_MISSING"] = missing
+            output.write_text("")
+            log = run("bash", "-eo", "pipefail", "-c", command)
+            self.assertIn(f"host={host}", output.read_text().splitlines(), log)
+            self.assertEqual("earlier pick 11 took" in log, not missing, log)
 
 
 if __name__ == "__main__":
