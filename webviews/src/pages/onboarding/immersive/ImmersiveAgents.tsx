@@ -33,12 +33,19 @@ export interface ImmersiveAgentsState {
   signInReadiness?: OnboardingState["signInReadiness"];
 }
 
-const HIDDEN_AGENT_IDS = new Set(["chief", "unii", "cloud-v2", "codex-acp", "codex-app-server", "opencode-v2"]);
+const HIDDEN_AGENT_IDS = new Set([
+  "chief",
+  "unii",
+  "cloud-v2",
+  "github-copilot",
+  "codex-acp",
+  "codex-app-server",
+  "opencode-v2",
+]);
 
 const AGENT_DISPLAY_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  "github-copilot": "GitHub Copilot",
   opencode: "OpenCode",
   antigravity: "Antigravity",
   gemini: "Gemini CLI",
@@ -48,7 +55,6 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 const AGENT_PRIORITY: Record<string, number> = {
   claude: 0,
   codex: 1,
-  "github-copilot": 2,
   opencode: 3,
   antigravity: 4,
 };

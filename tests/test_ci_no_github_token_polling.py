@@ -31,10 +31,6 @@ from github_token_polling import (  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 ALLOWED: dict[str, str] = {
-    'ci-macos.yml: Select package tests':
-        'the scan reads every loop of a script the step runs; fleet-test-products.py loops on the fleet controller, not GitHub, and sleeps only through its 429',
-    'cmux-rd-release.yml: Tag the crate version when it has none':
-        'retry only: one tag create, retried 60/120/240 s apart only after a rate-limit or 5xx refusal; GET /rate_limit costs no budget',
     'cmux-next.yml: Compile-check CmuxNext on the build fleet':
         'the scan reads every loop of a script the step runs; fleet_compile_result.py long-polls the fleet controller (30 s gap, at most 120 s), not GitHub',
     'cmux-next-base-linux.yml: List the paths changed since the last green run':
@@ -221,6 +217,17 @@ ALLOWED: dict[str, str] = {
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
     # Found once #71550's shared reader met steps that landed while it was in review: rate-limit retries the word scan
     # missed (gh through a wrapper, a path or a variable), and loops with a command the reader cannot read (fail closed).
+    # Added 2026-12-12: these landed while this check was red on other steps (cmux#80524, cmux#80904).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    'cmux-tui-artifacts.yml: Fetch reused targets from R2 and verify source attestations':
+        "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
+        "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
+        "the job's deadline",
     'cmux-next-fast-gates.yml: Post the cmux-next/fast-gates status':
         "retry only: one status POST on the cmux-bot App token, then each CI pool token, then github.token; only when "
         "every token is refused for the rate limit does it wait for the soonest reset (rate_limit reads are free, at "

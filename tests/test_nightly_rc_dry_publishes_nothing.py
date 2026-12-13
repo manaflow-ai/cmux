@@ -437,5 +437,137 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
+    nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""
+    REF = "refs/heads/rc/tui-reuse-x86-64-only"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionBranchStillPublishes(unittest.TestCase):
+    def test_rc_version_branches_publish_the_rc_channel(self) -> None:
+        for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
+            with self.subTest(ref=ref):
+                out = decide_outputs(ref)
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "false")
+                self.assertEqual(out["environment"], "release")
+
+
+class RcTuiDispatchConcurrencyTests(unittest.TestCase):
+    def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        concurrency = yaml.safe_load(path.read_text(encoding="utf-8"))["concurrency"]
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        prefix, expression = concurrency["group"].split("${{", 1)
+        self.assertEqual(prefix, "cmux-tui-artifacts-")
+        self.assertTrue(expression.endswith("}}"))
+        sha = "a" * 40
+        other_sha = "b" * 40
+        cases = (
+            ("feat-cmux-next", "workflow_dispatch", "intel", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "intel", other_sha, f"rc-dry-dispatch-{other_sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "", sha, f"sha-{sha}"),
+            ("rc-dry/intel-check", "workflow_dispatch", "", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "push", "", sha, f"push-{sha}"),
+            ("nightly-next", "push", "", sha, f"nightly-push-{sha}"),
+            ("rc/v2.0.0", "push", "", sha, f"rc-push-{sha}"),
+            ("rc-dry/intel-check", "push", "", sha, f"rc-push-{sha}"),
+            ("main", "push", "", sha, "main"),
+            ("main", "workflow_dispatch", "", sha, "main"),
+            ("lane/example", "push", "", sha, "ref-refs/heads/lane/example"),
+            ("lane/example", "workflow_dispatch", "", sha, f"sha-{sha}"),
+        )
+        for branch, event, rc_dry, source_sha, expected in cases:
+            with self.subTest(branch=branch, event=event, rc_dry=rc_dry, sha=source_sha):
+                context = {
+                    "github.ref": f"refs/heads/{branch}",
+                    "github.event_name": event,
+                    "github.sha": source_sha,
+                    "inputs.rc_dry": rc_dry,
+                }
+                self.assertEqual(Evaluator(context.get).evaluate(expression[:-2]), expected)
+
+
+class UniversalPublisherWaitTests(unittest.TestCase):
+    def test_only_terminal_build_failure_stops_an_active_publisher(self) -> None:
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^universal_artifacts_wait_state\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match, "universal resolver needs a job-level terminal verdict")
+        for outer, progress, expected in (
+            ("active", "failed build x86_64: https://example.invalid/job/1",
+             "ended failed build x86_64: https://example.invalid/job/1"),
+            ("active", "building", "active"),
+            ("active", "rebuilding", "active"),
+            ("active", "stalled runner", "active"),
+            ("active", "unknown", "active"),
+            ("unknown", "failed stale read", "unknown"),
+            ("ended failure: https://example.invalid/run/1", "unknown",
+             "ended failure: https://example.invalid/run/1"),
+        ):
+            with self.subTest(outer=outer, progress=progress):
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c",
+                     'artifacts_runs_state() { printf "%s\\n" "$OUTER"; }\n'
+                     + 'artifacts_run_progress() { printf "%s\\n" "$PROGRESS"; }\n'
+                     + match.group(0) + "\nuniversal_artifacts_wait_state fixture"],
+                    env={**os.environ, "OUTER": outer, "PROGRESS": progress},
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
+
+    def test_real_progress_keeps_retries_and_reports_terminal_fallback_failure(self) -> None:
+        import json
+        import tempfile
+
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^artifacts_run_progress\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match)
+        old_stamp = "2026-01-01T00:00:00Z"
+        intel_red = {"name": "build / build x86_64-apple-darwin", "conclusion": "failure", "status": "completed"}
+        planner_red = {"name": "plan the macOS fallback build", "conclusion": "failure", "status": "completed"}
+        planner_wait = {"name": "plan the macOS fallback build", "status": "queued", "created_at": old_stamp}
+        intel_wait = {"name": intel_red["name"], "status": "queued", "created_at": old_stamp}
+        intel_planner_red = {**planner_red, "name": "plan the Intel macOS fallback build"}
+        intel_planner_wait = {**planner_wait, "name": "plan the Intel macOS fallback build"}
+        def run(id, attempt):
+            return {"id": id, "run_attempt": attempt, "status": "in_progress", "created_at": old_stamp}
+
+        fixtures = [
+            ([(run(1, 3), [intel_red, planner_red])],
+             "failed plan the macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, planner_wait])], "stalled plan the macOS fallback build"),
+            ([(run(1, 3), [intel_red, planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+            # Independent Intel fallback (#80405) must have the same terminal and queued semantics.
+            ([(run(1, 3), [intel_red, intel_planner_red])],
+             "failed plan the Intel macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, intel_planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, intel_planner_wait])], "stalled plan the Intel macOS fallback build"),
+            ([(run(1, 3), [intel_red, intel_planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+        ]
+        for runs, expected in fixtures:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                (path / "runs").write_text(json.dumps({"workflow_runs": [r for r, _ in runs]}))
+                for r, jobs in runs:
+                    (path / str(r["id"])).write_text(json.dumps({"jobs": jobs}))
+                api_stub = (
+                    'github_get() { case "$1" in */workflows/*) cat "$FIXTURE/runs";; '
+                    '*/runs/1/jobs*) cat "$FIXTURE/1";; */runs/2/jobs*) cat "$FIXTURE/2";; '
+                    '*) return 1;; esac; }\n'
+                )
+                runner = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", api_stub + match.group(0) + "\nartifacts_run_progress fixture"],
+                    env={**os.environ, "FIXTURE": tmp}, cwd=ROOT / "scripts/cmux-next",
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertTrue(runner.stdout.startswith(expected), runner.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

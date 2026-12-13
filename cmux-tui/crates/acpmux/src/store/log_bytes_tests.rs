@@ -155,6 +155,43 @@ fn a_line_larger_than_a_chunk_is_one_chunk_of_its_own() {
 }
 
 #[test]
+fn a_filtered_read_keeps_next_as_the_emitted_cursor_and_marks_scan_progress() {
+    let path = std::env::temp_dir().join(format!("acpmux-log-bytes-{}", uuid::Uuid::now_v7()));
+    let _home = Home(path.clone());
+    let store = LocalStore::new(path.join("sessions"), 8 << 20).unwrap();
+    for seq in 1..=2 {
+        store
+            .append(
+                "c",
+                &EventRecord {
+                    seq,
+                    at: seq,
+                    dir: "mux".into(),
+                    kind: "status".into(),
+                    msg: serde_json::json!({}),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+    }
+    let mut marks = LogMarks::default();
+    let mut out = Vec::new();
+    let chunk = store
+        .read_log_bytes(
+            "c",
+            1,
+            LogFilter { through: 2, kinds: Some(&["user_message"]) },
+            0,
+            &mut marks,
+            &mut out,
+        )
+        .unwrap();
+    assert!(out.is_empty() && chunk.at_end);
+    assert_eq!(chunk.next, 1, "next is the place after emitted lines");
+    assert_eq!(marks.end_seq(), Some(3), "the mark records the scan cursor");
+}
+
+#[test]
 fn compaction_and_a_restore_cut_bump_the_count_twice_and_a_cold_archive_does_not() {
     let (_home, store, last) = Home::chat("c", 200, 2 << 20);
     assert_eq!(store.read_stamp("c").unwrap(), 0);

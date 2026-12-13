@@ -1,6 +1,5 @@
 //! Disabled provider switches in settings are not evidence of a Claude sign-in.
 
-use crate::daemon_env;
 // Reads settings files only; starts no process.
 
 use acpmux::claude_auth;
@@ -11,12 +10,11 @@ use std::collections::BTreeMap;
 fn claude_auth_settings_provider_switches_match_environment_truthiness() {
     let unique =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let home =
+    let root =
         std::env::temp_dir().join(format!("claude-auth-settings-{}-{unique}", std::process::id()));
-    std::fs::create_dir(&home).unwrap();
-    let env = BTreeMap::from([("CLAUDE_CONFIG_DIR".to_owned(), home.display().to_string())]);
+    std::fs::create_dir(&root).unwrap();
     for key in ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] {
-        for (value, configured) in [
+        for (case, (value, configured)) in [
             (json!(false), false),
             (json!(0), false),
             (json!("false"), false),
@@ -28,7 +26,17 @@ fn claude_auth_settings_provider_switches_match_environment_truthiness() {
             (json!(1), true),
             (json!("true"), true),
             (json!("1"), true),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // A Claude home of its own per case: `claude_auth` keeps a settings file's reading
+            // until its (mtime, length, inode) changes, and rewriting `null` as `true` in place
+            // (same length, same inode) within one coarse mtime tick (Linux CI) read the old one.
+            let home = root.join(format!("{key}-{case}"));
+            std::fs::create_dir(&home).unwrap();
+            let env =
+                BTreeMap::from([("CLAUDE_CONFIG_DIR".to_owned(), home.display().to_string())]);
             std::fs::write(
                 home.join("settings.json"),
                 json!({"env": {key: value, "ANTHROPIC_API_KEY": "fixture-key"}}).to_string(),
@@ -45,5 +53,5 @@ fn claude_auth_settings_provider_switches_match_environment_truthiness() {
             assert!(found.sources.contains(&format!("ANTHROPIC_API_KEY{suffix}")));
         }
     }
-    std::fs::remove_dir_all(home).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

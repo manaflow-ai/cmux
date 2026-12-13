@@ -23,8 +23,14 @@ struct WebviewOverlayCallSiteTests {
             "PORT OWED: the icon picker panel (SF Symbols and emoji grid with search) beside a sidebar row",
         "CmuxNextApp/Pages/UpdateSurfaceIsland.swift":
             "PORT OWED: the sidebar's update islands draw the changelog page's release notes renderer",
+        "CmuxNextCloudUI/CloudPricingSheet.swift":
+            "PORT OWED: the pricing sheet renders the Studio Cards page shared with the chat upgrade dialog",
+        "CmuxNextOnboarding/Immersive/ImmersiveOnboardingController.swift":
+            "STAYS: the immersive tour renders into its own transparent stage windows around the live app",
         "CmuxNextOnboarding/Page/SetupCardPage.swift":
             "PORT OWED: Home's Set Up cmux card",
+        "CmuxNextServer/AddDevice/AddDeviceSheet.swift":
+            "PORT OWED: the glass sheet hosts the unified device setup and pairing flow",
         "CmuxNextServer/ServerPage/ServerPanelPopover.swift":
             "PORT OWED: the server panel popover (server cards)",
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift":

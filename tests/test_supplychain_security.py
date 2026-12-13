@@ -166,7 +166,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
 
     assert workflow_jobs.resolve(installer).environment is None
     # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
-    assert sorted(installer.get("needs") or []) == ["ci-infra-overlay", "public-installer-smoke"]
+    # Or the installer lays ci-stable itself (.github/actions/ci-infra-lay) and waits for the public smoke alone.
+    assert sorted(set(installer.get("needs") or []) - {"ci-infra-overlay"}) == ["public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
@@ -285,10 +286,30 @@ def test_vendored_stack_auth_records_origin_patch_and_license_status() -> None:
         assert f"`{changed}`" in text
 
 
+def test_ios_archives_hold_no_secret_and_the_signer_holds_sentry() -> None:
+    """The iOS archive jobs build a dispatched sha's code on a shared Mac with no environment: no secret reaches them.
+
+    Base run 48436483849 (2026-12-10): ios-cmux-testflight.yml's archive (and INTERNAL's, its twin) read the Sentry DSN
+    and auth token. The signer, behind the release environment, stamps the DSN and uploads the dSYMs instead.
+    """
+    for name in ("ios-cmux-testflight.yml", "ios-internal-nightly.yml", "ios-beta-testflight.yml"):
+        jobs = workflow(name)["jobs"]
+        archive = jobs["archive"]
+        assert not workflow_jobs.resolve(archive).environment, f"{name} archive must not name an environment"
+        assert "secrets." not in str(archive), f"{name} archive builds a dispatched sha's code and holds no secret"
+    for name in ("ios-cmux-testflight.yml", "ios-internal-nightly.yml"):
+        upload = workflow(name)["jobs"]["upload"]
+        assert environment_name(upload) == "release", f"{name} signer holds the release environment"
+        assert {"CMUX_IOS_SENTRY_DSN", "CMUX_IOS_SENTRY_AUTH_TOKEN"} <= workflow_jobs.secret_names(upload), (
+            f"{name} signer stamps the Sentry DSN and uploads the dSYMs"
+        )
+
+
 if __name__ == "__main__":
     test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_runners()
     test_pull_request_target_jobs_never_receive_oidc()
     test_dispatchable_jobs_with_external_credentials_use_environments()
+    test_ios_archives_hold_no_secret_and_the_signer_holds_sentry()
     test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job()
     test_environment_secret_rollout_keeps_untrusted_jobs_secretless()
     test_ci_and_deployment_container_images_are_digest_pinned()
