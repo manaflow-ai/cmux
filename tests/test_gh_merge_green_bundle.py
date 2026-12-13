@@ -18,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / "scripts" / "ci"))
@@ -180,9 +181,19 @@ class BundleInstallTest(unittest.TestCase):
         archive.write_bytes(bytes(data))
         r = self.run_installer("install", "--force")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("hash check", r.stderr)
+        self.assertIn("failed its check", r.stderr)
+        self.assertIn("SHA-256", r.stderr)
         self.assertEqual(self.current(), first)
         self.assertEqual(self.git_calls(), "")
+
+    def test_a_failed_github_read_is_shown_to_the_person(self):
+        self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
+        self.publish("7" * 40)
+        (self.fake / "git-tree.json").write_text("not json")
+        r = self.run_installer("install", "--force")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("failed its check (", r.stderr)
+        self.assertIn("gh api", r.stderr)
 
     def test_an_in_place_edit_is_restored_by_installing_again(self):
         self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
@@ -304,6 +315,94 @@ class UnpackRefusesTest(unittest.TestCase):
         self.write_release(self.required() + [("scripts/ci/x.py", b"print(1)\n", "file")])
         self.assertEqual(self.unpack()["sha"], SHA)
         self.assertEqual(self.bundle.verify(self.tmp / "out"), [])
+
+
+class GitTreeReadTest(unittest.TestCase):
+    """git_files reads GitHub's tree of the release's commit: what it refuses and what it ignores."""
+
+    def setUp(self):
+        import gh_merge_green_bundle as bundle
+        self.bundle = bundle
+        self.listing = {"truncated": False, "tree": [
+            {"path": "gh-merge-green", "type": "blob", "mode": "100755", "sha": "1" * 40},
+            {"path": "ci/x.py", "type": "blob", "mode": "100644", "sha": "2" * 40}]}
+        self.fail_on = None
+
+    def fake_api(self, gh, path):
+        if self.fail_on and self.fail_on in path:
+            raise self.bundle.BundleError(f"gh api {path} exited 1: HTTP 403: API rate limit exceeded")
+        if "/compare/" in path:
+            return {"status": "ahead"}
+        if "/git/commits/" in path:
+            return {"tree": {"sha": "root"}}
+        if path.endswith("/git/trees/root"):
+            return {"tree": [{"path": "scripts", "type": "tree", "sha": "scripts"}]}
+        return self.listing
+
+    def files(self):
+        with mock.patch.object(self.bundle, "gh_api", self.fake_api):
+            return self.bundle.git_files("gh", "manaflow-ai/cmux", SHA)
+
+    def test_a_truncated_tree_is_refused(self):
+        self.listing["truncated"] = True
+        with self.assertRaisesRegex(self.bundle.BundleError, "truncated"):
+            self.files()
+
+    def test_a_link_or_submodule_is_refused(self):
+        for mode, kind in (("120000", "blob"), ("160000", "commit")):
+            self.listing["tree"].append({"path": "ci/odd", "type": kind, "mode": mode, "sha": "3" * 40})
+            with self.assertRaisesRegex(self.bundle.BundleError, "not a regular file"):
+                self.files()
+            self.listing["tree"].pop()
+
+    def test_a_github_read_that_fails_is_refused_with_its_words(self):
+        self.fail_on = "/git/trees/"
+        with self.assertRaisesRegex(self.bundle.BundleError, "rate limit"):
+            self.files()
+
+    def test_a_tracked_bytecode_cache_is_ignored_as_build_ignores_it(self):
+        self.listing["tree"] += [{"path": "ci/__pycache__/x.cpython-312.pyc", "type": "blob", "mode": "100644",
+                                  "sha": "4" * 40},
+                                 {"path": "ci/y.pyc", "type": "blob", "mode": "100644", "sha": "5" * 40}]
+        self.assertEqual(sorted(self.files()), ["scripts/ci/x.py", "scripts/gh-merge-green"])
+
+
+class PublishOrderTest(unittest.TestCase):
+    """ci-fast-guards.yml publish-bundle: never replaces a bundle with an older or diverged main commit (#81933 F4)."""
+
+    def setUp(self):
+        import gh_merge_green_bundle as bundle
+        self.bundle = bundle
+
+    def decide(self, old, new, status):
+        return self.bundle.publish_decision(old, new, status)[0]
+
+    def test_the_order(self):
+        self.assertTrue(self.decide("", "b" * 40, None))
+        self.assertTrue(self.decide("a" * 40, "a" * 40, None))
+        self.assertTrue(self.decide("a" * 40, "b" * 40, "ahead"))
+        for status in ("behind", "diverged", "identical", None, "unknown"):
+            self.assertFalse(self.decide("a" * 40, "b" * 40, status), status)
+
+    def test_the_workflow_runs_this_decision(self):
+        text = (SOURCE / ".github/workflows/ci-fast-guards.yml").read_text()
+        self.assertIn("gh_merge_green_bundle.py should-publish", text)
+        self.assertNotIn('"$status" != ahead', text)
+
+    def test_the_command_reads_the_compare_and_exits_3_to_leave_it(self):
+        fake = Path(tempfile.mkdtemp(prefix="gmg-pub-"))
+        self.addCleanup(shutil.rmtree, fake, True)
+        gh = fake / "gh"
+        status = fake / "status"
+        gh.write_text(f"#!/bin/sh\nprintf '{{\"status\": \"%s\"}}' \"$(cat {status})\"\n")
+        gh.chmod(0o755)
+        tool = SOURCE / "scripts/ci/gh_merge_green_bundle.py"
+        for got, want in (("ahead", 0), ("behind", 3), ("diverged", 3)):
+            status.write_text(got)
+            r = subprocess.run([sys.executable, "-I", str(tool), "should-publish", "--old", "a" * 40, "--new", "b" * 40,
+                                "--repo", "manaflow-ai/cmux"], capture_output=True, text=True,
+                               env={**os.environ, "GH_MERGE_GREEN_GH": str(gh)})
+            self.assertEqual(r.returncode, want, (got, r.stdout, r.stderr))
 
 
 if __name__ == "__main__":

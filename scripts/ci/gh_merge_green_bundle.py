@@ -13,6 +13,9 @@ hash.
                                             be on main; unpack it safely, keep release.json in DIR
     verify DIR                              exit 1 when a file of an unpacked bundle differs from its release.json
     sha DIR                                 print the commit an unpacked bundle was built from
+    should-publish --old SHA --new SHA --repo R
+                                            exit 0 when the publish job replaces the bundle at OLD with NEW (NEW
+                                            strictly ahead, or no bundle), 3 when it leaves it
 
 release.json: {"schema": "gh-merge-green-bundle/v1", "sha": "<40 hex>", "archive": {"name", "size", "sha256"},
 "files": {"<path>": "<sha256>"}}. An unpack refuses: an archive of another size or digest; a member that is not a
@@ -60,6 +63,24 @@ def sha256(data: bytes) -> str:
 
 def pinned(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in PINNED_PATHS)
+
+
+def skipped(rel: str) -> bool:
+    """A bytecode cache: never bundled (build) nor required from git (git_files), so a tracked one changes nothing."""
+    return rel.endswith(".pyc") or "__pycache__" in PurePosixPath(rel).parts
+
+
+def publish_decision(old: str, new: str, status: str | None) -> tuple[bool, str]:
+    """Whether the publish job replaces the bundle at OLD (release.json's sha, "" when none) with one for NEW, given
+    GitHub's compare status of OLD...NEW: only when NEW is strictly ahead, so a late or rerun job never moves the bundle
+    back to an older main commit, nor over a diverged one."""
+    if not old:
+        return True, "no bundle yet"
+    if old == new:
+        return True, "the same commit: re-uploaded, which repairs a half-finished upload"
+    if status == "ahead":
+        return True, f"{new[:10]} is ahead of {old[:10]}"
+    return False, f"the bundle at {old[:10]} is not behind {new[:10]} ({status or 'unknown'}); left it"
 
 
 def bundle_files(root: Path) -> list[str]:
@@ -163,7 +184,7 @@ def git_files(gh: str, repo: str, sha: str) -> dict:
     files = {}
     for e in listing.get("tree", []):
         rel = f"scripts/{e.get('path', '')}"
-        if not pinned(rel) or e.get("type") == "tree":
+        if not pinned(rel) or e.get("type") == "tree" or skipped(rel):
             continue
         if e.get("type") != "blob" or e.get("mode") not in ("100644", "100755"):
             raise BundleError(f"{rel} at {sha[:10]} is not a regular file in git")
@@ -276,6 +297,10 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("snapshot", type=Path)
     s = sub.add_parser("sha")
     s.add_argument("snapshot", type=Path)
+    pd = sub.add_parser("should-publish", help="exit 0 to publish NEW over the release's OLD, 3 to leave it")
+    pd.add_argument("--old", default="")
+    pd.add_argument("--new", required=True)
+    pd.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "build":
@@ -284,6 +309,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "unpack":
             release = unpack(args.release_json, args.archive, args.dest, repo=args.repo)
             print(release["sha"])
+        elif args.cmd == "should-publish":
+            status = None
+            if args.old and args.old != args.new:
+                try:
+                    status = gh_api(os.environ.get("GH_MERGE_GREEN_GH") or "gh",
+                                    f"repos/{args.repo}/compare/{args.old}...{args.new}").get("status")
+                except BundleError as exc:
+                    print(f"gh_merge_green_bundle: {exc}", file=sys.stderr)
+            ok, why = publish_decision(args.old, args.new, status)
+            print(why)
+            return 0 if ok else 3
         elif args.cmd == "verify":
             wrong = verify(args.snapshot)
             for line in wrong[:20]:
