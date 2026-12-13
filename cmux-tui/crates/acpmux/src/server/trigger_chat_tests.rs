@@ -311,8 +311,6 @@ async fn ensure_records_a_new_trigger_chat_as_a_scripts() {
             kind: crate::store::CreatorKind::Script,
             workspace: Some(scoped.workspace.clone()),
             session: None,
-            by: None,
-            via: None,
         })
     );
 }
