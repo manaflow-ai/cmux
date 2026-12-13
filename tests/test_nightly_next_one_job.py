@@ -699,7 +699,8 @@ echo provenance > "$2.ref"
             env = {**os.environ, "BASH_ENV": "/dev/null", "DELTA_INPUT": str(source),
                    "NIGHTLY_DMG_IMMUTABLE": dmg.name}
             def run(name):
-                return subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=checkout,
+                # The step runs a moved script ("$PUBLISH_TOOLING/ci/nightly-steps/..."); execute its body here.
+                return subprocess.run(["bash", "-e", "-c", run_body(stage)], cwd=checkout,
                                       env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True)
             self.assertEqual(run(dmg.name).returncode, 0)
             self.assertEqual((checkout / dmg.name).read_bytes(), b"immutable DMG")
