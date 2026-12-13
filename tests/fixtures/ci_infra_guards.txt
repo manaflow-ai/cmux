@@ -1,6 +1,5 @@
 scripts/ci/frame-pacing/tests/test_pane_drag.py
 scripts/ci/frame-pacing/tests/test_transcript_fling.py
-scripts/ci/oops/test_ci_oops_vendored.py
 scripts/ci/oops/test_fixit_compile.py
 scripts/ci/oops/test_fixit_handoff_cargo.py
 scripts/ci/oops/test_retry.py
