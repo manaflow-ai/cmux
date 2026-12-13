@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Build the cmux-next iPhone host (cmux-mobile-host)",
+  "nightly_only": "cargo build of cmux-mobile-host and the Screen Sharing helper (cmux-rd-host) for macOS arm64 and x86_64 needs the macOS SDK and is never built in PR CI"
+}

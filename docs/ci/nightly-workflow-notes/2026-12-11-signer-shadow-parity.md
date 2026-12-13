@@ -11,7 +11,9 @@ the signer, and the nightly compares it with the app its live step signed. Every
   signer. It then notarizes, staples and runs spctl, and ends its log with a per-Mach-O manifest line
   (`scripts/signed-app-manifest.py manifest --encode`).
 - "Compare the signer shadow with the live signed app" (`mode: compare`, after the signed app is restored) waits up
-  to 10 minutes for that step. It compares the manifest with the live app's and writes match or MISMATCH to the job
+  to five seconds for the shadow job. A queued or running job gets a “not finished” entry. Run 49144872492
+  spent ten minutes waiting for a queued shadow. A two-minute step limit also bounds client setup, log retrieval
+  and comparison. For a completed job it compares the manifest with the live app's and writes match or MISMATCH to the job
   summary. The fields compared, for each Mach-O, are the identifier, the Team ID, the entitlements and the designated
   requirement. CDHashes and timestamps differ between two signings by design.
 - The step is continue-on-error, so a mismatch shows in the summary and as a warning but does not fail the nightly.

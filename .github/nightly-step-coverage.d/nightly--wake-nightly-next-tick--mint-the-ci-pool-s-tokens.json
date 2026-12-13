@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "wake-nightly-next-tick",
+  "step": "Mint the CI pool's tokens",
+  "nightly_only": "mints the CI pool App tokens (scripts/ci/ci_pool_tokens.py) for the nightly-next dispatch"
+}

@@ -73,6 +73,46 @@ def census(path: Path, broad: int = 200, few: int = 4) -> Path:
     return path
 
 
+class PublicationOracleInterleavings(unittest.TestCase):
+    def test_unlocked_publishers_race_in_workflow_replay(self):
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        scenario = {"name": "unlocked-publishers", "commits": ["a" * 40, "b" * 40],
+                    "runs": [
+                        {"id": "first", "event": "push", "sha": "a" * 40, "at": 0},
+                        {"id": "second", "event": "push", "sha": "b" * 40, "at": 1}],
+                    "jobs": {"nightly-next-one": {"result": "success", "duration": 3,
+                                                   "outputs": {"feed_written": "true"}}}}
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        report = replay.report()
+        self.assertEqual(len(report["publishes"]), 2, report)
+        self.assertEqual([p["group"] for p in report["publishes"]], ["", ""])
+        self.assertEqual([v["rule"] for v in report["violations"]], ["racing-publish"])
+
+    def test_publication_protection_and_overlap_matrix(self):
+        from itertools import product
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+        groups = ("", "signer-a", "signer-b")
+        protected = {("signer-a", "signer-a"), ("signer-b", "signer-b")}
+        for a, b, la, lb, offset in product(groups, groups, (False, True),
+                                               (False, True), (1, 3, 4)):
+            with self.subTest(group=(a, b), lease=(la, lb), offset=offset):
+                publishes = [
+                    {"run": "first", "sha": "a" * 40, "start": 0, "end": 3,
+                     "group": a, "lease": la, "feed_before": ""},
+                    {"run": "second", "sha": "b" * 40, "start": offset, "end": offset + 3,
+                     "group": b, "lease": lb, "feed_before": ""}]
+                expected = (["racing-publish"]
+                            if offset == 1 and (a, b) not in protected
+                            and (la, lb) != (True, True) else [])
+                result = sim.invariants({"runs": [], "publishes": publishes}, replay)
+                self.assertEqual([v["rule"] for v in result], expected)
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -198,6 +238,55 @@ class RoutingSimTest(unittest.TestCase):
         t = time.monotonic()
         self.run_compare(base, head, "--hours", "4")
         self.assertLess(time.monotonic() - t, 30)
+
+
+class CancellationInterleavings(unittest.TestCase):
+    """Explore a cross-ref shared job queue while PR workflows supersede each other."""
+
+    def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
+        from itertools import product
+        import sim
+
+        # 72 deterministic schedules, using the actual simulator's event loop,
+        # expressions, runner capacity and concurrency bookkeeping. No sleep,
+        # subprocess or production services. The first run holds the signer
+        # group, while two older revisions of another ref are superseded.
+        for queue_max, slots, duration, ready in product(
+                (False, True), (1, 2, 4), (4, 9, 30), (0, 0.5, 2, 5)):
+            with self.subTest(queue_max=queue_max, slots=slots, duration=duration, ready=ready):
+                group = {"group": "shared-signer"}
+                if queue_max:
+                    group["queue"] = "max"
+                workflow = {
+                    "concurrency": {"group": "${{ github.ref }}", "cancel-in-progress": True},
+                    "jobs": {"sign": {"runs-on": "mac-sign", "concurrency": group}},
+                }
+                scenario = {
+                    "name": "cancelled-waiter",
+                    "runs": [
+                        {"id": "blocker", "event": "push", "ref": "refs/heads/other", "sha": "a" * 40},
+                        *[{"id": f"rev-{i}", "event": "push", "ref": "refs/heads/pr", "sha": str(i) * 40,
+                           "at": i, "jobs": {"sign": {"duration": 1}}} for i in (1, 2, 3)],
+                    ],
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots,
+                                           "available_at": ready}]},
+                    "durations": {"sign": duration},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                blocker, old, middle, newest = [r.jobs["sign"] for r in replay.runs]
+                self.assertEqual((blocker.start, blocker.end, blocker.result),
+                                 (ready, ready + duration, "success"))
+                for obsolete in (old, middle):
+                    self.assertEqual((obsolete.start, obsolete.result), (None, "cancelled"))
+                self.assertEqual((newest.start, newest.end, newest.result),
+                                 (ready + duration, ready + duration + 1, "success"))
+                self.assertEqual(replay.end_time, ready + duration + 1)
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                for state in replay.groups.values():
+                    self.assertIsNone(state["holder"])
+                    self.assertFalse(state["pending"])
 
 
 if __name__ == "__main__":
