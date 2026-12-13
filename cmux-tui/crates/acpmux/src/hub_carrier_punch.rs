@@ -689,6 +689,9 @@ impl HubCarrier {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert((daemon.clone(), lane), (tcp, address, Instant::now()));
+                    // Handshaken now, not at the next dial: the far side drops an unhandshaken
+                    // punched connection after `timings.handshake` (`HubCarrier::keep_punched`).
+                    carrier.keep_punched(&daemon, lane).await;
                 }
                 Err(miss) => {
                     tracing::info!("hub carrier punch: none ({miss}); the relay");

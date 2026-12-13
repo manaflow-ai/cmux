@@ -251,3 +251,35 @@ fn passkey_with_no_selector_sends_none_so_the_app_finds_the_control() {
     assert!(second["params"].get("selector").is_none(), "{second}");
     assert_eq!(second["params"]["agent"], "Chief");
 }
+
+/// Leo 2026-12-10: "randomly, a white new tab in our built in browwser sometimes opens". `right new-tab URL` with
+/// no tab of the agent's asked the app for a tab with no URL (a blank New Tab page), then opened a second one.
+/// It sends its URL as `navigate` does, and the tab the app opened at that URL is the answer.
+#[test]
+fn new_tab_on_right_sends_its_url_and_opens_one_tab() {
+    let opened = json!({ "id": 1, "ok": true, "result": { "tab": "tab_new", "created": true, "navigated": true } });
+    let (socket, app) = fake_app(vec![opened]);
+    let command =
+        parse(&args(&["browser", "right", "new-tab", "https://cmux.com", "--agent", "Chief"]))
+            .unwrap()
+            .unwrap();
+    assert_eq!(run(&global_for(&socket), command), 0);
+    let connections = app.join().unwrap();
+    let [only] = connections[0].as_slice() else { panic!("{connections:?}") };
+    assert_eq!(only["method"], "browser.page.right");
+    assert_eq!(only["params"]["url"], "https://cmux.com");
+}
+
+/// With no URL, `right new-tab` sends none: the app opens no blank tab for it.
+#[test]
+fn new_tab_on_right_without_a_url_sends_no_url() {
+    let refused = json!({ "id": 1, "ok": false, "error": { "code": "no_tab", "message": "No tab of yours to run this on" } });
+    let (socket, app) = fake_app(vec![refused]);
+    let command =
+        parse(&args(&["browser", "right", "new-tab", "--agent", "Chief"])).unwrap().unwrap();
+    assert_ne!(run(&global_for(&socket), command), 0);
+    let connections = app.join().unwrap();
+    let [only] = connections[0].as_slice() else { panic!("{connections:?}") };
+    assert_eq!(only["method"], "browser.page.right");
+    assert!(only["params"].get("url").is_none());
+}

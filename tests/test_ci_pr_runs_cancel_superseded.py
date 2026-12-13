@@ -94,7 +94,10 @@ ALLOWED = {
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
-
+    # A ~10 s check per event. A group with cancel-in-progress leaves a cancelled check run on the head beside the
+    # newer run's success, and the approve gate and the land queue read it as red (#76115, #76273; re-added by
+    # #81756 and cancelled on 15 open pull requests within the hour). Each run reads its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as red; each ~10 s run reads its own event and the newest decides",
 }
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
@@ -1214,7 +1217,8 @@ def main() -> int:
         reason = workflow_problem(workflow, path.name)
         if path.name in ALLOWED:
             if reason is None:
-                failures.append(f"{path.name} now cancels superseded runs; remove its ALLOWED entry")
+                failures.append(f"{path.relative_to(ROOT)} cancels superseded runs again, which ALLOWED says it "
+                                f"must not: {ALLOWED[path.name]}")
             continue
         if reason:
             failures.append(f"{path.relative_to(ROOT)}: {reason}")

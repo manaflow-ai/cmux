@@ -158,7 +158,8 @@ permissions: {}
 # (tests/test_ci_edit_events_start_no_runner.py).
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && format('pr-checks-dispatch-{0}-{1}', inputs.pr, inputs.action == 'edited' && 'edited' || 'push') || format('pr-checks-pr-{0}-{1}', github.event.pull_request.number, github.run_id) }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -169,12 +170,11 @@ jobs:
     # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". Every job that
     # reads the overlay runs only on workflow_dispatch (`advisory`), so a pull request run fetched and uploaded an artifact nothing read
     # (a hosted job per event, plus its skipped twin). Gated on the consumers' own condition.
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-checks
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   advisory:
     name: PR checks (advisory)
@@ -421,6 +421,8 @@ jobs:
             scripts/ci/python_tests_reading_changes.py
             scripts/ci/shell_guards_reading_changes.py
             scripts/ci/focused_tests.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
             tests/**/*.py
             tests/**/*.sh
             tests/**/*.bash
@@ -436,6 +438,7 @@ jobs:
             scripts/ci/ui_review_advisory.py
             scripts/cmux-next/check-pr-split.py
             scripts/cmux-next/arch_counts.py
+            scripts/cmux-next/git_batch.py
             scripts/cmux-next/swift-logic-lines.py
             scripts/cmux-next/swift-logic-delta.py
             scripts/cmux-next/swift-logic-pr-status.py
@@ -460,6 +463,7 @@ jobs:
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The paths the description lints read, from the event's merge commit and its first parent (the base),
