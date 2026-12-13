@@ -275,6 +275,20 @@ impl ProbeState {
         }
     }
 
+    /// A retry was selected but its probe could not be scheduled (for example launches are
+    /// disabled or the harness disappeared). Clear only that token so it cannot leave the picker
+    /// in Checking forever; a later fresh read may start a new episode.
+    pub(crate) fn cancel_retry(&mut self, harness: &str, kind: ProbeKind, token: u64) -> bool {
+        let before = self.view(harness);
+        if let Some(episode) = self.episodes.get_mut(&(harness.to_owned(), kind))
+            && episode.pending == Some(token)
+        {
+            episode.pending = None;
+            episode.fired = false;
+        }
+        before != self.view(harness)
+    }
+
     /// `harness` answered (a probe listed, a chat started): its reason goes, as on the base, and
     /// its episode, any pending retry and its confirmation end. Whether the view changed.
     /// `kind`: the probe that answered, which ends only its own episode; None: a chat started,
@@ -550,6 +564,15 @@ impl Hub {
                     }
                 });
             }
+        }
+    }
+
+    /// A retry token could not be scheduled because its launch target disappeared or probing was
+    /// disabled. Remove it and announce the resulting Unavailable/ready view instead of leaving
+    /// a permanent Checking state.
+    pub(super) async fn cancel_probe_retry(&self, harness: &str, kind: ProbeKind, token: u64) {
+        if self.probe_state().cancel_retry(harness, kind, token) {
+            self.announce_harnesses().await;
         }
     }
 
