@@ -15,8 +15,6 @@ public enum UiAgentPaneScenes {
             UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show),
             UiShellScene(name: "remote-layer-states", module: "CmuxNextRemoteLayerPane",
                          keeping: { RemoteLayerUiScene.show("remote-layer-states") }),
-            UiShellScene(name: "remote-layer-approval", module: "CmuxNextRemoteLayerPane",
-                         keeping: { RemoteLayerUiScene.show("remote-layer-approval") }),
         ]
         #else
         []

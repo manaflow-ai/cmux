@@ -1,25 +1,24 @@
 #if DEBUG
 public import AppKit
 import CmuxNextDesign
+import CmuxTheme
 
-/// DEBUG ONLY: the UI shell's any-content pane scenes (Prototypes/UiLayerHost `cmux-ui-agentpane --shoot DIR --scene
-/// remote-layer-states,remote-layer-approval`): every state a pane shows, and every form of cmux's approval card, from
-/// the module's own views, one window per state, without the app or a helper.
+/// DEBUG ONLY: the UI shell's any-content pane scene (Prototypes/UiLayerHost `cmux-ui-agentpane --shoot DIR --scene
+/// remote-layer-states`): every state a pane shows, from the module's own views, on captioned boards, without the app
+/// or a helper. The approval card is a child window of glass the shell's snapshot does not draw; the real app's
+/// captures show it.
 @MainActor
 public enum RemoteLayerUiScene {
     /// Opens the scene `name`'s windows and returns what the caller keeps alive for the shot.
     public static func show(_ name: String) -> [AnyObject] {
         switch name {
         case "remote-layer-states": states()
-        case "remote-layer-approval": approvals()
         default: []
         }
     }
 
     static let local = RemoteLayerHelperSigner(identifier: "viewer", teamID: nil, cdhash: String(repeating: "a1", count: 20),
                                                path: "/Users/you/Projects/viewer/.build/debug/viewer")
-    static let developer = RemoteLayerHelperSigner(identifier: "com.example.viewer", teamID: "ABCDE12345", cdhash: String(repeating: "b2", count: 20),
-                                                   path: "/Applications/Viewer.app", developer: "Example Software Inc.")
 
     /// Every pane state, each captioned on the board: the states at the size of a pane in a split, then the new
     /// states in narrow panes (a three-way split) and in a wide one (a pane alone in a large window).
@@ -66,39 +65,6 @@ public enum RemoteLayerUiScene {
         return pane
     }
 
-    /// Every form of the card, each over a stand-in of the window it comes in over, at its top trailing corner.
-    private static func approvals() -> [AnyObject] {
-        let icon = RemoteLayerHelperLook.icon(path: "/System/Applications/Preview.app")
-        let cases: [(String, RemoteLayerApprovalRequest)] = [
-            ("A developer's app (its own icon); you asked", RemoteLayerApprovalRequest(signer: developer, name: "Viewer", changed: false, requester: .person, icon: icon)),
-            ("Built on this Mac; an agent in a cmux terminal asked",
-             RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .insideCmux("claude"), icon: nil)),
-            ("Built on this Mac; a command typed in a cmux terminal asked",
-             RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .cmuxTerminal, icon: nil)),
-            ("A program outside cmux asked",
-             RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .outsideCmux("node"), icon: nil)),
-            ("A new build of an added helper (Show New Build)",
-             RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: true, requester: .insideCmux("codex"), icon: nil)),
-        ]
-        return [board("The approval card, every form", columns: 2, cases.map { caption, request in (caption, card(request)) })]
-    }
-
-    private static func card(_ request: RemoteLayerApprovalRequest) -> NSView {
-        let card = CmuxDialogView(dialog: .standalone(RemoteLayerApprovalPrompt.spec(request), activeLook: CmuxFloatingDialogPanel.appActiveLook,
-                                                      floatsOverApps: true) { _ in })
-        let ground = StandInPicture(frame: .zero)
-        ground.autoresizingMask = []
-        ground.addSubview(card)
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: ground.topAnchor, constant: 16),
-            card.trailingAnchor.constraint(equalTo: ground.trailingAnchor, constant: -16),
-        ])
-        let size = card.fittingSize
-        ground.frame = NSRect(x: 0, y: 0, width: max(640, size.width + 120), height: size.height + 48)
-        ground.layoutSubtreeIfNeeded()
-        return ground
-    }
-
     /// One borderless window (the screen never squeezes it) of `items`, each under its caption, `columns` to a row.
     private static func board(_ title: String, columns: Int, _ items: [(String, NSView)]) -> NSWindow {
         let pad: CGFloat = 20, gap: CGFloat = 18, captionHeight: CGFloat = 22
@@ -116,6 +82,7 @@ public enum RemoteLayerUiScene {
                 content.addSubview(label(item.0, emphasis: false, frame: NSRect(x: x, y: y, width: cellWidth, height: captionHeight)))
                 item.1.setFrameOrigin(NSPoint(x: x, y: y + captionHeight))
                 content.addSubview(item.1)
+                content.scope.root(item.1)
             }
             y += rowHeight + gap
         }
@@ -123,6 +90,7 @@ public enum RemoteLayerUiScene {
         window.title = title
         window.isReleasedWhenClosed = false
         window.contentView = content
+        content.followAppearance()
         window.orderFrontRegardless()
         content.layoutSubtreeIfNeeded()
         return window
@@ -137,13 +105,26 @@ public enum RemoteLayerUiScene {
     }
 }
 
-/// A board laid out from the top.
+/// A board laid out from the top. What it shows draws in a light theme on a light board and a dark one on a dark board,
+/// as cmux's views do when the person's theme is light or dark (the shell's own theme stays dark).
 private final class FlippedBoard: NSView {
     override var isFlipped: Bool { true }
+    let scope = ThemeScope(level: .room)
+    private static let light = ThemeInput(background: ThemeRGB(hex: 0xFFFFFF), foreground: ThemeRGB(hex: 0x1D1D1F))
+    private static let dark = ThemeInput(background: ThemeRGB(hex: 0x1E1E1E), foreground: ThemeRGB(hex: 0xE6E6E6))
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        followAppearance()
+    }
+
+    func followAppearance() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        scope.setOverride(ThemeSpec(dark ? "Scene Dark" : "Scene Light"), input: dark ? Self.dark : Self.light, animated: false)
+    }
 }
 
-/// Where a helper's picture would be (a pane's) or the window a card sits over: soft stripes, so states over a
-/// picture read as over one.
+/// Where a helper's picture would be: soft stripes, so states over a picture read as over one.
 private final class StandInPicture: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
