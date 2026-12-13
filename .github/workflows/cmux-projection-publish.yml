@@ -78,10 +78,11 @@ jobs:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
+      # The Build step sources the helpers from ci-tools/scripts/ci, so the ci-stable overlay goes there too.
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./ci-tools/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: ci-tools/scripts/ci
       - name: Build
         id: build
         shell: bash

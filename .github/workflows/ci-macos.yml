@@ -373,6 +373,8 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        # Both tries failed: the step above failed the job, so this never lays into an uncleaned directory.
+        if: steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

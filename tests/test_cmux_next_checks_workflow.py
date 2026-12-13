@@ -1830,6 +1830,10 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                      or step.get("uses") == "./.github/actions/ci-infra-lay")
                 and (step.get("with") or {}).get("path") == "scripts/ci")
 
+    def is_clean_before_lay(self, step: dict) -> bool:
+        """`git clean -ffd` alone: it drops untracked leftovers before the lay and touches no submodule."""
+        return str(step.get("run", "")).strip() == "git clean -ffd"
+
     def is_side_checkout(self, step: dict) -> bool:
         """A sparse checkout of a few files into its own directory (the CI pool mint's .ci-pool-mint, #81195) is a
         separate repository: it never moves the workspace's superproject or its submodules, so no reset follows it."""
@@ -1869,6 +1873,10 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                 with self.subTest(job=job_id):
                     after = index + 1
                     while after < len(job_steps) and self.on_failed_checkout(job_steps[after]):
+                        after += 1
+                    # A workspace clean goes before the lay, never after it (tests/test_ci_overlay_not_cleaned.py).
+                    if (after + 1 < len(job_steps) and self.is_clean_before_lay(job_steps[after])
+                            and self.is_lay(job_steps[after + 1])):
                         after += 1
                     if after < len(job_steps) and self.is_lay(job_steps[after]):
                         after += 1

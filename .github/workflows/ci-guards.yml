@@ -2295,6 +2295,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py
 
+      - name: Validate the nightly helpers checkout has every .gitignore on disk
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_helpers_gitignore_on_disk.py
+
       - name: Validate registered style guards level
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_style_guards_level.py
@@ -2410,6 +2414,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
@@ -2422,6 +2427,7 @@ jobs:
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -2518,6 +2524,7 @@ jobs:
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_overlay_not_cleaned.py || status=1
           python3 tests/test_ci_windows_check_nasm.py || status=1
           python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
