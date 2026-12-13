@@ -81,6 +81,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   const { resetStartModesForTests } = await import("../src/agent-session/acpmux/startMode");
+  (await import("../src/agent-session/acpmux/chipMemory")).forgetLevelPicksForTests();
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();
@@ -180,7 +181,12 @@ const chips = () =>
   );
 
 test("a new chat paints its last effort and its kept start mode on the first frame, and its session keeps them in place", async () => {
-  // An earlier chat on this harness reported its chips.
+  // An earlier chat on this harness drew its chips, and the person picked its level there: only a
+  // level the person picked is kept for the next chat, never one a session reports on its own
+  // (#65411, Leo 2026-11-28: "Backend option lists must not overwrite them.").
+  const { noteLevelPicked, forgetLevelPicksForTests } = await import("../src/agent-session/acpmux/chipMemory");
+  forgetLevelPicksForTests();
+  noteLevelPicked("claude", "local", "high");
   await render(reported("earlier"));
   const earlier = chips();
   expect(earlier.map((chip) => chip.kind)).toEqual(["effort", "mode"]);
