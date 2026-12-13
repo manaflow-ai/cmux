@@ -57,7 +57,17 @@ const DRAWN = [420, 48];
 
 type Probe = { handle: ChatVirtualizerHandle; scroller: HTMLDivElement | null; rows: HTMLElement[] };
 
-function Harness({ probe, drawn = DRAWN, height = 400 }: { probe: Ref<Probe>; drawn?: number[]; height?: number }) {
+function Harness({
+  probe,
+  drawn = DRAWN,
+  height = 400,
+  renderVirtualItems = false,
+}: {
+  probe: Ref<Probe>;
+  drawn?: number[];
+  height?: number;
+  renderVirtualItems?: boolean;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLElement[]>([]);
   const handle = useChatVirtualizer({
@@ -74,9 +84,10 @@ function Harness({ probe, drawn = DRAWN, height = 400 }: { probe: Ref<Probe>; dr
     initialRect: { width: 600, height },
   });
   useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
+  const rendered = renderVirtualItems ? handle.virtualItems.map(({ index }) => index) : drawn.map((_, index) => index);
   return (
     <div ref={scroller} style={{ height, overflow: "auto" }}>
-      {drawn.map((_, index) => (
+      {rendered.map((index) => (
         <article
           key={index}
           data-index={index}
@@ -123,6 +134,47 @@ test("a re-measure after the size cache is cleared takes the drawn height while 
   expect(placed[0]!.size).toBe(420);
   // The row after it starts under the whole image prompt, not inside it.
   expect(placed[1]!.start).toBe(placed[0]!.end);
+});
+
+test("jump-to-latest stays pinned when an offscreen row refreshes its size", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const drawn = Array.from({ length: 30 }, () => 48);
+  const probe: { current: Probe | null } = { current: null };
+  act(() => root?.unmount());
+  root = createRoot(document.getElementById("root")!);
+  act(() => root!.render(<Harness probe={probe} drawn={drawn} height={120} renderVirtualItems />));
+  const { handle, scroller } = probe.current!;
+  const api = handle.api;
+  const element = scroller!;
+
+  act(() => {
+    for (const row of probe.current!.rows.filter(Boolean)) api.measureElement(row);
+    const target = Math.max(0, api.getTotalSize() - 120);
+    element.scrollTop = target;
+    element.dispatchEvent(new window.Event("scroll"));
+    api.syncOffset(target);
+  });
+  const latest = element.scrollTop;
+  expect(latest).toBeGreaterThan(0);
+  expect(element.querySelector('[data-index="29"]')).not.toBeNull();
+  expect(element.querySelector('[data-index="0"]')).toBeNull();
+
+  // Native scroll anchoring has already carried the viewport down by the height delta. The
+  // replacement must update placement without a second correction to that jump-to-latest offset.
+  drawn[0] = 420;
+  const nativeAdjustedLatest = latest + (drawn[0]! - 48);
+  act(() => {
+    element.scrollTop = nativeAdjustedLatest;
+    element.dispatchEvent(new window.Event("scroll"));
+    api.syncOffset(nativeAdjustedLatest);
+    api.refreshItemSizes([{ index: 0, size: drawn[0]! }]);
+  });
+
+  expect(api.getMeasurements()[0]!.size).toBe(420);
+  expect(api.getMeasurements()[1]!.start).toBe(420);
+  expect(element.scrollTop).toBe(nativeAdjustedLatest);
+  expect(element.querySelector('[data-index="29"]')).not.toBeNull();
+  expect([...element.querySelectorAll("article")].every((row) => row.getBoundingClientRect().height >= 0)).toBe(true);
 });
 
 test("a growing tool row records its size without fighting an active scroll", async () => {
