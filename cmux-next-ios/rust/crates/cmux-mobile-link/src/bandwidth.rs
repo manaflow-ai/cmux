@@ -350,8 +350,19 @@ impl Windows {
     /// reads before the first tick is in the first window. [`Windows::new`] instead starts at
     /// its first reading: for a meter that starts later (the timeline came on mid-link).
     pub fn since(opened: Instant) -> Self {
-        let _ = opened;
-        Self::default()
+        let zero = Reading {
+            at: opened,
+            frame_bytes_out: 0,
+            frame_bytes_in: 0,
+            wire: WireReading::default(),
+            pings_sent: 0,
+            pings_answered: 0,
+            pings_waiting: 0,
+            echo_ms: None,
+            echo_samples: 0,
+            lanes: Vec::new(),
+        };
+        Self { last: Some(zero), acc: Some(Acc::new(opened)), srtt: (None, None) }
     }
 
     /// One reading, about a second after the one before. Returns the window
