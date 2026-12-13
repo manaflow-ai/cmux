@@ -47,8 +47,7 @@ class CanBuild(unittest.TestCase):
         self.assertTrue(hv.can_build_swift_app(plan({"Swift, resources or manifests": [
             "Packages/macOS/CmuxNext/Tests/T.swift", *themes, "Packages/X/Sources/X/Resources/icon.png"]})))
         for path in ("Resources/Info.plist", "Resources/cmux.entitlements", "Resources/bin/cmux",
-                     "Resources/shell-integration.sh", "Resources/.DS_Store", "theme-files/sakura.json",
-                     "Packages/App/Package.swift"):
+                     "Resources/shell-integration.sh", "Resources/.DS_Store", "theme-files/sakura.json"):
             with self.subTest(path=path):
                 self.assertFalse(hv.can_build_swift_app(plan({"Swift, resources or manifests": [path]})))
 
@@ -58,8 +57,12 @@ class CanBuild(unittest.TestCase):
                                                      hv.HELPERS_REASON: ["cmux-tui/Cargo.lock"]})))
         self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["Sources/A.swift"], hv.HELPERS_REASON: []})))
 
-    def test_a_manifest_or_other_reason_does_not(self):
-        self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["Package.swift"]})))
+    def test_a_package_manifest_builds(self):
+        # cmux#64204: a complete fleet app carries the head's package manifests, so they build (no NIGHTLY swap can).
+        self.assertTrue(hv.can_build_swift_app(plan({"Swift": ["Package.swift"]})))
+        self.assertTrue(hv.can_build_swift_app(plan({"Swift, resources or manifests": ["Packages/App/Package.swift"]})))
+
+    def test_another_reason_does_not(self):
         self.assertFalse(hv.can_build_swift_app(plan({"strings": ["Sources/A.swift"]})))
         self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["A.swift"], "Rust FFI": ["x.h"]})))
         self.assertFalse(hv.can_build_swift_app({"needs_build": False, "build": {"Swift": ["A.swift"]}}))
