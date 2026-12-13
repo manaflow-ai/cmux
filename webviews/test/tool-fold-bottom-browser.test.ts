@@ -5,9 +5,9 @@
 // it"). Real Chromium opens and closes a command with a long log and an edit with a long diff
 // (ToolFoldBottom.gallery.ts) at the very bottom: after the chat settled, while the reply streams in
 // under them, and right after a send, the opens on a page slowed 2x (a slower or busy Mac). On every
-// painted frame it reads the opened box's height: the fold must show at least two frames between
-// closed and open, each way. TOOL_FOLD_FRAMES=1 prints every frame; TOOL_FOLD_COST=1 prints the
-// open's cost (the before and after numbers).
+// painted frame it reads the opened box's height, the clicked line's position, and the distance from
+// the scroll end. TOOL_FOLD_FRAMES=1 prints every frame; TOOL_FOLD_COST=1 prints the open's cost
+// (the before and after numbers).
 //
 // Real Chromium from Playwright on the agent pane's gallery scene.
 //
@@ -271,7 +271,12 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
           pinned: true,
           seen: seen(opening),
         });
-        expect({ ...scenario, closeHeld: lineHeld(closing), pinned: pinned(closing), seen: seen(closing) }).toEqual({
+        expect({
+          ...scenario,
+          closeHeld: lineHeld(closing),
+          pinned: pinned(closing),
+          seen: seen(closing),
+        }).toEqual({
           ...scenario,
           closeHeld: true,
           pinned: true,
