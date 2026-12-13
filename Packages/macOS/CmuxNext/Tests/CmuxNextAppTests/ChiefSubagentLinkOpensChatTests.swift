@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
 import CmuxNextDaemon
@@ -50,6 +50,47 @@ struct ChiefSubagentLinkOpensChatTests {
             try await PinnedPageTests.until({ refusals().dropFirst(before).contains(ChiefToolStrings.noSubagent) },
                                             report: { "the stray link did not refuse: \(refusals().dropFirst(before))" })
             #expect(Self.tabs(showing: stray, services) == 0, "a link to a session no Chief keeps opened a chat")
+        }
+    }
+
+    @Test func aSubagentLinkWithASourceTabOpensBesideThatTab() async throws {
+        let homes = try Self.homes()
+        defer { try? FileManager.default.removeItem(at: homes.base) }
+        let chiefHost = ChiefHome.tabHost(muxHome: homes.app)
+        let chiefID = chiefHost.dropFirst(ChiefHome.tabHostPrefix.count)
+        let session = try Self.keep(in: homes.app)
+        let link = try #require(URL(string: "cmux://chief/\(chiefID)/session/\(session)"))
+
+        try await Self.withChief(homes) { services, refusals in
+            let window = try #require(services.windows.active?.window)
+            let content = try #require(services.windows.active?.workspaceContent)
+            window.setContentSize(NSSize(width: 800, height: 600))
+            window.contentView?.layoutSubtreeIfNeeded()
+            let source = try #require(content.focusedPane)
+            let tabs = services.agentTabs
+            let chat = try await tabs.open(in: source.pane.handle, of: source.daemon).value()
+            source.selectWhenReported(surface: chat.surface)
+            try await PinnedPageTests.until({ source.currentTabKey == chat.key && tabs.existingView(chat.key) != nil })
+            services.linkOpener.placement = { .splitRight }
+
+            #expect(services.registry.perform("splitDown", invocation: ActionInvocation(origin: .user)))
+            try await PinnedPageTests.until({
+                guard let focused = content.focusedPane, focused !== source else { return false }
+                return focused.pane.tabs.contains { !ProvisionalTab.isProvisional(surface: $0.surface) }
+            }, report: { "the second pane did not take focus" })
+            try #require(services.linkOpener.target(from: source, opening: .tool) == .pane(source.layoutPaneID),
+                         "the source must be too narrow for tool placement to split it")
+
+            Self.ownChiefSidebar(services)
+            #expect(CmuxAppLinks.open(link, services: services, click: .init(source: chat.key)))
+
+            try await PinnedPageTests.until({
+                guard let opened = tabs.tab(showing: session, host: chiefHost),
+                      let (_, pane) = services.locateTabOnAnyMachine(opened),
+                      let destination = services.paneController(for: pane) else { return false }
+                return LinkOpener.rightPanes(beside: source.layoutPaneID, in: content).contains(destination.layoutPaneID)
+            }, within: .seconds(30), report: { "the subagent did not open to the right of its source chat; refusals \(refusals())" })
+            #expect(source.currentTabKey == chat.key)
         }
     }
 

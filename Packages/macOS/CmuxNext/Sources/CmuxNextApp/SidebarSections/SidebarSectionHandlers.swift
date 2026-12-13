@@ -38,7 +38,7 @@ enum SidebarSectionHandlers {
         return .init(conversation: conversation, chiefHost: { services.agentTabs.chiefHost },
             tab: { services.agentTabs.tab(showing: $0, host: $1) }, reveal: { services.revealTab($0) },
             openWorkspace: { session, host in try services.chatsOpener.pending.work(services.registry) { try AgentSessionWorkspace.open(session: session, name: nil, cwd: nil, host: host, focus: true, services: services) } },
-            openRight: { services.agentTabs.openRight?($0, $1, $2) ?? false },
+            openRight: { session, host, beside in services.agentTabs.openRight?(beside, session, host) ?? false },
             keeps: { [weak services] in await services?.agentTabs.chiefHomes?.keeps(session: $0, host: $1) ?? false },
             openSidePanel: { [weak services] in services.map { $0.chiefSidePanel.open(host: $0) } ?? false },
             // The Chief item dots exactly when Home dots its conversation (unread or Mark as Unread, never muted).
