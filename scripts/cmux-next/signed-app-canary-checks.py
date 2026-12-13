@@ -53,8 +53,8 @@ def wait(condition, seconds, step=0.5):
         time.sleep(step)
 
 
-def snapshot(socket_path):
-    reply = Client(socket_path, timeout=10).call("snapshot.get")
+def snapshot(socket_path, *, timeout=10):
+    reply = Client(socket_path, timeout=timeout).call("snapshot.get")
     if "error" in reply:
         raise Failed(f"snapshot.get: {reply['error']}")
     return reply.get("result") or {}
@@ -138,6 +138,30 @@ def new_page(cli, socket_path):
         raise Failed(f"cmux tab new-page answered after {elapsed:.1f}s (budget {NEW_PAGE_BUDGET_SECONDS}s)")
 
 
+def daemon_status(snap):
+    # ControlTopology+JSON.swift and DaemonError.description. A snapshot contains
+    # user data and a startup error can include paths or subprocess output.
+    topology = snap.get("topology") if isinstance(snap, dict) else None
+    if not isinstance(topology, dict):
+        return "daemon_state=unknown daemon_failure=unknown"
+    state = topology.get("daemon_state")
+    if state not in ("connecting", "connected", "disconnected", "failed"):
+        state = "unknown"
+    failure = topology.get("daemon_failure")
+    reason = "unspecified" if failure else "none"
+    for prefix, kind in (("cmux-tui server ensure failed:", "ensure_failed"),
+                         ("cmux-tui session restore timed out:", "restore_timeout"),
+                         ("timed out:", "timeout"), ("connect ", "connect_failed"),
+                         ("cmux-tui connection closed:", "connection_closed"),
+                         ("cmux-tui binary not found", "binary_missing"),
+                         ("socket path exceeds sun_path:", "socket_too_long"),
+                         ("socket is served by ", "wrong_server")):
+        if isinstance(failure, str) and failure.startswith(prefix):
+            reason = kind
+            break
+    return f"daemon_state={state} daemon_failure={reason}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", required=True)
@@ -153,8 +177,20 @@ def main(argv=None):
             raise Failed(f"no visible window within {args.timeout:.0f}s")
         print(f"ok: window {window.get('id')} is visible")
 
-        before = tabs(snapshot(args.socket))
-        new_page(args.cli, args.socket)
+        initial = snapshot(args.socket)
+        before = tabs(initial)
+        try:
+            new_page(args.cli, args.socket)
+        except (Failed, OSError, ValueError, subprocess.TimeoutExpired):
+            # Ping and identify can pass before the daemon is ready (#22648).
+            # Never retry the mutation or replace its refusal with a probe error.
+            print(f"before New Tab: {daemon_status(initial)}", file=sys.stderr)
+            try:
+                status = daemon_status(snapshot(args.socket, timeout=1))
+            except (Failed, OSError, ValueError, AttributeError, TypeError):
+                status = "snapshot unavailable"
+            print(f"after New Tab failure: {status}", file=sys.stderr)
+            raise
         new = wait(lambda: {k: v for k, v in tabs(snapshot(args.socket)).items() if k not in before}, 20)
         if not new:
             raise Failed("cmux tab new-page answered but no new tab is in snapshot.get")
