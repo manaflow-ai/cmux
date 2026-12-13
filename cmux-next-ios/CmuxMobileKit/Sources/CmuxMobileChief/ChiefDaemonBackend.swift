@@ -19,11 +19,13 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     let core: Core
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
+    /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
+    /// next launch (``ChiefAttachmentBytes``); nil: they are kept for this run only.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
-                keptBytes: ChiefAttachmentBytes = .shared) {
+                keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil) {
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
-                    keptBytes: keptBytes)
+                    keptBytes: keptBytes, keptScope: keptScope)
         control = ChiefControl(client: client)
     }
 
@@ -204,6 +206,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var attachmentBytes: [String: Data] = [:]
         /// Bytes read on earlier connections of this run (``ChiefAttachmentBytes``): a reconnect reads none again.
         private let keptBytes: ChiefAttachmentBytes
+        /// The account and Mac the bytes are kept on disk for; nil: not on disk.
+        private let keptScope: String?
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
         /// What one read of a message's attachment asks for at a time. The owner answers a
@@ -221,8 +225,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var connectWaiters: [CheckedContinuation<Void, Never>] = []
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
-             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared) {
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil) {
             self.keptBytes = keptBytes
+            self.keptScope = keptScope
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
@@ -335,7 +340,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             }
             // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
             // a video is read again when it is played. Its poster stays, to draw the bubble.
-            if video == nil { attachmentBytes[hash] = data }
+            // What this phone sent is kept like what it read: no later connection or launch reads
+            // its own picture back from the Mac.
+            if video == nil {
+                attachmentBytes[hash] = data
+            }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
@@ -389,7 +398,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
                 guard let key = video ? ChiefWire.posterHash(part) : hash else { continue }
                 if attachmentBytes[key] != nil { continue }
-                if let kept = keptBytes.data(key) {
+                if let kept = keptBytes.data(key, scope: keptScope) {
                     attachmentBytes[key] = kept
                     continue
                 }
@@ -419,7 +428,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     continue
                 }
                 attachmentBytes[next.key] = data
-                keptBytes.keep(data, hash: next.key)
+                keptBytes.keep(data, hash: next.key, scope: keptScope)
                 redraw(naming: next.key)
             }
             bytesReader = nil

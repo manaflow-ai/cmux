@@ -1522,7 +1522,9 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
+            // Its pictures are kept on disk for this account and Mac: the next launch reads none again.
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation,
+                                           keptScope: ChiefAttachmentBytes.scope(accountID: userID, macID: owner.macID)))
             chiefLive = true
             chiefStatus = nil
         } catch {
