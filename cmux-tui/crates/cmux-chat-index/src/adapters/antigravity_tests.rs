@@ -159,8 +159,8 @@ fn index_follows_wal_updates_and_keeps_rows_on_read_failure() {
     index.paths_changed(std::slice::from_ref(&wal));
     assert!(index.chats().is_empty());
     conn.execute(
-        "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris)
-         VALUES ('replacement', '2026-10-01 11:00:00Z', '[]')",
+        "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris, nesting_depth)
+         VALUES ('replacement', '2026-10-01 11:00:00Z', '[]', 0)",
         [],
     )
     .unwrap();
