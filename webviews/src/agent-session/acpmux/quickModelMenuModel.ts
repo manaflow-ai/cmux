@@ -404,19 +404,13 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.notInstalled &&
       !route.setUp &&
       !route.unavailable &&
-      !route.logIn &&
       !isInternalTransportRoute(route),
   );
-  const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB &&
-    candidates.some((route) => route.id !== "gemini");
   const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
   if (!hasSr2) return [];
-  return candidates.filter((route) => !(hasWorkingAntigravity && route.id === "gemini"));
+  return candidates;
 }
 
-/// How the menus mark what a started chat ran, beside a held pick of another harness's model
-/// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
 /// How the menus mark what a started chat ran, beside a held pick of another harness's model
 /// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
 export type UsedLook = "glyph" | "dot" | "caption";
