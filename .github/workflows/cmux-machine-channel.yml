@@ -126,17 +126,16 @@ jobs:
       run_direct_pushes: true
 
   plan:
+    # The pool tokens and the cmux-bot App key serve the push lookup only (its steps run on push): a push names the
+    # routing environment, as cmux-next.yml's routing jobs do, and a pull request or dispatch names none
+    # (tests/test_supplychain_security.py).
+    environment: ${{ github.event_name == 'push' && 'ci-routing-agent' || '' }}
     name: does the machine channel need this commit
     # A pull request's router already answered (inputs.build): no runner here.
     needs: [postmerge-batch]
     # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
     if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }}
-    # The cmux-bot App key below is the ci-bot environment's, as ci-shed-superseded-runs.yml reads it: a dispatchable
-    # job that reads a secret names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
     # A push's stage group (see the header); a pull request's run is already one group of its own.
@@ -813,11 +812,6 @@ jobs:
   # point-x86_64 alone, never on build-aarch64 or point-linux: an aarch64 leg that is slow, cancelled or red no
   # longer holds the roll, and so no longer holds image-roll-settle's verdict on it.
   request-image-roll:
-    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
-    # job that reads one names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     name: request the Cloud VM image roll for this machine build
     needs: [point-x86_64]
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}
@@ -826,6 +820,9 @@ jobs:
     timeout-minutes: 65
     # No actions: write here: pr-router.yml calls this workflow with actions: read, and GitHub rejects a callee
     # that asks for more (scripts/ci/check_reusable_workflow_permissions.py). The dispatch rides the cmux-bot App.
+    # The dispatch reads the cmux-bot App key, so the key stays behind the environment whose branch policy allows
+    # feat-cmux-next only, as the roll's own qcow2-dispatch does (tests/test_supplychain_security.py).
+    environment: cmux-vm-production
     permissions:
       contents: read
     steps:

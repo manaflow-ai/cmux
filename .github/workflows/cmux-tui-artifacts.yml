@@ -1903,11 +1903,6 @@ jobs:
       linux_retry_now: true
 
   queued-leg-watch:
-    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
-    # job that reads one names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     name: watch the build legs for a stalled queue
     # QUEUED_LEG_STALL: GitHub never re-routes a queued job, and a leg queued on a label no runner takes holds
     # `build`, darwin-fallback-plan (it needs build to fail) and publish. On 2026-12-10 the NIGHTLY's
@@ -1931,6 +1926,9 @@ jobs:
     # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 45
+    # The watch runs on push only and reads pool tokens: a push names the routing environment
+    # (tests/test_supplychain_security.py).
+    environment: ${{ github.event_name == 'push' && 'ci-routing-agent' || '' }}
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
       contents: read

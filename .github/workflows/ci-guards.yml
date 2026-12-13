@@ -234,6 +234,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_bun_pin.py
 
+      - name: Every job that builds the web bundles through reload.sh sets up bun first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_web_bundle_builders_set_up_bun.py
+
       # resolve-dispatch-ref.yml answers the run's own branch without the API (frame pacing's 403), and
       # every `lipo -verify_arch` names one arch (llvm-lipo on the cv2 VM images broke the release build).
       - name: Own-branch refs skip the API; lipo verifies one arch per call
@@ -2514,6 +2518,7 @@ jobs:
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_windows_check_nasm.py || status=1
           python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
@@ -3212,6 +3217,10 @@ jobs:
       - name: Validate dev build tags are canonical and Demo builds are not named like them
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_dev_tag_canonical.py
+
+      - name: Validate the iPhone hand-off's Mac app is a build of its own tag
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_review_mac_build_space.py
 
       - name: Validate manual iOS workflow ref resolution
         if: ${{ !cancelled() && matrix.group == 'preflight' }}

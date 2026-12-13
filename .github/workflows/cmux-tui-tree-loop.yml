@@ -38,14 +38,14 @@ jobs:
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
   pass:
-    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
-    # job that reads one names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     runs-on: cmux-need-xl
     timeout-minutes: 90
+    # The pool keys and tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: write
       contents: read

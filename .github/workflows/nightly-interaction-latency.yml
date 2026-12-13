@@ -31,16 +31,16 @@ jobs:
   # scripts/ci/playwright-install.sh lives only in cmux-infra's ci-stable scripts/ci (RFD 0284); without this
   # overlay the benches job failed at Install Playwright browsers with exit 127 (run 48943660459).
   benches-fleet:
-    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
-    # job that reads one names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     # The fleet step's 120 minutes plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 180
+    # The pool tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: read
       contents: read
@@ -171,16 +171,16 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
-    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
-    # job that reads one names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-bot
-      deployment: false
     needs: [benches-fleet]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 160
+    # The pool tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: read
       contents: read
