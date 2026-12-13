@@ -275,7 +275,12 @@ def reads(step, cwd: str = ".") -> set[str]:
                 out.add("@top")
             continue
         token = text[k:m.start()]
-        if WORKSPACE.search(token.rstrip("/")):
+        workspace = re.match(r"\$\{?GITHUB_WORKSPACE\}?/|\$\{\{\s*github\.workspace\s*\}\}/", token)
+        if workspace:
+            at = join(".", token[workspace.end():])
+            if at is not None:
+                out.add(at)
+        elif WORKSPACE.search(token.rstrip("/")):
             out.add(".")
         elif "$" in token:
             continue
@@ -306,16 +311,55 @@ def lay(trees: dict, at: str, c: str | None) -> None:
         tree["lays"].add(c)
 
 
-def implied(c: str | None, lays: set) -> bool:
-    """A lay under L covers a reader under C when C is L and more: every top-level && conjunct of L is one of C's, so
-    whenever the reader runs the lay ran. Only a condition with no || or ( ) is split; anything else must be equal."""
-    if c in lays:
+EXPR_TOKEN = re.compile(r"'(?:''|[^'])*'|\|\||&&|[()]")
+
+
+def expression_parts(expr: str) -> tuple[str, list[str]]:
+    """Split only top-level boolean operations, leaving comparisons and function calls as atoms."""
+    depth = start = 0
+    groups: list[list[str]] = [[]]
+    for match in EXPR_TOKEN.finditer(expr):
+        token = match.group()
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth == 0 and expr.startswith("(") and match.end() == len(expr) and not start:
+                return expression_parts(expr[1:-1].strip())
+        elif not depth and token in ("&&", "||"):
+            groups[-1].append(expr[start:match.start()].strip())
+            start = match.end()
+            if token == "||":
+                groups.append([])
+    groups[-1].append(expr[start:].strip())
+    if len(groups) > 1:
+        return "||", [" && ".join(group) for group in groups]
+    if len(groups[0]) > 1:
+        return "&&", groups[0]
+    return "", [expr]
+
+
+def covers_condition(reader: str, lay_condition: str) -> bool:
+    reader_op, reader_parts = expression_parts(reader)
+    lay_op, lay_parts = expression_parts(lay_condition)
+    if reader_op == "||":
+        return all(covers_condition(part, lay_condition) for part in reader_parts)
+    if lay_op == "&&":
+        return all(covers_condition(reader, part) for part in lay_parts)
+    if reader_op == "&&" and any(covers_condition(part, lay_condition) for part in reader_parts):
         return True
-    if c is None or re.search(r"\|\||[()]", c):
-        return False
-    have = {x.strip() for x in c.split("&&")}
-    return any(lay_c and not re.search(r"\|\||[()]", lay_c) and {x.strip() for x in lay_c.split("&&")} <= have
-               for lay_c in lays)
+    if lay_op == "||":
+        return any(covers_condition(reader, part) for part in lay_parts)
+    return reader_parts == lay_parts or (reader_parts == ["success()"] and lay_parts == ["!cancelled()"])
+
+
+STATUS = re.compile(r"\b(?:always|cancelled|failure|success)\(\s*\)")
+
+
+def implied(c: str | None, lays: set) -> bool:
+    """GitHub applies success() implicitly unless a condition already includes a status function."""
+    reader = "success()" if c is None else c if STATUS.search(c) else f"success() && ({c})"
+    return any(lay_c and covers_condition(reader, lay_c) for lay_c in lays)
 
 
 def under(path: str, root: str) -> bool:
@@ -332,6 +376,7 @@ def findings(name: str, text: str) -> list[str]:
         job_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or wf_cwd
         trees: dict[str, dict] = {}   # a directory whose scripts/ci a step runs -> what lays cover it
         checkouts: dict[str, object] = {}  # checkout path -> its sparse list
+        other_checkouts: set[str] = set()
         steps = [s for s in (job.get("steps") or []) if isinstance(s, dict)]
         for i, step in enumerate(steps):
             label = step.get("name") or step.get("id") or step.get("uses") or str(i)
@@ -373,6 +418,8 @@ def findings(name: str, text: str) -> list[str]:
                 continue
             unpack = ("scripts/ci" in str(step.get("name", "")) and "tar -x" in str(step.get("run", ""))
                       and "GITHUB_WORKSPACE" in str(step.get("run", "")))
+            if uses.startswith("actions/checkout@") and not cmux_tree(step) and cond(step) is None:
+                other_checkouts.add(norm((step.get("with") or {}).get("path")))
             if (cmux_tree(step) and not older_tree_scripts(step)) or unpack:
                 at = norm((step.get("with") or {}).get("path") if isinstance(step.get("with"), dict) else None)
                 if unpack:
@@ -386,6 +433,8 @@ def findings(name: str, text: str) -> list[str]:
                     trees[at] = {"all": True, "base": False, "uncovered": set(), "lays": set()}
                     continue
                 c = cond(step)
+                if c is None:
+                    other_checkouts = {p for p in other_checkouts if not under(p, at)}
                 checkouts[at] = None if unpack else sparse_list(step)
                 trees.setdefault(at, {"all": False, "base": False, "uncovered": set(), "lays": set()})
                 for p, tree in trees.items():
@@ -412,7 +461,9 @@ def findings(name: str, text: str) -> list[str]:
                 for at in sorted(reads(part, part_cwd)):
                     if at == "@top":  # the checkout the step's working directory sits in
                         at = max((t for t in checkouts if under(part_cwd, t)), key=len, default=".")
-                    if not any(under(at, t) for t in checkouts):
+                    owner = max((t for t in checkouts.keys() | other_checkouts if under(at, t)),
+                                key=len, default=None)
+                    if owner is None or owner in other_checkouts:
                         continue  # no cmux checkout holds it (yet)
                     tree = trees.get(at) or {"all": False, "base": True, "uncovered": set(), "lays": set()}
                     if not tree["uncovered"] and (tree["all"] or not tree["base"] or implied(c, tree["lays"])):
@@ -482,7 +533,12 @@ class ScriptsFromOverlay(unittest.TestCase):
         self.assertTrue(implied("a && b", {"a && b"}))
         self.assertFalse(implied("a && c", {"a && b"}))
         self.assertFalse(implied("a || b && c", {"a"}))
-        self.assertFalse(implied("(a && b)", {"a"}))
+        self.assertTrue(implied("(a && b)", {"a"}))
+        self.assertTrue(implied("a && (b || c)", {"a && (b || c || d)"}))
+        self.assertTrue(implied("matrix.language == 'cpp'", {"matrix.language == 'typescript' || matrix.language == 'cpp'"}))
+        self.assertTrue(implied("contains(x, 'a||b')", {"!cancelled()"}))
+        self.assertFalse(implied("always()", {"!cancelled()"}))
+        self.assertFalse(implied("a || b", {"a"}))
         self.assertFalse(implied(None, {"a"}))
 
     def test_every_scripts_ci_read_has_an_overlay(self) -> None:

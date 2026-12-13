@@ -61,7 +61,7 @@ jobs:
 
       # As the media workflow's route job plans its clips (the same window, limit and published check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
       - name: Plan
