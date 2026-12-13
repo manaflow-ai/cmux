@@ -87,7 +87,11 @@ def kit_swift_test_runs(path: Path) -> list[tuple[int, str, bool]]:
 class KitTestWidthTest(unittest.TestCase):
     def test_every_kit_test_run_caps_swift_testing_width(self) -> None:
         found, missing = 0, []
-        for path in sorted((ROOT / "scripts" / "ci").glob("*.sh")):
+        # The step table runs the kit on a simulator itself, inline (ios-kit and its fallback): uncapped there, the
+        # runner of CmuxMobileAgentChatTests trapped in every fleet run of 2026-12-13 and no script's guard saw it.
+        table = ROOT / "ci" / "steps.toml"
+        self.assertTrue(kit_test_runs(table), "ci/steps.toml runs the kit's simulator tests inline; the matcher broke")
+        for path in [*sorted((ROOT / "scripts" / "ci").glob("*.sh")), table]:
             for line, cmd, capped in kit_test_runs(path):
                 found += 1
                 if not capped:

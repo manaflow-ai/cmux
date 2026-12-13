@@ -5303,7 +5303,12 @@ mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once in one runner unless capped; the cores, as every other kit test run caps it
+# (TEST_RUNNER_ carries it into the simulator's test process; tests/test_ci_kit_test_width.py). Uncapped, the runner
+# of CmuxMobileAgentChatTests trapped in five of five runs on three hosts (2026-12-13, steps 82f6d855d4fb to
+# 25746a535b48: 311 to 366 tests "crashed with signal trap"); capped, none did (steps 05574d973ed8, 95e71a8e30ac).
+(cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
 mac_seconds=$(( $(date +%s) - mac_start ))
@@ -5404,7 +5409,12 @@ mkdir -p "$out"
 bash scripts/ci/ios_link_ffi.sh 4
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 # Not -quiet: the report reads each test's result and its MATRIX lines.
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once in one runner unless capped; the cores, as every other kit test run caps it
+# (TEST_RUNNER_ carries it into the simulator's test process; tests/test_ci_kit_test_width.py). Uncapped, the runner
+# of CmuxMobileAgentChatTests trapped in five of five runs on three hosts (2026-12-13, steps 82f6d855d4fb to
+# 25746a535b48: 311 to 366 tests "crashed with signal trap"); capped, none did (steps 05574d973ed8, 95e71a8e30ac).
+(cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO \
   -only-testing:CmuxMobileLiveTests/ConnectivityMatrixTests \
