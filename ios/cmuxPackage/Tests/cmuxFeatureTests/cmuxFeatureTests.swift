@@ -3926,6 +3926,12 @@ private actor PullToRefreshWorkspaceListRouter: RequestAwareTransportRouter {
             return try rpcResultFrame(result: ["stream_id": "events"])
         case "mobile.terminal.replay":
             return try rpcResultFrame(result: [:])
+        case "mobile.sync.fetch":
+            // Answer as a legacy Mac. A generic error here is a transient
+            // state-sync failure, whose legacy fallback sends its own
+            // `mobile.workspace.list` at whatever moment negotiation lands,
+            // which is not a pull and must not be counted as one.
+            return try rpcErrorFrame(code: "method_not_found", message: "Unknown mobile method")
         default:
             return try rpcErrorFrame(message: "Unexpected method \(request.method ?? "nil")")
         }

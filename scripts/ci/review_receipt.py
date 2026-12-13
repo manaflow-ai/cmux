@@ -130,8 +130,8 @@ def _load_rate_limit():
 # (tools/test_app_writer_gate_contract.py).
 #
 # The path is pinned in code, never read from the environment, and the module loads only when it passes
-# _trust_problem: it resolves inside TRUST_ROOT; it, every .py beside it (its own imports) and every directory from it
-# up to TRUST_HOME are owned by this user (or root) and writable by no one else; and its two functions have the shape
+# _trust_problem: it resolves inside TRUST_ROOT; it, everything it can import beside it (_beside) and every directory
+# from it up to TRUST_HOME are owned by this user (or root) and writable by no one else; and its two functions have the shape
 # the gate calls. Anything else, or no module: people only (cmux#82100 review F1: the gate used to run app_writer.py
 # from $CMUX_REVIEW_TRUST_DIR or the home directory with exec_module, so whoever could set that variable or write that
 # directory could make it trust a bot).
@@ -158,6 +158,40 @@ def _write_problem(path: Path) -> str:
     return ""
 
 
+def _beside(real: Path) -> list[Path]:
+    """What the module at REAL can import from its own directory: every .py, .pyc and .so beside it, every directory
+    beside it (a namespace package), and everything inside its __pycache__ and its packages (cmux#82127 review F1)."""
+    found = []
+    for path in sorted(real.parent.iterdir()):
+        if path == real:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            found.append(path)
+            if path.name == "__pycache__" or (path / "__init__.py").exists():
+                found += sorted(p for p in path.rglob("*") if p.is_dir() or p.suffix in (".py", ".pyc", ".so"))
+        elif path.suffix in (".py", ".pyc", ".so") or path.is_symlink():
+            found.append(path)
+    return found
+
+
+def _stdlib_path() -> list[str]:
+    """sys.path's standard-library entries only: no current directory, no PYTHONPATH, no site-packages."""
+    import sysconfig  # noqa: PLC0415
+
+    roots = {Path(sysconfig.get_paths()[key]).resolve() for key in ("stdlib", "platstdlib")}
+    kept = []
+    for entry in sys.path:
+        if not entry:
+            continue
+        path = Path(entry).resolve()
+        if "site-packages" in path.parts or "dist-packages" in path.parts:
+            continue
+        if any(path == root or path.is_relative_to(root) for root in roots) or (
+                path.suffix == ".zip" and path.parent.is_relative_to(Path(sys.base_prefix).resolve())):
+            kept.append(entry)
+    return kept
+
+
 def _trust_problem(module_path: Path) -> tuple[str, Path | None]:
     """(why the module at MODULE_PATH must not load, or "", its resolved path)."""
     try:
@@ -171,8 +205,7 @@ def _trust_problem(module_path: Path) -> tuple[str, Path | None]:
         return f"{real} is not a file", real
     try:
         chain = [real, *[p for p in real.parents if p.is_relative_to(home)]]
-        siblings = sorted(p for p in real.parent.glob("*.py") if p != real)
-        for path in chain + siblings:
+        for path in chain + _beside(real):
             if why := _write_problem(path):
                 return why, real
     except OSError as error:
@@ -216,10 +249,22 @@ def _trust_module():
             try:
                 import hashlib  # noqa: PLC0415
 
-                digest = hashlib.sha256(real.read_bytes()).hexdigest()[:12]
-                spec = importlib.util.spec_from_file_location("_review_receipt_trust", real)
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
+                import types  # noqa: PLC0415
+
+                # One read: the bytes hashed are the bytes run (cmux#82127 review F2). Its imports resolve only from
+                # its own checked directory and the standard library, never PYTHONPATH, the current directory or
+                # site-packages (review F1); sys.path is put back after.
+                data = real.read_bytes()
+                digest = hashlib.sha256(data).hexdigest()[:12]
+                code = compile(data, str(real), "exec", dont_inherit=True)
+                module = types.ModuleType("_review_receipt_trust")
+                module.__file__ = str(real)
+                saved = list(sys.path)
+                sys.path[:] = [str(real.parent), *_stdlib_path()]
+                try:
+                    exec(code, module.__dict__)  # noqa: S102  the verified module, from the bytes just hashed
+                finally:
+                    sys.path[:] = saved
                 why = _contract_problem(module)
                 note = f"bot trust: loaded {real} sha256={digest}"
             except Exception as error:  # noqa: BLE001  an unloadable module means no bot trust, never a crash or a pass
