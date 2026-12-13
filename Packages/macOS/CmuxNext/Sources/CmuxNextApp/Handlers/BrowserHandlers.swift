@@ -130,7 +130,7 @@ enum BrowserHandlers {
     /// The split appears immediately on supported daemons; older ones open and move the tab in one waiting effect.
     static func splitBrowser(from pane: PaneController, direction: SplitDirection, url: URL? = nil, profile: String? = nil,
                              byPerson: Bool, context: AppActionContext) throws -> ActionEffect {
-        let model = pane.pane
+        let handle = pane.pane.handle, model = pane.pane
         let browserTabs = context.services.cache.browserTabs
         if let refusal = browserTabs.refusal(for: url) { throw ActionFailure(message: refusal) }
         switch context.services.toolSplit(from: model, edge: direction == .right ? .right : .bottom, byPerson: byPerson) {
@@ -148,28 +148,27 @@ enum BrowserHandlers {
             return .done
         }
         if let refusal = browserTabs.refusal(in: model) { throw ActionFailure(message: refusal) }
-        let agentDriven = [ActionOrigin.cli, .mcp, .script].contains(ActionRunScope.current?.origin ?? .user)
-        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, agentDriven: agentDriven) { _ in }); return .done } // as a link to the right
+        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction) { _ in }); return .done } // as a link to the right
         // The split goes to the pane's own machine (cx-2cob); `refusal` named a disconnected one.
         let daemon = context.services.daemon(for: model)
         let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()
         // The default engine (never refused: no engine is requested).
         guard case .open(let choice) = browserTabs.resolve(requested: nil, url: url) else { return .done }
-        let keepsFocus = !ActionRunScope.viewChangeAllowed(), intent = keepsFocus ? nil : pane.workspace?.beginFocusIntent(), outbound = OutboundTab.begin(in: pane)
+        let intent = pane.workspace?.beginFocusIntent()
         let address = url?.absoluteString ?? context.services.newTabAddress(for: choice)
         // action-wait-allow: an older daemon (no frontend-browser-tab-split-v1) has no provisional browser split; the tab is made, then moved.
         return .waiting(.daemonEcho) {
             do {
-                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile, activate: false,
-                                                         onCreated: agentDriven ? { surface in context.services.cache.markAgentDriven(surface: surface) } : nil)
-                outbound.made(surface)
-                let target = try await daemon.store.daemonTarget(model.handle)
+                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
+                let target = try await daemon.store.daemonTarget(handle)
                 try await connection.split(target, direction: direction, movingTab: surface)
-                outbound.finish(moved: true)
-                if !keepsFocus { pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey, generation: intent) }
+                // The new pane takes focus (its address bar the keyboard
+                // for a new-tab page). The daemon may report the tab in the
+                // source pane before the move: land only in the new pane.
+                pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey,
+                                            generation: intent)
                 return nil
             } catch {
-                outbound.finish(moved: false)
                 context.daemon.logger.error("split-browser failed: \(String(describing: error), privacy: .public)")
                 return ActionWorkFailure("split-browser", error)
             }

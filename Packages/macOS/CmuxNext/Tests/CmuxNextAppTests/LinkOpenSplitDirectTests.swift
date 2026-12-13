@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
@@ -69,40 +68,6 @@ import Testing
         return (services, pane, creates)
     }
 
-    private static let olderDaemonScript = #"""
-    import json, os, sys, time
-    move_received, release = sys.argv[1], sys.argv[2]
-    def reply(frame, data):
-        print(json.dumps({'id': frame.get('id'), 'ok': True, 'data': data}), flush=True)
-    print('{"ok":true}', file=sys.stderr, flush=True)
-    for line in sys.stdin:
-        frame = json.loads(line)
-        command = frame.get('cmd')
-        if command == 'identify':
-            reply(frame, {'app': 'cmux-tui', 'protocol': 12, 'session': 'split-direct', 'generation': 'g1',
-                           'capabilities': ['frontend-browser-tabs-v1', 'split-client-keys-v1']})
-        elif command in ('set-client-info', 'subscribe'):
-            reply(frame, {})
-        elif command == 'new-frontend-browser-tab':
-            reply(frame, {'surface': 8, 'tab_resource_id': 'tab_00000000000000000000000000000008'})
-        elif command == 'move-tab-to-split':
-            open(move_received, 'a').close()
-            while not os.path.exists(release):
-                time.sleep(0.01)
-            reply(frame, {'surface': 8, 'pane': 2, 'undoable': True})
-        else:
-            reply(frame, {})
-    """#
-
-    private static func connectToOlderDaemon(_ services: AppServices, moveReceived: String, release: String) async throws {
-        let bridge = DaemonBridge.fakePython(["-c", olderDaemonScript, moveReceived, release])
-        let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-split-direct-\(UUID().uuidString).sock", bridge: bridge))
-        let identity = try await connection.start()
-        services.daemon.start(first: { .success((connection, identity)) }, makeConnection: { connection })
-        await services.daemon.firstConnection()
-        try #require(services.daemon.connection != nil, "the service never took the test connection")
-    }
-
     private static let served: [DaemonCapability] = [.frontendBrowserTabs, .frontendBrowserTabSplit, .splitClientKeys, .splitClientSplitID]
 
     @Test(.timeLimit(.minutes(1))) func aLinkToTheRightIsMadeInItsSplitNeverInTheSource() async throws {
@@ -124,7 +89,7 @@ import Testing
         #expect(direction == .right)
         #expect(provisional.tab?.kind == .browser)
         #expect(provisional.tab?.url == url.absoluteString)
-        // ask-08552f8ea0: the split's stand-in is app-rendered, so its page starts in the click's turn (never an empty pane until the reply).
+        // ask-62686cf0cf: the split's stand-in is app-rendered, so its page starts in the click's turn (never an empty pane until the reply).
         #expect(provisional.tab?.browserRenderer == "frontend", "the split's stand-in has no page until the daemon replies")
         #expect(provisional.tab?.browserEngine != nil)
         let screen = try #require(store.workspaces.first?.screens.first)
@@ -159,58 +124,6 @@ import Testing
         if creates.made.isEmpty { for await _ in creates.heard { break } }
         try #require(creates.made.count == 1)
         #expect(creates.made[0].split == nil)
-    }
-
-    /// An automated open on an older daemon marks the returned surface before the fallback move starts,
-    /// so its first page cannot load as a person-driven tab.
-    @Test(.timeLimit(.minutes(1))) func anAutomatedOlderDaemonOpenMarksItsSurfaceBeforeTheMove() async throws {
-        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
-        defer { pane.teardown() }
-        creates.reply = SurfaceID(rawValue: 7)
-        services.linkOpener.placement = { .splitRight }
-        let url = try #require(URL(string: "https://example.com/"))
-
-        try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
-            #expect(services.linkOpener.openWeb(url, from: pane, background: true))
-        }
-        if creates.made.isEmpty { for await _ in creates.heard { break } }
-        try #require(creates.made.count == 1)
-        #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 7)),
-                "the fallback marked the surface only after the move began")
-    }
-
-    /// The browser split action itself keeps the older-daemon fallback agent-driven, not only the link opener.
-    @Test(.timeLimit(.minutes(1))) func splitBrowserActionMarksItsOlderDaemonSurfaceBeforeTheMove() async throws {
-        let (services, pane, _) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
-        let temporary = FileManager.default.temporaryDirectory
-        let moveReceived = temporary.appendingPathComponent("cmux-split-direct-move-\(UUID().uuidString)").path
-        let release = temporary.appendingPathComponent("cmux-split-direct-release-\(UUID().uuidString)").path
-        defer {
-            pane.teardown()
-            services.daemon.shutdownConnection()
-            try? FileManager.default.removeItem(atPath: moveReceived)
-            try? FileManager.default.removeItem(atPath: release)
-        }
-        try await Self.connectToOlderDaemon(services, moveReceived: moveReceived, release: release)
-        let context = AppActionContext(services: services)
-        let url = try #require(URL(string: "https://example.com/"))
-
-        let work = try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
-            let effect = try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, byPerson: false, context: context)
-            return services.registry.capturingWork {
-                services.registry.settle(effect, of: "splitBrowserRight", ActionInvocation(origin: .cli))
-            }
-        }
-        let running = try #require(work.first, "splitBrowser did not return a waiting fallback effect")
-        for _ in 0..<100 {
-            if FileManager.default.fileExists(atPath: moveReceived) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(FileManager.default.fileExists(atPath: moveReceived), "the fallback never reached move-tab-to-split")
-        #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 8)),
-                "the direct split fallback marked the surface only after the move began")
-        FileManager.default.createFile(atPath: release, contents: nil)
-        _ = await running.value
     }
 
     /// A column is no daemon split: `.newColumn` keeps the move, and a split maker is not asked.
@@ -330,41 +243,6 @@ import Testing
         try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
         #expect(creates.made[0].pane == PaneID(rawValue: 1))
         #expect(creates.made[0].split == ConversationTabSplit(direction: .right, paneID: provisional.paneID, splitID: provisional.splitID))
-    }
-
-    /// Leo: "the new tab at the top opening first in the main pane THEN in the right split is still an issue".
-    /// Automated splits must be created at their destination, including runs that keep the person's focus.
-    @Test(.timeLimit(.minutes(1)), arguments: [ActionOrigin.cli, .mcp, .script], [SplitDirection.right, .down])
-    func anAutomatedBrowserIsMadeInItsSplitNeverInTheSource(origin: ActionOrigin, direction: SplitDirection) async throws {
-        let (services, pane, creates) = try Self.pane(capabilities: Self.served)
-        defer { pane.teardown() }
-        let store = services.daemon.store
-
-        try ActionRunScope.$current.withValue(ActionRunScope(origin: origin, allowsViewChange: false)) {
-            try #require(PaneBrowserTabOpener(controller: pane).opensInSplit, "a background run fell back to make-then-move")
-            _ = try BrowserHandlers.splitBrowser(from: pane, direction: direction, byPerson: false,
-                                                 context: AppActionContext(services: services))
-        }
-
-        let intent = try #require(store.pendingIntents.first, "no split showed in the action's turn")
-        guard case .splitPane(let target, let edge, _, let provisional) = intent else {
-            Issue.record("an automated browser did not open as a split intent: \(intent)")
-            return
-        }
-        #expect(target == PaneID(rawValue: 1))
-        #expect(edge == direction)
-        #expect(provisional.tab?.kind == .browser)
-        #expect(store.pane(PaneID(rawValue: 1))?.tabs.map(\.surface) == [SurfaceID(rawValue: 1)], "the new tab showed in the source pane")
-
-        // The pane mark must exist before the daemon reply or the first real page can load.
-        services.cache.claimAgentDriven(surface: SurfaceID(rawValue: 7), key: "split-before-load",
-                                        pane: provisional.paneID, machine: services.daemon.machineID)
-        #expect(services.cache.agentDrivenTabs.contains("split-before-load"))
-
-        if creates.made.isEmpty { for await _ in creates.heard { break } }
-        try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
-        #expect(creates.made[0].pane == PaneID(rawValue: 1))
-        #expect(creates.made[0].split == ConversationTabSplit(direction: direction, paneID: provisional.paneID, splitID: provisional.splitID))
     }
 
     /// The chat header's Browser opens the New Tab page on the chat's right through ``LinkOpener/browserSplit(_:profile:returningTo:)``
