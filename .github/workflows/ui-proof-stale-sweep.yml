@@ -100,17 +100,6 @@ jobs:
         env:
           JOB_TOKEN: ${{ github.token }}
         run: python3 -I floor/scripts/ci/job_token_floor.py ui-proof-stale-sweep/sweep
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Turn stale pending into failure
         env:
           GH_TOKEN: ${{ steps.job-floor.outputs.held != 'true' && github.token || '' }}

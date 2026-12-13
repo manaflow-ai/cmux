@@ -1694,6 +1694,10 @@ path = "tests/test_ci_timing_readout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tip_compile_forced_base.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tip_compile_watch.py"
 lane = "linux-guard"
 
