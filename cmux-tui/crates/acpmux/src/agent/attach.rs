@@ -52,6 +52,7 @@ impl ChildAgent {
             map,
             orphans: Default::default(),
             cancelled: Default::default(),
+            order: Default::default(),
         }));
         let agent = Arc::new(Self {
             name: name.to_owned(),
@@ -98,6 +99,7 @@ impl ChildAgent {
             launch: std::sync::Mutex::new(None),
             retired: std::sync::Mutex::new(false),
             ended_on_purpose: std::sync::atomic::AtomicBool::new(false),
+            answer_writes: std::sync::Mutex::new([0; 3]),
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             preview_format: None,
             run_class: std::sync::OnceLock::new(),
