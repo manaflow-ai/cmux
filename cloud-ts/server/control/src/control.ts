@@ -964,7 +964,12 @@ export class Control {
   private shuttingDown = false;
   private workloadWaiters = new Map<
     string,
-    { machineId: string; finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      machineId: string;
+      link: Link;
+      finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
 
   private clearWorkloadWaiters(machineId?: string) {
@@ -998,7 +1003,7 @@ export class Control {
       };
       const timer = setTimeout(() => finish("timeout"), this.o.workloadProbeMs ?? 2_000);
       (timer as { unref?: () => void }).unref?.();
-      this.workloadWaiters.set(reqId, { machineId, finish, timer });
+      this.workloadWaiters.set(reqId, { machineId, link, finish, timer });
       try {
         link.send({ op: "workload", reqId });
       } catch {
@@ -1028,7 +1033,8 @@ export class Control {
         }
         if (this.shuttingDown) return;
         // Fail-safe on timeout while still linked: a busy machine slow to answer is retried on the next sweep rather than paused mid-work.
-        if (w === "timeout" && this.links.get(m.id) === link) continue;
+        if (this.links.get(m.id) !== link) continue;
+        if (w === "timeout" || w === null) continue;
         if (w && w !== "timeout" && w.busy) {
           m.lastActiveAt = Date.now();
           this.o.store.putMachine(m);
@@ -1162,7 +1168,7 @@ export class Control {
         return;
       case "workload.result": {
         const w = this.workloadWaiters.get(msg.reqId);
-        if (w && w.machineId === machineId) w.finish(msg);
+        if (w && w.machineId === machineId && w.link === link) w.finish(msg);
         return;
       }
       case "pong": {
