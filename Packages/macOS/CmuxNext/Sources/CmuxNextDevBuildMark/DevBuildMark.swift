@@ -1,6 +1,6 @@
 import CCmuxSettingsFFI
 public import CmuxNextCompat
-import Foundation
+public import Foundation
 
 /// The DEV build mark for the window chrome. FFI glue only: Rust decides the DEV gate, the line, the details and the
 /// time formatting (`dev_build_mark.render` through `cmux_settings_call`).
