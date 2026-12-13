@@ -399,14 +399,20 @@ const isSr2Route = (route: QuickFamily): boolean => SR2_ROUTE.test(route.id) || 
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const owner = tab.routes.find((route) => route.id === ownerId);
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
   const candidates = tab.routes.filter(
     (route) =>
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
       (!route.unavailable || route.launch) &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini") &&
       !isInternalTransportRoute(route),
-    !route.logIn && !(hasWorkingAntigravity && route.id === "gemini"),
   );
   const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
   if (!hasSr2) return [];
