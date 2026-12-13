@@ -3105,21 +3105,28 @@ def daemon_logs(side) -> list[str]:
     return [path for _, path in sorted(found, reverse=True)[:DAEMON_LOG_FILES]]
 
 
-def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
-    """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
-    theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
+def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[str]:
+    """The copy in light or dark: its own appearance where the build serves debug.appearance, MODE's terminal theme
+    in appearance.theme's MODE slot, and appearance.mode pinned to MODE, which picks the slot the window shows.
+    Never the Mac's appearance. Returns the read-backs it could not make (the caller records them in the receipt).
+
+    appearance.theme alone is not a switch: cmux-config's theme_sides.rs stores `light:<Light>,dark:<Dark>` and a
+    write of one name fills only its own slot, so with appearance.mode at system the window kept the Mac's side
+    (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
+    same pixels)."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    call = lambda method, params: rpc(sock, method, params, timeout=30)  # noqa: E731
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
-    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
-                                           "appearance.theme", THEMES[mode])
+    answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
     if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
             and "error" not in appearance:
         # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
         # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
         # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
         # which must not cost the look its shots.
-        log(f"theme {mode}: by debug.appearance only; {control_settings.failure('settings.set appearance.theme', answer)}")
-        return
+        said = control_settings.failure("settings.set appearance.theme", answer)
+        log(f"theme {mode}: by debug.appearance only; {said}")
+        return [f"by debug.appearance only, no settings read-back: {said}"]
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
@@ -3128,23 +3135,85 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
         if side is not None and pid is not None:
             said += "; " + launch_failure(pid, side.logs() + daemon_logs(side))
         raise LookError(said)
-    verify_theme(sock, mode)
+    pinned = control_settings.settings_set(call, "appearance.mode", mode)
+    if "error" in pinned:
+        # The writer took appearance.theme a moment ago, so this is the setting itself: a build from before
+        # appearance.mode (schemas/settings/source/appearance.json), whose bare theme name may still switch the
+        # window. Recorded, and the read-back and theme_frames_differ judge the shots.
+        said = control_settings.failure(f"settings.set appearance.mode {mode!r}", pinned)
+        log(f"theme {mode}: {said}")
+        return [f"appearance.mode not pinned: {said}"] + verify_theme(sock, mode, paths=("appearance.theme",))
+    return verify_theme(sock, mode)
 
 
-def verify_theme(sock: str, mode: str) -> None:
-    """LookError theme-not-applied when the copy's appearance.theme does not read back as MODE's theme after
-    settings.set took it. cmux#81349's look (2026-12-13) posted after/dark.png and after/light.png as the same bytes,
-    dark rendered light, and nothing checked (docs/handbook/look-shows-nothing-new.md in cmuxterm-hq). A copy whose
-    settings.get answers an error says nothing here: theme_frames_differ still checks its pixels."""
-    got = rpc(sock, "settings.get", {"path": "appearance.theme"}, timeout=10)
-    if not isinstance(got, dict) or "error" in got or "value" not in got:
-        # Said in the log, so a reply shape this misses shows (router-review F2 on #82299).
-        log(f"theme {mode}: read-back skipped, settings.get appearance.theme answered {str(got)[:200]}; "
-            "the light/dark pixel check still runs")
-        return
-    if got["value"] != THEMES[mode]:
-        raise LookError(f"theme-not-applied: settings.set appearance.theme {THEMES[mode]!r} for {mode} answered ok, "
-                        f"but settings.get reads {got['value']!r}")
+def theme_slots(stored) -> dict | None:
+    """appearance.theme as stored, as {"light": name, "dark": name}: a pair `light:<Light>,dark:<Dark>` (either
+    order, cmux-config theme_sides.rs Slots::spec) by its slots, a bare name in both; None for a non-string."""
+    if not isinstance(stored, str):
+        return None
+    parts = {}
+    for part in stored.split(","):
+        side, colon, name = part.partition(":")
+        if not colon or side.strip() not in ("light", "dark"):
+            return {"light": stored.strip(), "dark": stored.strip()}
+        parts[side.strip()] = name.strip()
+    if set(parts) != {"light", "dark"}:
+        return {"light": stored.strip(), "dark": stored.strip()}
+    return parts
+
+
+def verify_theme(sock: str, mode: str, paths=("appearance.mode", "appearance.theme")) -> list[str]:
+    """LookError theme-not-applied when the copy does not read back as MODE after set_theme: appearance.mode is not
+    MODE, or appearance.theme's MODE slot (a bare name: the name) is not MODE's theme. cmux#81349's look (2026-12-13)
+    posted after/dark.png and after/light.png as the same bytes, dark rendered light, and nothing checked
+    (docs/handbook/look-shows-nothing-new.md in cmuxterm-hq). Returns a note per read-back the copy could not
+    answer (an error or a reply with no value); theme_frames_differ still checks those shots' pixels."""
+    skipped = []
+    for path, want, read in (("appearance.mode", mode, lambda value: value),
+                             ("appearance.theme", THEMES[mode], lambda value: (theme_slots(value) or {}).get(mode))):
+        if path not in paths:
+            continue
+        got = rpc(sock, "settings.get", {"path": path}, timeout=10)
+        if not isinstance(got, dict) or "error" in got or "value" not in got:
+            note = f"{path} read-back skipped: settings.get answered {str(got)[:200]}"
+            log(f"theme {mode}: {note}; the light/dark pixel check still runs")
+            skipped.append(note)
+            continue
+        if read(got["value"]) != want:
+            raise LookError(f"theme-not-applied: set {path} for {mode} to {want!r}, but settings.get reads "
+                            f"{got['value']!r}")
+    return skipped
+
+
+def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, receipt: dict, *, side=None,
+               first_changed: bool = False, tolerate: bool = False, on_first=None) -> bool:
+    """STAGE's light and dark shots, out/STAGE/{light,dark}.png, each after set_theme and its repaint, then
+    theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
+    TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
+    stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    try:
+        for index, mode in enumerate(("light", "dark")):
+            for note in set_theme(sock, mode, side, pid) or ():
+                receipt.setdefault("theme_readback_skipped", []).append(f"{stage} {mode}: {note}")
+            # The first theme may be the one the copy has: only a later switch must show a change.
+            repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or first_changed)
+            shot = out / stage / f"{mode}.png"
+            shoot(pid, shot)
+            repaint.saw(shot)
+            if index == 0 and on_first is not None:
+                on_first()
+        theme_frames_differ(stage, out / stage / "light.png", out / stage / "dark.png")
+        return True
+    except LookError as error:
+        if not str(error).startswith("theme-not-applied"):
+            raise
+        # A pair showing one theme twice is never posted, whichever check found it.
+        for mode in ("light", "dark"):
+            (out / stage / f"{mode}.png").unlink(missing_ok=True)
+        if not tolerate:
+            raise
+        receipt["errors"].append(f"LookError: {error}")
+        return False
 
 
 def theme_frames_differ(stage: str, light: Path, dark: Path) -> None:
@@ -3689,13 +3758,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             try:
                 if route_steps:
                     arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
-                for index, mode in enumerate(("light", "dark")):
-                    set_theme(sock, mode, side, pid)
-                    # The first theme may be the one the copy has: only a later switch must show a change.
-                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
-                    shoot(pid, out / "before" / f"{mode}.png")
-                    repaint.saw(out / "before" / f"{mode}.png")
-                theme_frames_differ("before", out / "before" / "light.png", out / "before" / "dark.png")
+                theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
             except LookError as error:
                 if built_app is None:
                     raise
@@ -3703,10 +3766,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
                 # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
                 before_ok = False
-                if str(error).startswith("theme-not-applied"):
-                    # A pair showing one theme twice is never posted as before (theme_frames_differ).
-                    for mode in ("light", "dark"):
-                        (out / "before" / f"{mode}.png").unlink(missing_ok=True)
+                # A pair showing one theme twice is gone already (theme_pair): never posted as before.
                 receipt["before_skipped"] = str(error)[:600]
                 receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
                 log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
@@ -3760,27 +3820,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
         receipt["applied"] = applied
         with phases("after"):
-            try:
-                for index, mode in enumerate(("light", "dark")):
-                    set_theme(sock, mode, side, pid)
-                    # A new copy's first theme may be the one it launched in, as before's was.
-                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
-                    shoot(pid, out / "after" / f"{mode}.png")
-                    repaint.saw(out / "after" / f"{mode}.png")
-                    if index == 0:
-                        receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
-                        pushed = commit_time(repo, planned["head"])
-                        if pushed is not None:
-                            receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
-                theme_frames_differ("after", out / "after" / "light.png", out / "after" / "dark.png")
-            except LookError as error:
-                if not str(error).startswith("theme-not-applied"):
-                    raise
-                # No after pair that shows one theme twice is posted, and the look is not looked (its after
-                # light/dark are gone); the steps below still run, so their own shots and answers come back.
-                for mode in ("light", "dark"):
-                    (out / "after" / f"{mode}.png").unlink(missing_ok=True)
-                receipt["errors"].append(f"LookError: {error}")
+            def first_shot() -> None:
+                receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
+                pushed = commit_time(repo, planned["head"])
+                if pushed is not None:
+                    receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
+            # twice is removed and the look is not looked; the steps below still run, so their shots come back.
+            theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
+                       first_changed=built_app is None, tolerate=True, on_first=first_shot)
         if video is not None and video.recorder is not None and (flow is not None
                                                                  or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
