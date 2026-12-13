@@ -28,7 +28,7 @@ extension WindowController {
         root.extensionStatusStrip = services.apps.client.statusItems.titlebarStrip(onWidthChange: topRowChanged)
         // Swift live mode's mark and a DEV build's (DevBuildMark): in the sidebar's footer, and in the top row while the sidebar is hidden.
         let show: @MainActor (Bool) -> Void = { [weak self, dev = DevBuildMark(info: Bundle.main.infoDictionary ?? [:], identity: BuildIdentity(bundle: .main))] live in
-            guard let self, let mark = LiveModeBadgeView.chromeMark(live: live, devBuild: dev?.line(), details: dev?.details) else { return }
+            guard let self, let mark = LiveModeBadgeView.chromeMark(live: live, devBuild: dev?.line, details: dev?.details) else { return }
             sidebar.container.sidebarView.liveModeBadge = mark(); root.liveModeBadge = mark(); relayoutTopRowStrips()
         }
         show(false); services.liveCode.whenLive { show(true) }
