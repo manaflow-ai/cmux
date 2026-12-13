@@ -50,6 +50,12 @@ import pr_status
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
+# Git reads here never fetch: in a partial (blob:none) clone, git log of a commit the clone lacks (one GitHub has,
+# or a test's fake SHA) asks the promisor remote, one call at a time, and waited out its 60 s bound
+# (tests/test_cmux_next_route.py PushAttribution took 180 s, 2026-12-13). A commit git lacks means
+# git cannot prove the range (None), and the callers then ask the API, as documented.
+GIT_ENV = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+
 MARKER = "<!-- cmux-next-push-attribution:{run_id} -->"
 # Jobs that report rather than check.
 IGNORED_JOBS = ("cmux-next push attribution", "cmux-next generated autofix")
@@ -161,7 +167,7 @@ def first_parent_chain(base: str, head: str) -> list[tuple[str, str]] | None:
     try:
         lines = run_bounded(["git", "log", "--first-parent", f"--max-count={MAX_GIT_RANGE + 1}",
                                 "--format=%H %s", head, "--"], check=True, capture_output=True,
-                               text=True, timeout=60).stdout.splitlines()
+                               text=True, timeout=60, env=GIT_ENV).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         return None
     chain: list[tuple[str, str]] = []
@@ -370,7 +376,7 @@ def pull_requests_for_commit(repo: str, sha: str, branch: str) -> list[int]:
     if SHA.fullmatch(sha or ""):
         try:
             subject = run_bounded(["git", "log", "-1", "--format=%s", sha, "--"], check=True,
-                                     capture_output=True, text=True, timeout=20).stdout.strip()
+                                     capture_output=True, text=True, timeout=20, env=GIT_ENV).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             subject = ""
     number = subject_pr(subject)

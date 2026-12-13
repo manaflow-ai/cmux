@@ -192,6 +192,42 @@ class DottedNames(unittest.TestCase):
                 areas, why = self.walk({table: text})
                 self.assertIsNone(areas, why)
 
+    def test_python_that_cannot_run_anything_names_paths_as_data(self):
+        # cmux#81709: scripts/ci/select_package_tests.py lists inputs it fingerprints and starts no process.
+        table = f'import re\nfrom pathlib import Path\nGLOBAL_INPUTS = (\n    "{HELPER}",\n)\nPATTERN = re.compile("x")\n'
+        areas, why = self.walk({"scripts/ci/select_inputs.py": table})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        # One that can start a process or load a file still names it as a run.
+        for head in ("import subprocess\n", "import os\nos.system('true')\n", "import runpy\n", "from . import lane\n",
+                     "import helper_module\n"):
+            with self.subTest(head=head):
+                self.assertNotEqual(module._python_file_can_run(head + table), (False, False))
+                self.assertIs(module._python_names(head + table, "sim"), True)
+        self.assertEqual(module._python_file_can_run(table), (False, False))
+
+    def test_a_workflow_runs_a_script_by_its_file_not_its_bare_stem(self):
+        # cmux#81709: ci-infra-overlay.yml's `main` branch named scripts/cmux-next/classic-migrate/main.ts.
+        header = "name: CI\non:\n  push:\n    branches: [sim]\njobs:\n  noop:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+        # A document names it too, so the walk is not the "nothing names" fail-open.
+        docs = {"docs/sim.md": f"Run `{HELPER}`.\n"}
+        areas, why = self.walk({".github/workflows/ci.yml": header, **docs})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        for run in (f"python3 {HELPER}", "python3 sim.py", "python3 -m sim"):
+            with self.subTest(run=run):
+                areas, why = self.walk({".github/workflows/ci.yml": header + f"      - run: {run}\n", **docs})
+                self.assertNotEqual(areas, module.NO_AREAS, why)
+
+    def test_a_file_name_another_file_has_names_the_script_only_by_a_path(self):
+        # cmux#81709: file_contents_tests.rs names `main.ts` as data; cloud-ts has its own main.ts files.
+        other = {"tools/other/sim.py": "print('other')\n", "docs/sim.md": f"Run `{HELPER}`.\n"}
+        areas, why = self.walk({**other, "Native/Probe/src/lib.rs": 'const NAME: &str = "sim.py";\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        areas, why = self.walk({**other, "Native/Probe/src/lib.rs": 'const NAME: &str = "nightly-sim/sim.py";\n'})
+        self.assertNotEqual(areas, module.NO_AREAS, why)
+        # With no other file of that name, the bare file name still counts.
+        areas, why = self.walk({"docs/sim.md": f"Run `{HELPER}`.\n", "Native/Probe/src/lib.rs": 'const NAME: &str = "sim.py";\n'})
+        self.assertNotEqual(areas, module.NO_AREAS, why)
+
     def test_the_strip_keeps_script_extensions_and_paths(self):
         strip = module._without_dotted_uses
         self.assertEqual(strip('"sim.stream" sim.state', "sim"), '"" ')

@@ -1264,11 +1264,20 @@ def _same_stem_files(root: Path, stem: str) -> tuple[str, ...]:
         out = subprocess.run(
             ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
              f":(glob)**/{stem}", f":(glob)**/{stem}.*"],
-            capture_output=True, text=True, timeout=30, check=True,
+            capture_output=True, text=True, timeout=30, check=True, env=_git_env(),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return ()
     return tuple(line for line in out.splitlines() if line)
+
+
+def _file_name_is_shared(root: Path, scripts: Optional[set[str]]) -> bool:
+    """Whether another tracked file has the file name of one of `scripts` (scripts/cmux-next/classic-migrate/main.ts
+    and cloud-ts/apps/cli/src/main.ts), so a bare file name does not pick the script out."""
+    return any(
+        Path(other).name == Path(script).name and other != script
+        for script in scripts or () for other in _same_stem_files(root, Path(script).stem)
+    )
 
 
 def _python_imports_or_names_file(text: str, token: str, suffixes: set[str], directories: set[str]) -> bool:
@@ -1406,6 +1415,65 @@ def _python_names(text: str, token: str, *, imports_only: bool = False, modules_
                 and id(node) not in docstrings and whole_name.search(node.value)):
             return True
     return False
+
+
+# Modules and calls through which Python starts another program.
+_PROCESS_MODULES = frozenset({"subprocess", "pty", "pexpect", "sh", "plumbum", "multiprocessing", "asyncio", "concurrent"})
+_PROCESS_CALLS = re.compile(r"^(?:system|popen|posix_spawnp?|exec[lv]p?e?|spawn[lv]p?e?|startfile|fork|forkpty)$")
+# Modules and calls through which Python loads or runs a source by its file.
+_LOADER_MODULES = frozenset({"importlib", "runpy", "imp", "zipimport"})
+_LOADER_CALLS = frozenset({"run_path", "run_module", "spec_from_file_location", "SourceFileLoader", "import_module"})
+# Builtins that run source text, called by their bare name (`re.compile` is no such call).
+_LOADER_BUILTINS = frozenset({"exec", "eval", "compile", "__import__"})
+
+
+def _python_file_can_run(text: str) -> tuple[bool, bool]:
+    """_python_can_run() of a source, or (True, True) when it does not parse (fails open)."""
+    try:
+        return _python_can_run(ast.parse(text))
+    except (SyntaxError, ValueError):
+        return True, True
+
+
+def _python_can_run(tree: ast.AST) -> tuple[bool, bool]:
+    """Whether the parsed Python can start a process, and whether it can load a source by file. A file that can do
+    neither runs no path it names. Anything it calls by a name this cannot follow (a helper module's own run())
+    counts as a process start through that module's import: an import of any module outside the standard set
+    below means it may (fails open)."""
+    starts = loads = False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            modules = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                       else [node.module or ""])
+            for module in modules:
+                top = module.split(".")[0]
+                if node.__class__ is ast.ImportFrom and node.level:
+                    starts = True  # a sibling module may start one
+                elif top in _PROCESS_MODULES:
+                    starts = True
+                elif top in _LOADER_MODULES:
+                    loads = True
+                elif top not in _INERT_STDLIB_MODULES:
+                    starts = True  # a repository or third-party module may start one
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if _PROCESS_CALLS.match(name) and isinstance(func, ast.Attribute):
+                starts = True
+            if name in _LOADER_CALLS or (isinstance(func, ast.Name) and name in _LOADER_BUILTINS):
+                loads = True
+    return starts, loads
+
+
+# Standard library modules that start no process and load no source by file.
+_INERT_STDLIB_MODULES = frozenset({
+    "__future__", "abc", "argparse", "array", "ast", "base64", "binascii", "bisect", "calendar", "collections",
+    "contextlib", "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "fnmatch",
+    "fractions", "functools", "glob", "hashlib", "heapq", "hmac", "html", "io", "itertools", "json", "keyword",
+    "locale", "logging", "math", "numbers", "operator", "os", "pathlib", "pprint", "random", "re", "shlex",
+    "shutil", "stat", "statistics", "string", "struct", "sys", "tempfile", "textwrap", "time", "tomllib", "types",
+    "typing", "unicodedata", "uuid", "warnings", "zlib",
+})
 
 
 def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
@@ -1639,6 +1707,12 @@ def ci_helper_areas(
                     text = (root / referrer).read_text(encoding="utf-8")
                 except OSError:
                     return every_area(f"could not read {referrer}")
+                if token in script_suffixes and not _names_script_file(
+                        text, token, script_suffixes[token], {Path(p).parent.name for p in script_paths.get(token, ())}):
+                    # A workflow runs a script with an extension by its file name, its path or `-m`; the bare stem is a
+                    # word there: ci-infra-overlay.yml's `main` branch named scripts/cmux-next/classic-migrate/main.ts,
+                    # which made scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13).
+                    continue
                 areas = _routed_job_areas(referrer, text, token)
                 if areas is None:
                     return every_area(f"{referrer} runs {token} in a routing, status or Mac job, or its header")
@@ -1667,9 +1741,15 @@ def ci_helper_areas(
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
+                # A tracked Python file runs a path it names only when it can run something: start a process or load
+                # a source by file. One that can do neither names paths as data, and only its imports run anything
+                # (scripts/ci/select_package_tests.py's GLOBAL_INPUTS lists scripts/ci/owned_spm_scratch.py as an input
+                # it fingerprints; ci.yml's routing job runs it, which made scripts/ci/owned_build_state.py every area,
+                # cmux#81709, 2026-12-13).
+                starts, loads = _python_file_can_run(text) if referrer.endswith(".py") else (True, True)
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES,
-                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES)
+                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES or not (starts or loads),
+                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES or not starts)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
@@ -1738,8 +1818,13 @@ def ci_helper_areas(
                 if not _names_script_file(text, token, script_suffixes[token],
                                              {Path(p).parent.name for p in script_paths.get(token, ())}):
                     continue
-                if referrer.endswith(_DATA_FORMAT_SUFFIXES) and not _names_script_path(
-                        text, token, script_suffixes[token], {Path(p).parent.name for p in script_paths.get(token, ())}):
+                if ((referrer.endswith(_DATA_FORMAT_SUFFIXES) or _file_name_is_shared(root, script_paths.get(token)))
+                        and not _names_script_path(text, token, script_suffixes[token],
+                                                   {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    # A bare file name another tracked file also has (main.ts: cloud-ts/apps/*/src/main.ts) does not
+                    # pick out this script: Native/DiffSidecar/src/server/file_contents_tests.rs names `main.ts` as
+                    # test data, and scripts/cmux-next/classic-migrate/main.ts made scripts/ci/owned_build_state.py
+                    # every area (cmux#81709, 2026-12-13). Only a path through its directory or `./` names it.
                     continue
                 if not _reaches_script(root, referrer, text, script_paths.get(token)):
                     continue
