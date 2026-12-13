@@ -1295,6 +1295,11 @@ impl Relay {
             let mut state = self.inner.state.lock().await;
             let becomes_ready = {
                 let circuit = state.circuits.get(&circuit_id).ok_or_else(|| {
+                    // A circuit of a slot whose registration lapsed was failed with the reason
+                    // (cleanup_expired); a late Join reads that reason too, not a bare not-found.
+                    if state.lapsed.contains_key(&slot) {
+                        return credential_unavailable();
+                    }
                     RelayError::policy("circuit-not-found", "relay circuit does not exist", true)
                 })?;
                 if circuit.slot != slot {
@@ -1557,15 +1562,7 @@ impl Relay {
                             );
                         }
                     }
-                    let pending = state
-                        .circuits
-                        .iter()
-                        .filter(|(_, circuit)| {
-                            circuit.slot == slot && !circuit.ready && circuit.daemon.is_none()
-                        })
-                        .map(|(id, _)| id.clone())
-                        .collect::<Vec<_>>();
-                    pending.into_iter().flat_map(|id| remove_circuit(&mut state, &id)).collect()
+                    remove_unjoined_circuits(&mut state, &slot)
                 }
                 Attachment::ClientControl { slot } => {
                     release_control_socket(&mut state, &slot);
@@ -1601,7 +1598,7 @@ impl Relay {
 
     async fn cleanup_expired(&self, now: Instant) {
         let max_silent = (self.inner.config.max_connections / 2).max(16);
-        let (expired_controls, expired_circuits, expired_standbys, evicted_silent) = {
+        let (expired_controls, expired_circuits, expired_standbys, evicted_silent, lapsed_circuits) = {
             let mut state = self.inner.state.lock().await;
             let control_slots = state
                 .controls
@@ -1611,11 +1608,17 @@ impl Relay {
                 .collect::<Vec<_>>();
             let mut expired_controls = Vec::new();
             let mut evicted_silent = Vec::new();
+            let mut lapsed_circuits = Vec::new();
             for slot in control_slots {
                 if let Some(control) = state.controls.remove(&slot) {
                     state.attachments.remove(&control.peer.id);
                     release_control_socket(&mut state, &slot);
                     if control.ends_with_its_ticket() {
+                        // Its circuits still waiting for the daemon can never be joined now (their
+                        // join tickets end with its ticket), and the daemon's socket closing later
+                        // finds no attachment to fail them by: fail them here, with the reason.
+                        // Left alone, a dial made just before the lapse hung until join_timeout.
+                        lapsed_circuits.extend(remove_unjoined_circuits(&mut state, &slot));
                         remember_lapse(&mut state, slot, now, self.inner.config.max_slots);
                         expired_controls.push(control.peer);
                     } else {
@@ -1675,7 +1678,7 @@ impl Relay {
                 .flat_map(|id| remove_circuit(&mut state, &id))
                 .collect::<Vec<_>>();
             prune_inactive_slot_usage(&mut state, now);
-            (expired_controls, expired_circuits, expired_standbys, evicted_silent)
+            (expired_controls, expired_circuits, expired_standbys, evicted_silent, lapsed_circuits)
         };
         inline::close_expired_standbys(expired_standbys);
 
@@ -1685,6 +1688,9 @@ impl Relay {
                 "daemon registration lease expired",
                 true,
             )));
+        }
+        for peer in lapsed_circuits {
+            peer.shutdown(CloseNotice::error(credential_unavailable()));
         }
         for peer in evicted_silent {
             peer.shutdown(CloseNotice::error(RelayError::policy(
@@ -1992,6 +1998,18 @@ fn prune_inactive_slot_usage(state: &mut RelayState, now: Instant) {
             || usage.active_circuits != 0
             || !usage.recent_allocations.is_empty()
     });
+}
+
+/// Removes `slot`'s circuits the daemon has not joined yet (it never will once its registration
+/// is gone) and returns the peers to close.
+fn remove_unjoined_circuits(state: &mut RelayState, slot: &str) -> Vec<Peer> {
+    let pending = state
+        .circuits
+        .iter()
+        .filter(|(_, circuit)| circuit.slot == slot && !circuit.ready && circuit.daemon.is_none())
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    pending.into_iter().flat_map(|id| remove_circuit(state, &id)).collect()
 }
 
 fn remove_circuit(state: &mut RelayState, circuit_id: &CircuitId) -> Vec<Peer> {
