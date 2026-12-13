@@ -242,17 +242,16 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
     openQuickPicker();
   });
   await act(async () => tabFor(codex.name)!.click());
-  // The models column and the account card (the avatar opens it) are where a sign-in shows.
-  const profile = dom.window.document.querySelector<HTMLButtonElement>(".acpmux-cols-profile");
-  expect(profile, "the account avatar").not.toBeNull();
+  // The models column and the accounts panel (the footer's account bar opens it inside the menu,
+  // #79447) are where a sign-in shows.
+  const profile = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar");
+  expect(profile, "the account bar").not.toBeNull();
   await act(async () => profile!.click());
-  const card = dom.window.document.querySelector<HTMLElement>(".acpmux-cols-card");
-  expect(card, "the account card").not.toBeNull();
+  const card = dom.window.document.querySelector<HTMLElement>(".acpmux-cols-accounts");
+  expect(card, "the accounts panel").not.toBeNull();
   const labels = [
-    // The card is its own popover beside the menu (cmux#66084), so its rows sit outside .acpmux-cols.
-    ...dom.window.document.querySelectorAll<HTMLElement>(
-      ".acpmux-cols .acpmux-cols-row, .acpmux-cols button, .acpmux-cols-card .acpmux-cols-row, .acpmux-cols-card button",
-    ),
+    // The accounts panel draws inside the menu (#79447), so .acpmux-cols holds every row.
+    ...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-cols .acpmux-cols-row, .acpmux-cols button"),
   ].map((item) => item.textContent);
   expect(labels).toContain("Log In");
   expect(labels).toContain(`Sign in to ${codex.name}…`);
