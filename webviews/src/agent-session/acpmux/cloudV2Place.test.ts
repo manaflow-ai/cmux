@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { setExperimentSwitches } from "../../experiments/switches";
 import { sessionMachineMoves } from "./machine/sessionMachineMoves";
 import {
   cloudV2MoveOf,
@@ -15,7 +16,10 @@ import {
   type CloudV2Mover,
 } from "./cloudV2Place";
 
-afterEach(resetCloudV2Place);
+afterEach(() => {
+  resetCloudV2Place();
+  setExperimentSwitches({});
+});
 
 function mover(over: Partial<CloudV2Mover> = {}) {
   const moved: [string, string][] = [];
@@ -40,6 +44,16 @@ test("off: no mover answers, and a pick or a Retry is the app's", async () => {
   mover({ on: () => false });
   expect(cloudV2Mover()).toBeUndefined();
   expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
+});
+
+test("Cloud release off blocks bridge place and retry operations", async () => {
+  const { moved } = mover();
+  setExperimentSwitches({ cloudRelease: false });
+  setCloudV2Chat("c1", { onBridge: false });
+  setCloudV2Move("c1", { kind: "move", state: "failed", startedMs: 1 });
+  expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
+  expect(await cloudV2Retry("c1")).toBe(false);
+  expect(moved).toEqual([]);
 });
 
 test("a conflict reads as the bridge's words and its files, the first few by name and the rest as a count", () => {

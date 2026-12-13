@@ -37,6 +37,14 @@ export function sessionMachineMoves(
       : () => undefined;
   return {
     move: (kind) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        say?.(
+          translate("composer.offloadNotRun", {
+            action: translate(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
+          }),
+        );
+        return;
+      }
       const app = () =>
         void call("action.run", { id: CONNECT_ACTIONS[kind], session }).catch(
           fail(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
@@ -51,7 +59,13 @@ export function sessionMachineMoves(
         (error: unknown) => say?.(error instanceof Error ? error.message : String(error)),
       );
     },
-    moveTo: (machine) => void call("pane.moveToMachine", { machine, session }).catch(fail("composer.moveToMenu")),
+    moveTo: (machine) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        say?.(translate("composer.offloadNotRun", { action: translate("composer.moveToMenu") }));
+        return;
+      }
+      void call("pane.moveToMachine", { machine, session }).catch(fail("composer.moveToMenu"));
+    },
   };
 }
 

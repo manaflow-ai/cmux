@@ -5,6 +5,7 @@ import { sayActionRefusal } from "../actionRefusal";
 import { useHeaderState } from "../header/headerState";
 import { translate } from "../i18n";
 import type { PlaceMode } from "./placeModel";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// What the place controls ask of the app. Drawing only: the app decides (chatPlace.set moves a local
 /// chat to its Cloud VM, brings a Cloud one back, or sets Auto; the refusal's reason comes back as
@@ -44,6 +45,9 @@ export interface PlaceClaims {
 /// pick and a Retry send `claims()` (chatPlace.set, chatMove.retry take `queued` and `hasDraft`).
 export function placeActions(session: string, say?: (text: string) => void, claims?: () => PlaceClaims): PlaceActions {
   const fail = refusal(say);
+  const blocked = () => {
+    say?.(translate("composer.offloadNotRun", { action: translate("place.label") }));
+  };
   const run = (payload: Record<string, unknown>) => void callNative("action.run", { ...payload, session }).catch(fail);
   const carried = () => (claims ? { ...claims() } : {});
   // Cloud v2 (cloudV2Place.ts): the bridge moves chats, so a pick or a Retry is asked of it first; one that is not
@@ -60,29 +64,59 @@ export function placeActions(session: string, say?: (text: string) => void, clai
     );
   };
   return {
-    setMode: (mode) => orApp(() => cloudV2SetMode(session, mode), { id: "chatPlace.set", mode, ...carried() }),
+    setMode: (mode) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        blocked();
+        return;
+      }
+      orApp(() => cloudV2SetMode(session, mode), { id: "chatPlace.set", mode, ...carried() });
+    },
     setPriority: (priority) => run({ id: "chatPriority.set", priority }),
     cancel: () => run({ id: "chatMove.cancel" }),
-    retry: () => orApp(() => cloudV2Retry(session), { id: "chatMove.retry", ...carried() }),
+    retry: () => {
+      if (!releaseFlagOn("cloudRelease")) {
+        blocked();
+        return;
+      }
+      orApp(() => cloudV2Retry(session), { id: "chatMove.retry", ...carried() });
+    },
   };
 }
 
 export function evacuateActions(say?: (text: string) => void): EvacuateActions {
   const fail = refusal(say);
+  const blocked = () => {
+    say?.(translate("composer.offloadNotRun", { action: translate("place.label") }));
+  };
   return {
-    evacuate: (sessions) =>
+    evacuate: (sessions) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        blocked();
+        return;
+      }
       void callNative("action.run", { id: "cloudEvacuate", ...(sessions ? { sessions: [...sessions] } : {}) }).catch(
         fail,
-      ),
-    bringBack: (sessions) =>
+      );
+    },
+    bringBack: (sessions) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        blocked();
+        return;
+      }
       void callNative("action.run", {
         id: "cloudBringBackAll",
         ...(sessions ? { sessions: [...sessions] } : {}),
-      }).catch(fail),
+      }).catch(fail);
+    },
     cancelEvacuate: () => void callNative("action.run", { id: "cloudEvacuate.cancel" }).catch(fail),
     // A row names its chat in `sessions`: `session` is the tab's own chat, which the app refuses once the tab shows another.
-    setMode: (session, mode) =>
-      void callNative("action.run", { id: "chatPlace.set", mode, sessions: [session] }).catch(fail),
+    setMode: (session, mode) => {
+      if (!releaseFlagOn("cloudRelease")) {
+        blocked();
+        return;
+      }
+      void callNative("action.run", { id: "chatPlace.set", mode, sessions: [session] }).catch(fail);
+    },
   };
 }
 
