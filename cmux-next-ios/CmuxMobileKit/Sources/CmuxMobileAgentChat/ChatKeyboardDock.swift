@@ -2113,7 +2113,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             endTopSwap()
             let heldForTop = topWait != nil
             endTopWait()
-            guard ChatJumpTop.swaps else {
+            guard jumpRoute() != .pages else {
                 // `devswitch.chat.jumpTop` at `pages` (the default): the chat's first turns are on disk, and the
                 // list becomes its first page, already laid out, with the reader on it; otherwise the list
                 // goes to its top and on through each older page.
@@ -2245,7 +2245,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         lastOffsetY = scrollView.contentOffset.y
         topLanding = false
         updateJump()
-        if ChatJumpTop.swaps {
+        if jumpRoute() != .pages {
             // `pages` (the default) puts the reader on the first page with no motion, as before.
             runTopSwap(cover: cover, listArrives: true)
         }
@@ -2370,7 +2370,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The picture of the rows left leaves (down and off, or dissolving), and with `listArrives` the
     /// list, already on its first page at its top, arrives from above it.
     private func runTopSwap(cover: UIView?, listArrives: Bool) {
-        let route = ChatJumpTop.route
+        let route = jumpRoute()
         guard cover != nil || listArrives else { return }
         let motion = Self.topMotion(route, still: reducesMotion())
         let travel = scrollView.bounds.height
@@ -2497,7 +2497,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The top of the rows held: with room kept above them for turns not held
         // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
         let top = list.topRest - pinnedTop
-        if cover != nil || ChatJumpTop.route == .cut, scrollView.contentOffset.y - top > scrollView.bounds.height * 1.5 {
+        if cover != nil || jumpRoute() == .cut, scrollView.contentOffset.y - top > scrollView.bounds.height * 1.5 {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
@@ -2522,7 +2522,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let wasFollowing = surface.following
         stopChase()
         surface.following = false
-        let route = ChatJumpTop.route
+        let route = jumpRoute()
         // `swap` has no motion under Reduce Motion; the others dissolve, and `cut` has no picture of the rows left.
         let still = reducesMotion()
         // The first turn is in the list a short way off: it is the ordinary scroll, with no picture of the rows to take.
@@ -2735,6 +2735,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // place in the row's text, as a share of the row's height.
         let height = list.layout.height(of: id) ?? 0
         scrollTranscript(toContentY: top + max(0, height * CGFloat(position) - 24), animated: animated)
+    }
+
+    /// Which way Jump to top goes: the developer switch's route (`pages` in every other build). Tests
+    /// set it, for this transcript alone: the switch is the whole process's, and the kit's suites run
+    /// side by side in one.
+    var jumpRoute: () -> ChatJumpTop.Route = { ChatJumpTop.route } {
+        didSet { list.jumpRoute = jumpRoute }
     }
 
     /// Reduce Motion: a jump lands at once, with the transcript shown

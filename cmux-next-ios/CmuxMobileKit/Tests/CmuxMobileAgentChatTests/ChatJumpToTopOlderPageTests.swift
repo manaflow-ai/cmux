@@ -99,7 +99,7 @@ import UIKit
     }
 
     /// Turns 60 to 119 of a chat whose first 60 are still on the Mac, many screens tall.
-    func chat() async throws -> Chat {
+    func chat(route: ChatJumpTop.Route = .pages) async throws -> Chat {
         let source = Paging()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -110,6 +110,10 @@ import UIKit
             empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
         )
         controller.reducesMotion = { false }
+        // The one-step jump is a chosen route (`devswitch.chat.jumpTop`; every build's default is `pages`, through
+        // each older page): this transcript takes it, and no other suite's does. With no route chosen the jump read
+        // an older page, and the two tests of the one-step jump failed on every run since they landed (#81703).
+        controller.jumpRoute = { route }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -129,7 +133,7 @@ import UIKit
     }
 
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
-        let chat = try await chat()
+        let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
         // Not read ahead yet: the jump asks for the first page, and for no older page.
         chat.controller.scrollTranscript(toTop: true, animated: false)
@@ -163,7 +167,7 @@ import UIKit
     /// older page goes in above the reader as before, and the first page is still kept, so the
     /// next jump to the top shows it at once.
     @Test func aJumpToTheNewestRowLeavesTheFirstPageAndTheNextJumpHasIt() async throws {
-        let chat = try await chat()
+        let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
         chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))
         chat.controller.scrollTranscript(toTop: true, animated: false)
