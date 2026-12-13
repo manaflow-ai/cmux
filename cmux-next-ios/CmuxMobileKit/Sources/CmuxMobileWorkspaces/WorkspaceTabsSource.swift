@@ -38,6 +38,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
     /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
     @ObservationIgnored let usageSlot = FeatureUsage.Slot()
+    /// The screen is the open warm-up's, built off screen and never shown (`WorkspaceOpenWarm.screen`):
+    /// nobody uses it, so it counts as no feature's use.
+    @ObservationIgnored var isWarmUp = false
     @ObservationIgnored var usageOnScreen = false
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
@@ -296,6 +299,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// branch, and its screens for the cards' screen chips): observed, and written only when it changes, so a card re-runs
     /// when its workspace is replaced, not on every Mac publish.
     private var workspaceIdentity: WorkspaceIdentity?
+    /// The workspace's panes as of the last `refreshTabs()`: observed, and written only when they
+    /// change (and only with `devswitch.workspaces.pageReads` at `listed`, which reads them here).
+    private var listedLayout: WorkspaceLayout?
+    /// The listed panes, for the tabs screen's strip (`layout`).
+    var listedLayoutNow: WorkspaceLayout? {
+        flushStale()
+        return listedLayout
+    }
     /// The listed workspace, for page, card and accessory bodies.
     var listedWorkspace: Workspace? {
         flushStale()
@@ -366,6 +377,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             MainActor.assumeIsolated {
                 guard let self, self.listGeneration == generation else { return }
                 self.listStale = true
+                #if DEBUG
+                WorkspacePageProbe.note("tabs.stale.list")
+                #endif
             }
             Task { @MainActor [weak self] in
                 guard let self, self.listGeneration == generation, self.listStale else { return }
@@ -390,6 +404,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
+        if Self.readsListed, listedLayout != workspace?.layout { listedLayout = workspace?.layout }
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
                                                          screens: $0.screens) }
         if workspaceIdentity != identity { workspaceIdentity = identity }
@@ -424,7 +439,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         // The phone-side Screen Sharing tab (Open as Tab), after the Mac's tabs.
         if isScreenSharingTabListed { next.append(screenSharingKitTab) }
-        if next != listedTabs { listedTabs = next }
+        if next != listedTabs {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: listedTabs, to: next, active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs = next
+        }
         if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
         noteUsage()
@@ -460,7 +480,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
               let index = listedTabs.firstIndex(where: { $0.id == id }) else { return }
         let key = WorkspaceKey(macID: workspace.macID, title: workspace.title, directory: workspace.directory)
         let kit = trackTab(tab, key: key, in: workspace)
-        if listedTabs[index] != kit { listedTabs[index] = kit }
+        if listedTabs[index] != kit {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: [listedTabs[index]], to: [kit], active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs[index] = kit
+        }
     }
 
     /// New terminal tabs' cards get their host before any card shows them
@@ -1418,8 +1443,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     // MARK: Content
 
-    public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
-        WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+    @ViewBuilder public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+        // `devswitch.tabs.pageInsets` `settled`: the page's body runs when what it is laid out from
+        // changes, not each time the tabs screen's own body runs (`SettledTabPage`).
+        if WorkspaceTabPage.runsOnChange {
+            SettledTabPage(source: self, tabID: kit.id, context: context, inputs: .init(context)).equatable()
+        } else {
+            WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+        }
     }
 
     public func card(for kit: TabsKitTab) -> some View {
@@ -1431,7 +1462,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
-        if insets != lastInsets { lastInsets = insets }
+        if insets != lastInsets {
+            lastInsets = insets
+            ChatOpenTrace.count("ws.insetsWrite")
+        }
         if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
@@ -1440,7 +1474,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// layout size). Cards read it, so a new size draws them again.
     func rememberPageSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        if size.height != pageHeight { pageHeight = size.height }
+        if size.height != pageHeight {
+            pageHeight = size.height
+            ChatOpenTrace.count("ws.pageHeightWrite")
+        }
         if size.width != pageWidth { pageWidth = size.width }
     }
 

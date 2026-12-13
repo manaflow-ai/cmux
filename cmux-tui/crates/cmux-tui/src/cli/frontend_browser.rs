@@ -296,7 +296,8 @@ pub(super) fn agent_group_key(key: &str) -> String {
 
 /// The colour of agent `name`'s group: the same agent gets the same colour in every pane.
 pub(super) fn agent_group_color(name: &str) -> &'static str {
-    AGENT_GROUP_COLORS[(fnv1a(name) % AGENT_GROUP_COLORS.len() as u64) as usize]
+    let index = (fnv1a(name) % AGENT_GROUP_COLORS.len() as u64) as usize;
+    AGENT_GROUP_COLORS.get(index).copied().unwrap_or(AGENT_GROUP_COLORS[0])
 }
 
 /// Puts the browser tab an agent opened (`path`, `tab.create_browser`'s created path) in that
