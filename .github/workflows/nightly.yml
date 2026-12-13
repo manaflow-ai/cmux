@@ -318,9 +318,8 @@ jobs:
         run: |
           case "$GITHUB_JOB:$GITHUB_REF" in
             runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
-            decide:refs/heads/nightly-next) ;;
             pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*) cd .publish-tooling ;;
-            decide:*|pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
+            pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
           esac
           bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
 

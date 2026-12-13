@@ -43,6 +43,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
             job = "pick-nightly-build-runner" if layout == "picker" else "runner-preflight"
             steps = jobs[job]["steps"]
             overlay = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
+            self.assertFalse(overlay.get("continue-on-error"))
             with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 workspace = root / "workspace"
@@ -107,6 +108,15 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 run(*command)
                 self.assertEqual(target.read_text(), "local overlay")
                 self.assertEqual(stale_target.read_text(), "unrelated")
+
+                # RC uses the same picker subdirectory and a full root checkout in decide.
+                env["GITHUB_REF"] = "refs/heads/rc/test"
+                if layout != "picker":
+                    env["GITHUB_JOB"] = "decide"
+                target.write_bytes(original)
+                run(*command)
+                self.assertEqual(target.read_text(), "local overlay")
+                env.update(GITHUB_JOB=job, GITHUB_REF="refs/heads/nightly-next")
 
                 # A broken or omitted required helper must not silently fall back to a stale copy.
                 required = checkout / SCRIPT
