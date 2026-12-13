@@ -139,8 +139,16 @@ public final class ChiefSession {
             // Mac before that Mac's backend replaces the current one, and until
             // then what shows is still the current Chief's.
             if backend is ChiefOfflineBackend {
+                let previous = chiefTarget
                 chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
                 store.useTranscriptCache(transcripts, key: transcriptKey)
+                // The outbox keeps and reads this Chief's messages on disk from now on. A launch
+                // without the Mac learns its Chief here and nowhere else: what was kept for it
+                // shows at once, waiting. (Rows of another Chief on screen stay that Chief's:
+                // the next backend's store sorts them out, ``use(_:identity:)``.)
+                attachOutbox()
+                let showsUnsent = store.messages.contains { $0.seq == nil && $0.clientMessageID != nil && !$0.isScheduled }
+                if previous == nil || !showsUnsent { restoreUnsent() }
             }
             guard !engineReportIsCurrent else { return }
             engineReport = macID.flatMap { preferences.engineReport(macID: $0) }

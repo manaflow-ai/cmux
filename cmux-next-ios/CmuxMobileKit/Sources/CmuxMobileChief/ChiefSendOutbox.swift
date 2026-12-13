@@ -106,7 +106,7 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
 
     // MARK: Kept on disk
 
-    /// Why a kept message whose media was let go for room is Not Delivered: its row says to add
+    /// Why a kept message whose media is missing on disk is Not Delivered: its row says to add
     /// the attachment again (``ConversationDelivery/attachmentLostReason``).
     static let lostMediaReason = ConversationDelivery.attachmentLostReason
 
@@ -129,7 +129,7 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
     /// Chief shown again): they show as they were left. One that was waiting goes out again when
     /// the link is up, under its own client id, so the Mac answers a copy it has with that copy.
     /// One the Mac refused, or that waited too long, stays Not Delivered with Try Again. One whose
-    /// media was let go for room keeps its text and says to add the attachment again.
+    /// media is missing on disk keeps its text and says to add the attachment again.
     func restore(into store: ConversationStore) {
         guard let disk, let diskKey else { return }
         let shown = Set(store.messages.compactMap(\.clientMessageID))

@@ -412,11 +412,17 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             if let width, width > 0 { part["width"] = width }
             if let height, height > 0 { part["height"] = height }
             if let durationMs = video?.durationMs, durationMs > 0 { part["duration_ms"] = durationMs }
-            // The poster the owner keeps: the first record of a hash wins, so a video it already
-            // held names that record's poster (or none), never one it did not store.
+            // The owner's record of a hash is its first upload's, and a part must name the bytes as
+            // that record does (type, size, poster, preview) or the send is refused
+            // (`attachment_mismatch`). So bytes it already held are named from the record it
+            // answered with, never from this upload's own words: a first send and one sent again
+            // from the outbox build the same part here, whatever type each called the bytes.
             let stored = started["stored"] as? [String: Any]
             if let stored {
+                if let kept = stored["mime_type"] as? String { part["mime_type"] = kept }
+                if let kept = stored["byte_count"] as? Int { part["byte_count"] = kept }
                 if let kept = stored["poster"] as? [String: Any] { part["poster"] = kept }
+                if let kept = stored["preview"] as? [String: Any] { part["preview"] = kept }
             } else if let poster {
                 part["poster"] = ["hash": poster.hash, "mime_type": "image/jpeg", "byte_count": poster.data.count]
             }

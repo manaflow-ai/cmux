@@ -1948,7 +1948,8 @@ public final class ConversationStore {
     private func transmitAgain(_ message: ConversationMessage, clientID: String) {
         let images = message.attachments.compactMap { attachment -> (data: Data, width: Int, height: Int, mimeType: String)? in
             guard attachment.kind == .image, let data = attachment.localData else { return nil }
-            return (data, attachment.width, attachment.height, "image/jpeg")
+            // The type it was first sent as (kept with the row, and on disk with an unsent one).
+            return (data, attachment.width, attachment.height, attachment.mimeType ?? "image/jpeg")
         }
         let audio = message.audioAttachment.flatMap { attachment -> PendingAudio? in
             guard let data = attachment.localData, let info = attachment.audio else { return nil }
