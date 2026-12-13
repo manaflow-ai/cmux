@@ -575,6 +575,14 @@ impl Store for ForkView {
     ) -> Result<Vec<TurnOffset>> {
         self.turn_offsets_before_fork(id, before, max_turns)
     }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_fork(id, before, max_turns)
+    }
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         self.turn_offset_at_or_before_fork(id, seq)
     }

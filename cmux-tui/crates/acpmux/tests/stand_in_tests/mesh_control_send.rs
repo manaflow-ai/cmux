@@ -1,5 +1,4 @@
 //! Real daemon RPC dispatch to the shared mesh sender; no HTTP credentials or agent processes.
-use crate::daemon_env;
 
 use acpmux::config::Config;
 use acpmux::hub::Hub;

@@ -14,6 +14,7 @@ import {
   isCollapsed,
   menuItems,
   meteredPaces,
+  MeterOverview,
   NoticeLine,
   paceToken,
   ProblemView,
@@ -85,12 +86,13 @@ function providerGroup(p: () => Provider) {
 }
 
 export function rowsPane() {
-  return VStack({ spacing: 0 }, [NoticeLine("caption"), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerGroup(p))])
+  return VStack({ spacing: 0 }, [NoticeLine("caption"), () => MeterOverview(), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerGroup(p))])
 }
 
 export function rowsSection(actions: Actions) {
   return VStack({ spacing: 0 }, [
     NoticeLine("caption2"),
+    () => MeterOverview(),
     () => ProblemView(),
     ForEach({ items: providerList, key: (p) => p.id }, (p) => {
       const pace = () => paceOf(p().id)

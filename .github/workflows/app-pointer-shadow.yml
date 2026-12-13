@@ -27,6 +27,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && format('{0}', vars.APP_POINTER_SHADOW) != '0' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: app-pointer-shadow
@@ -57,6 +58,7 @@ jobs:
           sparse-checkout: |
             /scripts/ci/
             /scripts/cmux-next/
+            /.gitmodules
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

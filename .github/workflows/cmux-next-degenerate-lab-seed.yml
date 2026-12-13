@@ -114,8 +114,10 @@ jobs:
 
       - name: Build the daemon and chat parts' tests
         run: |
+          # The acpmux test build reaches the seed runner's memory cap with concurrent Cargo jobs.
           python3 -I scripts/cmux-next/degenerate-lab/lab.py build --out "$RUNNER_TEMP/degenerate-lab-seed" \
-            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target"
+            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" \
+            --build-jobs 1
 
       - name: Save the lab's cargo build to R2
         continue-on-error: true

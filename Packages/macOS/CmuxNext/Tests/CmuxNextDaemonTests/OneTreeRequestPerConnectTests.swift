@@ -5,7 +5,7 @@ import Testing
 /// A connect asks the daemon for the whole tree (`list-workspaces`) once. The reply grows with the session (6.8 MB at
 /// 1,484 workspaces, 0.2 to 0.46 s of the daemon), and a connect sent two: the store's snapshot, and the kept-tab
 /// relaunch's own read of the same tree (`DaemonConnection.relaunchKeptTabs`). Counted, not timed, on a real daemon.
-@Suite(.serialized)
+@Suite(.enabled(if: RealBinary.isBranchBuild, "needs the same-tree cmux-tui (scripts/cmux-next/pin-cmux-tui.sh fetch)"), .serialized)
 struct OneTreeRequestPerConnectTests {
     /// The store's snapshot came first (the launch: the prestart's prefetch): the relaunch reads its tree.
     @Test(.timeLimit(.minutes(2)))
