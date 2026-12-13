@@ -389,10 +389,7 @@ impl Hub {
     }
 
     /// Returns maintenance rehydrates to the evicted tier after the pass, when idle eviction is on.
-    pub(super) fn evict_maintenance_rehydrates(
-        &self,
-        ids: &std::collections::HashSet<String>,
-    ) {
+    pub(super) fn evict_maintenance_rehydrates(&self, ids: &std::collections::HashSet<String>) {
         if self.evicted.after().is_none() {
             return;
         }

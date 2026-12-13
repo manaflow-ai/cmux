@@ -197,6 +197,7 @@ impl Hub {
                 }
             }
         }
+        drop(sessions);
         self.evict_maintenance_rehydrates(&rehydrated);
         let mut report = json!({
             "dryRun": dry_run,

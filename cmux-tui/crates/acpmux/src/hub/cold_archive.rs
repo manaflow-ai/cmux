@@ -594,6 +594,7 @@ impl Hub {
                 after_bytes += preview.bytes_after;
             }
         }
+        drop(sessions);
         self.evict_maintenance_rehydrates(&rehydrated);
         if archived > 0 {
             tracing::info!("cold archive: {archived} idle chats, {before} bytes to {after_bytes}");
