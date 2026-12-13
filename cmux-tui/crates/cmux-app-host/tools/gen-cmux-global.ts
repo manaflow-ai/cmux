@@ -4,18 +4,14 @@
 //   generated/scopes.json    op name -> scope (the host's scope check and the consent UI)
 //   generated/ops.json       op names
 //   generated/signals.json   signal sources for cmux.watch (from schema/v2/signals.json)
-//   schema/merged/            index, per-family op rows and type digests of the four op sources (drift check; no second copy)
-//   generated/REFERENCE.md   the docs reference: ops, event streams and signal sources in tables
 // Sources until the merged D7 catalog exists: cmux-tui resource ops, cloud ops,
 // app actions, and every first-party app's catalog fragment (app-catalogs.ts).
 // `--check` exits 1 when a generated file is stale.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { createHash } from "node:crypto"
-import { dirname, join } from "node:path"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { loadAppCatalogs, schemaType } from "./app-catalogs.ts"
 import { SchemaValidator } from "./json-schema.ts"
-import { referenceMarkdown } from "./gen-reference.ts"
 import { createCmux } from "../js/src/cmux.ts"
 
 const here = new URL(".", import.meta.url).pathname
@@ -29,7 +25,8 @@ interface Op {
   class: string; risk?: string; params?: { selectors?: Record<string, string>; fields?: Record<string, Field> }; result?: TypeIR; docs?: string
   /** A `stream_open` op's items and end. */
   stream?: { item?: TypeIR; end?: TypeIR }
-  source: "local" | "cloud" | "app"
+  source: "local" | "cloud" | "app" | "host"
+  hostParams?: string; hostResult?: string
   /** Backend ops: who may call it; an op without "install" is for a signed-in person only. */
   principals?: string[]
   /** App catalog ops: the owning app and JSON Schema input/output instead of params/result. */
@@ -45,8 +42,7 @@ const EXECUTE = /(^terminal\.input\.(write|keys|mouse)$|\.run$|^terminal\.(attac
 // team.audit.list and team.members.remove (cx-3bi.4): the audit chain and member removal are a person's session only.
 // agent.message.list/mark/release/send/unsend (#16430): no app access to agent messages until the agent-inbox lane designs a scoped
 // grant. An app that sends to an agent is a prompt-injection path; an app that reads them sees the agent's context.
-// settings.set/reset/reset_all/edit/undo/restore/reset_group (cx-9ce.10): the settings file is the person's; an app may
-// read settings (and settings.history, which lists changed keys, never values) only.
+// settings.set/reset/reset_all/edit (cx-9ce.10): the settings file is the person's; an app may read settings only.
 // layout.bulk (cx-gzh.5) closes tabs, panes, screens and workspaces, like every .close op.
 // workspace.open_url (cx-ebm.59.3) navigates the person's browser tabs; Home and the person's tools only.
 // conductor_import.plan/record read Conductor's database and worktrees and keep the import ledger: the app's
@@ -55,40 +51,24 @@ const EXECUTE = /(^terminal\.input\.(write|keys|mouse)$|\.run$|^terminal\.(attac
 // move from classic cmux only.
 // browser_import.read reads another browser's bookmarks, history and tabs by path: the app's own browser
 // import only (the daemon also refuses any origin but the verified app).
-// language_packs.ensure downloads the app's languages into its own cache by path: the app itself only.
 // palette.rank ranks rows for a cmux page's own palette (the Channels page); apps have `cmux.palette`, the
 // app palette, so the op family would collide with it.
-const NEVER = /(^settings\.(set|reset|reset_all|edit|undo|restore|reset_group)$|^layout\.bulk$|^keybindings\.(set|remove|reset)$|\.close$|\.shutdown$|^session\.(open|reload_config|creation\.resolve)$|\.renderer_grant\.|\.history\.clear$|^workspace\.agent_(folder|start)\.|^workspace\.open_url$|^conductor_import\.|^browser_import\.|^language_packs\.|^classic_import\.|^palette\.rank$|^team_vm\.retired\.export$|^team\.(audit\.list|members\.remove)$|^agent\.message\.(list|mark|release|send|unsend)$|^diff\.comments\.send$)/
+const NEVER = /(^settings\.(set|reset|reset_all|edit)$|^layout\.bulk$|^keybindings\.(set|remove|reset)$|\.close$|\.shutdown$|^session\.(open|reload_config|creation\.resolve)$|\.renderer_grant\.|\.history\.clear$|^workspace\.agent_(folder|start)\.|^workspace\.open_url$|^conductor_import\.|^browser_import\.|^classic_import\.|^palette\.rank$|^team_vm\.retired\.export$|^team\.(audit\.list|members\.remove)$|^agent\.message\.(list|mark|release|send|unsend)$|^diff\.comments\.send$)/
 
 /** The daemon's Cloud API calls carry the person's own access token in their params; the app's own Cloud code only. */
 const CLOUD_API_CALLS = [
-  "cloud.artifacts.read",
   "cloud.machine.chat_access",
   "cloud.machine.io",
   "cloud.machine.share_chat",
-  "cloud.machine.chat_secrets",
-  "cloud.machine.chief_start",
-  "cloud.machine.chief_resize",
-  "cloud.machine.setup_desktop",
-  "cloud.machine.fork",
   "cloud.owner.acpmux_keyed_start",
   "cloud.owner.acpmux_person_holds",
   "cloud.owner.fork_run",
   "cloud.owner.github_app",
-  "cloud.owner.github_connect",
-  "cloud.owner.github_complete",
-  "cloud.owner.github_list",
-  "cloud.owner.github_clone_token",
-  "cloud.owner.github_repos",
   "cloud.owner.handoff_begin_turn",
   "cloud.owner.handoff_open",
   "cloud.owner.handoff_wait",
   "cloud.owner.handoffs",
   "cloud.owner.harness_login_copy",
-  "cloud.owner.slack",
-  "cloud.owner.slack_awake",
-  "cloud.owner.account",
-  "cloud.owner.op",
   "cloud.owner.turn_checkpoint",
   "cloud.owner.turn_rewind",
   "cloud.owner.turns",
@@ -110,7 +90,6 @@ const CLOUD_API_CALLS = [
   "cloud.vm.publication_api_keys",
   "cloud.vm.publications",
   "cloud.vm.revoke_publication_api_key",
-  "cloud.vm.agent_key_create",
   "cloud.vm.scp_endpoint",
   "cloud.vm.tunnel_attach",
   "cloud.vm.tunnel_detach",
@@ -161,35 +140,6 @@ export function loadCatalog(): { ops: Record<string, Op>; types: Record<string, 
   return { ops, types: { ...cloud.types, ...local.types }, generics: { ...(cloud.generics ?? {}), ...(local.generics ?? {}) }, actions: actions.filter((a) => a.cli === "offered").map((a) => a.id).sort() }
 }
 
-/** The merged schema directory, relative to generated/. */
-export const MERGED_DIR = "../schema/merged"
-
-const digest = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16)
-
-/**
- * The merged schema directory: one small file per op family (ops/<family>.json: each op's source, owner,
- * class, risk and a digest of its whole definition), types.json (a digest per type and generic) and
- * index.json (version, families, offered actions). The definitions stay in their four sources, so no
- * clone carries a second copy; a change to any of them changes a digest, and `--check` fails until the
- * directory is regenerated.
- */
-function mergedFiles(ops: Record<string, Op>, types: Record<string, TypeIR>, generics: Record<string, unknown>, actions: string[]): Record<string, string> {
-  const out: Record<string, string> = {}
-  const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
-  const byFamily: Record<string, Record<string, unknown>> = {}
-  for (const name of Object.keys(ops).sort()) {
-    const op = ops[name]!
-    const family = name.split(".")[0]!
-    ;(byFamily[family] ??= {})[name] = { source: op.source, ...(op.owner ? { owner: op.owner } : {}), class: op.class, ...(op.risk ? { risk: op.risk } : {}), digest: digest(op) }
-  }
-  const families = Object.keys(byFamily).sort()
-  for (const f of families) out[`${MERGED_DIR}/ops/${f}.json`] = json({ family: f, ops: byFamily[f] })
-  const digests = (o: Record<string, unknown>) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, digest(o[k])]))
-  out[`${MERGED_DIR}/types.json`] = json({ types: digests(types), generics: digests(generics) })
-  out[`${MERGED_DIR}/index.json`] = json({ apiVersion: API_VERSION, families, offeredActions: actions })
-  return out
-}
-
 const ident = (s: string) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(s) ? s : JSON.stringify(s))
 
 function tsType(t: TypeIR | undefined, depth = 0): string {
@@ -207,13 +157,6 @@ function tsType(t: TypeIR | undefined, depth = 0): string {
     case "map": return `Record<string, ${tsType(t.values as TypeIR, depth + 1)}>`
     case "nullable": return `${tsType((t.value as TypeIR) ?? (t.inner as TypeIR), depth + 1)} | null`
     case "enum": return (t.values as string[]).map((v) => JSON.stringify(v)).join(" | ") || "string"
-    case "union": {
-      // A union of wire strings (a decimal offset or "end") is that string union; any other
-      // union stays unknown here.
-      const variants = (t.variants as TypeIR[]) ?? []
-      const text = (v: TypeIR) => v.kind === "enum" || (v.kind === "primitive" && tsType(v, depth + 1) === "string")
-      return variants.length && variants.every(text) ? variants.map((v) => tsType(v, depth + 1)).join(" | ") : "unknown"
-    }
     case "object": return objectType(t.fields as Record<string, Field> | undefined, depth)
     case "apply": return `Cmux.${t.name as string}<${((t.arguments as TypeIR[]) ?? []).map((a) => tsType(a, depth + 1)).join(", ")}>`
     case "parameter": case "generic": case "param": return (t.name as string) ?? "unknown"
@@ -243,6 +186,7 @@ function streamItemType(t: TypeIR | undefined, types: Record<string, unknown>): 
 }
 
 function paramsType(op: Op): string {
+  if (op.source === "host") return op.hostParams ?? "Record<string, never>"
   if (op.source === "app") return schemaType(op.input)
   const parts: string[] = []
   for (const [sel, need] of Object.entries(op.params?.selectors ?? {})) {
@@ -325,105 +269,88 @@ export function loadSignals(scopes: Record<string, { scope: string; class: strin
  * scope is the stream's scope.
  */
 export function loadEvents(scopes: Record<string, { scope: string; class: string }>): Record<string, { docs: string; reads: string; scope: string }> {
-  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string; body?: Record<string, string> }> }
+  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string }> }
   if (file.version !== 1) throw new Error(`schema/v2/events.json: version ${file.version}, expected 1`)
   const out: Record<string, { docs: string; reads: string; scope: string }> = {}
   for (const name of Object.keys(file.events).sort()) {
-    const { docs, reads, readsParams, scope, body } = file.events[name]!
-    // A family may be dotted (`app.storage.changed`, the app's own storage).
+    const { docs, reads, readsParams, scope } = file.events[name]!
     const family = name.match(/^([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.changed$/)?.[1]
-    // A stream with a body (`terminal.input`) is not an invalidation: any dotted name, under its own scope.
-    if (body !== undefined) {
-      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(name) || family) throw new Error(`events.json: ${name} has a body, so it is <family>.<word>, not <family>.changed`)
-      if (scope === undefined || !/^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$/.test(scope)) throw new Error(`events.json: ${name} has a body, so it names its own scope`)
-      const known = scopes[reads]
-      if (!known || known.class !== "read") throw new Error(`events.json: ${name} reads ${reads}, which is not a read apps can call`)
-      out[name] = { docs, reads, scope }
-      continue
-    }
-    if (!family) throw new Error(`events.json: ${name} is not <family>.changed`)
+    if (!family && name !== "terminal.input") throw new Error(`events.json: ${name} is not <family>.changed or terminal.input`)
     const known = scopes[reads]
     if (!known) throw new Error(`events.json: ${name} reads ${reads}, which apps cannot call`)
     // A host op that reads (integration.request as a GET) is a read once readsParams say so.
     const reading = known.class === "read" || (known.class === "runtime" && readsParams !== undefined && String(readsParams.method ?? "GET").toUpperCase() === "GET")
     if (!reading) throw new Error(`events.json: ${name} reads ${reads}, which is not a read (${known.class})`)
     // A scope with a <placeholder> needs the stream's own narrowed scope, which must fit it.
-    if (known.scope.includes("<") !== (scope !== undefined)) throw new Error(`events.json: ${name} must name its scope exactly when ${reads}'s scope (${known.scope}) has a placeholder`)
-    if (scope !== undefined && !new RegExp(`^${known.scope.replace(/<[a-z]+>/g, "[^:]+")}(:read)?$`).test(scope)) throw new Error(`events.json: ${name} says ${scope}, which ${reads}'s scope ${known.scope} does not fit`)
+    if (name !== "terminal.input" && known.scope.includes("<") !== (scope !== undefined)) throw new Error(`events.json: ${name} must name its scope exactly when ${reads}'s scope (${known.scope}) has a placeholder`)
+    if (scope !== undefined && name !== "terminal.input" && !new RegExp(`^${known.scope.replace(/<[a-z]+>/g, "[^:]+")}(:read)?$`).test(scope)) throw new Error(`events.json: ${name} says ${scope}, which ${reads}'s scope ${known.scope} does not fit`)
     out[name] = { docs, reads, scope: scope ?? known.scope }
   }
   return out
 }
 
 export function generate(): Record<string, string> {
-  const { ops, types, generics, actions } = loadCatalog()
-  const names = Object.keys(ops).sort()
-  // `alsoScopes`: other grants that allow the op too (`storage:synced` serves app.storage.* from the synced replica).
-  const scopes: Record<string, { scope: string; class: string; alsoScopes?: string[] }> = {}
+  const { ops, types, generics } = loadCatalog()
+  const scopes: Record<string, { scope: string; class: string }> = {}
   const never: string[] = []
-  for (const name of names) {
+  for (const name of Object.keys(ops).sort()) {
     const s = scopeFor(name, ops[name]!)
     if (s) scopes[name] = { scope: s, class: ops[name]!.class }
     else never.push(name)
   }
   // Host-provided ops that are not in the catalogs yet.
-  const hostOps: Record<string, { scope: string; class: string; alsoScopes?: string[] }> = {
-    "action.run": { scope: "actions:run", class: "mutation" },
-    "action.list": { scope: "actions:run", class: "read" },
-    "app.storage.get": { scope: "storage:local", class: "read", alsoScopes: ["storage:synced"] },
-    "app.storage.set": { scope: "storage:local", class: "mutation", alsoScopes: ["storage:synced"] },
-    "app.storage.delete": { scope: "storage:local", class: "mutation", alsoScopes: ["storage:synced"] },
-    "app.storage.keys": { scope: "storage:local", class: "read", alsoScopes: ["storage:synced"] },
-    "net.fetch": { scope: "net:<host>", class: "runtime" },
-    "clipboard.write": { scope: "clipboard:write", class: "mutation" },
+  const hostOps: Record<string, Op & { scope: string }> = {
+    "action.run": { scope: "actions:run", class: "mutation", source: "host", hostParams: "{ id: string; args?: Record<string, unknown> }", hostResult: "unknown" },
+    "action.list": { scope: "actions:run", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "unknown" },
+    "app.storage.get": { scope: "storage:local", class: "read", source: "host", hostParams: "{ key: string }", hostResult: "unknown" },
+    "app.storage.set": { scope: "storage:local", class: "mutation", source: "host", hostParams: "{ key: string; value: unknown }", hostResult: "unknown" },
+    "app.storage.delete": { scope: "storage:local", class: "mutation", source: "host", hostParams: "{ key: string }", hostResult: "unknown" },
+    "app.storage.keys": { scope: "storage:local", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "Array<string>" },
+    "net.fetch": { scope: "net:<host>", class: "runtime", source: "host", hostParams: "{ url: string; method?: string; headers?: Record<string, string>; body?: string | null }", hostResult: "{ status: number; headers?: Record<string, string>; body?: string }" },
+    "clipboard.write": { scope: "clipboard:write", class: "mutation", source: "host", hostParams: "{ text: string }", hostResult: "null" },
     // A notice in the app's own toast presenter, one slot per app (ToastAppOps in CmuxNextApps). Local and
     // non-network, so no grant: scope `none` is always held.
-    "toast.show": { scope: "none", class: "mutation" },
-    // A pane's open arguments and result (cmux.pane/1, cmux-tui-core apps/pane_flow.rs): only the caller's own
-    // app's pane, so no grant. The tab itself opens through action.run app.open, which needs a gesture.
-    "app.pane.open": { scope: "none", class: "runtime" },
-    "app.pane.close": { scope: "none", class: "runtime" },
-    // A view's kept state (ctx.keep, cmux-tui-core apps/view_state.rs): only the caller's own mounts, in memory.
-    "app.view.state": { scope: "none", class: "runtime" },
-    // Extension signal sources (cmux.signal.source/1, cmux-tui-core apps/signal_sources.rs). Scope `none` here:
-    // the daemon decides each call per source (only the declaring app publishes; a reader needs the source's
-    // `<app namespace>:read` scope).
-    "signal.publish": { scope: "none", class: "mutation" },
-    "signal.read": { scope: "none", class: "read" },
-    "signal.sources.list": { scope: "none", class: "read" },
-    "integration.request": { scope: "integration:<provider>", class: "runtime" },
+    "toast.show": { scope: "none", class: "mutation", source: "host", hostParams: "{ title: string; message?: string; tone?: string }", hostResult: "null" },
+    "signal.publish": { scope: "none", class: "mutation", source: "host", hostParams: "{ name: string; value: unknown }", hostResult: "null" },
+    "signal.read": { scope: "none", class: "read", source: "host", hostParams: "{ name: string; params?: unknown }", hostResult: "unknown" },
+    "signal.sources.list": { scope: "none", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "unknown" },
+    "integration.request": { scope: "integration:<provider>", class: "runtime", source: "host", hostParams: "{ provider: string; method: string; path: string; body?: unknown }", hostResult: "unknown" },
     // Mac-side app ops (AppHostCapabilities in CmuxNextApp, served over the provider channel).
-    "coderouter.status": { scope: "coderouter:read", class: "read" },
-    "agent_cli.list": { scope: "agent_cli:read", class: "read" },
-    "coderouter.detect": { scope: "coderouter:read", class: "read" },
-    "coderouter.accounts.list": { scope: "coderouter:read", class: "read" },
-    "coderouter.usage.get": { scope: "coderouter:read", class: "read" },
+    "coderouter.status": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "agent_cli.list": { scope: "agent_cli:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.detect": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.accounts.list": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.usage.get": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
     // The Agent Memory app's search, from the agent memory index (optchat-chief agent-memory).
-    "memory.search": { scope: "memory:read", class: "read" },
+    "memory.search": { scope: "memory:read", class: "read", source: "host", hostParams: "{ query: string }", hostResult: "unknown" },
     // The older name of chat.list for a customize section's thread list: the daemon answers it
     // from the same chat index as chat.list (apps/routing.rs), shaped {chats: [...]}.
-    "agent_chat.list": { scope: "agent_chat:read", class: "read" },
-    // A browser tab's page in the Mac app (PageAppOps in CmuxNextApps): reader-mode text and links,
-    // and link hints drawn and followed by the built-in hints' own scripts. Hints and follow need a gesture.
-    "page.read": { scope: "page:read", class: "read" },
-    "page.hints": { scope: "page:write", class: "mutation" },
-    "page.follow": { scope: "page:write", class: "mutation" },
-    // What plays in cmux, from the Now Playing card's sources (cmux's player, a browser tab, another
-    // app while sidebar.nowPlaying.otherApps is on), answered by the Mac app (MediaAppOps). media.control
-    // runs only on a tap (PLAYBACK_OPS in cmux-app-manifest capabilities.rs).
-    "media.get": { scope: "media:read", class: "read" },
-    "media.control": { scope: "media:control", class: "mutation" },
-    // The person's system calendar on the Mac (CalendarAppOps in CmuxNextApps, EventKit), apart from the
-    // Cloud's Google `calendar.*` family: events
-    // never prompts; request_access shows the system prompt, so it needs a gesture.
-    "system_calendar.events": { scope: "system_calendar:read", class: "read" },
-    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" },
-    // Short visual effects the Mac app plays (EffectAppOps in CmuxNextApps): sparks at a terminal's cursor and a
-    // nudge of the front window, rate-limited (sparks per app, the shake for every app together), none under Reduce Motion; nothing per frame is the extension's.
-    "effect.sparks": { scope: "effect:write", class: "mutation" },
-    "effect.shake": { scope: "effect:write", class: "mutation" }
+    "agent_chat.list": { scope: "agent_chat:read", class: "read", source: "host", hostResult: "unknown" },
+    // The pages of the browser tabs the Mac app draws (BrowserPageAppOps in CmuxNextApp, the app's
+    // `browser.page.*` page service). `eval` runs a script in the page the person sees, so it takes
+    // browser:execute (sensitive), the scope of input to the daemon's own browsers.
+    "page.read": { scope: "page:read", class: "read", source: "host", hostParams: "{ tab?: string }", hostResult: "CmuxPageRead" },
+    "page.hints": { scope: "page:write", class: "mutation", source: "host", hostParams: "{ tab?: string; action: \"show\" | \"clear\" }", hostResult: "{ tab: string; hints: CmuxPageHint[] }" },
+    "page.follow": { scope: "page:write", class: "mutation", source: "host", hostParams: "{ tab?: string; label: string; new_split?: boolean }", hostResult: "{ tab: string; followed: boolean; href: string | null }" },
+    "browser.page.eval": { scope: "browser:execute", class: "mutation", source: "host", hostParams: "{ tab?: string; script: string }", hostResult: "unknown" },
+    "browser.page.state": { scope: "browser:read", class: "read", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.back": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.forward": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.reload": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.navigate": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string; url: string }", hostResult: "unknown" },
+    "browser.page.new_tab": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string; url?: string }", hostResult: "unknown" },
+    "media.get": { scope: "media:read", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "CmuxSignalMap[\"media.now_playing\"][\"value\"]" },
+    "media.control": { scope: "media:control", class: "mutation", source: "host", hostParams: "{ command: \"play_pause\" | \"previous\" | \"next\" } | { command: \"seek\"; seconds: number }", hostResult: "null" },
+    "system_calendar.events": { scope: "system_calendar:read", class: "read", source: "host", hostParams: "{ days?: number; limit?: number }", hostResult: "CmuxCalendarEvents" },
+    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation", source: "host", hostParams: "Record<string, never>", hostResult: "{ access: CmuxCalendarAccess }" },
+    "effect.sparks": { scope: "effect:write", class: "mutation", source: "host", hostParams: "{ terminal?: string; intensity?: number; color?: string }", hostResult: "CmuxEffectShown" },
+    "effect.shake": { scope: "effect:write", class: "mutation", source: "host", hostParams: "{ intensity?: number }", hostResult: "CmuxEffectShown" }
   }
-  Object.assign(scopes, hostOps)
+  for (const [name, op] of Object.entries(hostOps)) {
+    ops[name] = op
+    scopes[name] = { scope: op.scope, class: op.class }
+  }
+  const names = Object.keys(ops).sort()
   const signals = loadSignals(scopes, types)
 
   // d.ts: nested namespaces by family.
@@ -440,8 +367,7 @@ export function generate(): Record<string, string> {
     const op = ops[name]!
     const owner = op.source === "app" && op.owner ? `, owner \`${op.owner}\`` : ""
     const doc = `/** \`${name}\` (${op.class}, scope \`${scopes[name]!.scope}\`${owner})${op.docs ? `: ${op.docs}` : ""} */`
-    const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : tsType(op.result)
-    // A stream op reads its items through a callback (js/ABI.md, Streams).
+    const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : op.source === "host" ? (op.hostResult ?? "unknown") : tsType(op.result)
     const signature = op.class === "stream_open" && op.source !== "app"
       ? `CmuxStreamOp<${streamParamsType(op)}, ${streamItemType(op.stream?.item, types)}>`
       : `CmuxOp<${paramsType(op)}, ${result}>`
@@ -665,8 +591,8 @@ interface CmuxView {
   /** The system font's design at the same type-scale size (heavy and rounded is the Lock Screen's time). */
   fontDesign(v: Bindable<"default" | "rounded" | "serif" | "monospaced">): this
   color(v: Bindable<string | null>): this; secondary(): this; lineLimit(v: Bindable<number>): this; truncation(v: Bindable<"head" | "middle" | "tail">): this
-  strikethrough(v?: Bindable<boolean>): this; marquee(delaySeconds?: number): this; fade(width: Bindable<number>): this
-  contentTransition(v: "numericText" | "opacity"): this
+  strikethrough(v?: Bindable<boolean>): this; contentTransition(v: "numericText" | "opacity"): this
+  marquee(delaySeconds?: number): this; fade(width: Bindable<number>): this
   padding(v?: Bindable<number | Record<string, number>>): this; paddingHorizontal(v: Bindable<number>): this; paddingVertical(v: Bindable<number>): this
   frame(v: Bindable<Record<string, number | string>>): this; layoutPriority(v: Bindable<number>): this; fixedSize(axis?: "both" | "horizontal" | "vertical"): this
   background(v: Bindable<CmuxFill | null>): this; hoverBackground(v: Bindable<string | null>): this; glass(level?: Bindable<"chrome" | "popover" | "menu" | "chip" | null>): this; cornerRadius(v: Bindable<number>): this
@@ -757,12 +683,7 @@ declare function HStack(propsOrChildren?: Record<string, unknown> | CmuxChildren
 declare function ZStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function LazyVStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function Group(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
-type CmuxDateTextStyle = "time" | "timer" | "relative" | "date" | "offset"
-/** A Text the host formats and ticks itself, like SwiftUI's \`Text(date, style:)\` (no render or scene batch per tick).
- * \`date\` is Unix ms; \`time\` "9:41 AM", \`date\` "November 16, 2026", \`timer\` "4:05", \`relative\` "2 hr, 23 min",
- * \`offset\` "+2 hours". The page's locale and time zone; \`timeZone\` (IANA) overrides the zone. */
-interface CmuxDateText { date: Bindable<number>; style?: Bindable<CmuxDateTextStyle>; timeZone?: Bindable<string> }
-declare function Text(text: Bindable<string | number | null | undefined> | CmuxDateText): CmuxView
+declare function Text(text: Bindable<string | number | null | undefined>): CmuxView
 declare function Icon(name: Bindable<string>): CmuxView
 declare function Image(source: Bindable<string> | { systemName: Bindable<string> }): CmuxView
 declare function Button(label: Bindable<string> | CmuxView, action?: () => unknown): CmuxView
@@ -775,6 +696,10 @@ declare function Rectangle(props?: Record<string, unknown>): CmuxView
 declare function RoundedRectangle(props?: Record<string, unknown>): CmuxView
 /** A stroke along its width: \`strokeWidth\` thick (1 by default) in \`stroke\` (the separator ink by default). */
 declare function Line(props?: Record<string, unknown>): CmuxView
+type CmuxDateTextStyle = "time" | "timer" | "relative" | "date" | "offset"
+/** A Text the host formats and ticks itself, like SwiftUI's \`Text(date, style:)\` (no render or scene batch per tick). */
+interface CmuxDateText { date: Bindable<number>; style?: Bindable<CmuxDateTextStyle>; timeZone?: Bindable<string> }
+declare function Text(text: Bindable<string | number | null | undefined> | CmuxDateText): CmuxView
 declare function ProgressView(value?: Bindable<number | null>): CmuxView
 declare function TextField(value: Bindable<string>, options?: { placeholder?: string; autofocus?: boolean; onSubmit?: (t: string) => unknown; onEdit?: (t: string) => unknown; onCancel?: () => unknown }): CmuxView
 declare function Row(props: { title: Bindable<string>; subtitle?: Bindable<string | null>; symbol?: Bindable<string | null>; badge?: Bindable<string | number | null>; unread?: Bindable<boolean>; selected?: Bindable<boolean>; tint?: Bindable<string | null>; accessory?: Bindable<string | null> }): CmuxView
@@ -796,35 +721,24 @@ declare function radialGradient(colors: readonly string[]): CmuxGradient
   const scopesJson = JSON.stringify({ apiVersion: API_VERSION, ops: Object.fromEntries(Object.entries(scopes).sort(([a], [b]) => a.localeCompare(b))), never: never.sort() }, null, 2) + "\n"
   const opsJson = JSON.stringify({ apiVersion: API_VERSION, ops: Object.keys(scopes).sort() }, null, 2) + "\n"
   // Checked here, read where it is used: the SDKs read events.json with scopes.json (cmux-extension-sdk).
-  const events = loadEvents(scopes)
-  const reference = referenceMarkdown({
-    apiVersion: API_VERSION,
-    ops: Object.fromEntries(Object.entries(scopes).map(([n, o]) => [n, { ...o, docs: ops[n]?.docs }])),
-    never,
-    events,
-    signals: JSON.parse(signals.json).signals
-  })
+  loadEvents(scopes)
   return {
-    "cmux-app.d.ts": dts, "scopes.json": scopesJson, "ops.json": opsJson, "signals.json": signals.json, "REFERENCE.md": reference,
-    // The merged schema directory (schema/merged), so drift in any of the four op sources fails --check.
-    ...mergedFiles(ops, types, generics, actions)
+    "cmux-app.d.ts": dts, "scopes.json": scopesJson, "ops.json": opsJson, "signals.json": signals.json
   }
 }
 
 if (import.meta.main) {
   const files = generate()
   const check = process.argv.includes("--check")
-  const mergedIndexOnly = process.argv.includes("--write-merged-index")
   let stale = false
   for (const [name, content] of Object.entries(files)) {
-    if (mergedIndexOnly && name !== `${MERGED_DIR}/index.json`) continue
     const path = join(outDir, name)
     const current = existsSync(path) ? readFileSync(path, "utf8") : ""
     if (current === content) continue
     if (check) {
       console.error(`generated/${name} is stale: run bun tools/gen-cmux-global.ts`)
       stale = true
-    } else { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content) }
+    } else writeFileSync(path, content)
   }
   if (stale) process.exit(1)
   console.log(check ? "generated files up to date" : "generated files written")
