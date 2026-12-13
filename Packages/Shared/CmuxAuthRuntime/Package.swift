@@ -65,5 +65,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     package.targets.first { $0.name == "CmuxAuthRuntime" }?.dependencies.append(contentsOf: [
         "SQLite3", .product(name: "Crypto", package: "swift-crypto"),
     ])
+    package.targets.first { $0.name == "CmuxAuthRuntimeTests" }?.dependencies.append(
+        .product(name: "Crypto", package: "swift-crypto")
+    )
 }
 #endif
