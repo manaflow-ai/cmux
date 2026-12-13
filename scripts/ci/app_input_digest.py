@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import bisect
 import functools
-import hashlib
 import os
 import re
 import subprocess
@@ -33,8 +32,13 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import job_input_fingerprint as fingerprint  # noqa: E402
+import result_key  # noqa: E402  (the one result key, cmuxterm-hq RFD 0217 part 2)
 
-SCHEMA = "cmux-app-input-digest/v2"  # v2: package tests and measure scripts out; what the product key lists, in
+# v3: the digest is the one result key (scripts/ci/result_key.py) of step STEP over the input files (v2 hashed its own
+# line format, with package tests and measure scripts out and what the product key lists in). A new version only
+# misses: a build the old digest would have reused is built once more.
+SCHEMA = "cmux-app-input-digest/v3"
+STEP = "app-build"
 WORKFLOW = ".github/workflows/nightly.yml"
 ALWAYS_PREFIXES = ("scripts/ci/nightly-steps/", ".github/actions/")
 
@@ -261,8 +265,7 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
     # workers/, plans/ and web/ (scripts/cmux-next/cmux-tui-tree-inputs.txt).
     keeps_key, keeps = keeps_for(rev, entries)
     decided = _DECISIONS.setdefault((keeps_key, ci_key), {})
-    h = hashlib.sha256(SCHEMA.encode() + b"\n")
-    lines = []
+    files = []
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
@@ -271,10 +274,8 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
             reads = decided[path] = digest_reads(path, keeps, ci)
         if not reads:
             continue
-        lines.append(f"{mode} {kind} {oid}\t{path}")
-    for line in sorted(lines):
-        h.update(line.encode("utf-8") + b"\n")
-    return h.hexdigest()
+        files.append([path, mode, oid])  # a gitlink's mode (160000) says it is a commit
+    return result_key.result_key(STEP, sorted(files), version=SCHEMA)
 
 
 def replay(ref: str, n: int) -> int:
