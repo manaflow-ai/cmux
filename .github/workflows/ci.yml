@@ -353,13 +353,17 @@ jobs:
       # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
       # them from here instead of the job token's shared hour, which ran dry 2026-12-10 11:21Z..12:03Z (the nightly's
       # 403): about 8 calls a job on 117 jobs, 940 calls in 20 minutes. The diffs it compares are read with git.
+      # The folder is a same-tree receipt (tests/test_ci_no_run_scoped_cache_keys.py): JSON answers about fixed
+      # commits, read again only by this pull request's reruns and later heads, 9 kB median and 38 kB at most in
+      # the 100 entries saved 2026-12-12 13:46Z..2026-12-13 06:40Z (1.2 MB together), so it cannot crowd the 10 GB
+      # store. One relative path for the save and the restore: the cache version hashes it.
       - name: Restore the previous heads' facts
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ${{ runner.temp }}/head-tier-facts
+          path: .same-tree/head-tier-facts
           key: head-tier-facts-v1-${{ github.event.pull_request.head.sha }}
           restore-keys: |
             head-tier-facts-v1-
@@ -371,7 +375,7 @@ jobs:
         id: tier
         continue-on-error: true
         env:
-          HEAD_TIER_FACT_DIR: ${{ runner.temp }}/head-tier-facts
+          HEAD_TIER_FACT_DIR: ${{ github.workspace }}/.same-tree/head-tier-facts
           CI_DRAFT_CHEAP_TIER: ${{ vars.CI_DRAFT_CHEAP_TIER || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).
