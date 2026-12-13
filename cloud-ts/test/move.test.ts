@@ -228,6 +228,17 @@ test("a chat that went on in Cloud after the copy was made is not committed from
   await bringBack(client, threadId, { home: localHome }); // a fresh copy works
 });
 
+test("Bring Back is idempotent when begin and commit are retried", async () => {
+  await moveToCloud(client, threadId, { home: localHome });
+  const first = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  const second = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  expect(second.transferId).toBe(first.transferId);
+
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: first.transferId })).chat.place).toBe("local");
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: second.transferId })).chat.place).toBe("local");
+  expect((await getChat(client, threadId)).chat.place).toBe("local");
+});
+
 test("AutoCloud: policy and presence decide, and handoff moves the chat at sleep and back at wake", async () => {
   const repo2 = makeRepo("auto");
   const local = await localSession(repo2);
