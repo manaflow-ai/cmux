@@ -20,7 +20,7 @@ class Conn:
                 if not c: raise ConnectionError("closed")
                 s.b += c
             line, s.b = s.b.split(b"\n", 1)
-            m = json.loads(line)
+            m = json.loads(line); s.last = len(line) + 1
             if m.get("id") == rid and "ok" in m: return m
 home = tempfile.mkdtemp(prefix="lpcap", dir="/tmp")
 sock, state = os.path.join(home, "s.sock"), os.path.join(home, "state")
@@ -63,7 +63,7 @@ p, c = start()
 first = tree(c)
 print("CAP restart: socket+first tree after %.2f s; rows %d" % (time.time() - t0, len(first["workspaces"])))
 prev = first
-for wait in [0.5, 1, 2, 4, 8, 15, 30]:
+for wait in [0.5, 2, 8]:
     time.sleep(wait)
     now = tree(c)
     a = {w["id"]: w for w in prev["workspaces"]}; b = {w["id"]: w for w in now["workspaces"]}
@@ -88,4 +88,55 @@ for i in set(a) & set(b):
 print("CAP before-kill vs settled: keys kept %d of %d" % (len(set(a) & set(b)), len(a)))
 for (lvl, k, s), n in sorted(out.items(), key=lambda kv: -kv[1])[:25]:
     print("CAP    %-6s %-28s %-9s x%d   %s -> %s" % (lvl, k, "SLIM" if s else "not-slim", n, *ex[(lvl, k)]))
+# The pair's trigger: a phone holds a snapshot cursor, then terminals start in a third of the
+# workspaces (a parked tab starts on its first need: `read-screen` here, an attach on the Mac app).
+ph = Conn(sock)
+caps = ["list-workspaces-%s-v1" % n for n in ("known", "limit", "page", "omit-empty", "slim", "snapshot")]
+print("CAP phone set-client-info", ph.call("set-client-info", name="iPhone", kind="ios", capabilities=caps).get("ok"))
+page = ph.call("list-workspaces", limit=80, snapshot=True)
+d = page["data"]; cur = {"epoch": d.get("epoch"), "seq": d.get("seq")}
+print("CAP snapshot first page: rows %d bytes %d cursor %s next %s" % (len(d.get("workspaces", [])), ph.last, cur, d.get("next")))
+idle = ph.call("list-workspaces", since=cur, limit=80)
+print("CAP catch-up with nothing started: bytes %d rows %d keys %s" % (ph.last, len(idle["data"].get("workspaces", [])), sorted(idle["data"])))
+pre = tree(c)
+rows = [w for w in pre["workspaces"] if str(w.get("name", "")).startswith("w")]
+third = rows[::3]
+t1 = time.time(); woke = 0; errs = collections.Counter()
+for w in third:
+    tab = w["screens"][0]["panes"][0]["tabs"][0]
+    m = c.call("read-screen", surface=tab["surface"])
+    if m.get("ok"): woke += 1
+    else: errs[str(m.get("error"))[:80]] += 1
+print("CAP read-screen on the first tab of %d of %d workspaces: ok %d in %.1f s; errors %s" % (len(third), len(rows), woke, time.time() - t1, dict(errs)))
+time.sleep(3)
+post = tree(c)
+a = {w["id"]: w for w in pre["workspaces"]}; b = {w["id"]: w for w in post["workspaces"]}
+out = collections.Counter(); ex = {}; changed = 0; slimrows = 0
+for i in set(a) & set(b):
+    if a[i] != b[i]:
+        changed += 1
+        o = collections.Counter(); walk(a[i], b[i], "ws", [], o); out.update(o)
+        if any(s for (_, _, s) in o): slimrows += 1
+print("CAP after the starts: whole rows changed %d (came %d, went %d); rows whose SLIM row changed %d" % (
+    changed, len(set(b) - set(a)), len(set(a) - set(b)), slimrows))
+for (lvl, k, s), n in sorted(out.items(), key=lambda kv: -kv[1]):
+    print("CAP    %-6s %-28s %-9s x%d   %s -> %s" % (lvl, k, "SLIM" if s else "not-slim", n, *ex[(lvl, k)]))
+up = ph.call("list-workspaces", since=cur, limit=80)
+ud = up.get("data", {}); got = ud.get("workspaces", [])
+per = (ph.last / len(got)) if got else 0
+print("CAP catch-up since the snapshot (slim reader): ok %s bytes %d rows %d (%.0f bytes/row) keys %s since_stale %s" % (
+    up.get("ok"), ph.last, len(got), per, sorted(ud), ud.get("since_stale")))
+print("CAP scaled to 1,002 workspaces with a third started: %.0f KB" % (per * 334 / 1000.0))
+if got:
+    print("CAP one catch-up row:", json.dumps(got[0])[:900])
+    # what a slim row weighs per field group
+    tabs = [t for w in got for sc in w.get("screens", []) for pn in sc.get("panes", []) for t in pn.get("tabs", [])]
+    def weight(objs, keys): return sum(len(json.dumps({k: o[k]}, separators=(",", ":"))) - 1 for o in objs for k in keys if k in o) / max(len(got), 1)
+    scr = [sc for w in got for sc in w.get("screens", [])]; pns = [pn for sc in scr for pn in sc.get("panes", [])]
+    print("CAP bytes per row: tab terminal_id/incarnation/resource_id %.0f; tab surface/short_id/tab_resource_id/content_resource_id %.0f; screen id/active_pane/zoomed_pane/layout/columns %.0f; pane id/resource_id/active_tab/focused_at %.0f; whole row %.0f" % (
+        weight(tabs, ["terminal_id", "terminal_incarnation", "terminal_resource_id"]),
+        weight(tabs, ["surface", "short_id", "tab_resource_id", "content_resource_id"]),
+        weight(scr, ["id", "active_pane", "zoomed_pane", "layout", "columns"]),
+        weight(pns, ["id", "resource_id", "active_tab", "focused_at"]),
+        sum(len(json.dumps(w, separators=(",", ":"))) for w in got) / len(got)))
 os.kill(p.pid, signal.SIGKILL)
