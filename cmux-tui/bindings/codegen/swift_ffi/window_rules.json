@@ -349,7 +349,7 @@
     },
     "tabs::TerminalChatToggle": {
       "swift": "WindowRules.TerminalChatToggle",
-      "cases": {"ToChat": {"labels": ["harness", "session"], "omit": ["takes_over", "cuts_turn"]}, "ToTerminal": {"labels": ["harness", "session"]}, "ResumeInTerminal": {"labels": ["harness", "session"], "omit": ["stops_work"]}, "HandingOff": {"labels": ["tab"]}}
+      "cases": {"ToChat": {"labels": ["harness", "session", "takesOver", "cutsTurn"], "fields": {"takes_over": {"default": "false"}, "cuts_turn": {"default": "false"}}}, "ToTerminal": {"labels": ["harness", "session"]}, "ResumeInTerminal": {"labels": ["harness", "session", "stopsWork"], "fields": {"stops_work": {"default": "false"}}}, "HandingOff": {"labels": ["tab"]}}
     },
     "tabs::DuplicateFacts": {
       "swift": "WindowRules.DuplicateFacts",

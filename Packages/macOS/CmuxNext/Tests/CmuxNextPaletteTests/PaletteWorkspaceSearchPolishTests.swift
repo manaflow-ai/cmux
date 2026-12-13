@@ -102,10 +102,11 @@ struct PaletteWorkspaceSearchPolishTests {
                 for edge in workspaceEdges + commandEdges {
                     #expect(abs(edge - hint) <= 1, "\(label): a row ends at \(edge), the field's hint at \(hint)")
                 }
-                // The panel's right inset mirrors its left one: where the field's magnifier glyph starts.
+                // The panel's right inset mirrors its left one: Yab's gutter, where the field's icon column starts.
                 let panelRight = view.glass.frame.maxX
                 let left = view.searchBar.subviews.first { $0 is NSImageView && !$0.isHidden }.map { view.convert($0.frame, from: view.searchBar).minX }
-                let leftInset = try #require(left) + (PaletteLayout.iconBox - Metrics.iconSize) / 2 - view.glass.frame.minX
+                let leftInset = try #require(left) - view.glass.frame.minX
+                #expect(abs(leftInset - PaletteLayout.gutter) <= 0.5, "\(label): the icon column starts \(leftInset) in")
                 #expect(abs((panelRight - hint) - leftInset) <= 1,
                         "\(label): right inset \(panelRight - hint), left inset \(leftInset)")
             }

@@ -1,4 +1,3 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
 import type { Ext } from "@cloud-ts/protocol";
 import {
   NET_NS,
@@ -36,12 +35,14 @@ const str = (b: Uint8Array | string) => {
 };
 
 /** An ed25519 key pair in OpenSSH's own formats (authorized_keys line, `-i` file). */
-export function generateSshKey(comment: string): { publicKey: string; privateKey: string } {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const pub = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");
-  const seed = Buffer.from(privateKey.export({ format: "jwk" }).d!, "base64url");
+export async function generateSshKey(comment: string): Promise<{ publicKey: string; privateKey: string }> {
+  // WebCrypto, so the same code makes the pair on Bun and on a Worker.
+  const pair = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const pub = Buffer.from(jwk.x!, "base64url");
+  const seed = Buffer.from(jwk.d!, "base64url");
   const pubBlob = Buffer.concat([str("ssh-ed25519"), str(pub)]);
-  const check = randomBytes(4);
+  const check = Buffer.from(crypto.getRandomValues(new Uint8Array(4)));
   let priv = Buffer.concat([check, check, str("ssh-ed25519"), str(pub), str(Buffer.concat([seed, pub])), str(comment)]);
   for (let i = 1; priv.length % 8; i++) priv = Buffer.concat([priv, Buffer.from([i])]);
   const blob = Buffer.concat([Buffer.from("openssh-key-v1\0"), str("none"), str("none"), str(""), u32(1), str(pubBlob), str(priv)]);
@@ -62,8 +63,10 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
   if (msg.type !== "connect") throw new Error(`unknown net request ${msg.type}`);
   if (!b.machineId || !(await machineFor(ctx, b.machineId, client.principal))) throw new Error("no such machine");
   if (typeof b.chan !== "number") throw new Error("connect needs chan");
-  // Only the machine's own ports: `host` is not passed through from clients.
-  const body = b.target === "ssh" ? { target: "ssh" as const } : { port: Number(b.port) };
+  // The machine's own ports, or (the Cloud browser, capability `netEgress`) a host its network reaches: the
+  // machine resolves the name and refuses what a tunnel may not reach (apps/machine/src/ext/net.ts `tunnelTarget`).
+  const host = typeof b.host === "string" && b.host.length <= 253 ? b.host : undefined;
+  const body = b.target === "ssh" ? { target: "ssh" as const } : { port: Number(b.port), ...(host ? { host } : {}) };
   replyClient(client, msg, await hub.openForClient<NetConnected>(client, b.machineId, b.chan, "connect", body));
 }
 
@@ -128,8 +131,6 @@ async function preview(ctx: FeatureCtx, id: string, port: number, req: Request, 
 
 export const netFeature: Feature = {
   name: "net",
-  // Bun only: the relay keeps each open stream (channel map, flow-control counters) in memory.
-  runtimes: ["bun"],
   binNs: NET_NS,
   routes(ctx): Routes {
     return {
@@ -137,7 +138,7 @@ export const netFeature: Feature = {
         const id = req.params.id!;
         if (!(await machineFor(ctx, id, rc.principal))) return json({ error: "not found" }, 404);
         const b = (await req.json().catch(() => ({}))) as { publicKey?: string; ttlSec?: number };
-        const made = b.publicKey ? null : generateSshKey(`cloud-ts:${id}`);
+        const made = b.publicKey ? null : await generateSshKey(`cloud-ts:${id}`);
         const publicKey = (b.publicKey ?? made!.publicKey).trim();
         try {
           const a = await ctx.requestMachine<SshAuthorized>(id, NET_NS, "ssh.authorize", { publicKey, ttlSec: b.ttlSec ?? 300 }, 30_000);

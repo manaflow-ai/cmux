@@ -186,7 +186,7 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 let app = XCUIApplication()
                 app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
                 app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.push(kind)
-                app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+                app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
                 // The address capsule this test drives (Settings › Horizontal tabs off).
                 app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
                 app.launch()

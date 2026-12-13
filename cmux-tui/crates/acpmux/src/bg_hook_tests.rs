@@ -495,3 +495,52 @@ fn task_stop_on_a_daemon_task_is_turned_away_with_the_call_that_stops_it() {
         assert!(stop(json!({"task_id": id})).is_none(), "{id} is not a daemon task's id");
     }
 }
+
+/// Auto mode checks a call before its hooks run, and Claude Code 2.1.337 does not run one whose
+/// input a hook changed after that check (2026-12-06: a chat's background wait for its build was
+/// refused, and the turn that answered after it read as failed). In auto mode the hook changes no
+/// Bash call: a background shell runs as Claude Code's own and a subagent's call keeps no mark.
+/// Outside auto mode both are rewritten as before.
+#[test]
+fn in_auto_mode_the_hook_changes_no_bash_call() {
+    let home = tempfile::tempdir().unwrap();
+    let config = crate::agent_tools::mcp_config_path(home.path(), "chat-1");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let direct = json!({"mcpServers": {"acpmux": {"command": "acpmux"}}});
+    std::fs::write(&config, direct.to_string()).unwrap();
+    let pre = |mode: &str, input: Value| {
+        let mut call = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_use_id": "toolu_9", "cwd": "/work/app", "permission_mode": mode});
+        for (key, value) in input.as_object().unwrap() {
+            call.set(key, value.clone());
+        }
+        answer(home.path(), "chat-1", call)
+    };
+    // A background command that is not a polling loop: since #80327 a loop like
+    // `until grep -q done log; do sleep 5; done` is refused before any rewrite.
+    let wait = json!({"tool_input": {"command": "npm run dev 2>&1 | tee log",
+        "run_in_background": true}});
+    let moved = pre("bypassPermissions", wait.clone()).expect("moved into a daemon task");
+    let command = moved["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap();
+    assert!(command.contains("'process' 'start'"), "{command}");
+    assert_eq!(pre("auto", wait), None, "Claude Code's own background shell runs it");
+
+    let send = json!({"agent_type": "general-purpose", "agent_id": "a0a68e7af3df5967e",
+        "tool_input": {"command": "acpmux send beta hi"}});
+    assert!(pre("default", send.clone()).is_some(), "marked outside auto mode");
+    assert_eq!(pre("auto", send), None, "runs as asked");
+    assert_eq!(pre("auto", json!({"tool_input": {"command": "git status"}})), None);
+}
+
+#[test]
+fn a_bg_reference_names_the_same_task_as_its_id() {
+    use super::task_id_from_ref;
+    assert_eq!(task_id_from_ref("bg:3f2a9c1d0e4b"), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref(" bg-3f2a9c1d0e4b "), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref("bg:bg-3f2a9c1d0e4b"), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref("bg:"), "bg:");
+    assert_eq!(task_id_from_ref("helper:fix-ci"), "helper:fix-ci");
+    let stop = super::task_stop_answer(&serde_json::json!({
+        "tool_name": "TaskStop", "tool_input": {"task_id": "bg:3f2a9c1d0e4b"}}));
+    assert!(stop.is_some(), "TaskStop on a bg: reference gets the acpmux bg stop answer");
+}

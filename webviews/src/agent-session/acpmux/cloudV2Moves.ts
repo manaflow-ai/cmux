@@ -5,8 +5,10 @@
 /// acpmux passes to a harness, and its answer's `_meta["cmux.cloud"]` says where a move or the GitHub status
 /// stands. Off (no `cloud-v2` harness in the catalog) nothing here runs and every call site takes its old path.
 
+import { isSecretEnvName } from "./cloudOptions/envVars";
 import type { CloudStart } from "./cloudRun";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
+import { cloudV2MoveReason, type CloudV2MoveNow } from "./cloudV2Place";
 import type { OffloadKind } from "./environments";
 import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
 
@@ -21,6 +23,15 @@ export const CLOUD_V2_OPTION = {
   repo: "cloud_repo",
   env: "cloud_env",
   folder: "cloud_folder",
+  envRefs: "cloud_env_refs",
+  /// One of the person's machines for the start (`<id>[:/folder on it]`), and the machine list's asks
+  /// (cloudV2Machines.ts).
+  machine: "cloud_machine",
+  machines: "cloud_machines",
+  /// A standby machine for the draft being written (cloudV2Prewarm.ts): `<size>:<agent>`.
+  prewarm: "cloud_prewarm",
+  /// The person writes this chat's next prompt: its machine, if it sleeps, is woken now (cloudV2TypeWake.ts).
+  wake: "cloud_wake",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -28,7 +39,9 @@ const START_OPTIONS: readonly string[] = [
   CLOUD_V2_OPTION.snapshot,
   CLOUD_V2_OPTION.repo,
   CLOUD_V2_OPTION.env,
+  CLOUD_V2_OPTION.envRefs,
   CLOUD_V2_OPTION.folder,
+  CLOUD_V2_OPTION.machine,
 ];
 
 /// What the bridge says of a chat in `_meta["cmux.cloud"]`, as far as the page reads it.
@@ -38,6 +51,8 @@ export type CloudV2Meta = {
   move?: {
     state: "moving" | "returning" | "done" | "failed";
     to: "cloud" | "local";
+    /// When the bridge was asked for this move: names it among the chat's moves.
+    at?: number;
     code?: string;
     message?: string;
     files?: string[];
@@ -53,9 +68,14 @@ export function cloudV2Meta(answer: unknown): CloudV2Meta | undefined {
   return meta && typeof meta === "object" ? (meta as CloudV2Meta) : undefined;
 }
 
-/// The Cloud options of a start as the bridge's options: the environment, the snapshot, the variables that carry
-/// a value (a vault secret by name has no Cloud v2 counterpart yet and is left out), and a repository picked with
-/// no folder on this computer.
+/// The Cloud options of a start as the bridge's options: the environment, the snapshot, the variables, and a
+/// repository picked with no folder on this computer. A variable with a value goes as that value. One picked
+/// from the chat's folder goes by reference (`folder:<file>#<NAME>`, no value leaves the page): the bridge reads
+/// it on this Mac when the chat starts (cloud-ts catalog.ts `resolveRefs`), and withholds a credential-shaped
+/// name: such a value goes only through the vault, which this start cannot write. The environment is the one
+/// cmux's own store lists (`cloud.environment.*`, the same in both Clouds), named by id: the control plane
+/// applies it (variables, setup script, its secrets' grants), so a saved environment's variables (`env:<id>`)
+/// are no option of the start.
 export function cloudV2StartOptions(request: CloudStart): Record<string, string> {
   const options: Record<string, string> = {};
   if (request.environment) options[CLOUD_V2_OPTION.environment] = request.environment;
@@ -63,9 +83,17 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
   const repo = githubFolderRepo(request.cwd) ?? githubURLRepo(request.cwd);
   if (repo) options[CLOUD_V2_OPTION.repo] = repo;
   const variables: Record<string, string> = {};
-  for (const variable of request.envVars ?? [])
-    if (variable.value !== undefined && variable.name) variables[variable.name] = variable.value;
+  const references: Record<string, string> = {};
+  for (const variable of request.envVars ?? []) {
+    if (!variable.name) continue;
+    // A secret (the app's mark or its name's shape, kept with the pick) never goes as a plain variable: Cloud v2
+    // has no vault to send it through, so it is left out here, before the bridge is told its name.
+    if (variable.secret || isSecretEnvName(variable.name)) continue;
+    if (variable.value !== undefined) variables[variable.name] = variable.value;
+    else if (variable.secretRef?.startsWith("folder:")) references[variable.name] = variable.secretRef;
+  }
   if (Object.keys(variables).length) options[CLOUD_V2_OPTION.env] = JSON.stringify(variables);
+  if (Object.keys(references).length) options[CLOUD_V2_OPTION.envRefs] = JSON.stringify(references);
   return options;
 }
 
@@ -100,17 +128,48 @@ export type CloudV2MovePort = {
   on(): boolean;
   /// The chat on screen: its id, harness and folder.
   chat(): { sessionId?: string; harness?: string; cwd?: string };
+  /// Makes the moved chat's folder one this pane may name, before `open` (cloudV2MoveGrant).
+  grant?(folder: string): Promise<void>;
   /// Opens a chat on the `cloud-v2` harness in `folder` and shows it; its id once open.
   open(folder: string): Promise<string | undefined>;
-  /// Sets an option of the chat on screen; the answer's `_meta["cmux.cloud"]`.
-  set(configId: string, value: string): Promise<CloudV2Meta | undefined>;
+  /// Reserves the press that asked for the move for one option set later (`transport.gesture`): the host lets a
+  /// `session/set_config_option` through only on the person's press or on the ticket of that exact pick, and the
+  /// bridge chat's start spends the press.
+  ticket?(configId: string, value: string): Promise<string | undefined>;
+  /// Sets an option of the chat on screen (or of `to.sessionId`), with `to.ticket` when the press is spent; the
+  /// answer's `_meta["cmux.cloud"]`.
+  set(
+    configId: string,
+    value: string,
+    to?: { ticket?: string | undefined; sessionId?: string | undefined },
+  ): Promise<CloudV2Meta | undefined>;
+  /// The bridge's latest word of the chat on screen, read from the chat's journal: needs no press, so a running
+  /// move is followed through it. Without it the move is asked about (`cloud_move status`).
+  status?(): Promise<CloudV2Meta | undefined>;
   /// Shows the chat `sessionId`.
   show(sessionId: string): void;
-  /// A line for the person (the pane's transient notice).
+  /// A move the bridge would not start, in its words (the pane's transient notice), as the app says its own
+  /// refusals. Never a running move's progress or end: those are `report`'s.
   notice(text: string): void;
+  /// The move of chat `sessionId` as it stands: running, failed with the bridge's reason, or over (none). Session
+  /// Info's machine row is where it shows, and nowhere else (cmux#74299; cloudV2Place.ts).
+  report?(sessionId: string, move: CloudV2MoveNow | undefined): void;
   /// Resolves after `ms`.
   wait(ms: number): Promise<void>;
 };
+
+/// A local chat's own folder need not be one this pane may name: a chat started elsewhere (the CLI's `--cwd`,
+/// another tab) runs in a folder nobody picked here, and the bridge chat's `session/new` there was refused
+/// (`transport.path_outside_roots`). Move to Cloud is the person's click on that chat, so its folder is asked of
+/// the host as a pick is (`workspace.useFolder`): the click makes it a folder of this pane. The move opens in the
+/// chat's folder whatever the host says; a folder it will not grant (the home folder, `/`) is refused at the
+/// open as before, with the host's reason.
+export async function cloudV2MoveGrant(
+  callNative: (action: string, payload?: Record<string, unknown>) => Promise<unknown>,
+  cwd: string,
+): Promise<void> {
+  await callNative("workspace.useFolder", { cwd }).catch(() => undefined);
+}
 
 /// How often a running move is asked about, and for how long.
 const POLL_MS = 500;
@@ -121,42 +180,96 @@ const POLL_LIMIT = 1200;
 const conflicted = new Set<string>();
 
 /// Move to Cloud or Bring Back on Cloud v2. Answers false when Cloud v2 is off or the move is not its own (the
-/// caller then runs the app's move as before); true once it took the move, whatever its end. Failures are said
-/// through `notice` in the bridge's words.
+/// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
+/// to `report` (Session Info's machine row): running, then nothing once done, or failed with the bridge's reason
+/// and the files a conflict names. Only a move the bridge would not start is said through `notice`.
 export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): Promise<boolean> {
   if (!port.on()) return false;
   const chat = port.chat();
   const onBridge = chat.harness === CLOUD_V2_HARNESS;
   // Bring Back is for a chat on the bridge; a local chat's Move to Cloud opens one.
   if (kind === "bringBack" && !onBridge) return false;
+  const startedMs = Date.now();
+  // The chat the row is drawn for: the bridge chat once the move opened one.
+  let shown = chat.sessionId;
+  const report = (move: Omit<CloudV2MoveNow, "kind" | "startedMs"> | undefined) => {
+    if (shown) port.report?.(shown, move ? { kind, startedMs, ...move } : undefined);
+  };
   try {
+    let asked: CloudV2Meta | undefined;
     if (kind === "move" && !onBridge) {
       if (!chat.sessionId || !chat.cwd) return false;
+      report({ state: "moving" });
+      // Before anything is awaited: the press is still the person's. The folder's grant and the bridge chat's
+      // start both spend it, and the option that names the chat to move was then refused: the bridge chat opened
+      // and was never told to move anything (the next prompt started a new Cloud chat with no conversation).
+      const ticket = port.ticket?.(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
+      await port.grant?.(chat.cwd);
       const opened = await port.open(chat.cwd);
+      report(undefined);
       if (!opened) return true;
-      await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
+      shown = opened;
+      asked = await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
     } else if (kind === "move") {
-      await port.set(CLOUD_V2_OPTION.move, "cloud");
+      asked = await port.set(CLOUD_V2_OPTION.move, "cloud");
     } else {
       const force = chat.sessionId !== undefined && conflicted.delete(chat.sessionId);
-      await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
+      asked = await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
     }
-    const end = await moveEnd(port);
+    report({ state: "moving" });
+    const end = await moveEnd(port, asked);
     if (end?.move?.state === "failed") {
       if (end.move.code === "conflict" && kind === "bringBack" && chat.sessionId) conflicted.add(chat.sessionId);
-      port.notice([end.move.message, ...(end.move.files ?? []).slice(0, 5)].filter(Boolean).join("\n"));
-    } else if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
+      const { code, message, files } = end.move;
+      report({
+        state: "failed",
+        ...(code ? { code } : {}),
+        ...(message ? { message } : {}),
+        ...(files?.length ? { files } : {}),
+      });
+      // A pane with no machine row to show it (no `report`) still says it, in one readable line.
+      if (!port.report) port.notice(cloudV2MoveReason({ message, files }) ?? "");
+    } else {
+      report(undefined);
+      if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
+    }
   } catch (error) {
+    report(undefined);
     port.notice(error instanceof Error ? error.message : String(error));
   }
   return true;
 }
 
-async function moveEnd(port: CloudV2MovePort): Promise<CloudV2Meta | undefined> {
-  for (let asked = 0; asked < POLL_LIMIT; asked += 1) {
-    const meta = await port.set(CLOUD_V2_OPTION.move, "status");
-    const state = meta?.move?.state;
-    if (state !== "moving" && state !== "returning") return meta;
+/// AutoCloud for a moved chat on the bridge (`cloud_policy`): `auto` lets the bridge move it when this computer
+/// sleeps and bring it back when it wakes; `here` and `cloud` pin it. A refusal is said in the bridge's words.
+export async function cloudV2SetPolicy(
+  policy: "here" | "auto" | "cloud",
+  port: Pick<CloudV2MovePort, "on" | "chat" | "set" | "notice">,
+): Promise<CloudV2Meta | undefined> {
+  if (!port.on() || port.chat().harness !== CLOUD_V2_HARNESS) return undefined;
+  try {
+    return await port.set(CLOUD_V2_OPTION.policy, policy);
+  } catch (error) {
+    port.notice(error instanceof Error ? error.message : String(error));
+    return undefined;
+  }
+}
+
+const running = (meta: CloudV2Meta | undefined) => meta?.move?.state === "moving" || meta?.move?.state === "returning";
+
+/// The move's end. `asked`: the bridge's answer to the ask that started it. With `port.status` the end is read from
+/// what the bridge tells the chat unasked (its journal), never asked for: each ask needs a press of the person's,
+/// and the one press there was is spent, so `cloud_move status` was refused and the move never showed its end.
+/// The move is known by its stamp (`move.at`): an earlier move's end in the journal is not this one's.
+async function moveEnd(port: CloudV2MovePort, asked: CloudV2Meta | undefined): Promise<CloudV2Meta | undefined> {
+  const stamp = asked?.move?.at;
+  // The ask answered with a move that is already over (refused at once, or nothing to move).
+  if (asked?.move && !running(asked)) return asked;
+  const read = port.status && stamp !== undefined ? port.status.bind(port) : undefined;
+  for (let polled = 0; polled < POLL_LIMIT; polled += 1) {
+    const meta = read ? await read().catch(() => undefined) : await port.set(CLOUD_V2_OPTION.move, "status");
+    const current = read ? meta?.move?.at === stamp : true;
+    if (current && !running(meta)) return meta;
     await port.wait(POLL_MS);
   }
   return undefined;

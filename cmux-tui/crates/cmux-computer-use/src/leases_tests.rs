@@ -91,7 +91,7 @@ fn the_refusal_names_the_holder_and_the_way_out() {
 fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
     use crate::desktop::fake::FakeDesktop;
     use crate::engine::{CallContext, Engine, EngineParts, Origin};
-    let d = std::sync::Arc::new(FakeDesktop::standard());
+    let d = Arc::new(FakeDesktop::standard());
     let e = Engine::new(EngineParts::new(d));
     let ctx = |s: &str| CallContext {
         session: s.into(),
@@ -99,6 +99,7 @@ fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
         call_id: None,
         origin: Origin::Local,
         tag: None,
+        scope: None,
     };
     let click = json!({"window_id": "1", "element_id": "e1", "observe": false});
     let first = e.call(&ctx("a"), "click", &click);
@@ -108,8 +109,11 @@ fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
     // Reading is never refused, and the new-window chord is let through.
     let read = e.call(&ctx("b"), "get_ui_tree", &json!({"window_id": "1"}));
     assert_ne!(read.code.as_deref(), Some(LEASED_CODE), "{:?}", read.body);
-    let new_window =
-        e.call(&ctx("b"), "press_key", &json!({"window_id": "1", "keys": "cmd+n", "observe": false}));
+    let new_window = e.call(
+        &ctx("b"),
+        "press_key",
+        &json!({"window_id": "1", "keys": "cmd+n", "observe": false}),
+    );
     assert_ne!(new_window.code.as_deref(), Some(LEASED_CODE), "{:?}", new_window.body);
     // Once a's session ends, b may act there.
     e.end_session("a");

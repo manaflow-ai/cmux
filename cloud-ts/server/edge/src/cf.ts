@@ -72,11 +72,11 @@ declare global {
 }
 
 /** A 101 answer that hands `client` to the caller; the runtime keeps `server`. */
-export function upgradeResponse(): { server: HibernatableSocket; response: Response } {
+export function upgradeResponse(headers?: Record<string, string>): { server: HibernatableSocket; response: Response } {
   const Pair = globalThis.WebSocketPair;
   if (!Pair) throw new Error("WebSocketPair is only available on the edge runtime");
   const pair = new Pair();
-  const response = new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  const response = new Response(null, { status: 101, webSocket: pair[0], ...(headers ? { headers } : {}) } as ResponseInit);
   return { server: pair[1], response };
 }
 

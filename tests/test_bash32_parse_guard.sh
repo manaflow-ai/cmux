@@ -63,6 +63,25 @@ set -e
 [ "$status" -ne 0 ] || { cat "$work/bad.out"; fail "check-bash32-parse.sh passed a broken scripts/ci file"; }
 grep -q 'scripts/ci/lib/broken.sh' "$work/bad.out" || { cat "$work/bad.out"; fail "the broken file is not named"; }
 
+# An apostrophe in a ${var:-default} inside double quotes: bash 3.2 reads it as an open single quote, so the file ends
+# inside a quote. cmux#75676 put `"... ${yielded_to:-the newer push's run}"` in
+# scripts/ci/nightly-steps/resolve-leave-build-slot.sh, and bash 3.2 stopped parsing it ("line 232: syntax error:
+# unexpected end of file").
+printf '#!/usr/bin/env bash\nf() {\n  echo "yielded to ${to:-the newer push'"'"'s run}"\n}\nf\n' \
+  >"$work/tree/scripts/ci/lib/default-quote.sh"
+set +e
+CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+  "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" .github/workflows/w.yml >"$work/default-quote.out" 2>&1
+status=$?
+set -e
+[ "$status" -ne 0 ] || { cat "$work/default-quote.out"; fail "check-bash32-parse.sh passed an apostrophe in a quoted \${var:-default}"; }
+grep -q 'scripts/ci/lib/default-quote.sh' "$work/default-quote.out" \
+  || { cat "$work/default-quote.out"; fail "the default-quote file is not named"; }
+rm "$work/tree/scripts/ci/lib/default-quote.sh"
+# The real script parses under bash 3.2 again.
+"$PARSE_BASH" -n "$ROOT_DIR/scripts/ci/nightly-steps/resolve-leave-build-slot.sh" \
+  || fail "scripts/ci/nightly-steps/resolve-leave-build-slot.sh does not parse under bash 3.2"
+
 # A broken script that only the workflow names is caught too.
 rm "$work/tree/scripts/ci/lib/broken.sh"
 { echo '#!/usr/bin/env bash'; broken_function; } >"$work/tree/scripts/named.sh"
@@ -101,7 +120,8 @@ grep -q 'Skipped scripts/measure/study.sh' "$work/skip.out" || { cat "$work/skip
 rm -rf "$work/tree"
 mkdir -p "$work/tree/scripts/ci" "$work/tree/tools/deep/er" "$work/tree/web/services/vms/images/devbox"
 printf '#!/usr/bin/env bash\necho ok\n' >"$work/tree/scripts/ci/good.sh"
-every() { # expected-status out-file
+git -C "$work/tree" init -q
+check_index() { # expected-status out-file
   local want="$1" out="$2" status
   set +e
   CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
@@ -111,6 +131,12 @@ every() { # expected-status out-file
   if [ "$want" = pass ] && [ "$status" -ne 0 ]; then cat "$out"; fail "--every refused $(basename "$out" .out)"; fi
   if [ "$want" = fail ] && [ "$status" -eq 0 ]; then cat "$out"; fail "--every passed $(basename "$out" .out)"; fi
   return 0
+}
+# Each rewrite below is a new tracked input. Keep staging separate from check_index() so the untracked
+# and sparse-checkout cases can change the working tree without changing the index.
+every() {
+  git -C "$work/tree" add -A
+  check_index "$@"
 }
 every pass "$work/clean.out"
 feature="$work/tree/tools/deep/er/feature.sh"
@@ -200,22 +226,17 @@ every pass "$work/image.out"
 rm "$feature" "$work/tree/web/services/vms/images/devbox/start.sh"
 # In a checkout: an untracked script is not read, and a tracked one a sparse checkout leaves off disk fails the check
 # (passing without reading it says nothing; cmux#71998's first run passed that way).
-if command -v git >/dev/null 2>&1; then
-  printf '#!/usr/bin/env bash\necho fine\n' >"$work/tree/tools/deep/er/kept.sh"
-  git -C "$work/tree" init -q
-  git -C "$work/tree" add -A
-  git -C "$work/tree" -c user.name=t -c user.email=t@example.com commit -q -m tree
-  every pass "$work/git.out"
-  printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/tools/deep/er/untracked.sh"
-  every pass "$work/untracked.out"
-  rm "$work/tree/tools/deep/er/untracked.sh"
-  git -C "$work/tree" update-index --skip-worktree tools/deep/er/kept.sh
-  rm "$work/tree/tools/deep/er/kept.sh"
-  every fail "$work/sparse.out"
-  grep -q 'not on disk' "$work/sparse.out" && grep -q 'tools/deep/er/kept.sh' "$work/sparse.out" \
-    || { cat "$work/sparse.out"; fail "a tracked script missing from disk is not named"; }
-  rm -rf "$work/tree/.git"
-fi
+printf '#!/usr/bin/env bash\necho fine\n' >"$work/tree/tools/deep/er/kept.sh"
+every pass "$work/git.out"
+printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/tools/deep/er/untracked.sh"
+check_index pass "$work/untracked.out"
+rm "$work/tree/tools/deep/er/untracked.sh"
+git -C "$work/tree" update-index --skip-worktree tools/deep/er/kept.sh
+rm "$work/tree/tools/deep/er/kept.sh"
+check_index fail "$work/sparse.out"
+grep -q 'not on disk' "$work/sparse.out" && grep -q 'tools/deep/er/kept.sh' "$work/sparse.out" \
+  || { cat "$work/sparse.out"; fail "a tracked script missing from disk is not named"; }
+rm -rf "$work/tree/.git"
 # The default mode (the nightly's and stable's signing steps) keeps its old reach: a scripts/ci file not named for
 # the Mac may still call mapfile there (the nightly checks an older build tree with this file's newer rules).
 printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/ci/plain.sh"

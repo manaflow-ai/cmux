@@ -12,7 +12,7 @@
 //   FAKE_ACP_LOG       append every received method to this file
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
-// !parts, !mode <id>, !history, !fail.
+// !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,6 +115,14 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       update(sid, { sessionUpdate: "current_mode_update", currentModeId: s.settings.mode });
       text(sid, "mode changed");
       break;
+    case "model": {
+      // One model call the way Codex makes it on a provider of its config: the base URL and key of its env.
+      const headers: Record<string, string> = { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "content-type": "application/json" };
+      if (process.env.CLOUD_TS_MODEL_ROUTE_THREAD) headers["x-cloud-ts-thread"] = process.env.CLOUD_TS_MODEL_ROUTE_THREAD;
+      const r = await fetch(`${process.env.OPENAI_BASE_URL}/responses`, { method: "POST", headers, body: "{}" }).catch(() => null);
+      text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
+      break;
+    }
     case "fail":
       throw { code: -32603, message: "Internal error", data: { message: "usage limit reached" } };
     case "crash":
@@ -207,6 +215,14 @@ function setConfig(s: Session, configId: string, value: string) {
   s.settings[configId as keyof Settings] = value;
 }
 
+// How this process was started, for a test of a harness's own argv and env: argv after the script, and the names
+// (never values) of the model route's variables it has.
+if (process.env.FAKE_ACP_LOG)
+  appendFileSync(
+    process.env.FAKE_ACP_LOG,
+    `spawn ${JSON.stringify({ argv: process.argv.slice(2), env: ["OPENAI_BASE_URL", "OPENAI_API_KEY", "CLOUD_TS_MODEL_ROUTE_THREAD"].filter((k) => process.env[k]), thread: process.env.CLOUD_TS_MODEL_ROUTE_THREAD ?? null, base: process.env.OPENAI_BASE_URL ?? null })}\n`,
+  );
+
 async function handle(m: any): Promise<unknown> {
   const p = m.params ?? {};
   if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `${m.method}\n`);
@@ -230,6 +246,9 @@ async function handle(m: any): Promise<unknown> {
       };
     case "session/new": {
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
+      // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.
+      const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;
+      if (own && process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `session-env ${process.pid} ${Object.keys(own).sort().join(",")}\n`);
       const s = open(`fake-${process.pid}-${sessions.size + 1}`, p.cwd);
       return { sessionId: s.id, ...describe(s.settings) };
     }

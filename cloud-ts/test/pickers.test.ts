@@ -205,3 +205,26 @@ test("a harness that is not warm on any machine can be probed for its pickers", 
   await until(() => (app.control.warmCounts(m.id).codex ?? 0) === 1);
   delete process.env.CLOUD_TS_CODEX_ACP;
 });
+
+test("a machine that is asleep still lists its harnesses and their pickers; a deleted one lists none", async () => {
+  // The composer's model chip named the bridge ("Cloud V2") whenever no machine of the account was awake: the
+  // list was the linked machines' only.
+  process.env.CLOUD_TS_CODEX_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`;
+  const m = await app.control.createMachine({ size: "sm", name: "asleep" });
+  await app.control.waitLink(m.id);
+  await client.call("POST", "/v1/harnesses/codex/probe", { machineId: m.id });
+  await until(async () => (await client.harnesses(m.id)).find((h) => h.id === "codex" && h.options));
+  delete process.env.CLOUD_TS_CODEX_ACP;
+  // The machine goes (as a paused VM's process does) and its link with it.
+  const procs = (app.driver as unknown as { procs: Map<string, { kill(sig?: string): void; exited: Promise<number> }> }).procs;
+  const proc = procs.get(app.control.providerId(m.id)!)!;
+  proc.kill("SIGKILL");
+  await proc.exited;
+  await until(() => !app.control.isLinked(m.id));
+  await app.control.pauseMachine(m.id);
+  const asleep = (await client.harnesses(m.id)).find((h) => h.id === "codex")!;
+  expect(asleep.available).toBe(true);
+  expect(asleep.options!.models!.map((x) => x.id)).toEqual(["alpha", "beta", "haiku"]);
+  await app.control.deleteMachine(m.id);
+  expect(await client.harnesses(m.id)).toEqual([]);
+});

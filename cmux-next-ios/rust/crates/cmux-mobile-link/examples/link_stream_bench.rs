@@ -87,6 +87,8 @@ struct Record {
     inputs_sent: u64,
     frames_received: u64,
     photon_us: Vec<u64>,
+    /// When each sample of `photon_us` arrived, on the bench clock.
+    photon_at_us: Vec<u64>,
     last_frame_at_us: Option<u64>,
     longest_frame_gap_us: u64,
 }
@@ -240,6 +242,7 @@ async fn main() {
     let channel = connected.link.open("bench", serde_json::json!({})).await.expect("open");
     let (sender, mut receiver) = channel.split();
     let start = Instant::now();
+    let start_us = clock.us();
     let end = start + Duration::from_secs(args.seconds);
     *lock(&end_slot) = Some(end);
     if let Some(at) = args.cut_at {
@@ -282,6 +285,7 @@ async fn main() {
                     && echo != 0
                 {
                     record.photon_us.push(now.saturating_sub(echo));
+                    record.photon_at_us.push(now);
                 }
             }
         })
@@ -313,10 +317,47 @@ async fn main() {
         let now = clock.us();
         record.longest_frame_gap_us = record.longest_frame_gap_us.max(now.saturating_sub(last));
     }
+    // After the cut: the inputs answered from the cut on, and from two
+    // seconds after it (the route has moved by then; what is still slow is
+    // not the move itself).
+    let since = |from_us: u64, record: &Record| -> Vec<u64> {
+        record
+            .photon_us
+            .iter()
+            .zip(&record.photon_at_us)
+            .filter(|(_, at)| **at >= from_us)
+            .map(|(sample, _)| *sample)
+            .collect()
+    };
+    let (after_cut, settled) = match args.cut_at {
+        Some(at) => {
+            let cut_us = start_us + at * 1_000_000;
+            (percentiles(&mut since(cut_us, &record)), percentiles(&mut since(cut_us + 2_000_000, &record)))
+        }
+        None => ("null".to_owned(), "null".to_owned()),
+    };
+    if std::env::var_os("BENCH_TIMELINE").is_some() {
+        // One line per half second of the run: samples, median and worst.
+        let mut buckets: std::collections::BTreeMap<u64, Vec<u64>> = Default::default();
+        for (sample, at) in record.photon_us.iter().zip(&record.photon_at_us) {
+            buckets.entry(at.saturating_sub(start_us) / 500_000).or_default().push(*sample);
+        }
+        for (bucket, mut samples) in buckets {
+            samples.sort_unstable();
+            eprintln!(
+                "TIMELINE t={:.1}s n={} p50_ms={:.1} max_ms={:.1}",
+                bucket as f64 / 2.0,
+                samples.len(),
+                samples[samples.len() / 2] as f64 / 1000.0,
+                samples[samples.len() - 1] as f64 / 1000.0,
+            );
+        }
+    }
     let photon = percentiles(&mut record.photon_us);
     println!(
         "{{\"row\":\"{}\",\"lan_rtt_ms\":{},\"relay_rtt_ms\":{},\"seconds\":{},\"cut_at\":{},\
          \"frames_sent\":{},\"frames_received\":{},\"inputs_sent\":{},\"input_to_photon_ms\":{},\
+         \"after_cut_ms\":{},\"settled_after_cut_ms\":{},\
          \"longest_frame_gap_ms\":{:.1},\"complete\":{},\"final_path\":\"{:?}\"}}",
         args.row,
         args.lan_rtt_ms,
@@ -327,6 +368,8 @@ async fn main() {
         record.frames_received,
         record.inputs_sent,
         photon,
+        after_cut,
+        settled,
         record.longest_frame_gap_us as f64 / 1000.0,
         complete,
         path,

@@ -6,9 +6,7 @@ use cmux_remote::link::LinkError;
 use cmux_remote::provider::ProviderError;
 use serde_json::{Value, json};
 
-use super::answer::{
-    Prefetched, TicketCache, grant_vmk, key_text, parse_answer, read_reply, token_subject,
-};
+use super::answer::{Prefetched, grant_vmk, key_text, parse_answer, read_reply, token_subject};
 use super::client::{
     Marks, PARK_REDIAL, PEER_JOIN_REDIAL, classify, join_stalled, park_until, peer_join_wait,
     pinned_daemon, resume_outcome,
@@ -18,6 +16,7 @@ use super::contract::{
     detail_code, failure_line, parse_deadline, phases_line, phases_line_on, route_line,
     served_line, serving_line, stdin_line,
 };
+use super::ticket_cache::TicketCache;
 use super::{
     DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
     source, with_team_env,
@@ -349,10 +348,6 @@ fn arguments_are_the_machine_and_one_deadline() {
     assert_eq!(
         parse(&words(&format!("dial --machine {VM} --service desktop"))).unwrap().service,
         DialService::Desktop
-    );
-    assert_eq!(
-        parse(&words(&format!("dial --machine {VM} --service acpmux"))).unwrap().service,
-        DialService::Acpmux
     );
     assert_eq!(
         parse(&words(&format!("dial --service mux --machine {VM}"))).unwrap().service,

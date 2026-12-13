@@ -62,15 +62,8 @@ struct MarkdownBlockMarker: ViewModifier {
         if let marks {
             let marked = marks.isMarked(block)
             let space = marks.frameSpace
+            // No tint behind the block: Find in Chat scrolls to it and VoiceOver hears it as selected.
             content
-                .background {
-                    if marked {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.yellow.opacity(0.28))
-                            .padding(-6)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(space))
                 } action: { [block] frame in
@@ -171,7 +164,7 @@ struct MarkdownTableView: View {
     let margin: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(0..<table.columnCount, id: \.self) { column in

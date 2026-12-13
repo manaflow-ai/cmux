@@ -13,6 +13,7 @@ import type { StringKey, Translate } from "./i18n";
 import browserUseTile from "./icons/browserUseTile.png";
 import computerUseTile from "./icons/computerUseTile.png";
 import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 /// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
 /// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
@@ -129,7 +130,8 @@ const CMUX_TOOL_SKILLS: ReadonlySet<string> = new Set(["cmux:cmux-browser", "cmu
 /// fenced block or an inline span is literal text, never a mention), in menu order.
 export function toolMentionsIn(text: string): readonly ToolMentionId[] {
   if (!text.includes("@") && !text.includes("$")) return [];
-  const prose = withoutCode(text);
+  // Quoted reply text in a response annotations block is the agent's words, not the person's ask.
+  const prose = withoutCode(withoutAnnotationsBlock(text));
   const found = new Set<string>();
   // Markdown's emphasis around it (`**@computer-use**`) is no part of the word, the badge drew it the
   // same; emphasis then more letters (`@computer-use_notes`) is another word.

@@ -94,7 +94,8 @@ test("a second thread on the same machine reuses the checkout, and a new branch 
 
 test("cd: an existing thread moves into a repo and answers there", async () => {
   const t = await startThread(app, {});
-  expect(t.cwd ?? null).toBeNull();
+  // No folder was asked for: the thread is in the folder the machine made for it (said with session.ready).
+  expect(t.cwd).toContain("/chats/");
   const r = await api<RepoCdResponse>(app, "POST", `/v1/threads/${t.id}/repo`, {
     repo: { url: other.url },
     prompt: "Reply with exactly: moved",

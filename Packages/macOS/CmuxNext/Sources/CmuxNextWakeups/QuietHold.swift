@@ -1,5 +1,5 @@
 /// Holds back a state that usually ends on its own (a link reconnecting) until it has lasted `delay`, then lets it
-/// show once (Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"). One stretch of the state
+/// show once (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"). One stretch of the state
 /// is one hold: asking again while it lasts neither restarts the wait nor hides it again once shown; any other state
 /// ends the stretch. One ``DemandTimer`` per stretch; nothing runs at idle.
 @MainActor

@@ -19,6 +19,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
@@ -33,7 +34,8 @@ import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./type
 // when the computer goes away mid-work.
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
-const fail = (status: number, code: string, message: string) => json({ error: message, code }, status);
+const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
+  json({ error: message, code, ...(details ? { details } : {}) }, status);
 
 type Row = {
   id: string;
@@ -65,6 +67,9 @@ export type MoveOptions = {
   /** How long to wait for a machine to restore and load a session. */
   startTimeoutMs?: number;
 };
+
+const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type MoveFeature = Feature & {
   /** Check leases now: take over chats whose computer went away mid-work. */
@@ -135,7 +140,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   async function putBlob(sha: string, req: Request): Promise<Response> {
     const data = new Uint8Array(await req.arrayBuffer());
     if (data.byteLength > MOVE_CHUNK_BYTES) return fail(413, "too_big", "a chunk is at most 1 MiB");
-    const got = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    const got = hex(await crypto.subtle.digest("SHA-256", data));
     if (got !== sha) return fail(400, "bad_chunk", "the chunk does not match its name");
     ctx.sql.run("INSERT OR IGNORE INTO move_blobs (sha, data, size, created_at) VALUES (?, ?, ?, ?)", sha, data, data.byteLength, Date.now());
     return json({ ok: true });
@@ -224,18 +229,32 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
     let t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    let pipelined = false;
     if (!t) {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
       // restores the copy, and the machine loads the session instead of creating one.
       creating = { chatId: chat.id, manifest };
       try {
-        t = ctx.control.createThread({ agent: chat.agent, title: chat.title, model: req.model, size: req.size, machineId: req.machineId }, principal);
+        // The person's model login rides with the thread's start, as any start's does (model-route.ts).
+        const start = {
+          agent: chat.agent,
+          title: chat.title,
+          model: req.model,
+          size: req.size,
+          machineId: req.machineId,
+          ...(req.prompt ? { prompt: req.prompt } : {}),
+          ...(req.credentials ? { credentials: req.credentials } : {}),
+        };
+        t = ctx.control.createThread(start, principal);
       } finally {
         creating = null;
       }
       chat.thread_id = t.id;
       save(chat);
-      await waitStarted(t.id);
+      // The first prompt rides with session.start. Returning while that start loads keeps the
+      // move request bounded by transfer time instead of the cold machine and harness startup.
+      pipelined = !!req.prompt;
+      if (!pipelined) await waitStarted(t.id);
     } else {
       const machineId = await machineFor(t, req.size, chat.team_id);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
@@ -250,7 +269,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
     chat.working = 0;
     chat.checkpoint = null;
     save(chat);
-    if (req.prompt) await ctx.control.prompt(t.id, req.prompt);
+    if (req.prompt && !pipelined) await ctx.control.prompt(t.id, req.prompt);
     return ctx.control.getThread(t.id)!;
   }
 
@@ -391,7 +410,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
@@ -405,7 +424,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           if (t.status === "working" || t.status === "starting") {
             if (!b.interrupt) return fail(409, "busy", "a turn is running; wait for it or interrupt it");
             ctx.control.cancel(t.id);
-            for (let i = 0; i < 200 && t.status === "working"; i++) await Bun.sleep(50);
+            for (let i = 0; i < 200 && t.status === "working"; i++) await sleep(50);
             if (t.status === "working") return fail(409, "busy", "the turn did not stop");
           }
           const machineId = await machineFor(t, undefined, r.team_id);
@@ -419,7 +438,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/commit": async (req, rc) => {
@@ -505,8 +524,9 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   return {
     name: "move",
-    // Bun only: Bun.CryptoHasher, chunks stored as SQL blobs, and waits held in memory.
-    runtimes: ["bun"],
+    // Who watches for move actions is a socket's standing state: kept with the socket where memory is dropped.
+    // The waits of a move are held by the request (or the sweep) that runs it.
+    stickyExt: { ns: MOVE_NS, keep: ["watch"], drop: { unwatch: "watch" } },
     init(c) {
       ctx = c;
       leaseMs = o.leaseMs ?? Number(c.env.CLOUD_TS_MOVE_LEASE_MS ?? leaseMs);
@@ -527,7 +547,11 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       for (const r of c.sql.all<Row>("SELECT * FROM move_chats WHERE thread_id IS NOT NULL")) byThread.set(r.thread_id!, r.id);
       const sweepMs = o.sweepMs ?? 5_000;
       timer?.();
-      if (sweepMs) timer = c.timers.every(sweepMs, () => sweep());
+      // Only while a chat could be taken over: an idle team arms no wake-up for this.
+      if (sweepMs)
+        timer = c.timers.every(sweepMs, () => sweep(), {
+          when: () => !!c.sql.get("SELECT 1 AS x FROM move_chats WHERE policy = 'auto' AND place = 'local' AND working = 1 AND checkpoint IS NOT NULL LIMIT 1"),
+        });
     },
     routes: () => routes,
     onThreadCreated(thread) {

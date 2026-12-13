@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { controlIdentity } from "../identity.ts";
+import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { join } from "node:path";
 import type { AgentKind, Ext } from "@cloud-ts/protocol";
 import type {
@@ -39,8 +39,7 @@ type ChatState = { root: string; cwd: string; agent: AgentKind; agentSessionId: 
 export function controlBlobs(): BlobIO {
   // From the boot file on an image's machine, where CLOUD_TS_CONTROL and the rest are not set.
   const me = controlIdentity();
-  const u = new URL(me.controlUrl);
-  const base = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/move/machine`;
+  const base = `${controlHttpBase(me.controlUrl)}/v1/move/machine`;
   const q = `machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
   const check = async (r: Response) => {
     if (!r.ok) throw new Error(`chunk store answered ${r.status}`);

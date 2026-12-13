@@ -5,7 +5,7 @@ NIGHTLY 4690968277401 stopped in dyld before main on every macOS 15 Mac; the fre
 nightly Mac's macOS 27 and passed it. nightly.yml's macos-matrix-nightly job runs
 scripts/ci/nightly-steps/macos-matrix-gate.sh on the VM host: it takes the DMG the signing job hands over, and for one
 macOS at a time fetches the pinned image, runs scripts/fuzz/macos-matrix/vm.sh --suite basics, and deletes the image
-(Lawrence, 2026-12-03: "the gate runs on cmux-lawrence-2 as its own fleet job, and nightly publish waits on that job's
+(Lawrence, 2026-12-03: "the gate runs on lead-mac-2 as its own fleet job, and nightly publish waits on that job's
 verdict"). These cases run its decisions (scripts/ci/macos_matrix_gate.py), the script itself with a stand-in Tart,
 and the workflow: both publish paths wait for a pass, and anything else (a fail, no job, a cancelled or skipped job,
 no verdict in time) publishes nothing.
@@ -21,10 +21,14 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -51,7 +55,7 @@ VERIFY_JOBS = ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered
 
 
 def tool(*args: str) -> str:
-    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True)
+    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return run.stdout.strip()
 
 
@@ -140,7 +144,7 @@ class FakeClock:
 
 
 def job(name: str, status: str = "completed", conclusion: str | None = "success", marker: str | None = "success",
-        runner: str = "cmux-lawrence-2") -> dict:
+        runner: str = "lead-mac-2") -> dict:
     steps = [{"name": "Check every supported macOS, one at a time", "conclusion": conclusion}]
     if marker is not None:
         steps.append({"name": MARKER, "conclusion": marker})
@@ -272,6 +276,42 @@ class AwaitDmgTest(unittest.TestCase):
         self.assertEqual(state, "timeout")
 
 
+class ArtifactHandoffTest(unittest.TestCase):
+    name = "macos-matrix-nightly dmg wait"
+    skipped = {"name": name, "run_id": 4321, "status": "completed", "conclusion": "skipped"}
+
+    def test_cli_uses_one_short_exact_attempt_query(self) -> None:
+        with patch.dict("os.environ", {"GH_TOKEN": "test", "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", return_value={"total_count": 1, "jobs": [self.skipped]}) as api:
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        api.assert_called_once_with("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100",
+                                    "test", timeout=5)
+
+    def test_every_unproved_skip_keeps_the_upload(self) -> None:
+        for label, response in {
+            "absent": {"total_count": 0, "jobs": []},
+            "different name": {"total_count": 1, "jobs": [dict(self.skipped, name=self.name + " other")]},
+            "different run": {"total_count": 1, "jobs": [dict(self.skipped, run_id=1234)]},
+            "previous attempt": {"total_count": 1, "jobs": [dict(self.skipped, run_attempt=1)]},
+            "queued": {"total_count": 1, "jobs": [dict(self.skipped, status="queued", conclusion=None)]},
+            "ran": {"total_count": 1, "jobs": [dict(self.skipped, conclusion="success")]},
+            "ambiguous": {"total_count": 2, "jobs": [self.skipped, self.skipped]},
+            "partial": {"total_count": 101, "jobs": [self.skipped]},
+            "unknown": {"jobs": [self.skipped]},
+            "malformed": {"total_count": 2, "jobs": [self.skipped, {}]},
+        }.items():
+            with self.subTest(label=label), patch.object(gate, "api", return_value=response):
+                self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
+
+    def test_refused_or_timed_out_lookup_keeps_the_upload(self) -> None:
+        refusal = self.enterContext(urllib.error.HTTPError("", 403, "Forbidden", None, io.BytesIO()))
+        for error in (refusal, TimeoutError(), ValueError()):
+            with self.subTest(error=error), patch.object(gate, "api", side_effect=error) as api:
+                self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
+                self.assertEqual(api.call_count, 1)
+
+
 class PoolDecisionsTest(unittest.TestCase):
     """The pool's retry route and aggregator (2026-12-04): a host problem moves a major to another host; a fail never
     does; the build passes only when every images.json major passed somewhere."""
@@ -317,8 +357,28 @@ class PoolDecisionsTest(unittest.TestCase):
         self.assertEqual(gate.aggregate(self.MAJORS, none)[0], "none")
 
     def test_legs_that_checked_different_builds_are_not_a_pass(self) -> None:
-        legs = [self.leg(m, "pass") for m in self.MAJORS[1:]] + [self.leg(self.MAJORS[0], "pass", checked="recovered")]
+        legs = [self.leg(m, "pass") for m in self.MAJORS[:-1]] + [self.leg(self.MAJORS[-1], "pass", checked="recovered")]
         self.assertEqual(gate.aggregate(self.MAJORS, legs)[:2], ("cannot-run", "-"))
+
+    def test_macos_14_and_intel_never_hold_the_nightly(self) -> None:
+        """Leo, 2026-12-05: the publish gate's blocking set is current macOS on Apple Silicon only."""
+        self.assertFalse(any(gate.blocks_publish(m) for m in ("14", "14.0", "13", "12.7")))
+        self.assertTrue(all(gate.blocks_publish(m) for m in ("15", "26", "27")))
+        self.assertFalse(any(gate.blocks_publish("26", arch) for arch in ("x86_64", "intel", "amd64", "x64")))
+        self.assertTrue(gate.blocks_publish("26", "arm64"))
+        blocking = [m for m in self.MAJORS if gate.blocks_publish(m)]
+        self.assertTrue(blocking and all(int(m.split(".")[0]) >= 15 for m in blocking), blocking)
+        legs = [self.leg(m, "pass" if gate.blocks_publish(m) else "fail") for m in self.MAJORS]
+        verdict, checked, rows = gate.aggregate(self.MAJORS, legs)
+        self.assertEqual((verdict, checked), ("pass", "own"))
+        self.assertTrue(all(r.get("report_only") for r in rows if not gate.blocks_publish(r["major"])))
+        self.assertIn("report-only", gate.aggregate_summary(verdict, rows))
+        intel = [self.leg(m, "pass") for m in self.MAJORS] + [self.leg("26-intel", "fail")]
+        self.assertEqual(gate.aggregate(self.MAJORS + ["26-intel"], intel, {"26-intel": "x86_64"})[0], "pass")
+        legs = [self.leg(m, "pass") for m in self.MAJORS if gate.blocks_publish(m)]
+        self.assertEqual(gate.aggregate(self.MAJORS, legs)[0], "pass")
+        legs = [self.leg(m, "fail" if m == "15" else "pass") for m in self.MAJORS]
+        self.assertEqual(gate.aggregate(self.MAJORS, legs)[0], "fail")
 
     def test_the_cli_reads_the_downloaded_legs(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -332,11 +392,11 @@ class PoolDecisionsTest(unittest.TestCase):
             out, summary = Path(d) / "out", Path(d) / "summary.md"
             self.assertEqual(tool("aggregate", "--images", str(IMAGES), "--legs", d, "--summary", str(summary),
                                   "--github-output", str(out)), "pass own")
-            self.assertEqual(out.read_text(), "verdict=pass\nchecked=own\n")
+            self.assertEqual(out.read_text(), "verdict=pass\nchecked=own\nreport_only_failed=\n")
             self.assertIn("| 27 |", summary.read_text())
             (Path(d) / "macos-matrix-leg-1-27-primary/leg.json").write_text(json.dumps(self.leg("27", "fail")))
             run = subprocess.run([sys.executable, "-I", str(TOOL), "aggregate", "--images", str(IMAGES), "--legs", d,
-                                  "--github-output", str(out)], capture_output=True, text=True)
+                                  "--github-output", str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 1, "a fail holds the build")
             self.assertIn("::error", run.stdout)
             self.assertIn("verdict=fail", out.read_text().splitlines()[2:])
@@ -481,7 +541,7 @@ exit 0
                         "the host's reclaimer was asked for room before the fetch was refused")
 
     def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
-        """Run 47187656696 (2026-12-03): cmux-lawrence-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
+        """Run 47187656696 (2026-12-03): lead-mac-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
         the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
         self.free_kb.write_text(str(135 * 10**9 // 1024))
         self.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
@@ -575,7 +635,9 @@ exit 0
         self.assertEqual((slots / "vm1/pid").read_text(), str(live.pid), "a live holder's slot is never taken")
         live.kill()
         live.wait()
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+        # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
+        # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)
 
@@ -616,9 +678,9 @@ exit 0
         self.assertFalse(any("home=14" in c and ("delete" in c or "stop" in c) for c in self.calls()))
 
     def test_the_gate_is_a_shell_script_that_parses(self) -> None:
-        subprocess.run(["bash", "-n", str(GATE)], check=True)
+        subprocess.run(["bash", "-n", str(GATE)], check=True, stdin=subprocess.DEVNULL)
 
-    def run_against_api(self, waiter_status: str = "in_progress") -> tuple[subprocess.CompletedProcess, str, list]:
+    def run_against_api(self, waiter_status: str = "in_progress", *args: str) -> tuple[subprocess.CompletedProcess, str, list]:
         """The gate on its --artifact path against a stand-in GitHub API; the waiting signing job in `waiter_status`."""
         blob = io.BytesIO()
         with zipfile.ZipFile(blob, "w") as zf:
@@ -660,8 +722,9 @@ exit 0
                "NIGHTLY_MATRIX_ROOT": str(self.dir / "root"), "NIGHTLY_MATRIX_VM_SH": str(self.vm),
                "GH_TOKEN": "t0ken", "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}",
                "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "NIGHTLY_MATRIX_WAITER_JOB": "nightly-next-one"}
-        run = subprocess.run(["bash", str(GATE), "--artifact", "own=macos-matrix-dmg-1,recovered=macos-matrix-dmg-recovered-1",
+               "NIGHTLY_MATRIX_WAITER_JOB": "nightly-next-one", "NIGHTLY_MATRIX_FREE_DF": "1",
+               "NIGHTLY_MATRIX_RECLAIM_BIN": str(self.reclaimer)}
+        run = subprocess.run(["bash", str(GATE), *args, "--artifact", "own=macos-matrix-dmg-1,recovered=macos-matrix-dmg-recovered-1",
                               "--producers", "nightly-next-one"], env=env, capture_output=True, text=True, timeout=120)
         return run, output.read_text() if output.exists() else "", seen
 
@@ -679,6 +742,23 @@ exit 0
         self.assertTrue(all(auth == "Bearer t0ken" for auth in api_calls), seen)
         self.assertEqual([auth for path, auth in seen if path.startswith("/blob/")], [""], "no token to the storage host")
         self.assertFalse((runner_temp / "macos-matrix/dmg").exists(), "the DMG is not part of the evidence")
+
+    def test_a_host_without_room_says_noroom_before_the_dmg_wait(self) -> None:
+        """Host preflight (2026-12-03, runs 47187656696..47231628853): a host short of disk said so only after the DMG
+        came, so every nightly waited out its build to learn it. The leg now ends noroom before it asks for the DMG."""
+        self.free_kb.write_text(str(110 * 1024 * 1024))
+        run, out, seen = self.run_against_api("in_progress", "--majors", "26")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=noroom", out)
+        self.assertIn("host preflight", run.stdout)
+        self.assertFalse([path for path, _ in seen if "/artifacts" in path], "no DMG wait after a failed preflight")
+
+    def test_a_host_whose_tart_does_not_answer_cannot_run_before_the_dmg_wait(self) -> None:
+        self.tart.write_text("#!/bin/bash\nexit 1\n")
+        run, out, seen = self.run_against_api("in_progress", "--majors", "26")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=cannot-run", out)
+        self.assertFalse([path for path, _ in seen if "/artifacts" in path], "no DMG wait after a failed preflight")
 
     def test_a_job_nobody_waits_for_any_more_fetches_nothing(self) -> None:
         """A matrix job that got the host after its signing job stopped waiting (it queued behind another run's)
@@ -756,7 +836,15 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertIn(need, matrix["needs"])
         self.assertTrue(matrix["if"].startswith("!cancelled() && "), "it runs after a leg failed, to say why")
         self.assertIn("needs.runner-preflight.outputs.vm_host != 'offline'", matrix["if"])
-        self.assertEqual(matrix["runs-on"], self.jobs["resolve-nightly-cmux-tui-client"]["runs-on"], "a cheap runner")
+        # A cheap runner: the Nightly's own control runner (*nightly-control-runner: owned, nightly-only, no secrets),
+        # never the saturated xl pool (cmux#79668, tests/test_nightly_light_jobs_not_xl.py). The anchor is compared
+        # where it is defined, whichever job carries it (runner-preflight until cmux#80773 moved it to
+        # nightly-handoff-gate's runner_label), so a move of the anchor is no red and a different expression is.
+        defined = re.findall(r"&nightly-control-runner (\$\{\{.*\}\})\s*$", NIGHTLY.read_text(), re.M)
+        self.assertEqual(len(defined), 1, "one *nightly-control-runner anchor")
+        self.assertEqual(matrix["runs-on"], defined[0], "a cheap runner")
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])
+        self.assertNotIn("cmux-need-xl", matrix["runs-on"])
         steps, names = self.steps(MATRIX_JOB)
         agg = next(s for s in steps if "aggregate" in str(s.get("run", "")))
         self.assertEqual(agg["id"], "matrix")
@@ -773,6 +861,22 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertNotIn(STEP, names, name)
             self.assertFalse(any("macos-matrix-gate.sh" in str(s.get("run", "")) for s in steps), name)
 
+    def test_only_blocking_one_job_legs_stop_when_signing_finishes(self) -> None:
+        steps, _ = self.steps(LEG_JOB)
+        check = next(s for s in steps if "macos-matrix-gate.sh" in str(s.get("run", "")))
+        waiter = check["env"]["NIGHTLY_MATRIX_WAITER_JOB"]
+        for one_job, blocks, expected in (
+            ("true", "", ""),
+            ("true", "1", "nightly-next-one"),
+            ("false", "", ""),
+            ("false", "1", ""),
+        ):
+            with self.subTest(one_job=one_job, blocks=blocks):
+                self.assertEqual(evaluate(waiter, {
+                    "needs.decide.outputs.one_job": one_job,
+                    "vars.MACOS_MATRIX_BLOCKS": blocks,
+                }), expected)
+
     def test_each_verify_path_hands_over_the_dmg_it_publishes(self) -> None:
         for name, dmg, artifact in (("nightly-next-one", "final-dmg/", ARTIFACT),
                                     ("verify-final-dmg-nightly", "final-dmg/", ARTIFACT),
@@ -781,7 +885,13 @@ class MatrixJobWiringTest(unittest.TestCase):
             hand = steps[names.index(HANDOFF)]
             self.assertEqual(hand["with"]["name"], artifact, name)
             self.assertIn(dmg, hand["with"]["path"], name)
-            self.assertNotIn("continue-on-error", hand, name)
+            # A failed handoff still fails the job: a soft first try is followed by its retry
+            # (tests/test_nightly_artifact_uploads_retry.py), which is not soft.
+            if hand.get("continue-on-error"):
+                retry = steps[names.index(HANDOFF) + 1]
+                self.assertIn(f"steps.{hand['id']}.outcome == 'failure'", retry["if"], name)
+                self.assertEqual(retry["with"]["name"], artifact, name)
+                self.assertNotIn("continue-on-error", retry, name)
             verify = next(i for i, n in enumerate(names) if n and n.startswith("Verify ") and "DMG artifact" in n)
             self.assertLess(verify, names.index(HANDOFF), name)
 
@@ -808,6 +918,19 @@ class MatrixJobWiringTest(unittest.TestCase):
                                 f"{names[i]} must be skipped once the wait failed")
             self.assertIn("needs.decide.outputs.should_publish == 'true'", condition,
                           f"{names[i]} must not run when the wait was skipped")
+
+    def test_only_the_proven_skip_disables_the_one_job_handoff(self) -> None:
+        steps, names = self.steps("nightly-next-one")
+        probe = next(s for s in steps if s.get("id") == "matrix-dmg-consumer")
+        self.assertTrue(probe["continue-on-error"])
+        self.assertIn("artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'", probe["run"])
+        self.assertLess(steps.index(probe), names.index(HANDOFF))
+        self.assertEqual(steps[names.index(HANDOFF)]["if"],
+                         "${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}")
+        wait = self.jobs["macos-matrix-dmg"]
+        self.assertIn("macos-matrix-dmg", self.jobs[LEG_JOB]["needs"])
+        self.assertEqual(wait["if"], self.jobs[LEG_JOB]["if"])
+        self.assertNotIn("macos-matrix-dmg", self.jobs["nightly-next-one"]["needs"])
 
     def test_publish_nightly_publishes_a_nightly_next_build_only_on_a_pass(self) -> None:
         publish = self.jobs["publish-nightly"]
@@ -844,7 +967,7 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertLess(names.index(check["name"]), first_publish)
         for checked, source, ok in (("own", "own", 0), ("own", "recovered", 1), ("", "own", 1), ("recovered", "recovered", 0)):
             run = subprocess.run(["bash", "-c", check["run"]], env={"CHECKED": checked, "SOURCE": source, "PATH": "/usr/bin:/bin"},
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, ok, (checked, source))
 
     def test_the_wait_covers_the_whole_check(self) -> None:
@@ -865,8 +988,6 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertNotRegex("fuzz-14-48213-copy", pattern)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DailyMatrix(unittest.TestCase):
@@ -900,8 +1021,25 @@ class DailyMatrix(unittest.TestCase):
                 9: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "cancelled"}]}
         self.assertTrue(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
 
+    def test_a_leg_or_a_running_dmg_wait_holds_the_day(self):
+        # Leo, 2026-12-06: "WHY IS EVERYTHING RUNNING EVERY FUCKING BUILD": the aggregate is not running while the
+        # legs run, so the legs and the DMG wait count too.
+        gate = self._gate()
+        for job in ({"name": "macos-matrix-nightly leg 26 (primary)", "status": "in_progress"},
+                    {"name": "macos-matrix-nightly leg 15 (fallback)", "status": "completed", "conclusion": "failure"},
+                    {"name": "macos-matrix-nightly dmg wait", "status": "in_progress"}):
+            self.assertFalse(gate.due([{"id": 7}], lambda r: [job], "macos-matrix-nightly", "8")[0], job)
+        for job in ({"name": "macos-matrix-nightly dmg wait", "status": "completed", "conclusion": "success"},
+                    {"name": "macos-matrix-nightly leg 26 (primary)", "status": "completed", "conclusion": "skipped"},
+                    {"name": "macos-matrix-nightly retry route", "status": "completed", "conclusion": "success"}):
+            self.assertTrue(gate.due([{"id": 7}], lambda r: [job], "macos-matrix-nightly", "8")[0], job)
+
     def test_wiring(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)
         self.assertIn("needs.macos-matrix-due.outputs.due != 'false'", text)
         self.assertIn('--hold-minutes 180 --daily', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

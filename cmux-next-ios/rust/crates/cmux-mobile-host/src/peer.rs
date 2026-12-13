@@ -157,6 +157,11 @@ mod tests {
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-acpmux"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-directory"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "auth2"), Err("not_offered"));
+        // A person's site data goes to their own phone only, never a machine or a Cloud VM
+        // (hq RFD 0125 D7.6), whatever it was granted.
+        assert_eq!(need_for("site-data"), None);
+        let all = [Grant::View, Grant::Control, Grant::Run, Grant::Install, Grant::Move];
+        assert_eq!(allows(&all, "site-data"), Err("not_offered"));
     }
 
     #[test]

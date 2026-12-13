@@ -62,6 +62,21 @@ pub fn is_subagents(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/subagent").is_some()
 }
 
+/// Whether `session_id` names a subagent of the chat `chat`: `<chat>/<child>`, the session a Claude
+/// subagent's lines stream under (`claude_stdio/subagent_route.rs`, ACP draft #1992), as the pane reads
+/// it (webviews `subagentFold.ts` `ownerOf`). Such an update is never the chat's own, also before the
+/// child's spawn reaches the tree: a background subagent's tool calls arrive under the chat a while
+/// before its `subagent_spawned` (Leo's chat, 2026-12-04: 25 of one child's updates came first), and
+/// read as the chat's own they cut its reply mid-sentence (`hub/stream.rs` `cuts_reply`; Leo: "wtf
+/// happened to the chat rendering?").
+pub fn is_child_session(chat: &str, session_id: &str) -> bool {
+    !chat.is_empty()
+        && session_id
+            .strip_prefix(chat)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|child| !child.is_empty())
+}
+
 /// The subagents seen in one session, each mapped to its parent subagent
 /// (`None` for the session's own).
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -122,6 +137,10 @@ pub struct SubagentTree {
     /// lists what a whole read does. None for a live update (`set_clock`).
     #[serde(skip)]
     logged_at: Option<u64>,
+    /// The chat's acpmux session id (`set_chat`): an update under `<chat>/<child>` is that child's
+    /// whether or not its spawn was seen yet (`is_child_session`).
+    #[serde(skip)]
+    chat: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -242,7 +261,7 @@ impl SubagentTree {
     /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
     /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
     /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some bullshit
+    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
     /// line about like... cmux... did something", paraphrased).
     fn send_recipient(&self, update: &Value) -> Option<String> {
         if !matches!(
@@ -271,6 +290,12 @@ impl SubagentTree {
     /// it); that is not a spawn, and recording it made the chat its own
     /// subagent: every later update of the chat read as that subagent's, and
     /// every later spawn nested under it.
+    pub fn set_chat(&mut self, chat: &str) {
+        if self.chat.as_deref() != Some(chat) {
+            self.chat = Some(chat.to_owned());
+        }
+    }
+
     pub fn set_own(&mut self, own: Option<&str>) {
         if self.own.as_deref() != own {
             self.own = own.map(str::to_owned);
@@ -297,7 +322,10 @@ impl SubagentTree {
         let owner = params
             .get("sessionId")
             .and_then(Value::as_str)
-            .filter(|sid| self.owns(sid))
+            .filter(|sid| {
+                self.owns(sid)
+                    || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
+            })
             .map(str::to_owned);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
@@ -700,6 +728,10 @@ impl SubagentTree {
                 }
                 if update.get("recovered") == Some(&Value::Bool(true)) {
                     event.insert("recovered".into(), json!(true));
+                }
+                // A resumed agent runs in the background again (`claude_stdio`'s `running_again`).
+                if update.get("background") == Some(&Value::Bool(true)) {
+                    event.insert("background".into(), json!(true));
                 }
                 self.remember_label(&id, &event);
                 self.label(&id, &mut event);

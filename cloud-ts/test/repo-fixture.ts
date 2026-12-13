@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import type { start } from "../server/control/src/main.ts";
+import type { Plane } from "./plane.ts";
 
 // Shared by the repos and environments tests: local git repositories served over file://.
 
+/** The plane with everything its own tests read; the helpers below take the client's part (`Plane`). */
 export type App = Awaited<ReturnType<typeof start>>;
 
 export const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -48,12 +50,12 @@ export async function until<T>(f: () => T | undefined | null | false | Promise<T
   }
 }
 
-export async function api<T = any>(app: App, method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
+export async function api<T = any>(app: Plane, method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
   const r = await fetch(`${app.url}${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: r.status, body: (await r.json()) as T };
 }
 
-export function texts(app: App, threadId: string) {
+export function texts(app: Plane, threadId: string) {
   return app.store
     .events(threadId)
     .filter((e) => e.ev.t === "text")
@@ -62,7 +64,7 @@ export function texts(app: App, threadId: string) {
 }
 
 /** Start an echo thread and wait for its first turn to end (or for the thread to fail). */
-export async function startThread(app: App, body: object): Promise<ThreadInfo> {
+export async function startThread(app: Plane, body: object): Promise<ThreadInfo> {
   const r = await api<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { agent: "echo", prompt: "Reply with exactly: ok", ...body });
   return until(() => {
     const t = app.control.getThread(r.body.thread.id)!;
@@ -70,7 +72,7 @@ export async function startThread(app: App, body: object): Promise<ThreadInfo> {
   });
 }
 
-export function errorOf(app: App, threadId: string) {
+export function errorOf(app: Plane, threadId: string) {
   return app.store
     .events(threadId)
     .filter((e) => e.ev.t === "error")

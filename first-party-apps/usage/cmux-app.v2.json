@@ -8,8 +8,8 @@
   },
   "version": "0.1.0",
   "description": {
-    "en": "Usage of every AI plan account your routers know: session and weekly headroom, resets, and a pace verdict per provider, in the menu bar, a pane and the sidebar.",
-    "ja": "ルーターが管理するすべての AI プランアカウントの使用量: セッションと週間の残り、リセット時刻、プロバイダーごとのペース判定を、メニューバー、ペイン、サイドバーに表示します。"
+    "en": "Live agent usage and every AI plan account your routers know: tokens, cost, calls, limits, session and weekly headroom, resets, and a pace verdict per provider, in the menu bar, a pane and the sidebar.",
+    "ja": "エージェントのリアルタイム使用量と、ルーターが管理するすべての AI プランアカウントの使用量: トークン、料金、呼び出し、制限、セッションと週間の残り、リセット時刻、プロバイダーごとのペース判定を、メニューバー、ペイン、サイドバーに表示します。"
   },
   "publisher": {
     "name": "cmux",
@@ -72,6 +72,7 @@
     }
   },
   "scopes": {
+    "chat:read": "Read the host's recorded agent usage totals and plan windows. The app never sees a credential or account label.",
     "account:read": "Read account usage from the cmux usage server, which runs your router's status command. The app never sees a credential.",
     "account:write": "Ask the usage server to read the router now when you choose Refresh.",
     "notification:write": "Tell you once when a provider has no usable account left."

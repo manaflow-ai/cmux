@@ -193,8 +193,8 @@ public nonisolated struct AgentPaneTunables {
     /// Environment, Context, Connectors, Changes, Servers, Subagents, Background tasks and Outputs,
     /// with a header toggle that shows and hides it. On by default; off brings back the summary card.
     /// It is the shipped Session Info, not a dev-only surface: #26390 switched it off with those, which
-    /// put the old summary card back in every build (Leo, 2026-10-31: "omfg we already previouls
-    /// yfucking built that shit").
+    /// put the old summary card back in every build (Leo, 2026-10-31: "we already previouls
+    /// built that stuff").
     /// Listed in TunableCatalog on its own line, outside `all`, so it does not churn with that list.
     /// It was `agent.inspector`, the panel's old name; ``registerRenames(_:)`` keeps a saved choice.
     public static let sessionInfo = Tunable<Bool>.toggle(

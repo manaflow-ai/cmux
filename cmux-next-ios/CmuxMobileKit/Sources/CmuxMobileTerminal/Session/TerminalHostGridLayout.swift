@@ -46,6 +46,14 @@ public struct TerminalHostGridLayout: Equatable, Sendable {
         self.visibleRows = visibleRows
     }
 
+    /// The grid's width on a page `pageWidth` wide: between the page's left and right safe-area
+    /// insets (iPhone Duo's vertical bar on one side; 0 on other iPhones), less `sidePadding` on
+    /// each side. Each inset is its own, so the phone claims only the columns a person can see.
+    public static func viewportWidth(pageWidth: CGFloat, leftInset: CGFloat, rightInset: CGFloat,
+                                     sidePadding: CGFloat) -> CGFloat {
+        max(0, pageWidth - leftInset - rightInset) - 2 * sidePadding
+    }
+
     /// Columns the page fits at the phone's font size.
     public var phoneColumns: Int {
         cell.width > 0 ? max(1, Int(floor(viewportWidth / cell.width))) : 0

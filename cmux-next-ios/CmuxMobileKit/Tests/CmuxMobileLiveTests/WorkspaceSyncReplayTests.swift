@@ -370,6 +370,43 @@ import Testing
         await sync.unbind()
     }
 
+    /// A bind that is replaced while it is still claiming its line (it waits a hop to its client
+    /// there) leaves the line to the bind that replaced it.
+    ///
+    /// Before, that bind had made its client the sync's and only then, after the hop, moved the
+    /// connection's serial. A bind that started in between read the serial, waited for the old
+    /// client to close, found the serial moved, took itself for the superseded one and closed its
+    /// own channel; the first bind then found its client gone. No line was bound, and nothing asked
+    /// for another: the Workspaces list stayed unbound. `replacingPendingSetupClosesOnlyTheOldReader`
+    /// hit it once on a loaded host (2026-12-12: `current` closed, `macID` "old", no tree).
+    @Test(.timeLimit(.minutes(1)))
+    func aBindReplacedWhileItClaimsItsLineLeavesTheLineToTheNewBind() async throws {
+        let old = ReplayDaemonChannel(holdSnapshotRequests: [1])
+        defer { old.finish() }
+        let current = ReplayDaemonChannel()
+        defer { current.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let prepared = await WorkspaceSync.prepare(old, deviceID: "test", deviceName: "iPhone")
+        var replacing: Task<Void, Never>?
+        sync.onResumed = { point in
+            guard point == .livenessSet, replacing == nil else { return }
+            // The redial's bind, queued on the main actor: it runs up to its first wait (the old
+            // client's close) before the bind it replaces goes on.
+            replacing = Task { await sync.bind(current, macID: "current", owner: MockMacLink()) }
+            await Task.yield()
+        }
+        await sync.bind(prepared, macID: "old", owner: MockMacLink())
+        await replacing?.value
+        #expect(replacing != nil)
+        #expect(old.isClosed)
+        #expect(!current.isClosed, "the new bind took itself for the superseded one")
+        #expect(sync.macID == "current")
+        #expect(sync.isBound)
+        #expect(sync.tree?.workspaces.first?.id == "one")
+        #expect(sync.lastError == nil)
+        await sync.unbind()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
@@ -463,11 +500,13 @@ private enum ReplayWaitError: Error { case timedOut, streamEnded }
 /// How long a replay wait may take before it counts as a hang (`replayValue`).
 private let replayHangGuard: Duration = .seconds(30)
 
-/// Event-driven wait with a real deadline. Cancellation ends the stream
+/// Event-driven wait with a hang guard. Cancellation ends the stream
 /// iterator, so a failure cannot leave a continuation or polling task alive.
-/// The deadline only catches a hang: the tests check request and publication
+/// The guard only catches a hang: the tests check request and publication
 /// counts, not time. A loaded macOS runner took more than 5 s for one wait
-/// (2026-11-06), so the guard is generous.
+/// (2026-11-06), so the guard is generous, and it counts only time the process
+/// was awake (``AwakeDeadline``): a 30 to 50 s stall of the whole process does
+/// not spend it.
 private func replayTree(_ updates: AsyncStream<DaemonTree>,
                         matching predicate: @escaping @Sendable (DaemonTree) -> Bool) async throws -> DaemonTree {
     try await replayValue(updates, matching: predicate)
@@ -481,7 +520,10 @@ func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
             throw ReplayWaitError.streamEnded
         }
         group.addTask {
-            try await Task.sleep(for: replayHangGuard)
+            var deadline = AwakeDeadline(replayHangGuard)
+            while deadline.hasTimeLeft() {
+                try await Task.sleep(for: .milliseconds(100)) // test: the hang guard's tick; the guard counts only awake time
+            }
             throw ReplayWaitError.timedOut
         }
         defer { group.cancelAll() }

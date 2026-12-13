@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { profileToml } from "../apps/cmux-bridge/src/cli.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
 // The whole path a composer chat takes, minus the page's pixels: a real cmux agent daemon
@@ -21,7 +21,7 @@ const home = join(dir, "home");
 const work = join(dir, "work");
 const xdg = join(dir, "xdg");
 const sockPath = join(home, "acpmux.sock");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 let daemon: ReturnType<typeof Bun.spawn> | undefined;
 const kept = process.env.ECHO_TOKEN_MS;
 

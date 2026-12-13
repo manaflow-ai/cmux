@@ -139,6 +139,8 @@ export function estimateOf(rows: readonly AcpmuxRow[], height = 50, gap = 8): Co
 export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[] }) {
   let now = 0;
   const frames = new Map<number, () => void>();
+  /// Frames cancelled since the last animation frame began.
+  const cancelled = new Set<number>();
   let frameIds = 0;
   const timers: { run: () => void; at: number }[] = [];
   const engine = new ListEngine({
@@ -148,7 +150,10 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       frames.set(frameIds, run);
       return frameIds;
     },
-    cancelFrame: (id) => void frames.delete(id),
+    cancelFrame: (id) => {
+      frames.delete(id);
+      cancelled.add(id);
+    },
     timer: (run, ms) => {
       const timer = { run, at: now + ms };
       timers.push(timer);
@@ -345,9 +350,12 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
         timers.splice(timers.indexOf(timer), 1);
         timer.run();
       }
-      const due = [...frames.values()];
+      const due = [...frames.entries()];
       frames.clear();
-      for (const run of due) {
+      cancelled.clear();
+      for (const [id, run] of due) {
+        // A callback of this frame that an earlier one cancelled does not run, as on the page.
+        if (cancelled.has(id)) continue;
         run();
         if (!each || engine.getRevision() === revision) continue;
         render();

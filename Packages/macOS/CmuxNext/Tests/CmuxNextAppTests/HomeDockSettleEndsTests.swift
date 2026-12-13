@@ -19,8 +19,7 @@ struct HomeDockSettleEndsTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.windows.ordersWindowsIn = false
-        let session = CloudTestLink.session(id: "vm-settle", name: "Settle VM")
-        services.machines.add(session)
+        let session = try MachineIconTests.sshMachine(services, host: "me@settle.invalid", name: "Settle Host")
         let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, title: "Remote terminal")])
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
         session.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "remote", name: "Remote", screens: [screen])]))

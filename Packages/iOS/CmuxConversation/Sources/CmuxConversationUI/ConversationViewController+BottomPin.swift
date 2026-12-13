@@ -15,4 +15,19 @@ extension ConversationViewController: ChatBottomPinSource {
         return MobileKeyboardProbe().onScreen(composerContainer, in: window).minY
     }
 }
+
+/// What the DEBUG scroll indicator probe measures the thumb against: the header's bottom edge and
+/// the field's top edge as drawn (`ScrollIndicatorEdges`).
+extension ConversationViewController: ScrollIndicatorEdgesSource {
+    public var indicatorScrollView: UIScrollView? {
+        replyOverlay == nil ? collectionView : nil
+    }
+
+    public func indicatorEdges(in window: UIWindow) -> (chromeBottom: CGFloat, composerTop: CGFloat)? {
+        guard view.window === window, composerContainer.window === window, !composerContainer.isHidden else { return nil }
+        let probe = MobileKeyboardProbe()
+        return (probe.onScreen(view, in: window).minY + indicatorChromeBottom,
+                probe.onScreen(composerContainer, in: window).minY + (indicatorComposerTop - composerContainer.frame.minY))
+    }
+}
 #endif

@@ -160,12 +160,59 @@ final class TerminalDemoDriver {
         if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
         if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
+        if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
+        if selected.contains("photos") { await photoLibrary(keyboard: false) }
+        if selected.contains("photoskb") { await photoLibrary(keyboard: true) }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             try? log.joined(separator: "\n").write(to: documents.appendingPathComponent("present-log.txt"), atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Find in the composer's place: opened with the keyboard up, a query typed, the keyboard
+    /// lowered and raised under it, stepped, closed; then opened with the keyboard down
+    /// (Aziz, 2026-12-04: "while find is on it replaces the composer bar until it's away").
+    private func findThenLowerKeyboard() async {
+        mark("find kb show")
+        model.controller?.focusTerminal()
+        await wait(1.5)
+        mark("find show")
+        model.showFind()
+        await wait(1.5)
+        for character in "Checking" {
+            model.findQuery.append(character)
+            model.controller?.findQueryChanged(model.findQuery)
+            await wait(0.08)
+        }
+        await wait(1)
+        mark("find lower")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find step")
+        model.findStep(forward: true)
+        await wait(0.8)
+        model.findStep(forward: true)
+        await wait(1)
+        mark("find raise")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find hide")
+        model.hideFind()
+        await wait(2)
+        mark("find kb down")
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find show, keyboard down")
+        model.showFind()
+        await wait(2)
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find hide 2")
+        model.hideFind()
+        await wait(1.5)
+        mark("state " + (model.controller?.debugState ?? "-"))
     }
 
     /// D1: keyboard hide and show over Codex's short document, 10 times each.
@@ -520,6 +567,34 @@ final class TerminalDemoDriver {
         await wait(1.2)
         model.controller?.hideKeyboard()
         await wait(1.5)
+    }
+
+    /// `photos`, `photoskb` (opt-in): the composer's photo library opened and closed twice, as the attach menu's
+    /// Photo Library does (`showPhotoPicker`), with the keyboard down (`photos`) or up (`photoskb`); the first open
+    /// builds the lazy picker. PhotosPickerSlideUITests reads each sheet from the sheet trace. It goes around the menu:
+    /// in the simulator the attach menu ignores XCUITest's tap on its items, on the base as well
+    /// (PhotosPickerFirstTapUITests, T53).
+    private func photoLibrary(keyboard: Bool) async {
+        for open in ["first", "later"] {
+            if model.keyboardVisible != keyboard {
+                if keyboard { model.toggleKeyboard() } else { model.hideKeyboard() }
+                await wait(1.5)
+            }
+            if open == "first" {
+                // The composer has been on screen 10 s and more: the test reads the photo library count here,
+                // while the note still says so. The note changes in the same turn as the request below.
+                model.demoNote = "photos ready"
+                await wait(4)
+            }
+            mark("photo library \(open), keyboard \(keyboard ? "up" : "down")")
+            model.demoNote = "photos \(open)"
+            model.showPhotoPicker = true
+            // Held past the sheet's settling: a fresh simulator's first system picker can be slow to come up.
+            await wait(6)
+            model.showPhotoPicker = false
+            await wait(2)
+        }
+        model.demoNote = "photos done"
     }
 
     private func attachments() async {

@@ -11,7 +11,7 @@ use std::time::Instant;
 use anyhow::{Result, anyhow};
 use serde_json::json;
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::subsession_worktree::ensure_worktree;
 
 /// The folder names shared by default.
@@ -101,7 +101,7 @@ fn clone_tree(from: &Path, to: &Path) -> bool {
     let done = cow_cp(from, to, true);
     if !done {
         // What a refused clone left: this command's own new folder, never the source.
-        let _ = std::fs::remove_dir_all(to);
+        let _ = crate::home_fs::remove_dir_all(to);
     }
     done
 }
@@ -110,9 +110,9 @@ fn clone_tree(from: &Path, to: &Path) -> bool {
 fn can_clone(from: &Path, to: &Path) -> bool {
     let probe = from.join(format!(".cmux-clone-probe-{}", std::process::id()));
     let landed = to.join(format!(".cmux-clone-probe-{}", std::process::id()));
-    let ok = std::fs::write(&probe, b"probe").is_ok() && cow_cp(&probe, &landed, false);
-    let _ = std::fs::remove_file(&probe);
-    let _ = std::fs::remove_file(&landed);
+    let ok = crate::home_fs::write(&probe, b"probe").is_ok() && cow_cp(&probe, &landed, false);
+    let _ = crate::home_fs::remove_file(&probe);
+    let _ = crate::home_fs::remove_file(&landed);
     ok
 }
 
@@ -137,7 +137,7 @@ installed dependencies were not carried over: run the project's install here"
         .into_iter()
         .map(|rel| {
             let to = root.join(&rel);
-            let ok = to.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+            let ok = to.parent().is_some_and(|p| crate::home_fs::create_dirs(p).is_ok())
                 && clone_tree(&source.join(&rel), &to);
             Shared { path: rel, ok }
         })

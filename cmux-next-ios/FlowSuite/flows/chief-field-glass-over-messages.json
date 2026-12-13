@@ -1,0 +1,28 @@
+{
+  "id": "chief-field-glass-over-messages",
+  "title": "Chief's message box is glass while messages are behind it: a reader with the keyboard up, or scrolled into history, sees the bubbles under the field through it, and over the plain background the field keeps its one look at every height",
+  "source": [
+    "regression:chief-field-glass-over-messages"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests"
+  ],
+  "ui": [
+    "ChiefComposerGlassUITests"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxConversation",
+      "filter": "ConversationComposerBackingTests"
+    }
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationComposerBacking.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests.swift",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}

@@ -4,7 +4,9 @@
 //   - each slot's value lands on <html> as a data attribute, the default as none;
 //   - flipping a look swaps the attributes on the same document and re-renders a reader in place
 //     (the same DOM node, no remount);
-//   - the schema rows, the page's arms and the stylesheet's rules name the same values.
+//   - the schema rows, the page's arms and the stylesheet's rules name the same values;
+//   - your messages are always bubbles: a stored Message Layout (`agentPane.display.layout.messages`,
+//     flat or card, removed 2026-12-08) reshapes nothing.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { existsSync, readFileSync } from "node:fs";
@@ -61,18 +63,19 @@ beforeAll(() => {
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
+/// The retired Message Layout key, as an old look or cmux.json still holds it.
+const RETIRED_MESSAGES = "agentPane.display.layout.messages";
 const CODE_LOOK = {
-  "agentPane.display.layout.messages": "flat",
+  [RETIRED_MESSAGES]: "flat",
   "agentPane.display.layout.composer": "square",
   "agentPane.display.layout.header": "full",
 };
 const WARM_LOOK = {
-  "agentPane.display.layout.messages": "card",
+  [RETIRED_MESSAGES]: "card",
   "agentPane.display.layout.composer": "rounded",
   "agentPane.display.layout.header": "quiet",
 };
 const MINIMAL_LOOK = {
-  "agentPane.display.layout.messages": "bubbles",
   "agentPane.display.layout.composer": "pill",
   "agentPane.display.layout.header": "quiet",
 };
@@ -82,12 +85,19 @@ describe("chat layout resolution", () => {
     expect(resolveChatLayout({})).toEqual(DEFAULT_CHAT_LAYOUT);
     expect(resolveChatLayout(null)).toEqual(DEFAULT_CHAT_LAYOUT);
     expect(
-      resolveChatLayout({ "agentPane.display.layout.messages": "sideways", "agentPane.display.layout.composer": 3 }),
+      resolveChatLayout({ "agentPane.display.layout.header": "sideways", "agentPane.display.layout.composer": 3 }),
     ).toEqual(DEFAULT_CHAT_LAYOUT);
   });
 
   test("a look's values", () => {
-    expect(resolveChatLayout(CODE_LOOK)).toEqual({ messages: "flat", composer: "square", header: "full" });
+    expect(resolveChatLayout(CODE_LOOK)).toEqual({ composer: "square", header: "full" });
+  });
+
+  test("a stored flat or card Message Layout reads as bubbles: no slot, no attribute", () => {
+    expect(Object.keys(CHAT_LAYOUT)).not.toContain("messages");
+    for (const old of ["flat", "card", "bubbles"]) {
+      expect(resolveChatLayout({ [RETIRED_MESSAGES]: old })).toEqual(DEFAULT_CHAT_LAYOUT);
+    }
   });
 });
 
@@ -101,9 +111,9 @@ describe("chat layout hot-applies from the display event", () => {
     const seen: string[] = [];
     function Probe() {
       const layout = useChatLayout();
-      seen.push(layout.messages);
+      seen.push(layout.composer);
       return (
-        <div className="acpmux-shell" data-probe={layout.messages}>
+        <div className="acpmux-shell" data-probe={layout.composer}>
           <div className="cv-user">
             <div className="ui-glass cv-user__bubble">hello</div>
           </div>
@@ -118,13 +128,13 @@ describe("chat layout hot-applies from the display event", () => {
     expect(html.dataset.chatComposer).toBeUndefined();
 
     act(() => setChatDisplay(CODE_LOOK));
-    expect(html.dataset.chatMessages).toBe("flat");
+    expect(html.dataset.chatMessages).toBeUndefined();
     expect(html.dataset.chatComposer).toBe("square");
     expect(html.dataset.chatHeader).toBeUndefined();
-    expect(container.querySelector(".acpmux-shell")?.getAttribute("data-probe")).toBe("flat");
+    expect(container.querySelector(".acpmux-shell")?.getAttribute("data-probe")).toBe("square");
 
     act(() => setChatDisplay(WARM_LOOK));
-    expect(html.dataset.chatMessages).toBe("card");
+    expect(html.dataset.chatMessages).toBeUndefined();
     expect(html.dataset.chatComposer).toBeUndefined();
     expect(html.dataset.chatHeader).toBe("quiet");
 
@@ -137,8 +147,8 @@ describe("chat layout hot-applies from the display event", () => {
     expect(Object.keys(html.dataset).filter((key) => key.startsWith("chat"))).toEqual([]);
     // The same element the whole time: the page was reshaped in place, not reloaded or remounted.
     expect(container.querySelector(".acpmux-shell")).toBe(node);
-    expect(seen).toContain("flat");
-    expect(seen).toContain("card");
+    expect(seen).toContain("square");
+    expect(seen).toContain("pill");
     act(() => reactRoot.unmount());
     container.remove();
   });
@@ -150,6 +160,15 @@ describe("one set of values everywhere", () => {
   };
   const rows = new Map(source.lists.flatMap((list) => list.rows).map((row) => [row.key, row]));
   const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chatLayout.css"), "utf8");
+
+  test("Message Layout is gone: no row, no stylesheet rule, a retired key", () => {
+    expect(rows.has(RETIRED_MESSAGES)).toBe(false);
+    expect(css).not.toContain("data-chat-messages");
+    const retired = JSON.parse(readFileSync(join(root, "schemas/settings/retired-keys.json"), "utf8")) as {
+      retired: { key: string }[];
+    };
+    expect(retired.retired.map((entry) => entry.key)).toContain(RETIRED_MESSAGES);
+  });
 
   for (const [slot, spec] of Object.entries(CHAT_LAYOUT)) {
     test(`${spec.key}: schema row, page arms, default and stylesheet agree`, () => {

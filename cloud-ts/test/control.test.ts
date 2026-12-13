@@ -58,3 +58,28 @@ test("a redialed machine is told the last session message taken, and one sent ag
     await app.stop();
   }
 });
+
+test("no two machines share a name: a name freed by a delete is not counted into, and a spare a chat took is named as a chat's machine", async () => {
+  const dataDir = tempDir("test-control-names");
+  const app = await start({ port: 0, dataDir, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
+  try {
+    const c = app.control;
+    const a = await c.createMachine({ size: "sm" });
+    const b = await c.createMachine({ size: "sm" });
+    const third = await c.createMachine({ size: "sm" });
+    expect([a.name, b.name, third.name]).toEqual(["machine-1", "machine-2", "machine-3"]);
+    await c.deleteMachine(a.id);
+    // Two machines are left, named 2 and 3: the next is 4, not a second machine-3.
+    expect((await c.createMachine({ size: "sm" })).name).toBe("machine-4");
+    // A chat takes the spare (pool-sm): it is the chat's machine now, with a machine's name.
+    const t = c.createThread({ agent: "echo", prompt: "Reply with exactly: ok" });
+    for (let i = 0; i < 200 && !c.getThread(t.id)!.machineId; i++) await Bun.sleep(25);
+    const taken = c.getMachine(c.getThread(t.id)!.machineId!)!;
+    expect(taken.name).toBe("machine-5");
+    const names = c.listMachines().filter((m) => !m.pooled).map((m) => m.name);
+    expect(new Set(names).size).toBe(names.length);
+  } finally {
+    await app.stop();
+    removeDir(dataDir);
+  }
+});

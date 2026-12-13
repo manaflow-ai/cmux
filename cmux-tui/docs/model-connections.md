@@ -255,9 +255,11 @@ machine that runs the chat.
 
 ### SuperGrok and GitHub Copilot
 
-Connect shows these subscriptions as unavailable. Their native launch adapters
-require new credential cache files. The existing CLI sign-ins remain available
-on their own machines.
+On this Mac, SuperGrok uses Grok Build’s own device login through
+`_acpmux/agent_login`. The CLI stores the credentials, and Models lists the
+result as `grok-native-login`. It does not grant access to Cloud machines.
+The separate Grok and Copilot plan adapters remain unavailable because their
+launch paths require new credential cache files.
 
 ### Key and endpoint connections
 
@@ -393,11 +395,16 @@ Delivery (`_acpmux/connections/credential {id}` -> `{ "family", "kind", "env": {
   `wire_api="responses"`, `requires_openai_auth=false`, `supports_websockets=false`, no
   `tool_search`). The `-c` overrides go after `app-server`: codex 0.160 drops overrides before a
   subcommand that has its own (cmux#45774).
-- ChatGPT refresh: the Mac holds the refresh token. While the app runs it pushes a new access token
-  to each machine with a live chatgpt-plan agent about 10 minutes before expiry
-  (`agent/credentials.update` on the machine's acpmux); the machine's acpmux restarts that Codex
-  app-server with the new token and resumes the thread (`thread/resume`), as OpenAI documents. If
-  the Mac is away past expiry, the chat says it needs this Mac to reconnect ChatGPT.
+- ChatGPT refresh: the Mac holds the refresh token; it never goes to a machine (a copy would
+  race the Mac's rotation). The record keeps the access token's issue time (`issued_at`), and
+  `_acpmux/connections/credential` refreshes a machine's token once half its lifetime is spent
+  (ChatGPT access tokens last 10 days). While the app runs it pushes the new access token to each
+  machine with a live chatgpt-plan agent at that half-life, at the latest about 10 minutes before
+  expiry (`agent/credentials.update` on the machine's acpmux); the machine's acpmux restarts that
+  Codex app-server with the new token and resumes the thread (`thread/resume`), as OpenAI documents.
+  So a machine always holds a token with at least half its life left: a Cloud Codex chat keeps
+  running about 5 days with the Mac off. If the Mac is away past expiry, the chat says it needs
+  this Mac to reconnect ChatGPT.
 - An owner Cloud machine can open Claude's sign-in card without a model
   connection. Other Cloud setup paths can open Settings to add a connection
   for the requested family.
