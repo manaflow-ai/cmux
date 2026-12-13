@@ -189,8 +189,8 @@ export function watchDockMotion(
   let growths = 0;
   /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
   const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
-  const resized = () => {
-    if (growthFrames.holdResize()) return;
+  const resized = (replayed = false) => {
+    if (!replayed && growthFrames.holdResize()) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then. A growth that already landed (its room waiting
     // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
@@ -202,7 +202,7 @@ export function watchDockMotion(
         const heard = growths;
         waited = requestAnimationFrame(() => {
           waited = 0;
-          if (growths === heard) resized();
+          if (growths === heard) resized(replayed);
         });
       }
       return;

@@ -2045,8 +2045,8 @@ function TranscriptView({
     let waitedForGrowth = 0;
     /// Growth events heard, so a wait for one knows whether it came.
     let growths = 0;
-    const resized = () => {
-      if (growthFrames.holdResize()) return;
+    const resized = (replayed = false) => {
+      if (!replayed && growthFrames.holdResize()) return;
       // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
       const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
       if (growthPendingIn(dock) && !growthMoving) {
@@ -2054,7 +2054,7 @@ function TranscriptView({
           const heard = growths;
           waitedForGrowth = requestAnimationFrame(() => {
             waitedForGrowth = 0;
-            if (growths === heard) resized();
+            if (growths === heard) resized(replayed);
           });
         }
         return;

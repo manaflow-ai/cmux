@@ -1,10 +1,11 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
+type Resized = (replayed?: boolean) => void;
 
 /// All transcript lists leave the field's observer frame free of transcript work. A resize heard
 /// while that work waits or runs is replayed next frame, so a one-off tray or ask resize is not lost.
-export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => void) {
+export function deferFieldGrowth(run: (growth: Growth) => void, resized: Resized) {
   let pending: Growth | undefined;
   let scheduled = false;
   let releaseScheduled = false;
@@ -33,7 +34,7 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
           releaseScheduled = false;
           if (!dirty) return;
           dirty = false;
-          resized();
+          resized(true);
         });
       }
     }
