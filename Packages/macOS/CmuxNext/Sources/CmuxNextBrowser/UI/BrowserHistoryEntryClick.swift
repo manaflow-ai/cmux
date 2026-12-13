@@ -58,8 +58,9 @@ extension BrowserNewTabDisposition {
 /// Where a History entry's page opens. With no `click` (a plain open, Enter, the menu's Open in New Tab, a palette
 /// page) it is the routing from before middle clicks were read: the selected browser tab loads it unless a new tab
 /// was asked for, else a new tab with the entry's recorded profile. Only a History row's middle click or Cmd-click
-/// (`click`, `BrowserHistoryEntryClick.opening`) changes it: a new tab with the recorded profile, or a browser
-/// page's own request for a placement or a window (a new tab when no browser page is open).
+/// (`click`, `BrowserHistoryEntryClick.opening`) changes it: a new tab with the recorded profile, or, for an entry
+/// with no recorded profile, a browser page's own request for a placement or a window (a new tab when no browser
+/// page is open).
 public nonisolated enum BrowserHistoryPageRoute: Hashable, Sendable {
     case loadInSelectedTab
     case newTab(background: Bool, profile: String?)
@@ -71,7 +72,9 @@ public nonisolated enum BrowserHistoryPageRoute: Hashable, Sendable {
         case nil: !newTab && selectedBrowser ? .loadInSelectedTab : .newTab(background: false, profile: profile)
         case .foregroundTab?: .newTab(background: false, profile: profile)
         case .backgroundTab?: .newTab(background: true, profile: profile)
-        case let other?: anyBrowser ? .request(other) : .newTab(background: false, profile: profile)
+        // A request goes through an open browser page and takes that page's profile, so only an entry with no
+        // recorded profile may use it; an entry with a profile opens a new tab with that profile.
+        case let other?: anyBrowser && profile == nil ? .request(other) : .newTab(background: false, profile: profile)
         }
     }
 }
