@@ -556,7 +556,7 @@ impl Hub {
         let mut sessions = self.sessions();
         sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
-        for session in sessions {
+        for session in &sessions {
             if self.shutting_down() {
                 break;
             }
