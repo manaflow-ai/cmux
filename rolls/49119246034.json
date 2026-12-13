@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49119246034",
+  "recorded_at": "2026-12-13T14:18:29Z",
+  "reason": "cmux-tui d96292dd535d changes the image's cmux-tui (pinned 44a45e2be434)",
+  "dry_run": false,
+  "cmux_tui": "d96292dd535d9255bd6c5ba014f4d7cb2b2ee715",
+  "fixes": [
+    {
+      "sha": "7de788b0ad2f852acdeab7dbe2ad1f8e1504d119",
+      "mergedAt": "2026-12-13T05:38:37-08:00",
+      "subject": "acpmux tests: bg_tasks fixtures wait without a sleep loop (#82277)"
+    },
+    {
+      "sha": "05eada5d3e7985f7ed8072a78c13332a59753e92",
+      "mergedAt": "2026-12-13T13:28:01Z",
+      "subject": "acpmux: an inbox past its bound lets go of answered notices' messages, read or not (#82187)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T14:18:29Z",
+    "snapshot_id": "sh-510448f4266241679a140f60eb00a79d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49119246034): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7a59266dafb6b27833bfcddb5bcd2fd798f67cc6",
+    "image": "cloud-native-auto-d96292dd-49119246034-1",
+    "revision": "ci-49119246034-1",
+    "at": "2026-12-13T14:18:29Z"
+  },
+  "rolled_back": false
+}
