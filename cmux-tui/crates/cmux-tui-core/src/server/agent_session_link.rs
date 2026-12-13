@@ -47,11 +47,6 @@ mod phone_lane_tests;
 #[path = "agent_session_link_tests.rs"]
 mod tests;
 
-/// Declared on a paired phone's daemon lane: links this daemon opens to acpmux for that
-/// connection's agent verbs name the phone ([`AcpmuxSocket::for_client`]). Defined in the
-/// connection registry, which every platform builds and which reads it on Windows too.
-pub use crate::server::client_registry::PHONE_LANE_CAPABILITY;
-
 /// acpmux's first line naming the phone a link serves (acpmux `server/phone_lane.rs`).
 const PHONE_LANE_METHOD: &str = "_acpmux/phone_lane";
 
@@ -77,6 +72,8 @@ impl AcpmuxSocket {
 
     /// The link for `client`'s requests: a paired phone's daemon lane
     /// ([`PHONE_LANE_CAPABILITY`]) names its phone, any other client none.
+    ///
+    /// [`PHONE_LANE_CAPABILITY`]: crate::server::client_registry::PHONE_LANE_CAPABILITY
     pub(crate) fn for_client(mux: &crate::mux::Mux, client: u64, path: PathBuf) -> Self {
         Self { path, phone: mux.control_clients().phone_lane_device(client) }
     }
