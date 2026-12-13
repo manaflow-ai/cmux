@@ -115,14 +115,16 @@ test("a failed install keeps its retry and routes its setup guide through the ho
       loaded: true,
       signingIn: null,
       signInFailed: false,
-      rows: [{
-        id: "codex",
-        name: "Codex",
-        auth: "signedOut",
-        offersSignIn: false,
-        icon: null,
-        install: { state: "failed", message: "Installer exited", vendorURL: guide },
-      }],
+      rows: [
+        {
+          id: "codex",
+          name: "Codex",
+          auth: "signedOut",
+          offersSignIn: false,
+          icon: null,
+          install: { state: "failed", message: "Installer exited", vendorURL: guide },
+        },
+      ],
     },
   });
   const row = root.querySelector<HTMLElement>('.onb-agent[data-agent="codex"]')!;

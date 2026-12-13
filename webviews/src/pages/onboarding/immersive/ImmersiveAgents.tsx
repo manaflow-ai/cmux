@@ -97,9 +97,7 @@ function legacyState(agents: ImmersiveAgentItem[], loaded: boolean): AgentsState
       auth: agent.signedIn ? "signedIn" : "signedOut",
       offersSignIn: agent.installed && !agent.signedIn,
       icon: agent.icon ? { src: agent.icon, template: false } : null,
-      install: agent.installed
-        ? undefined
-        : { state: agent.installState ?? "idle", message: agent.installMessage },
+      install: agent.installed ? undefined : { state: agent.installState ?? "idle", message: agent.installMessage },
     })),
     loaded,
     signingIn: null,
@@ -124,10 +122,14 @@ export function ImmersiveAgentsList({
     return snapshot ? { ...snapshot, rows: curateAgents(snapshot.rows) } : null;
   }, [input, agentsLoaded]);
   const store = useMemo(() => new OnboardingStore(client), [client]);
-  const readiness = useOnboardingReadiness(store, { agents, signInAccounts, signInReadiness }, {
-    onInlineSignInChange,
-    preferAgentAuth: true,
-  });
+  const readiness = useOnboardingReadiness(
+    store,
+    { agents, signInAccounts, signInReadiness },
+    {
+      onInlineSignInChange,
+      preferAgentAuth: true,
+    },
+  );
   const context = useMemo(() => ({ strings, store }), [strings, store]);
 
   useEffect(() => {

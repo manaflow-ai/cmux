@@ -64,7 +64,8 @@ export function readinessRows(
     }
     const agent = agentFor(state, family);
     if (agent?.install?.state === "installing") return { family, state: "installing" };
-    if (provider.state === "ready" || (preferAgentAuth && agent?.auth === "signedIn")) return { family, state: "ready", account: shown };
+    if (provider.state === "ready" || (preferAgentAuth && agent?.auth === "signedIn"))
+      return { family, state: "ready", account: shown };
     // Installed is the agents list's (acpmux's discovery, the model picker's list): a listed agent is never
     // offered Install (Leo: "i saw "install" for claude and codex and it was a bit weird since they were
     // already installed").
@@ -77,7 +78,10 @@ export function readinessRows(
 export function useOnboardingReadiness(
   store: OnboardingStore,
   state: ReadinessState | null,
-  { onInlineSignInChange, preferAgentAuth }: {
+  {
+    onInlineSignInChange,
+    preferAgentAuth,
+  }: {
     onInlineSignInChange?: (active: boolean) => void;
     preferAgentAuth?: boolean;
   } = {},

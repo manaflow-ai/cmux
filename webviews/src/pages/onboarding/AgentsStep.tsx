@@ -80,9 +80,11 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
         )
       }
       name={row.name}
-      detail={install?.state === "failed"
-        ? strings.t("onboarding.imm.agents.status.failed")
-        : agentDetail(strings, { ...row, problem: undefined })}
+      detail={
+        install?.state === "failed"
+          ? strings.t("onboarding.imm.agents.status.failed")
+          : agentDetail(strings, { ...row, problem: undefined })
+      }
       failed={failed}
       // tooltip-allow: a failed install's reason shows nowhere else.
       failedTitle={install?.message ?? row.problem ?? undefined}
@@ -132,9 +134,8 @@ function ReadinessListRow({
     strings.t(READINESS_ACTION_KEY[key]),
   );
   const signing = ready.state === "signingIn";
-  const card = signing || (look === "compact" && ready.family === "codex" && ready.state === "ready")
-    ? ready.view
-    : undefined;
+  const card =
+    signing || (look === "compact" && ready.family === "codex" && ready.state === "ready") ? ready.view : undefined;
   return (
     <RowShell
       look={look}
