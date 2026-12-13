@@ -236,7 +236,9 @@ impl LocalStore {
         grown: &mut bool,
     ) -> Result<()> {
         loop {
+            let t0 = std::time::Instant::now();
             let (seg, rotated) = self.segment_for(id)?;
+            super::journal_store::add_phase(8, u64::try_from(t0.elapsed().as_nanos()).unwrap_or(0));
             if rotated.is_some() {
                 *filled = rotated;
             }

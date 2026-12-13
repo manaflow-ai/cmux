@@ -1487,7 +1487,7 @@ impl Store for JournalStore {
     }
 }
 
-thread_local! { static PHASES: std::cell::RefCell<[u64; 8]> = const { std::cell::RefCell::new([0; 8]) }; }
+thread_local! { static PHASES: std::cell::RefCell<[u64; 9]> = const { std::cell::RefCell::new([0; 9]) }; }
 fn phase(i: usize, t: &mut std::time::Instant) {
     let now = std::time::Instant::now();
     let ns = u64::try_from(now.duration_since(*t).as_nanos()).unwrap_or(u64::MAX);
@@ -1495,6 +1495,11 @@ fn phase(i: usize, t: &mut std::time::Instant) {
     *t = now;
 }
 /// Experiment: this thread's append phase totals, reset.
-pub(crate) fn take_phases() -> [u64; 8] {
+pub(crate) fn take_phases() -> [u64; 9] {
     PHASES.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
+/// Experiment: add `ns` to phase `i` of this thread.
+pub(crate) fn add_phase(i: usize, ns: u64) {
+    PHASES.with(|p| p.borrow_mut()[i] += ns);
 }

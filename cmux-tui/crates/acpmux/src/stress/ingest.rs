@@ -128,10 +128,10 @@ fn run(writers: usize, shared: bool) -> Run {
             })
         })
         .collect();
-    let mut sum = [0u64; 8];
+    let mut sum = [0u64; 9];
     for t in threads {
         let p = t.join().unwrap();
-        for i in 0..8 {
+        for i in 0..9 {
             sum[i] += p[i];
         }
     }
@@ -141,7 +141,7 @@ fn run(writers: usize, shared: bool) -> Run {
         .map(|ns| format!("{:.0}", *ns as f64 / (writers as f64 * PER_WRITER as f64)))
         .collect();
     eprintln!(
-        "PHASES shared={shared} writers={writers} ns/append chat,rw,reserve,line,jappend,order_wait,order_body,touched: {}",
+        "PHASES shared={shared} writers={writers} ns/append chat,rw,reserve,line,jappend,order_wait,order_body,touched,segfor(in line): {}",
         per.join(",")
     );
     stop.store(true, Ordering::Relaxed);
