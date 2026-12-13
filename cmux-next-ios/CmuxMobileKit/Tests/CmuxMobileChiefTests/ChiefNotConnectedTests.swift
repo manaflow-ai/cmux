@@ -6,8 +6,8 @@ import Testing
 /// Aziz, 2026-12-13: with no connection to the Mac, Chief shows what the phone keeps of the
 /// conversation, and "if nothing on disks exists show a pretty looking content unavailable banner
 /// indicating the connection isnt there". ``ChiefSession/notConnected`` is that state: set only
-/// when nothing is kept, nothing waits to send, no link is opening and nothing else explains the
-/// missing Chief. Before, such a conversation showed its first-load spinner without end.
+/// when nothing is kept, nothing shows in the transcript, no link is opening and nothing else
+/// explains the missing Chief. Before, such a conversation showed its first-load spinner without end.
 @MainActor
 @Suite struct ChiefNotConnectedTests {
     static func cache() -> ConversationTranscriptCache {
@@ -53,10 +53,9 @@ import Testing
         session.status = nil
         #expect(session.notConnected != nil)
 
-        // A message written meanwhile shows in the conversation: nothing covers it.
-        session.store.send(text: "Are you there?")
-        #expect(!session.store.messages.isEmpty)
-        #expect(session.notConnected == nil)
+        // The phone never met this Chief, so it knows no sender for a message: Send keeps the
+        // draft and says "Not sent" (the screen's own alert), and the state stays.
+        #expect(!session.acceptsSendsNow)
     }
 
     @Test func aMacWithNoNameReadsYourMac() async throws {

@@ -227,7 +227,7 @@ struct ChiefBarTrailing: UIViewRepresentable {
     /// The root's top toast shows: it says why Chief is not answering, so the header's
     /// "Connecting…" line stays off (one thing said once).
     @ObservationIgnored var toastShows = false {
-        didSet { container?.conversation.connectionStatusHidden = toastShows }
+        didSet { container?.toastSaysWhy = toastShows }
     }
 }
 
@@ -323,7 +323,7 @@ struct ChiefConversationController: UIViewControllerRepresentable {
         container.root = root
         container.screenLink = link
         link.container = container
-        conversation.connectionStatusHidden = root != nil && link.toastShows
+        container.toastSaysWhy = root != nil && link.toastShows
         configure(conversation)
         #if DEBUG
         ChiefDemoHook.shared.controller = conversation
@@ -583,10 +583,23 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         guard state != notConnectedShown else { return }
         notConnectedShown = state
         conversation.unavailableContent = state?.configuration
+        updateConnectionStatusHidden()
     }
 
     /// What ``updateNotConnected()`` last applied.
     private var notConnectedShown: ChiefNotConnected?
+
+    /// The root's top toast says why Chief is not answering (``ChiefScreenLink/toastShows``).
+    var toastSaysWhy = false {
+        didSet { updateConnectionStatusHidden() }
+    }
+
+    /// The header's "Connecting…" line stays off while the screen says why Chief is not there
+    /// somewhere else: the root's toast, or "Not Connected" in the conversation's place (the
+    /// header would say the opposite of it). One thing said once.
+    private func updateConnectionStatusHidden() {
+        conversation.connectionStatusHidden = toastSaysWhy || notConnectedShown != nil
+    }
 
     /// With the Mac offline (the Mac Chief on its cloud copy), the bar's Ask
     /// Cloud Chief hands the composer's text, or my newest message, to the

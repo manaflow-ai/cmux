@@ -33,6 +33,8 @@ public struct ChiefNotConnected: Equatable, Sendable {
 
     /// A Mac with a warning badge.
     public static let symbol = "desktopcomputer.trianglebadge.exclamationmark"
+    /// How tall the symbol gets at most, in points (it is about 48 at the default text size).
+    public static let symbolMaxHeight: CGFloat = 72
 
     #if canImport(UIKit)
     /// The system's empty-content look: the symbol, the title and one line on what brings the
@@ -40,6 +42,9 @@ public struct ChiefNotConnected: Equatable, Sendable {
     @MainActor public var configuration: UIContentUnavailableConfiguration {
         var configuration = UIContentUnavailableConfiguration.empty()
         configuration.image = UIImage(systemName: Self.symbol)
+        // The symbol grows with the text size up to here: at the accessibility sizes the room is
+        // the words' (the view scrolls when they need more than there is).
+        configuration.imageProperties.maximumSize = CGSize(width: 0, height: Self.symbolMaxHeight)
         configuration.text = title
         configuration.secondaryText = message
         configuration.background = .clear()
