@@ -293,3 +293,53 @@ async fn a_watch_on_a_short_chat_reads_it_whole() {
     collect(&hub, &mut watch, &session.id).await.unwrap();
     assert!(!watch.cursors[&session.id].jumped);
 }
+
+/// Review of #77937: a single running turn longer than `LAST_TURN_SCAN`, whose only matching
+/// reply text came before the window, armed mid-turn and finished without repeating it. A
+/// running turn's start is known (`TurnInfo::turn_seq`), so the seed reads all of it: the watch
+/// wakes on the `replyStart` match exactly as one that read the chat from seq 0 does.
+#[tokio::test]
+async fn a_running_turn_longer_than_the_window_keeps_its_earlier_match() {
+    let wake = |from_zero: bool| async move {
+        let (hub, session, mut watch) = final_watch();
+        hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
+        let turn_seq = session.meta.lock().unwrap().last_seq;
+        said(&hub, &session, "FINAL: the report, said once");
+        for _ in 0..2 * LAST_TURN_SCAN {
+            hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+        }
+        let mut turn =
+            crate::hub::TurnInfo::prompted("test", "work", "t1", "p1", crate::hub::Control::Local);
+        turn.turn_seq = turn_seq;
+        *session.turn.lock().unwrap() = Some(turn);
+        let cursor = seed(&hub, &session.id, None);
+        if !from_zero {
+            assert_eq!(cursor.seq, turn_seq - 1, "the seed skipped the running turn's start");
+        }
+        let cursor = if from_zero { Cursor { seq: 0, ..cursor } } else { cursor };
+        watch.cursors.insert(session.id.clone(), cursor);
+        let mut found = Vec::new();
+        for _ in 0..64 {
+            let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
+            found.extend(rows);
+            if !more {
+                break;
+            }
+        }
+        assert!(found.is_empty(), "the turn has not ended yet: {found:?}");
+        *session.turn.lock().unwrap() = None;
+        hub.append(&session, "mux", "turn_result", json!({"turnId": "t1", "status": "completed"}));
+        for _ in 0..64 {
+            let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
+            found.extend(rows);
+            if !more {
+                break;
+            }
+        }
+        found
+    };
+    let bounded = wake(false).await;
+    let unbounded = wake(true).await;
+    assert_eq!(bounded.len(), 1, "the earlier FINAL reply was lost: {bounded:?}");
+    assert_eq!(bounded, unbounded);
+}

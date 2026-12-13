@@ -147,8 +147,18 @@ pub fn seed(hub: &Hub, key: &str, _pattern: Option<&str>) -> Cursor {
     let seq = hub
         .resolve(key)
         .map(|local| {
-            let last = local.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq;
-            last_turn_start(hub, &local.id, last)
+            // A running turn's start is known: read all of it, however long, so its earlier
+            // reply chunks (`matchIn: turn`, `replyStart`) and a pending permission are seen
+            // exactly as an unbounded look back saw them; only an ended turn is looked for.
+            let running =
+                local.turn.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|t| t.turn_seq);
+            match running {
+                Some(turn_seq) if turn_seq > 0 => turn_seq - 1,
+                _ => {
+                    let last = local.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq;
+                    last_turn_start(hub, &local.id, last)
+                }
+            }
         })
         .unwrap_or(0);
     Cursor { seq, initial: Some(s), await_fresh, ..Default::default() }
