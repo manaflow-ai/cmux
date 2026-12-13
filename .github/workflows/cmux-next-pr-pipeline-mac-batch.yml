@@ -44,11 +44,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.only == '' || inputs.only == 'mac') && github.repository == 'manaflow-ai/cmux' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pr-pipeline-mac-batch
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   mac:
     name: mac
@@ -99,6 +99,10 @@ jobs:
           else
             echo "::notice::No window base to diff ('$BASE'): every step runs."
           fi
+      # A reused workspace keeps what earlier jobs left untracked; the ignored builds stay. This runs before the lay:
+      # a clean after it deletes every file the ci-stable overlay adds (tests/test_ci_overlay_not_cleaned.py).
+      - name: Drop untracked leftovers (self-hosted reused workspace)
+        run: git clean -ffd
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -118,9 +122,7 @@ jobs:
         run: python3 -I scripts/ci/mac_tiers.py route --github-output "$GITHUB_OUTPUT"
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         if: steps.tiers.outputs.fast_tier == 'true'
-        run: |
-          scripts/ci/reset-stale-submodules.sh
-          git clean -ffd
+        run: scripts/ci/reset-stale-submodules.sh
       # The fast tier's tests can start acpmux daemons: they get a home of this job's own.
       - name: Give this job its own acpmux home
         if: steps.tiers.outputs.fast_tier == 'true'

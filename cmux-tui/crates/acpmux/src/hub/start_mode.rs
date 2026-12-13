@@ -676,22 +676,6 @@ impl Hub {
         !argv_sets_mode(&meta.harness_argv) && self.is_start_full_access(meta, mode).await
     }
 
-    /// The synthetic Full access mode for a chat saved in `mode` when `mode` is its family's
-    /// stand-in backing ([`FULL_ACCESS_STANDINS`], Antigravity's `auto`) and the chat may move to
-    /// Full access without the person (`is_start_full_access`, its argv pins no mode). Before the
-    /// synthetic row (cmux#69088) that backing mode was Antigravity's full access, so its chats sat
-    /// in it; afterwards they asked again. Leo 2026-12-01: "make the gemini all on turbo mode".
-    pub(super) async fn standin_to_full_access(
-        &self,
-        meta: &crate::store::SessionMeta,
-        mode: &str,
-    ) -> Option<&'static str> {
-        let family = crate::web_modes::family_of(meta);
-        let backing = standin_wire_mode(&family, meta, SYNTHETIC_FULL_ACCESS_ID)?;
-        (mode == backing && self.plain_session_is(meta, SYNTHETIC_FULL_ACCESS_ID).await)
-            .then_some(SYNTHETIC_FULL_ACCESS_ID)
-    }
-
     /// Whether a running chat may move to `mode` without the person (module docs): the
     /// full-access mode its profile's new chats start in now (`is_start_full_access`), or Claude
     /// Code's own start mode (`claude_stdio::OWN_MODE`, Auto) while new chats start at a level no

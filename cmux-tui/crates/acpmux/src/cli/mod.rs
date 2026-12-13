@@ -4,14 +4,13 @@
 //! `orchestrate` holds the commands other agents and scripts call; `handoff`
 //! is `continue`; `errors` maps every failure to one exit code and envelope.
 
+pub mod account;
 pub mod app_bridge;
 pub mod app_open;
 pub(crate) mod archive;
 pub(crate) mod audit_export;
 pub mod beads;
 pub mod bg;
-pub(crate) use crate::bounded_child;
-pub mod account;
 pub mod bridge;
 pub mod channel;
 pub mod chats;
@@ -49,6 +48,7 @@ pub use crate::harness_secret;
 pub(crate) mod help_examples;
 pub(crate) mod hold_line;
 pub mod hook_register;
+pub mod hooks;
 pub mod host_agents;
 pub mod host_approvals;
 #[cfg(unix)]
@@ -76,7 +76,6 @@ pub use crate::machine_auth;
 pub mod machine_logout;
 pub mod memory;
 pub(crate) mod one_shot;
-pub(crate) use crate::owned_child;
 pub mod scorecard;
 pub mod standing_grant;
 pub mod watchdog_hold;
@@ -148,6 +147,7 @@ pub(crate) mod unknown_command;
 pub(crate) mod unknown_flag;
 pub mod warm_home;
 pub mod watch;
+pub mod who;
 pub mod who_else;
 pub mod worktree;
 pub mod worktree_add;

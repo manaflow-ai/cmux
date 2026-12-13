@@ -1,4 +1,5 @@
 import { isDefaultChoice } from "./defaultChoice";
+import { isFastModeOption, isEffortOption } from "./heldOptions";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
@@ -10,7 +11,6 @@ import { replacedFrom } from "./sessionIndex";
 import { agentKey } from "../shared/agentKey";
 import { agentBrand } from "../shared/agentBrands.generated";
 import type { SearchWords } from "./modelQuery";
-import { isFastModeOption } from "./heldOptions";
 
 // The composer's model catalog as data (decision M2; contract .cmux-scratch/nx-model-catalog/
 // CONTRACT.md). Three layers meet here: the cmux catalog (the server's projection of the public
@@ -1140,9 +1140,7 @@ function isIconFile(icon: string): boolean {
 
 /** The session's own effort and fast options are the truth for the model it runs. */
 function withLiveOptions(model: PickerModel, options: ConfigOptions, harnessFamily: string): PickerModel {
-  const effort = options.find(
-    (option) => option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort",
-  );
+  const effort = options.find(isEffortOption);
   const offered = effort?.options
     ?.map((choice) => choice.value)
     .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));

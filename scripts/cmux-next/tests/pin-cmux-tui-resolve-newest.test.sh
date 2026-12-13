@@ -20,7 +20,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -140,6 +140,23 @@ git_q clone --depth 1 "file://$src" "$TMP/shallow"
 status=0
 out=$(cd "$TMP/shallow" && env -u GITHUB_STEP_SUMMARY PATH="$TMP/bin:$PATH" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published 2>"$TMP/err") || status=$?
 [[ "$status" == 0 ]] && grep -qx "commit=$published" < <(printf '%s\n' "$out") || fail "a shallow checkout must deepen and resolve $published (exit $status):" "$out" "$(cat "$TMP/err")"
+
+# A verified tip in a shallow checkout must resolve without deepening. The
+# old resolver fetched the whole search window even when HEAD was published.
+publish "$tip" ""
+git_q clone --depth 1 "file://$src" "$TMP/shallow-tip"
+status=0
+out=$(cd "$TMP/shallow-tip" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT PATH="$TMP/bin:$PATH" CMUX_TUI_TREE_SEARCH_COMMITS=300 \
+  bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published 2>"$TMP/err") || status=$?
+[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") \
+  && grep -qx "behind=0" < <(printf '%s\n' "$out") \
+  || fail "the shallow tip's verified tree must resolve (exit $status):" "$out" "$(cat "$TMP/err")"
+[[ "$(git -C "$TMP/shallow-tip" rev-parse --is-shallow-repository)" == true ]] \
+  && [[ "$(git -C "$TMP/shallow-tip" rev-list --count HEAD)" == 1 ]] \
+  || fail "the verified tip must not deepen the shallow checkout"
+# Keep the later stale/fallback cases on their original publication fixture.
+rm -rf "$cdn/tree/$(key "$tip")" "$cdn/$tip"
+
 # Never ship a stale build: a newest published tree more than
 # CMUX_TUI_TREE_MAX_AGE_HOURS (default 24) behind the tip fails the nightly.
 echo app2 > "$src/App.swift"; git_q -C "$src" add -A

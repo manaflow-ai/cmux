@@ -2,6 +2,24 @@
 // The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
 import type { StringKey } from "./i18n";
+import { OPEN_CODE_ASK, OPEN_CODE_FULL } from "./openCodePolicy";
+
+/** Composer-only OpenCode permission rows. OpenCode's ACP session has no native mode list;
+ * these ids are translated by the host into its enforcement policy. */
+export const OPENCODE_ACCESS_ROWS: readonly HarnessModeRow[] = [
+  {
+    id: OPEN_CODE_ASK,
+    name: "Ask for approval",
+    description: "Ask when OpenCode requests permission",
+    icon: "hand",
+  },
+  {
+    id: OPEN_CODE_FULL,
+    name: "Full access",
+    description: "Automatically approve OpenCode requests in this chat",
+    icon: "shield-alert",
+  },
+];
 
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
 
