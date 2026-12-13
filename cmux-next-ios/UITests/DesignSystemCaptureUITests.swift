@@ -80,4 +80,18 @@ final class DesignSystemCaptureUITests: UIStateCaptureCase {
             chat.terminate()
         }
     }
+
+    /// Settings' version footer in both brands: scrolled to the list's real end (a swipe settles it
+    /// above the tab bar; the `settings-bottom` demo's jump leaves it under the bar).
+    @MainActor
+    func testSettingsFooter() {
+        capture(["today", "prompt"].map { value in
+            Scene(group: "Design system \(value)", id: "settings-footer",
+                  args: ["-cmux-mobile-demo", "settings-bottom"] + Self.brand(value), settle: 6) { app in
+                app.swipeUp(velocity: .slow)
+                C.pause(1.5)
+                return nil
+            }
+        })
+    }
 }
