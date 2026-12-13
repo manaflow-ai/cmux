@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""cmux-tui release builds use thin LTO and one codegen unit.
+"""cmux-tui release builds default to thin LTO and parallel codegen.
 
-Every cmux-tui tree build compiles this profile, and NEXT nightly waits on the
-tree. Leo chose thin over fat on 2026-11-14 ("yes"): on one fleet Mac the
-shipped aarch64-apple-darwin build took 653 s against 871 s, for a stripped
-binary 16.8 MB larger (116.5 -> 133.3 MB). Thin LTO with 16 codegen units made
-it 24% larger in #27830, so cmux-tui, cmux-tui-core and acpmux keep one unit.
+NEXT nightly waits on the cmux-tui tree. The shipped tree recipe pins the four
+largest crates at 16 units. Direct builds use the same settings from Cargo.toml.
 
 The build workflow's `lto: fat` input means "the Cargo.toml release profile".
 Only cmux-machine-channel.yml's build-x86_64 and build-aarch64 pass `lto: thin`
@@ -39,23 +36,30 @@ from pathlib import Path
 from workflow_jobs import without_ci_infra_overlay
 
 ROOT = Path(__file__).resolve().parents[1]
-HEAVY_CRATES = ("cmux-tui", "cmux-tui-core", "acpmux")
+HEAVY_CRATES = ("cmux-tui", "cmux-tui-lib", "cmux-tui-core", "acpmux")
 
 
 class CmuxTuiReleaseProfileTest(unittest.TestCase):
     def setUp(self):
         manifest = tomllib.loads((ROOT / "cmux-tui/Cargo.toml").read_text(encoding="utf-8"))
-        self.release = manifest["profile"]["release"]
+        self.profiles = manifest["profile"]
+        self.release = self.profiles["release"]
 
     def test_release_profile_uses_thin_lto(self):
         self.assertEqual(self.release.get("lto"), "thin")
-        self.assertEqual(self.release.get("codegen-units"), 1)
+        self.assertEqual(self.release.get("codegen-units"), 16)
 
-    def test_heavy_crates_get_one_codegen_unit(self):
+    def test_package_overrides_preserve_parallel_codegen(self):
         packages = self.release.get("package", {})
-        for crate in HEAVY_CRATES:
+        for crate, settings in packages.items():
             with self.subTest(crate=crate):
-                self.assertEqual(packages.get(crate, {}).get("codegen-units"), 1)
+                self.assertEqual(settings.get("codegen-units", self.release["codegen-units"]), 16)
+
+    def test_stable_profile_explicitly_opts_in_to_size(self):
+        stable = self.profiles["release-stable"]
+        self.assertEqual(stable.get("inherits"), "release")
+        self.assertEqual(stable.get("lto"), "fat")
+        self.assertEqual(stable.get("codegen-units"), 1)
 
     def test_heavy_crates_are_workspace_packages(self):
         # A renamed crate would leave its override silently matching nothing.
@@ -226,10 +230,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
 
 
 class NightlyReleaseProfileTest(unittest.TestCase):
-    """Off main and rc/** the shipped legs build `nightly`: 16 codegen units for the four giant crates, thin LTO kept.
-
-    Leo, 2026-12-01: "cant we get builds faster too?" Under the release profile the acpmux lib is one rustc
-    thread: 824 of a cold build's 867 s on a 128-thread host (scripts/ci/cmux-tui-release-profile.sh)."""
+    """Shipped legs pin the four largest crates to 16 codegen units and keep thin LTO."""
 
     SCRIPT = ROOT / "scripts/ci/cmux-tui-release-profile.sh"
 
@@ -244,18 +245,12 @@ class NightlyReleaseProfileTest(unittest.TestCase):
     def test_nightly_splits_every_giant_package_and_keeps_thin_lto(self):
         rc, lines = self.args("nightly")
         self.assertEqual(rc, 0)
-        manifest = tomllib.loads((ROOT / "cmux-tui/Cargo.toml").read_text(encoding="utf-8"))
-        one_unit = sorted(name for name, entry in manifest["profile"]["release"]["package"].items()
-                          if entry.get("codegen-units") == 1)
-        self.assertEqual(one_unit, sorted(HEAVY_CRATES))
-        # cmux-tui-lib is the `cmux_tui` library, nearly all of cmux-tui's code: its own package, which the
-        # cmux-tui entry does not reach, so it compiles at the profile's one unit.
-        split = sorted(one_unit + ["cmux-tui-lib"])
+        # cmux-tui-lib is the `cmux_tui` library and has its own package name.
         lib = tomllib.loads((ROOT / "cmux-tui/crates/cmux-tui-lib/Cargo.toml").read_text(encoding="utf-8"))
         self.assertEqual((lib["package"]["name"], lib["lib"]["name"]), ("cmux-tui-lib", "cmux_tui"))
         argv, quoted = lines[:-1], lines[-1]
-        self.assertEqual(argv[0::2], ["--config"] * len(split))
-        self.assertEqual(sorted(argv[1::2]), sorted(f"profile.release.package.{name}.codegen-units=16" for name in split))
+        self.assertEqual(argv[0::2], ["--config"] * len(HEAVY_CRATES))
+        self.assertEqual(sorted(argv[1::2]), sorted(f"profile.release.package.{name}.codegen-units=16" for name in HEAVY_CRATES))
         self.assertNotIn("lto", quoted)
         # The quoted string is the same arguments once bash evaluates it (cargo-groups.sh group commands).
         again = subprocess.run(["bash", "-c", f"printf '%s\\n' {quoted[len('ARGS='):]}"], capture_output=True, text=True)
@@ -302,11 +297,18 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
+        self.assertEqual(sorted(calls), [
+            "build", "build-darwin-fallback", "build-darwin-fallback-intel", "build-intel",
+            "build-linux", "build-linux-retry", "build-windows",
+        ])
         keyed = profiles()
         # A fallback or retry builds the targets its plan found missing, under the same profile.
-        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
-                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
+        planned_targets = {
+            "build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+            "build-darwin-fallback-intel": "${{ needs.darwin-fallback-plan-intel.outputs.target_set }}",
+            "build-intel": "macos-x86_64",
+            "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}",
+        }
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
