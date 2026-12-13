@@ -19,7 +19,7 @@ import { checkReasons, type Play, type PlayChecks, type PlayTarget } from "./pla
 import { armIds, validateExperiments, type Experiment } from "../experiments/experiment";
 import { validateTunables, type Tunable } from "../experiments/tunable";
 import { optionAccepts, validateOptions, type GalleryOption } from "./options";
-import type { MockOptions } from "../pages/settings/mockProvider";
+import type { MockOptions, MockWorktreeProject } from "../pages/settings/mockProvider";
 import type { MockEndpoint } from "../pages/settings/mockAgents";
 import type { BranchPickerGroup } from "../diff/generated/protocol";
 import type { SourceOption } from "../toolbar-model";
@@ -63,6 +63,8 @@ export type SettingsPageVariant = VariantBase & {
   accounts?: AccountsState;
   /** Settings > Projects & Setup: the account's Cloud environments the platform lists. */
   environments?: CloudEnvironment[];
+  /** Settings > Projects & Setup: local project recipes the page can match to environments. */
+  worktreeProjects?: MockWorktreeProject[];
   /** Settings > Cloud > Default Image: the old `cmux.settings.environments.state` the Default Image editor reads. */
   legacyEnvironments?: CloudEnvironmentsState;
   /** The first `reads` legacy refreshes find the list unread (`legacyEnvironments` as given); the next serves `then`. */

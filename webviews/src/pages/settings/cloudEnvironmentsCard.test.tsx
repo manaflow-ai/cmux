@@ -235,6 +235,44 @@ test("a local project detail exposes its saved worktree setup beside Cloud envir
       worktree: { setup: "pnpm install", run: "bun dev --watch", include: ["config/local.json"] },
     },
   ]);
+
+  await click(local.querySelector<HTMLButtonElement>('[data-worktree="clear"]')!);
+  await settle();
+  expect(ops(page.provider, "cmux.settings.worktree.save")).toEqual([
+    {
+      path: "/Users/you/src/web",
+      worktree: { setup: "pnpm install", run: "bun dev --watch", include: ["config/local.json"] },
+    },
+    { path: "/Users/you/src/web", worktree: null },
+  ]);
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="setup"] textarea')!.value).toBe("");
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="include"] textarea')!.value).toBe("");
+  expect(local.querySelector('[data-worktree="clear"]')).toBeNull();
+  page.unmount();
+});
+
+test("a repo-linked environment does not attach a same-name project from another GitHub owner", async () => {
+  const page = await open((provider) => {
+    provider.cloudEnvironments.environments = [
+      { ...mockTeamEnvironment, repo: "acme/web" },
+      mockDefaultEnvironment,
+    ];
+    provider.worktreeProjects = [
+      {
+        path: "/Users/you/src/web",
+        name: "web",
+        repository: { setup: "bun install" },
+        saved: { setup: "pnpm install" },
+        files: [".cmux/worktree.toml"],
+        repo: { root: "/Users/you/src/web", top: "/Users/you/src/web", name: "web", github: "other/web" },
+      },
+    ];
+  });
+
+  await click(envRow(page.container, mockTeamEnvironment.id));
+  await settle();
+  expect(card(page.container).querySelector('[data-project-setup-part="local"]')).toBeNull();
+  expect(card(page.container).querySelector('[data-card="worktreeSetup"]')).toBeNull();
   page.unmount();
 });
 

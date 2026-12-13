@@ -103,18 +103,20 @@ export function WorktreeSetupCard({ embeddedProject }: { embeddedProject?: Workt
     };
   }, [embeddedProject, store]);
 
-  const project = embeddedProject ?? projects?.find((row) => row.path === path);
+  const project =
+    projects?.find((row) => row.path === path) ??
+    (projects === null && embeddedProject?.path === path ? embeddedProject : undefined);
   // The project's saved recipe from the list: the fallback when the recipe read fails.
   const listed = useRef<WorktreeRecipe | undefined>(undefined);
   listed.current = project?.saved;
   // Only the latest read lands (a quick project switch answers out of order).
   const reads = useRef(0);
   const load = useCallback(
-    async (folder: string) => {
+    async (folder: string, fallback: WorktreeRecipe | null | undefined = undefined) => {
       const read = ++reads.current;
       const result = await store.worktreeRecipe(folder);
       if (read !== reads.current) return;
-      const saved = result.recipe?.saved ?? listed.current ?? {};
+      const saved = result.recipe?.saved ?? (fallback === undefined ? listed.current : fallback) ?? {};
       setRecipe(result.recipe);
       setDraft(saved);
       setIncludeText((saved.include ?? []).join("\n"));
@@ -157,7 +159,7 @@ export function WorktreeSetupCard({ embeddedProject }: { embeddedProject?: Workt
           return worktree ? { ...rest, saved: worktree } : rest;
         }),
       );
-      await load(path);
+      await load(path, worktree);
     } finally {
       setBusy(false);
     }
