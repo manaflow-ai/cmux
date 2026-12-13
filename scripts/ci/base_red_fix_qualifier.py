@@ -249,16 +249,6 @@ _CACHE: dict[str, object] = {}
 # not count. Each pass judged about 50 pull requests from scratch on the shared GITHUB_TOKEN hour, about 150 reads
 # (run 48867937634: 88 check-run pages, 52 file lists, 50 pull requests), most of them unchanged since 15 min before.
 ETAG_DIR_ENV = "QUALIFIER_ETAG_DIR"
-# compare/A...B between two full commit shas never changes, so a kept answer is used without asking again (62 of
-# run 49157430878's 330 logged reads were compares).
-IMMUTABLE = re.compile(r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}(?:\?|$)")
-# The shared gh log cannot see a response's status, so it counts a free 304 as a call; the pass says what it cost.
-READS: dict[str, int] = {}
-
-
-def report_reads() -> None:
-    print("conditional reads: " + " ".join(f"{k}={READS.get(k, 0)}" for k in ("charged", "not_modified", "kept")),
-          file=sys.stderr)
 
 
 def gh_api(path: str, pace: float) -> object:
@@ -283,14 +273,6 @@ def conditional_get(path: str, store: Path) -> object:
     """GET `path`, sending the ETag a past pass kept in `store`; a 304 returns that pass's body."""
     key = hashlib.sha256(path.encode("utf-8")).hexdigest()
     tag_file, body_file = store / f"{key}.etag", store / f"{key}.json"
-    if IMMUTABLE.search(path) and body_file.is_file():
-        try:
-            value = json.loads(body_file.read_text(encoding="utf-8"))
-            os.utime(body_file)  # still in use: the workflow's age prune keeps it
-            READS["kept"] = READS.get("kept", 0) + 1
-            return value
-        except (OSError, ValueError):
-            pass  # unreadable: ask again below
     tag = tag_file.read_text(encoding="utf-8").strip() if tag_file.is_file() and body_file.is_file() else ""
     argv = ["gh", "api", "-i", *(["-H", f"If-None-Match: {tag}"] if tag else []), path]
     try:  # gh exits 1 on a 304, so the status line decides
@@ -304,16 +286,14 @@ def conditional_get(path: str, store: Path) -> object:
         try:
             value = json.loads(body_file.read_text(encoding="utf-8"))
             os.utime(body_file)  # still in use: the workflow's age prune keeps it
-            READS["not_modified"] = READS.get("not_modified", 0) + 1
             return value
         except (OSError, ValueError) as e:
             raise Unread(f"gh api {path}: 304 with an unreadable kept body: {e}") from e
     if done.returncode != 0 or status != "200":
         raise Unread(f"gh api {path}: {status or 'no status'} {(done.stderr or '').strip()[:200]}")
-    READS["charged"] = READS.get("charged", 0) + 1
     value = json.loads(body)
     etag = next((line.split(":", 1)[1].strip() for line in lines[1:] if line.lower().startswith("etag:")), "")
-    if etag or IMMUTABLE.search(path):
+    if etag:
         try:
             store.mkdir(parents=True, exist_ok=True)
             body_file.write_text(body, encoding="utf-8")
@@ -471,8 +451,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"#{v.pr} {'QUALIFIES' if v.qualifies else 'no'}: fixed {', '.join(v.fixed_jobs) or '-'}")
             for r in v.reasons:
                 print(f"  - {r}")
-    if os.environ.get(ETAG_DIR_ENV):
-        report_reads()
     return 0 if qualified else 2 if unread else 1
 
 
