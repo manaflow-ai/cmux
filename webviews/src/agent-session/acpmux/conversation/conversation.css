@@ -1675,7 +1675,7 @@ img.cv-user__image {
 /* The box (markdown-task-checkbox.css: max(14px, 0.875em)) plus an 8 px gap: 22 px at chat sizes,
    wider when a larger text size grows the box. */
 .cv-list > li.cv-task {
-  padding-left: max(22px, calc(0.875em + 8px));
+  padding-left: max(24px, calc(0.875em + 8px));
 }
 /* Adjacent lists (a task list after a numbered list) read as one list: no gap between. */
 .cv-list:has(+ .cv-list) {
@@ -8000,11 +8000,11 @@ a.cv-sha:focus-visible {
   height: 24px;
 }
 .acpmux-render-card-head .acpmux-render-card-run {
-  padding: 0 9px 0 8px;
-  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1) - 2px);
+  padding: 0 8px 0 8px;
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1) - 4px);
   background: color-mix(in srgb, var(--agent-text) 92%, transparent);
   color: var(--agent-on-accent, light-dark(#fff, #141413));
-  font-weight: 500;
+  font-weight: 600;
   box-shadow: none;
   transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out), transform var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
@@ -8016,7 +8016,7 @@ a.cv-sha:focus-visible {
   transform: scale(0.98);
 }
 .acpmux-render-card-head .acpmux-render-card-run > svg {
-  margin-left: 1px;
+  margin-left: 4px;
 }
 /* The head wraps by cardFit.css: its actions go under the title in a narrow card. */
 .acpmux-render-card-head.cv-fit-row {
@@ -8028,7 +8028,7 @@ a.cv-sha:focus-visible {
   overflow: hidden;
   color: var(--agent-text);
   font-size: calc(var(--cv-font-size) * 12.5 / 14);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }

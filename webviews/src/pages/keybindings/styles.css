@@ -317,7 +317,7 @@
 .keys-search-badge::before {
   content: "";
   width: 6px;
-  height: 6px;
+  height: 12px;
   border-radius: var(--ds-radius-full);
   background: var(--keys-warning);
   flex-shrink: 0;

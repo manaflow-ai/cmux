@@ -583,15 +583,15 @@
 .acpmux-stage[data-shell-card] > .acpmux-header[data-shell-card] {
   position: relative;
   z-index: var(--layer-sticky);
-  padding: 0 var(--cmux-card-header-inset, 10px);
+  padding: 0 var(--cmux-card-header-inset, 8px);
   background: transparent;
   pointer-events: none;
 }
 .acpmux-stage[data-shell-card]:not(:has(> [data-enter="top"], > .acpmux-checkpoint-review)) > .acpmux-scroll {
-  margin-top: calc(-1 * var(--acpmux-header-height, 34px));
+  margin-top: calc(-1 * var(--acpmux-header-height, 32px));
 }
 .acpmux-stage[data-shell-card] > .acpmux-scroll :is(.acpmux-find, .acpmux-minimap) {
-  top: var(--acpmux-header-height, 34px);
+  top: var(--acpmux-header-height, 32px);
 }
 .acpmux-header[data-shell-card] .acpmux-header-status-content {
   pointer-events: auto;
@@ -599,9 +599,9 @@
 /* Keep identical padding at rest and when scrolled so lifting the floating corner pill shifts no icon. */
 .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
   margin-inline-start: auto;
-  margin-inline-end: -3px;
-  padding: 2px 3px;
-  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 3px);
+  margin-inline-end: -4px;
+  padding: 4px 4px;
+  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 4px);
   pointer-events: auto;
   background: transparent;
   box-shadow: none;
