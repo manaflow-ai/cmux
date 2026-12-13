@@ -642,6 +642,93 @@ pub fn subagent_stopped(home: &std::path::Path, session: &str, input: &Value) {
     crate::subagent_call::end_agent(home, session, agent);
 }
 
+/// How often one subagent's stop is held for its own running tasks ([`subagent_stop_hold`]);
+/// past that its stop goes through, so a subagent that will not wait is never kept.
+const STOP_HOLDS: u32 = 3;
+/// The file in the subagent's notice folder (`subagent_notice.rs`) that counts its held stops.
+const STOP_HOLDS_FILE: &str = "stop-holds";
+
+/// A subagent's `SubagentStop` while a background task it started with `notify` still runs.
+/// Claude Code keeps a subagent whose own background shell runs and brings it that shell's end,
+/// but [`decide`] moved the shell into a daemon task, so Claude Code saw none and let the
+/// subagent end. The task's end then went to the lead (`hub/bg_notify.rs`: "This task end is
+/// for your ... subagent ..., which started the task and has ended"), which could only send it
+/// back to the subagent (`SendMessage`), whose next answer woke the lead again: three lead wakes
+/// for one result. On one coordinator's machine in a day, about a quarter of its lead's wakes
+/// were such ends, and the lead's first call after most of them was `SendMessage`. Held here
+/// (`decision: block`), the subagent waits for the
+/// end itself (`run_wait`), so its lead wakes once, for its last answer, which carries the
+/// outcome. At most [`STOP_HOLDS`] times per subagent; never a lead's own stop (no `agent_id`).
+pub fn subagent_stop_hold(home: &std::path::Path, session: &str, input: &Value) -> Option<Value> {
+    let agent = input.get("agent_id").and_then(Value::as_str)?;
+    let dir = crate::subagent_notice::agent_dir(home, session, agent)?;
+    let running = subagent_running_tasks(home, session, agent);
+    let first = running.first()?.0.clone();
+    let file = dir.join(STOP_HOLDS_FILE);
+    let held: u32 =
+        std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    if held >= STOP_HOLDS {
+        return None;
+    }
+    // A hold that cannot be counted is not made: it could be made forever.
+    crate::home_fs::create_dir_all(&dir, 0o700).ok()?;
+    crate::home_fs::write(&file, (held + 1).to_string().as_bytes()).ok()?;
+    let list: Vec<String> = running.iter().map(|(id, label)| format!("`{id}` ({label})")).collect();
+    let (them, run) = if running.len() == 1 { ("its", "runs") } else { ("their", "run") };
+    let reason = format!(
+        "Not done yet: the background task you started still {run}: {}. Once you end, {them} \
+end goes to your lead, who can only send it back to you. Wait for it here: call the acpmux \
+`run_wait` tool with id `{first}` (it answers when the task ends, or after up to 1800 s: then \
+call it again). Then act on the outcome and end with your whole report, the outcome included: \
+your last message is all your lead reads. A task meant to outlive you: stop it with `bg_stop`, \
+or end again (hold {} of {STOP_HOLDS}).",
+        list.join(", "),
+        held + 1
+    );
+    Some(json!({"decision": "block", "reason": reason}))
+}
+
+/// The tasks subagent `agent` of chat `session` started with `notify` whose runner still holds
+/// its lock, oldest first, as `(id, label)`.
+fn subagent_running_tasks(
+    home: &std::path::Path,
+    session: &str,
+    agent: &str,
+) -> Vec<(String, String)> {
+    let dir = home.join("bg").join(session);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut tasks: Vec<(u64, String, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let record = crate::bg_run::read_record(&dir, name.strip_suffix(".json")?)?;
+            let mine = record.subagent.as_ref().and_then(|s| s.get("id")).and_then(Value::as_str)
+                == Some(agent);
+            (mine && record.notify && record.ended_at.is_none() && runner_live(&dir, &record.id))
+                .then(|| {
+                    let label =
+                        crate::bg_run::label(record.description.as_deref(), &record.command);
+                    (record.started_at, record.id, label)
+                })
+        })
+        .collect();
+    tasks.sort();
+    tasks.into_iter().map(|(_, id, label)| (id, label)).collect()
+}
+
+/// Whether task `id`'s runner surely runs: it holds its lock (`bg_run.rs`).
+#[cfg(unix)]
+fn runner_live(dir: &std::path::Path, id: &str) -> bool {
+    matches!(
+        crate::agent_host::liveness_of(&crate::bg_run::lock_path(dir, id)),
+        crate::agent_host::Liveness::Live
+    )
+}
+#[cfg(not(unix))]
+fn runner_live(_dir: &std::path::Path, _id: &str) -> bool {
+    false
+}
+
 /// The MCP tools through which an agent reaches acpmux without Bash: acpmux's own server, and
 /// cmux's in front of it (its listed tools, and `cmux_exec`, whose script calls them). acpmux's
 /// hook runs on these for a subagent ([`mcp_matcher`]) and records which subagent makes each call
@@ -718,6 +805,10 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
             return None;
         }
         Some("SubagentStop") => {
+            // Its own task still runs: it waits for the end instead of its lead.
+            if let Some(hold) = subagent_stop_hold(home, session, &input) {
+                return Some(hold);
+            }
             subagent_stopped(home, session, &input);
             return None;
         }
