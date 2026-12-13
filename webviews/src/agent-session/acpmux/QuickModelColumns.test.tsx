@@ -510,6 +510,34 @@ test("the models column is one plain list, Legacy models last, and Reasoning hea
   expect(tune().querySelector("[role=radio]")?.closest(".acpmux-cols-tune-scroll")).not.toBeNull();
   expect(fastSwitch().closest(".acpmux-cols-tune-foot")).not.toBeNull();
   expect(fastSwitch().closest(".acpmux-cols-tune-scroll")).toBeNull();
+  const models = list.parentElement!;
+  expect(models.classList.contains("acpmux-cols-models")).toBe(true);
+  expect(models.querySelector(":scope > .acpmux-cols-profile-foot")).not.toBeNull();
+  expect(models.querySelector(":scope > [role=listbox]")).toBe(list);
+});
+
+test("a locked Cloud model list keeps its account footer visible and interactive", async () => {
+  const cloud: QuickFamily = {
+    id: "cloud",
+    name: "Cloud",
+    mark: "claude",
+    accountFamily: "claude",
+    accountName: "Team",
+    locked: true,
+    cloudReason: "Connect an account",
+    models: [model("cloud", "Cloud model")],
+    more: [],
+    logIn() {},
+  };
+  await openMenu([cloud], "medium", undefined, { family: "cloud", current: "cloud-Cloud model" });
+  const list = popup().querySelector<HTMLElement>("[role=listbox]")!;
+  const footer = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(list.hasAttribute("data-locked")).toBe(true);
+  expect(footer.closest("[data-locked]")).toBeNull();
+  expect(footer.closest(".acpmux-cols-models")).not.toBeNull();
+  expect(footer.querySelector("button.acpmux-cols-profile-bar")).not.toBeNull();
+  await click(profileFooter()!);
+  expect(accountsPanel()).not.toBeNull();
 });
 
 for (const [fontSize, room] of [
