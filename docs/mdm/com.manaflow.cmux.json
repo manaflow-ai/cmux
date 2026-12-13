@@ -5125,6 +5125,12 @@
       "title" : "Started Tasks: Title Opens Chat",
       "type" : "boolean"
     },
+    "experiments.teamPricingPreview" : {
+      "default" : false,
+      "description" : "$25 included usage per seat.",
+      "title" : "Team Pricing Preview",
+      "type" : "boolean"
+    },
     "experiments.terminalAgentMark" : {
       "default" : false,
       "description" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat.",

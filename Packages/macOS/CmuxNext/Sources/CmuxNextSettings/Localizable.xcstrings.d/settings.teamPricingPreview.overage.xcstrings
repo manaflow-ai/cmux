@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.teamPricingPreview.overage" : {
+      "comment" : "Settings > Accounts > Teams: Team Pricing Preview experiment copy.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model overage at provider list price + 10%."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوز استخدام النماذج بسعر القائمة لدى المزوّد + 10٪."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prekoračenje modela po list cijeni pružatelja + 10%."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeloverforbrug til udbyderens listepris + 10 %."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellmehrverbrauch zum Listenpreis des Anbieters + 10 %."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exceso de modelos al precio de lista del proveedor + 10 %."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dépassement des modèles au tarif catalogue du fournisseur + 10 %."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eccedenza dei modelli al prezzo di listino del provider + 10%."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデル超過分はプロバイダーの定価 + 10%。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការប្រើប្រាស់ម៉ូដែលលើស តម្លៃបញ្ជីអ្នកផ្គត់ផ្គង់ + 10%។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 초과 사용량은 공급자 정가 + 10%."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellforbruk utover inkludert mengde til leverandørens listepris + 10 %."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadwyżka modeli po cenie katalogowej dostawcy + 10%."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Excedente de modelos pelo preço de tabela do provedor + 10%."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перерасход моделей по прайс-листу провайдера + 10%."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การใช้งานโมเดลเกินคิดตามราคาปลีกของผู้ให้บริการ + 10%"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model aşımı, sağlayıcının liste fiyatı + %10."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевищення використання моделей за ціною постачальника + 10%."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phần dùng mô hình vượt mức theo giá niêm yết của nhà cung cấp + 10%."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型超额用量按提供商目录价 + 10% 计费。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型超額用量按提供商目錄價 + 10% 計費。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
