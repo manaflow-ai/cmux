@@ -24,7 +24,7 @@ export function ChiefUsagePage({
    * this build has no local Chief to read (Release), rather than a page-wide message. */
   embedded?: boolean;
 }) {
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { summary, window, by } = snapshot;
 
   if (embedded && (snapshot.unavailable || snapshot.failed?.missing)) return null;

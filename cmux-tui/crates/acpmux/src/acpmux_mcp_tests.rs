@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 mod budget;
 
 pub(super) async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut harnesses = BTreeMap::new();
     harnesses.insert(
         "fake".to_owned(),
@@ -89,6 +89,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "wrap_up",
             "settings_ask",
             "who_else",
+            "workspace_roster",
             "look",
             "goal_set",
             "goal_update",

@@ -2209,6 +2209,19 @@ if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
   done
   echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
 fi
+# Extra xcodebuild options for this one build, space-separated words that each start with '-' (no values that
+# need a space): debug_link.sh's arms A/B options such as -onlyUsePackageVersionsFromResolvedFile through it.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_FLAGS:-}" ]]; then
+  read -ra _reload_extra_flags < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_FLAGS")
+  for _flag in "${_reload_extra_flags[@]}"; do
+    if [[ "$_flag" != -* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_FLAGS: '$_flag' does not start with '-'" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_flag")
+  done
+  echo "==> extra xcodebuild options: $CMUX_RELOAD_XCODEBUILD_FLAGS"
+fi
 XCODEBUILD_ARGS+=(build)
 
 # The last build's app stays in place: Xcode updates it incrementally. Removing it before every
@@ -2539,6 +2552,9 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
         echo "==> live code: the link alone failed; building again"
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
+        # it (#79777). A watcher that already exited is fine; under set -e a bare failed kill would end this run here.
+        if [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]]; then kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null || true; fi
         # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
         exec 1>&3 2>&4 3>&- 4>&-
         exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
@@ -2593,6 +2609,13 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       plist_edit set-string CMUXCommit "$build_commit"
       plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
+    # Which branch or PR and when: a DEV build's window names its build (DevBuildMark). CMUX_BUILD_BRANCH names it
+    # where the checkout is detached (a warm slot builds a detached commit; loop.py passes the slot's branch).
+    plist_edit delete CMUXBranch
+    plist_edit delete CMUXBuildTime
+    build_branch="${CMUX_BUILD_BRANCH:-$(git symbolic-ref --short -q HEAD 2>/dev/null || true)}"
+    [[ -n "$build_branch" ]] && plist_edit set-string CMUXBranch "$build_branch"
+    plist_edit set-string CMUXBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
       CMUXD_SOCKET="${APP_SUPPORT_DIR}/cmuxd-dev-${TAG_SLUG}.sock"

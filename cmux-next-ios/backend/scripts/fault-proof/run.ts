@@ -24,7 +24,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { exportJWK, generateKeyPair, SignJWT } from "jose"
+import { newStandInKey, standInToken } from "../../test/stand-in-stack-token.mjs"
 
 const arg = (name: string, fallback: string) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -68,8 +68,7 @@ const stack = createServer((req, res) => {
 await new Promise<void>((r) => stack.listen(stackPort, "127.0.0.1", r))
 
 // ---- the Worker ------------------------------------------------------------------------------------------------
-const key = await generateKeyPair("ES256", { extractable: true })
-const jwk = { ...(await exportJWK(key.publicKey)), kid: "stack-test", alg: "ES256" }
+const { privateKey, publicJwk: jwk } = await newStandInKey()
 const dir = mkdtempSync(join(tmpdir(), "fault-proof-"))
 const vars = join(dir, "vars.env")
 writeFileSync(
@@ -111,15 +110,7 @@ for (let i = 0; ; i++) {
   await sleep(250)
 }
 
-const token = (sub: string) =>
-  new SignJWT({})
-    .setProtectedHeader({ alg: "ES256", kid: "stack-test" })
-    .setIssuer(`https://api.stack-auth.com/api/v1/projects/${PROJECT}`)
-    .setAudience(PROJECT)
-    .setSubject(sub)
-    .setIssuedAt()
-    .setExpirationTime("30m")
-    .sign(key.privateKey)
+const token = (sub: string) => standInToken(privateKey, sub, PROJECT)
 const call = async (method: string, path: string, tok: string, body?: unknown, signal?: AbortSignal) => {
   const started = performance.now()
   const r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal })

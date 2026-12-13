@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -443,6 +445,8 @@ export type QueuedPrompt = {
 /// `width`/`height` are its natural size when recorded, so the thumbnail is shaped before loading.
 export type PromptImage = {
   id: string;
+  /// Stable composer attachment identity preserved across acpmux echo so the <img> node does not remount.
+  attachmentId?: string;
   mimeType: string;
   name?: string;
   width?: number;
@@ -788,6 +792,10 @@ export type AcpmuxRow = {
   frame?: string;
   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
   live?: boolean;
+  /// An ended turn's row drawn as its live turn drew it until it is off screen
+  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
+  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
+  turnEndKept?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -1555,6 +1563,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;
@@ -1771,6 +1780,12 @@ export type AcpmuxSnapshot = {
    * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
    */
   noOlderTurns?: boolean;
+  /**
+   * True when older history pages in as whole-turn windows (the daemon offers `turn-window-v1`, direct.ts
+   * `pagesByTurnWindow`): the room above the rows covers the next window only, not the whole chat. Absent with
+   * an older daemon, which keeps the `beforeSeq` page and the whole-chat scrollbar.
+   */
+  turnWindowHistory?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
@@ -2983,6 +2998,7 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
 }
 /// turns.ts isEmptyFooter, which this module cannot import.
 const isBlankFooter = (row: AcpmuxRow) =>
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||

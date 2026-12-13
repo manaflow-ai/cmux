@@ -105,6 +105,6 @@ pub unsafe fn put_first() {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "gh_shim_path_tests.rs"]
 mod tests;

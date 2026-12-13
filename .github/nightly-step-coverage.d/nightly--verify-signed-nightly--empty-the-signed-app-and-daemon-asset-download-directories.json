@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Empty the signed app and daemon asset download directories",
+  "plumbing": true,
+  "note": "rm -rf of the two download directories so a file an earlier job left on a persistent Mac is never verified as this run's; no product check"
+}
