@@ -1912,8 +1912,11 @@ merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 # A land refusal only because the merge lints are still running detached is a wait, not a verdict: cmux-infra#6960 at
 # f050c502 (2026-12-13 11:48Z) refused on "checks still running ... merge lints ... running detached ... for 12 s;
 # such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
-# At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
-# last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+# More tries of the same pinned head: the first after the run's own estimate, each later one at its verdict deadline,
+# all within --wait from this run's start and at most lint_tries_max tries in all. Any other refusal is tried once.
+# Every try, not only the first two: the verdict is kept by (head, base), so a base that moves between tries starts a
+# new run each time (cmuxterm-hq#56610 at da8fd214, 2026-12-13: refused on three tries 1241 s in, merged on the next).
+# A refusal that names its verdict file (`cmux-gh wait file PATH`) on this host ends the nap once that verdict is kept.
 # The judge says the same wait in a second shape (cmuxterm-hq#56454 at 853a6e92, 2026-12-13 13:24Z, right after
 # `cmux-gh wait --until landable` passed): a note "the judge's own detached lint run on HOST, not a GitHub check (pid P,
 # N s old, verdict by HH:MM:SSZ at the latest; such runs here take about A s)" and a refusal "checks still running at
@@ -1955,19 +1958,44 @@ merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when
   printf '%s\n' "${GH_MERGE_GREEN_LINT_NAP_S:-$nap}"
 }
 merge_once() { gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; }
-merge_lint_pause() {  # $1: first|last; sleeps out a running lint, or fails when the refusal is anything else
-  local nap
+lint_tries_max=${GH_MERGE_GREEN_LINT_TRIES:-8}
+merge_lint_verdict() {  # prints the verdict file prefix the refusal names on this host (the judge elides it with ...), or nothing
+  local prefix
+  prefix=$(grep -Eo 'cmux-gh wait file [^ ]+' "$merge_error_file" | head -n 1 | sed -e 's/^cmux-gh wait file //' || true)
+  prefix=${prefix%$'\xe2\x80\xa6'}
+  case $prefix in "~/"*) prefix=$HOME/${prefix#"~/"} ;; esac
+  [ -n "$prefix" ] && [ -d "$(dirname "$prefix")" ] && printf '%s\n' "$prefix"
+}
+merge_lint_pause() {  # $1: first|last; waits out a running lint (its verdict file, else its nap), or fails when the refusal is anything else
+  local nap prefix until_s verdict
   nap=$(merge_lint_nap "$1") || return 1
   printf 'note: %s: the merge lints are still running on the land executor; retrying the same head %s in %ss\n' \
     "$ref" "$sha" "$nap" >&2
-  sleep "$nap"
+  prefix=$(merge_lint_verdict || true)
+  until_s=$(( $(date +%s) + nap ))
+  while [ "$(date +%s)" -lt "$until_s" ]; do
+    if [ -n "$prefix" ]; then
+      # Only a verdict kept after this refusal: one kept before it was there for the judge to read already.
+      verdict=$(find "$(dirname "$prefix")" -maxdepth 1 -name "$(basename "$prefix")*.json" -newer "$merge_error_file" \
+        2>/dev/null | head -n 1 || true)
+      if [ -n "$verdict" ]; then
+        printf 'note: %s: the judge kept its lint verdict (%s); retrying now\n' "$ref" "$verdict" >&2
+        return 0
+      fi
+    fi
+    sleep 5
+  done
 }
 merge_waiting_out_lints() {
+  local tries=1 stage=first
   merge_once "$@" && return 0
-  merge_lint_pause first || return 1
-  merge_once "$@" && return 0
-  merge_lint_pause last || return 1
-  merge_once "$@"
+  while [ "$tries" -lt "$lint_tries_max" ]; do
+    merge_lint_pause "$stage" || return 1
+    merge_once "$@" && return 0
+    tries=$((tries + 1))
+    stage=last
+  done
+  return 1
 }
 if ! merge_waiting_out_lints "$@"; then
   if graphql_quota_error "$merge_error_file"; then

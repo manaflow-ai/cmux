@@ -3187,7 +3187,8 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None):
+                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None,
+                 extra_env=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             # The land status a handoff reads (LAND_ROW_WHY): this fixture's, never the host's real cmux-gh.
@@ -3233,7 +3234,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
                      "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                      "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0",
-                     "GH_MERGE_GREEN_LINT_NAP_S": "0"},
+                     "GH_MERGE_GREEN_LINT_NAP_S": "0", **(extra_env or {})},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3470,7 +3471,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                                 merge_error=self.LINT_RUNNING)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(merged)
-        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertEqual(self.merge_calls(queries), 8, queries)  # lint_tries_max
         self.assertIn("checks still running", self.refusal_line(result))
 
     # cmuxterm-hq#56454 at 853a6e92 (2026-12-13 13:24Z, 13:36Z, 13:46Z): `cmux-gh wait --until landable` passed, then the
@@ -3496,7 +3497,58 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                                 merge_error=self.JUDGE_LINT_RUN)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(merged)
-        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertEqual(self.merge_calls(queries), 8, queries)  # lint_tries_max
+
+    # cmuxterm-hq#56610 at da8fd214 (2026-12-13 16:57-17:32Z): every try was refused on the judge's own detached lint
+    # run, because the verdict is kept by (head, base) and main moved between tries, so each try started a new run
+    # (verdict-by-merge/35f1fef1...json came back clean at 17:20Z; that run started at 17:17Z). gh-merge-green
+    # stopped after its third try, 1241 s in; the same head merged on the next run's second try. A running judge lint
+    # is waited out on every try within --wait, not only on the first two.
+    def test_a_judge_lint_run_refused_on_three_tries_as_the_base_moves_still_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN, merge_error_times=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 4, queries)
+
+    def test_a_kept_verdict_file_ends_the_lint_nap_at_once(self):
+        # The refusal names its verdict file (elided); once the judge keeps it on this host, the retry need not sleep
+        # out the whole nap (here 120 s).
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            # The judge keeps the verdict a moment after it refused (a background writer, 4 s in, after the first refused try).
+            writer = subprocess.Popen(["sh", "-c", f"sleep 4; echo '{{\"refusal\": null}}' > '{verdict}'"])
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "120"})
+            took = time.monotonic() - started
+            writer.wait()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("kept its lint verdict", result.stderr)
+        self.assertLess(took, 60, result.stderr)
+
+    def test_a_verdict_kept_before_the_refusal_does_not_end_the_nap(self):
+        # review F1 on cmux#82475: a verdict file the judge already had when it refused is not a new verdict, so the
+        # retry still waits its nap instead of running back to back.
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            verdict.write_text('{"refusal": null}')
+            os.utime(verdict, (time.time() - 600, time.time() - 600))
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "6"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("kept its lint verdict", result.stderr)
+        self.assertGreaterEqual(took, 5, result.stderr)
 
     def test_checks_running_for_a_github_check_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
