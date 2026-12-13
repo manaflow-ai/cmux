@@ -17,7 +17,8 @@ private let loadingLogger = Logger(subsystem: "com.cmuxterm.app.next", category:
 public final class AgentPaneLoadingView: NSView {
     /// The shared busy mark (`appearance.statusIndicator.style`; `none` draws only the background).
     let indicator = StatusIndicatorView.spinner()
-    static let markSide: CGFloat = 18
+    /// Every pane's loading mark (``PaneLoadingMark``): the terminal beside it shows the same one.
+    static var markSide: CGFloat { PaneLoadingMark.side }
     /// How long the mark waits: a page that paints sooner shows only its background before it
     /// fades in, never a mark that pops up and goes. Longer than a pane's hold on the chat it
     /// showed (`PanePaintHold.limit`), so the mark never shows the moment a hold gives up.
@@ -141,6 +142,7 @@ public final class AgentPaneLoadingView: NSView {
     /// newest delay, with no ``hideMark()`` after it, puts the mark in.
     func markDelayEnded(_ turn: Int) {
         guard turn == markTurn, marksLoading() else { return }
+        PaneLoadingMark.style(indicator)
         addSubview(indicator)
     }
 

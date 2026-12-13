@@ -1,9 +1,10 @@
 // The pane loading mark's geometry (PaneMark.tsx draws it), in a plain module so the component file exports only
 // components and keeps Fast Refresh.
 
-/// The host's mark (AgentPaneLoadingView.markSide, StatusIndicatorSettings.thickness, the arc's
-/// `status.indicator.arcLength`). paneMark.test.ts reads them from the Swift sources.
-export const PANE_MARK = { side: 18, thickness: 1.5, arc: 0.72 } as const;
+/// The host's mark: every pane's loading mark (PaneLoadingMark.defaultSide and .defaultOpacity, so the
+/// terminal beside this page shows the same one), StatusIndicatorSettings.thickness and the arc's
+/// `status.indicator.arcLength`. paneMark.test.ts reads them from the Swift sources.
+export const PANE_MARK = { side: 16, opacity: 0.6, thickness: 1.5, arc: 0.72 } as const;
 
 /// The ring the host strokes: radius to the stroke's middle, and the dash that draws the arc.
 export function paneRing(mark: { side: number; thickness: number; arc: number } = PANE_MARK) {
