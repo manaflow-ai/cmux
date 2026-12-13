@@ -3149,6 +3149,100 @@ class UnsetHeavyDefaultTests(unittest.TestCase):
             self.assertAlmostEqual(self.lint.available_gib(str(self.tmp / "no-meminfo")), 4.0)
 
 
+class MacMemoryPressureTests(unittest.TestCase):
+    """macOS's free figure (free + inactive + speculative pages) does not see swap or compressor pressure: the Mac
+    that reset on 2026-12-13 was deep in swap and still showed inactive pages free. The gate also refuses when swap
+    in use reaches HEAVY_SWAP_MAX_GIB (sysctl vm.swapusage) or the kernel's memory pressure level (what
+    memory_pressure prints; sysctl kern.memorystatus_vm_pressure_level) is not normal."""
+
+    SWAP_HEAVY = "total = 8192.00M  used = 6144.00M  free = 2048.00M  (encrypted)"
+    SWAP_LIGHT = "total = 1024.00M  used = 120.50M  free = 903.50M  (encrypted)"
+    VM_STAT = UnsetHeavyDefaultTests.VM_STAT
+
+    def setUp(self):
+        self.lint = load_lint(Path(__file__).resolve().parent.parent)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(self.release)
+
+    def release(self):
+        if self.lint._heavy_lock is not None:
+            self.lint._heavy_lock.close()
+            self.lint._heavy_lock = None
+
+    def gate(self, free, swap, level, value=None, floor=""):
+        env = {"CI": "", "GITHUB_ACTIONS": "", "CMUX_LOCAL_HEAVY_WHEN_FREE_GB": floor, "XDG_RUNTIME_DIR": str(self.tmp)}
+        answers = {"vm.swapusage": swap, "kern.memorystatus_vm_pressure_level": level}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.lint, "available_gib", return_value=free), \
+                mock.patch.object(self.lint, "sysctl_text", side_effect=lambda name: answers.get(name, "")), \
+                mock.patch("sys.stderr", err):
+            os.environ.pop("CMUX_LOCAL_HEAVY_CHECKS", None)
+            if value is not None:
+                os.environ["CMUX_LOCAL_HEAVY_CHECKS"] = value
+            return self.lint.local_heavy_checks("pre-push"), err.getvalue()
+
+    def test_a_swap_heavy_mac_with_free_pages_leaves_it_to_ci(self):
+        ok, err = self.gate(12.0, self.SWAP_HEAVY, "1")
+        self.assertFalse(ok)
+        self.assertIn("swap", err)
+        self.assertIsNone(self.lint._heavy_lock)
+
+    def test_memory_pressure_that_is_not_normal_leaves_it_to_ci(self):
+        for level in ("2", "4"):
+            ok, err = self.gate(12.0, self.SWAP_LIGHT, level)
+            self.assertFalse(ok, level)
+            self.assertIn("memory pressure", err)
+
+    def test_a_calm_mac_with_room_runs_here(self):
+        ok, err = self.gate(12.0, self.SWAP_LIGHT, "1")
+        self.assertTrue(ok)
+        self.assertIn("running the type check", err)
+
+    def test_unread_swap_and_pressure_do_not_refuse(self):
+        self.assertTrue(self.gate(12.0, "", "")[0])
+
+    def test_swap_used_is_read_from_vm_swapusage(self):
+        self.assertAlmostEqual(self.lint.swap_used_gib(self.SWAP_HEAVY), 6.0)
+        self.assertAlmostEqual(self.lint.swap_used_gib("total = 0.00M  used = 0.00M  free = 0.00M"), 0.0)
+        self.assertIsNone(self.lint.swap_used_gib(""))
+
+    def test_zero_plus_a_floor_gates_on_that_floor(self):
+        ok, err = self.gate(3.0, self.SWAP_LIGHT, "1", value="0", floor="4")
+        self.assertFalse(ok)
+        self.assertIn("under 4 GiB", err)
+        ok, err = self.gate(8.0, self.SWAP_LIGHT, "1", value="0", floor="4")
+        self.assertTrue(ok)
+        self.assertIn("(floor 4)", err)
+
+    def test_zero_without_a_floor_never_runs_here(self):
+        self.assertFalse(self.gate(64.0, self.SWAP_LIGHT, "1", value="0")[0])
+
+    def test_a_process_that_already_holds_the_lock_runs_without_reading_memory(self):
+        self.lint._heavy_lock = open(self.tmp / "held", "a")
+        with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}), \
+                mock.patch.object(self.lint, "available_gib", side_effect=AssertionError("read memory")), \
+                mock.patch.object(self.lint, "sysctl_text", side_effect=AssertionError("read sysctl")):
+            os.environ.pop("CMUX_LOCAL_HEAVY_CHECKS", None)
+            self.assertTrue(self.lint.local_heavy_checks("pre-push"))
+
+    def test_macos_worker_count_follows_vm_stat(self):
+        # F2: available_gib() now answers on macOS (vm_stat), so heavy_slots() bounds weighty checks by it
+        # instead of by physical memory.
+        real = self.lint.available_gib
+        missing = str(self.tmp / "no-meminfo")
+        big = self.VM_STAT.replace("Pages free:                               65536.",
+                                   "Pages free:                             2555904.")  # + 38 GiB = 42 GiB
+        for text, want in ((self.VM_STAT, 1), (big, 4)):
+            with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                    mock.patch.object(self.lint, "usable_cores", return_value=10), \
+                    mock.patch.object(self.lint, "cgroup_headroom_gib", return_value=None), \
+                    mock.patch.object(self.lint, "vm_stat_text", return_value=text), \
+                    mock.patch.object(self.lint, "host_memory_bytes", side_effect=AssertionError("physical memory")), \
+                    mock.patch.object(self.lint, "available_gib", side_effect=lambda *a, **k: real(missing, **k)):
+                self.assertEqual(self.lint.heavy_slots(), want)
+
+
 class CgroupHeadroomTests(unittest.TestCase):
     """Free memory is the least of MemAvailable and every cgroup level's memory.max - memory.current, and the
     type-aware checks start one per HEAVY_PEAK_GIB of it: a 16 GiB acpmux slice on a 64 GiB, 32 vCPU lane VM let 16
