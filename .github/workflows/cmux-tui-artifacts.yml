@@ -170,6 +170,7 @@ jobs:
             scripts/ci/cmux_tui_tree_key.py
             scripts/ci/api_call_log/
             .gitmodules
+            .github/actions/ci-infra-lay
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -337,6 +338,7 @@ jobs:
             scripts/ci/gh_expressions.py
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
+            .github/actions/ci-infra-lay
           keep-git: true
       - id: checkout
         if: steps.mirror-1.outputs.served != 'true'
@@ -1137,6 +1139,7 @@ jobs:
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
             .gitmodules
+            .github/actions/ci-infra-lay
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
@@ -2230,7 +2233,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          sparse: scripts/ci
+          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -4629,6 +4632,7 @@ jobs:
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
+            .github/actions/ci-infra-lay
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -4942,6 +4946,7 @@ jobs:
             scripts/ci/verify_cmux_tui_publication.py
             scripts/ci/deadline_http.py
             .gitmodules
+            .github/actions/ci-infra-lay
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
