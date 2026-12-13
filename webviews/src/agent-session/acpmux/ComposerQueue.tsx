@@ -46,13 +46,13 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
 import { queuedFileAttachments, queuedTiles, type QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
-import type { AcpmuxSnapshot, QueueEdit } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "./model";
 import { resumePausedQueue } from "./queuePause";
 import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
@@ -63,13 +63,23 @@ import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/q
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
-import { type SkillWords, useSkillWords } from "./conversation/skillWords";
+import { SkillWordsContext, type SkillWords, useSkillWords } from "./conversation/skillWords";
 import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
-import { parseAnnotatedPrompt, withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
+import {
+  parseAnnotatedPrompt,
+  rememberSentAnnotations,
+  withRequest,
+  withoutAnnotationsBlock,
+} from "./annotations/annotationModel";
 import { AnnotationChip } from "./annotations/AnnotationChip";
+import { UserBubble } from "./conversation/UserBubble";
+import { MessageCopy, MessageFooterRow } from "./conversation/MessageActions";
+import { ROW_ICON } from "./conversation/messageActionsModel";
+import { markSteerPending } from "./conversation/PendingSteer";
+import { TurnActionsContext } from "./conversation/turnActions";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { isEditableTarget } from "../../ui/keyStyle";
@@ -93,6 +103,33 @@ const FOLD_AT = 3;
 const FOLD_SHOWS = 2;
 /** Chats whose long queue is open, for this page's life. */
 const openQueues = new Set<string>();
+
+// One `user` row per queued entry object so transcript-rendered queued prompts reuse UserBubble
+// (identical bubble, inline/strip attachments, videos, files, and annotations as normal messages)
+// without remounting on unrelated composer renders.
+const queuedBubbleRows = new WeakMap<QueuedEntry, AcpmuxRow>();
+let queuedBubbleVersion = 0;
+
+function queuedUserRow(entry: QueuedEntry): AcpmuxRow {
+  let row = queuedBubbleRows.get(entry);
+  if (!row) {
+    row = {
+      id: `queued-prompt-${entry.id}`,
+      version: ++queuedBubbleVersion,
+      at: 0,
+      kind: "user",
+      text: entry.prompt,
+      promptId: entry.id,
+      queued: entry.id,
+      untyped: true,
+      ...(entry.author ? { author: entry.author } : {}),
+      ...(entry.images?.length ? { images: entry.images } : {}),
+      ...(entry.inlineParts?.length ? { inlineParts: entry.inlineParts } : {}),
+    };
+    queuedBubbleRows.set(entry, row);
+  }
+  return row;
+}
 
 // The list rests on whole rows (captures of 436917b and f1a737b, 2026-10-15). Its height is the bottom of the last row fitting under its cap: the CSS cap folded, the third row's bottom opened; opening lands at the top. A keyboard-focused row scrolls in whole (the paused note with the first). A press never scrolls the list: the row moved before the release, so a click on an edge-cut row hit another or none (Leo, 2026-10-20). An edge-cut row still draws (a blank slot read as a missing prompt).
 
@@ -381,6 +418,15 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const [unfolded, setUnfolded] = useState(() => chat !== undefined && openQueues.has(chat));
   // The person's prompts only: another agent's message draws in the transcript.
   const shown = uniqueById(ownQueue(queue)).filter((entry) => !leaving.has(entry.id));
+  const queuedTurnActions = useMemo(() => (readImage ? { promptImage: readImage } : {}), [readImage]);
+  // Keep annotated replies' numbered markers live while their prompt waits in the queue.
+  useEffect(() => {
+    for (const entry of shown) {
+      if (entry.retry) continue;
+      const annotated = parseAnnotatedPrompt(entry.prompt);
+      if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
+    }
+  }, [shown]);
   // A waking machine stays hidden at first (cloudWake.ts, afterDelay.ts): the held prompt shows at once, its note line is there empty from the same frame until the wake exceeds the threshold, then "Waking the machine…" fades in.
   const wakeNoteShown = useAfterDelay(
     shown.some((entry) => entry.waking),
@@ -1096,7 +1142,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const keepsMedia =
       kept.length > 0 ||
       queuedTiles([], undefined, entry.inlineParts).length > 0 ||
-      queuedFileAttachments(entry.inlineParts).length > 0;
+      queuedFileAttachments(entry.inlineParts).length > 0 ||
+      Boolean(parseAnnotatedPrompt(entry.prompt)?.annotations.length);
     if ((!next && !keepsMedia) || (next === entry.prompt && !removed) || !onChange) return;
     const edit: QueueEdit = removed
       ? { op: "update", text: next, images: kept.map((image) => image.id) }
@@ -1162,7 +1209,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // A row reached by arrows opens its menu from the keyboard like its text button: ContextMenu.tsx
       // opens on a contextmenu inside its host, at the text's corner.
       done();
-      const text = event.currentTarget.querySelector<HTMLElement>(".acpmux-queued-text, .acpmux-queued-status");
+      const text = event.currentTarget.querySelector<HTMLElement>(
+        ".acpmux-queued-text, .cv-user__bubble, .cv-annotation-chip, .cv-user",
+      );
       // The row's own window (a test's DOM has no global one).
       const view = text?.ownerDocument.defaultView;
       if (!text || !view) return;
@@ -1338,13 +1387,97 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       </span>
     );
   };
+  // Pending footer under a transcript-rendered UserBubble: matches PendingSteer's bubble-edge
+  // alignment, with Copy, Edit (take back to composer) and Delete revealed on hover/focus and
+  // Stop & send ⌘↩ / Steer / Send now anchored at the bubble's right edge.
+  const transcriptFooter = (entry: QueuedEntry, copyText: string) => {
+    const mine = !theirs(entry);
+    const hasHover = Boolean(copyText || (mine && (cancelEdit || remove)));
+    const offersSend = mine && canSendNow(entry);
+    if (!hasHover && !offersSend) return null;
+    return (
+      <div className="cv-user__pending" ref={markSteerPending}>
+        <MessageFooterRow>
+          <span className="cv-user__queued-hover">
+            {copyText && <MessageCopy text={copyText} />}
+            {mine && cancelEdit && (
+              <button
+                type="button"
+                className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                data-action="cancel-edit"
+                aria-label={t("message.edit")}
+                title={t("message.edit")}
+                onClick={() => void cancelEdit(entry)}
+              >
+                <Icon name="action.edit" size={ROW_ICON} />
+              </button>
+            )}
+            {mine && remove && (
+              <button
+                type="button"
+                className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                data-action="delete"
+                aria-label={t("composer.queueDelete")}
+                title={t("composer.queueDelete")}
+                onClick={() => remove(entry)}
+              >
+                <Icon name="action.delete" size={ROW_ICON} />
+              </button>
+            )}
+          </span>
+          {offersSend && (
+            // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+            <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+              <button
+                type="button"
+                className="cv-user__send-now cv-user__stop-send"
+                data-action="steer"
+                data-interrupt={willStopTurn || undefined}
+                data-pending-state="queued"
+                aria-label={sendNowLabel}
+                aria-keyshortcuts={willStopTurn ? "Meta+Enter" : undefined}
+                onClick={() => sendNow?.(entry)}
+              >
+                {willStopTurn && <Icon name="composer.steer" size={14} />}
+                <span>{sendNowLabel}</span>
+                {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+              </button>
+            </Tooltip>
+          )}
+        </MessageFooterRow>
+      </div>
+    );
+  };
   // A row's text (or edit) and actions. A prompt sent now but not yet taken is an ordinary queued
   // row, first in line: no "Steering" state (Leo, 2026-11-27: "this just shouldnt exist tho ... it
   // should just be steered if steered").
   const cells = (entry: QueuedEntry, index: number) => {
-    const annotated = parseAnnotatedPrompt(entry.prompt);
+    const annotated = entry.retry ? undefined : parseAnnotatedPrompt(entry.prompt);
     const prompt = withoutAttachedFileNotes(annotated?.request ?? entry.prompt);
     const held = heldReason(entry);
+    // In the transcript, a queued prompt draws as a normal right-aligned UserBubble (exact same
+    // bubble, inline/strip attachments, videos, files and annotations as sent messages), never as a
+    // left-aligned "Queued" card.
+    if (inTranscript && editing !== entry.id && !entry.retry) {
+      const copyText = withoutSkillDollars(prompt, skills).trim();
+      return (
+        <>
+          <span className="acpmux-hidden-label">
+            {t(
+              held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
+            )}
+          </span>
+          <div className="cv-user" data-queued-prompt-id={entry.id}>
+            {entry.author && <AuthorChip author={entry.author} />}
+            <UserBubble
+              row={queuedUserRow(entry)}
+              text={entry.prompt}
+              pending={() => transcriptFooter(entry, copyText)}
+            />
+          </div>
+        </>
+      );
+    }
     const words = (
       <>
         {entry.author && <AuthorChip author={entry.author} inline />}
@@ -1365,8 +1498,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     );
     return (
       <>
-        {(!entry.next || inTranscript) && (
-          <span className={inTranscript ? "acpmux-queued-status" : "acpmux-hidden-label"}>
+        {!entry.next && (
+          <span className="acpmux-hidden-label">
             {t(
               held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
             )}
@@ -1400,7 +1533,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           </button>
         )}
         {editing !== entry.id && actions(entry)}
-        {annotated && annotated.annotations.length > 0 && (
+        {editing !== entry.id && annotated && annotated.annotations.length > 0 && (
           <div className="acpmux-queued-annotations">
             <AnnotationChip annotations={annotated.annotations} readOnly />
           </div>
@@ -1516,12 +1649,24 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           <li
             className="acpmux-queued"
             data-reveal-host=""
+            data-editing={editing === entry.id ? "" : undefined}
+            data-annotation-only={
+              !inTranscript &&
+              editing !== entry.id &&
+              !entry.author &&
+              !entry.retry &&
+              !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+              Boolean(parseAnnotatedPrompt(entry.prompt)?.annotations.length)
+                ? ""
+                : undefined
+            }
             data-media-only={
               !inTranscript &&
               editing !== entry.id &&
               !entry.author &&
               !entry.retry &&
               !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+              !parseAnnotatedPrompt(entry.prompt)?.annotations.length &&
               hasAttachments(entry)
                 ? ""
                 : undefined
@@ -1564,7 +1709,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       )}
     </>
   );
-  return transcriptTarget ? createPortal(content, transcriptTarget) : content;
+  return transcriptTarget
+    ? createPortal(
+        <TurnActionsContext.Provider value={queuedTurnActions}>
+          <SkillWordsContext.Provider value={skills}>{content}</SkillWordsContext.Provider>
+        </TurnActionsContext.Provider>,
+        transcriptTarget,
+      )
+    : content;
 });
 
 /// A queued prompt's text edited in its row: Return saves (keeps place), Shift-Return adds a line,

@@ -1668,3 +1668,99 @@ test("⌘↩ triggers Stop & send on a focused row and outside editors when non-
     ["p-1", { op: "steer" }],
   ]);
 });
+
+test("in-transcript queued prompts render as normal UserBubbles with inline attachments, annotations, and no Queued header", async () => {
+  const { withAnnotations } = await import("./annotations/annotationModel");
+  const target = installDom();
+  const host = dom!.window.document.createElement("div");
+  dom!.window.document.body.appendChild(host);
+  const edits: Array<[string, unknown]> = [];
+  const annOnly = withAnnotations("", [
+    {
+      id: "ann-1",
+      text: "quoted reply",
+      annotation: "check this case",
+      source: { messageId: "m-1", startOffset: 0, endOffset: 12 },
+    },
+  ]);
+  const sampleImage =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const inlineQueue = [
+    {
+      id: "q-img",
+      prompt: "this message should look like a normal message",
+      images: [{ id: "img-1", mimeType: "image/png", name: "shot.png", src: sampleImage }],
+      inlineParts: [
+        {
+          kind: "image" as const,
+          id: "img-1",
+          mimeType: "image/png",
+          name: "shot.png",
+          src: sampleImage,
+          placed: true as const,
+        },
+        { kind: "text" as const, text: " this message should look like a normal message" },
+      ],
+    },
+    { id: "q-ann", prompt: annOnly },
+  ];
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <ComposerQueue
+        queue={inlineQueue}
+        chat="c"
+        running
+        canSteer={false}
+        transcriptTarget={target}
+        t={t}
+        onChange={async (id, edit) => {
+          edits.push([id, edit]);
+          return true;
+        }}
+        onCancelEdit={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  // No visible "Queued" header or separate QueuedImages thumbnail strip in transcript mode.
+  expect(target.querySelector(".acpmux-queued-status")).toBeNull();
+  expect(target.querySelector(".acpmux-queued-images")).toBeNull();
+  // Inline image renders inside the normal .cv-user__bubble alongside the text.
+  const imgRow = target.querySelector<HTMLElement>('[data-prompt-id="q-img"]')!;
+  expect(imgRow.querySelector(".cv-user .cv-user__bubble")).not.toBeNull();
+  expect(imgRow.querySelector(".cv-user__bubble .cv-user__inline-image img")).not.toBeNull();
+  expect(imgRow.querySelector(".cv-user__bubble")?.textContent).toContain(
+    "this message should look like a normal message",
+  );
+  // Annotation-only queued prompt shows its AnnotationChip and keeps its pending footer.
+  const annRow = target.querySelector<HTMLElement>('[data-prompt-id="q-ann"]')!;
+  expect(annRow.querySelector(".cv-user .cv-annotation-chip")).not.toBeNull();
+  expect(annRow.querySelector(".cv-user__pending")).not.toBeNull();
+  const stopBtn = annRow.querySelector<HTMLButtonElement>('[data-action="steer"]')!;
+  expect(stopBtn.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
+  await act(async () => stopBtn.click());
+  await settle();
+  expect(edits).toEqual([["q-ann", { op: "steer" }]]);
+});
+
+test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText includes annotation count", async () => {
+  const { withAnnotations } = await import("./annotations/annotationModel");
+  const annOnly = withAnnotations("", [
+    {
+      id: "a-1",
+      text: "quoted text",
+      annotation: "make this faster",
+      source: { messageId: "m-1", startOffset: 0, endOffset: 11 },
+    },
+  ]);
+  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.count.one");
+  const container = await render(
+    async () => true,
+    async () => true,
+    [{ id: "q-1", prompt: annOnly }],
+  );
+  const row1 = container.querySelector<HTMLElement>('[data-prompt-id="q-1"]')!;
+  expect(row1.hasAttribute("data-annotation-only")).toBe(true);
+  expect(row1.querySelector(".acpmux-queued-annotations .cv-annotation-chip")).not.toBeNull();
+});

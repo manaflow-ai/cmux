@@ -159,7 +159,7 @@ const steerMarks = new WeakMap<Element, number>();
 /// counted, set as the controls mount (before paint) and cleared as they unmount: conversation.css
 /// lays the prompt's action row from it where it asked `.cv-user:has(.cv-user__pending)`, a rule
 /// Chromium answered by restyling every prompt's row in the pane on each insert under it.
-function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
+export function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
   const prompt = controls?.closest(".cv-user");
   if (!prompt) return;
   const count = steerMarks.get(prompt) ?? 0;
