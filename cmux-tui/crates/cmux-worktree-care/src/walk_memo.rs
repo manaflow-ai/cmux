@@ -51,6 +51,18 @@ struct Memo {
     facts: HashMap<String, FactsEntry>,
     #[serde(default)]
     activity: HashMap<String, ActivityEntry>,
+    #[serde(default)]
+    unpushed: HashMap<String, UnpushedEntry>,
+}
+
+/// A worktree's unpushed count, under the HEAD and remote-refs stamp it was
+/// counted at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UnpushedEntry {
+    seen: u64,
+    head: String,
+    stamp: u64,
+    count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +198,7 @@ pub fn close(now: u64) -> Result<(), String> {
     open.memo.sizes.retain(|_, e| fresh(e.seen));
     open.memo.facts.retain(|_, e| fresh(e.seen));
     open.memo.activity.retain(|_, e| fresh(e.seen));
+    open.memo.unpushed.retain(|_, e| fresh(e.seen));
     let bytes = serde_json::to_vec(&open.memo).map_err(|e| e.to_string())?;
     let path = open.dir.join(FILE);
     let tmp = open.dir.join(format!("{FILE}.{}.tmp", std::process::id()));
@@ -325,6 +338,38 @@ pub(crate) fn facts(path: &Path, now: u64, sig: impl FnOnce(&Facts) -> Signature
     });
     count(|c| c.facts_reused += 1);
     Some(cached.facts)
+}
+
+/// The unpushed count kept at `path` under `head` and `stamp` (never for a
+/// stamp of 0).
+pub(crate) fn unpushed(path: &Path, now: u64, head: &str, stamp: u64) -> Option<u32> {
+    if stamp == 0 {
+        return None;
+    }
+    let key = path.display().to_string();
+    with(|open| {
+        let entry = open.as_mut()?.memo.unpushed.get_mut(&key)?;
+        if entry.head != head || entry.stamp != stamp {
+            return None;
+        }
+        entry.seen = now;
+        Some(entry.count)
+    })
+}
+
+/// Keeps an unpushed count just read at `path` (not for a stamp of 0).
+pub(crate) fn keep_unpushed(path: &Path, now: u64, head: &str, stamp: u64, count: u32) {
+    if stamp == 0 {
+        return;
+    }
+    with(|open| {
+        if let Some(open) = open.as_mut() {
+            open.memo.unpushed.insert(
+                path.display().to_string(),
+                UnpushedEntry { seen: now, head: head.to_string(), stamp, count },
+            );
+        }
+    });
 }
 
 /// Whether this thread's pass opened the memo.
