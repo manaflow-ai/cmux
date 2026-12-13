@@ -67,16 +67,14 @@ jobs:
             cmux-tui/crates/acpmux/tests/fake_agent.py
             # fake_agent.py reads the JSON files beside it (guidance_sources.json).
             cmux-tui/crates/acpmux/tests/*.json
+            .github/actions/ci-infra-stable
             .gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash

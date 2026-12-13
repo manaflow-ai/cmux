@@ -76,16 +76,14 @@ jobs:
             scripts/ci/nightly_next_artifact_check.py
             scripts/ci/nightly_next_fix_forward.py
             scripts/ci/release-signer/verify_appcast_item.py
+            .github/actions/ci-infra-stable
             .gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -213,12 +211,9 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -234,12 +229,9 @@ jobs:
           shasum -a 256 "$RUNNER_TEMP/canary.dmg"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -351,12 +343,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.felt_tools.outcome == 'success'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: felt-tools/scripts/ci
+          path: felt-tools
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "steps.felt_tools.outcome == 'success'"
         working-directory: ${{ github.workspace }}
@@ -381,12 +371,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "always() && !cancelled() && steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-stable
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "always() && !cancelled() && steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'"
         working-directory: ${{ github.workspace }}
