@@ -136,7 +136,7 @@ extension Workspace {
                     CustomSidebarSurfaceSnapshot(
                         panelId: panelId,
                         surfaceId: focusSurfaceId,
-                        title: tab.title,
+                        title: resolvedPanelTitle(panelId: panelId, fallback: tab.title),
                         isFocused: panelId == focusedPanelId,
                         isPinned: pinnedPanelIds.contains(panelId),
                         directory: reportedPanelDirectory(panelId: panelId),

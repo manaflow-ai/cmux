@@ -114,7 +114,9 @@ public final class CustomSidebarModel {
             lastGoodSwiftSource = displayedSource
             readsClock = result.readsClock
         } else if swiftRender == nil {
-            readsClock = false
+            // A missing dependency set is an unknown result, not proof that a
+            // failed first render is static. Keep clock-driven recovery alive.
+            readsClock = result.readsClock
         }
         hasRenderedSwift = true
     }

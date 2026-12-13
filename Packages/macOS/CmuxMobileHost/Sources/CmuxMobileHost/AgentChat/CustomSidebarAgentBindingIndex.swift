@@ -1,14 +1,13 @@
-import CmuxMobileHost
 import Foundation
 
 /// Indexes the registry's most-recent-first records once per sidebar snapshot.
-struct CustomSidebarAgentBindingIndex {
+public struct CustomSidebarAgentBindingIndex {
     private static let limit = 24
     private let records: [AgentChatSessionRecord]
     private var byPanel: [UUID: [Int]] = [:]
     private var unboundByWorkspace: [String: [Int]] = [:]
 
-    init(records: [AgentChatSessionRecord]) {
+    public init(records: [AgentChatSessionRecord]) {
         self.records = records
         for (index, record) in records.enumerated() {
             if let panelId = record.surfaceID.flatMap(UUID.init(uuidString:)) {
@@ -22,7 +21,7 @@ struct CustomSidebarAgentBindingIndex {
         }
     }
 
-    func bindings(workspaceId: UUID, panelIds: Set<UUID>) -> [(AgentChatSessionRecord, UUID?)] {
+    public func bindings(workspaceId: UUID, panelIds: Set<UUID>) -> [(AgentChatSessionRecord, UUID?)] {
         var indices = unboundByWorkspace[workspaceId.uuidString] ?? []
         for panelId in panelIds {
             indices.append(contentsOf: byPanel[panelId] ?? [])
