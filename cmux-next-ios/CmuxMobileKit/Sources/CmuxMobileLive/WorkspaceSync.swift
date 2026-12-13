@@ -499,6 +499,9 @@ public final class WorkspaceSync {
         /// its answers took once they are all in.
         var startedAt = ContinuousClock.now
         var answered: Task<Duration, Never>?
+        /// The list's own channel when the setup read its first page there (`prepare`'s
+        /// `listLink`): the pages after it go on the same one.
+        var lane: WorkspaceListLane?
     }
 
     /// The bind's steps, each with its time and bytes, at `notice` (kept in the device's log): a list
@@ -555,6 +558,7 @@ public final class WorkspaceSync {
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
         since: WorkspaceProjection.ListCursor? = nil, snapshot: Bool = false, compressed: Bool? = nil,
+        listLink: (any MacLink)? = nil, ownFirstPage: Bool = LaneRouting.isOn,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {

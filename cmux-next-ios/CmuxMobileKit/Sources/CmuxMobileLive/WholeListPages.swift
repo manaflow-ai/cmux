@@ -91,19 +91,20 @@ extension WorkspaceSync {
     /// and `resume` is gone on from only when it is a snapshot's.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                      settle: Bool = false,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         // The session timeline (manaflow.ai accounts): the same read, with each request timed.
         guard let timeline = WorkspaceListTimeline.begin(macID: macID, resumed: resume != nil, snapshots: snapshots, window: window) else {
             return try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
-                                           window: window, saved: saved, firstRows: firstRows, request: request)
+                                           window: window, settle: settle, saved: saved, firstRows: firstRows, request: request)
         }
         timeline.bundled(held)
         do {
             let whole = try await WorkspaceListTimeline.$observing.withValue(true) {
                 try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
-                                        window: window, saved: saved, firstRows: timeline.firstRows(firstRows),
+                                        window: window, settle: settle, saved: saved, firstRows: timeline.firstRows(firstRows),
                                         request: timeline.request(request))
             }
             timeline.ended(nil)
@@ -116,7 +117,7 @@ extension WorkspaceSync {
 
     /// ``wholeList(params:pages:snapshots:first:resume:macID:window:saved:firstRows:request:)``'s read.
     nonisolated static func readWholeList(params: Data, pages: Bool, snapshots: Bool, first held: Data?,
-                                          resume: WholeListResume?, macID: String, window: Int,
+                                          resume: WholeListResume?, macID: String, window: Int, settle: Bool = false,
                                           saved: (@Sendable (WholeListResume?) async -> Void)?,
                                           firstRows: (@Sendable (Data) async -> Void)?,
                                           request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -130,7 +131,7 @@ extension WorkspaceSync {
         }
         if snapshots {
             return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
-                                          saved: saved, firstRows: firstRows, request: request)
+                                          settle: settle, saved: saved, firstRows: firstRows, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
         var resume = resume?.macID == macID && resume?.snapshot == nil ? resume : nil
@@ -250,6 +251,7 @@ extension WorkspaceSync {
     /// what it serves) is not one this read can go on from, and the first page is asked again.
     nonisolated static func snapshotList(params: Data, first held: Data?,
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                         settle: Bool = false,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
