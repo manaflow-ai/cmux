@@ -317,6 +317,14 @@ class Wiring(unittest.TestCase):
         self.assertIn("IOS: ${{ needs.billing.outputs.ios }}", block)
         self.assertIn("STOREKIT_KIND: ${{ needs.billing.outputs.storekit_kind }}", block)
 
+    def test_storekit_only_route_lays_ci_scripts_before_xcode(self) -> None:
+        block = self.jobs["ios-billing"]
+        lay = block.index("- name: Lay ci-stable scripts/ci")
+        select_xcode = block.index("- name: Select Xcode")
+        self.assertLess(lay, select_xcode)
+        self.assertNotIn("if:", block[lay:select_xcode])
+        self.assertIn('bash scripts/ci/require_selected_test_execution.sh "$log_path" BillingStoreKitTests', block)
+
     def test_listed_billing_packages_run_on_linux_not_the_mac(self) -> None:
         # RFD 0051: a billing package swift-linux-packages.txt lists runs in the
         # Linux billing job through package-test-lane.sh suite, and the Mac
