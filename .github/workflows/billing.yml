@@ -630,16 +630,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.IOS == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       # The same watchdog and executed-test check as test-ios.yml's package
       # steps: a hang names the stuck test, and zero executed tests fails.
       - name: Billing package tests
