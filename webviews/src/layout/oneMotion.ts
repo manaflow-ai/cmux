@@ -16,11 +16,13 @@
 export const ONE_MOTION_SLACK_PX = 0.5;
 /** Still frames that end a burst: a change's next motion after this many is another change's. */
 export const ONE_MOTION_QUIET_FRAMES = 4;
+/** A display frame at 60 Hz (ms). */
+export const ONE_MOTION_DISPLAY_FRAME_MS = 1000 / 60;
 /** Half a display frame at 60 Hz (ms). A render that comes sooner than this after the last is no frame a
  *  person sees (WebKit's headless renders run off a timer and drew one 3 ms after the last): a timed
  *  motion moves only that much of a frame's way in it. A frame's own jitter (16.6 ms, 16.8 ms) is far
  *  above it and keeps the whole slack. */
-export const ONE_MOTION_SHORT_FRAME_MS = 1000 / 120;
+export const ONE_MOTION_SHORT_FRAME_MS = ONE_MOTION_DISPLAY_FRAME_MS / 2;
 
 export type SplitKind = "reversal" | "restart";
 
@@ -50,7 +52,9 @@ const round = (value: number) => Math.round(value * 10) / 10;
  * last is held to its share of `slack` (`ONE_MOTION_SHORT_FRAME_MS`), never more. A glide easing out at
  * 1.1 px a frame moved 0.3 px in a 3 ms render, and judged on the whole slack that render read as a stop
  * (a restart the eye never saw: WebKit, the rows under an opened "Worked for"). Every other frame keeps
- * the whole slack.
+ * the whole slack. A stop that held still for `quiet` display frames' time ends the burst too, however few
+ * renders drew it: WebKit's headless renderer drew nothing for 526 ms between two lines typed 400 ms apart,
+ * and the eye sees that one long frame as the rest between two changes, not a restart.
  */
 export function splitsOf(
   label: string,
@@ -63,6 +67,7 @@ export function splitsOf(
   let way = 0; // the burst's way: -1, 0 (no burst), 1
   let went = 0; // how far the current motion went
   let still = quiet; // still frames since the last move
+  let stillMs = 0; // how long those frames held (ms), when `times` are given
   let anchor = track[0];
   for (let frame = 1; frame < track.length; frame++) {
     const now = track[frame];
@@ -70,6 +75,7 @@ export function splitsOf(
     if (now === undefined || was === undefined || anchor === undefined) {
       way = 0;
       still = quiet;
+      stillMs = 0;
       anchor = now;
       continue;
     }
@@ -80,7 +86,8 @@ export function splitsOf(
     const share = gap === undefined ? 1 : Math.min(1, gap / ONE_MOTION_SHORT_FRAME_MS);
     if (Math.abs(step) <= slack * share) {
       still += 1;
-      if (still >= quiet) way = 0;
+      stillMs += gap ?? 0;
+      if (still >= quiet || stillMs >= quiet * ONE_MOTION_DISPLAY_FRAME_MS) way = 0;
       continue;
     }
     const sign = Math.sign(step);
@@ -96,6 +103,7 @@ export function splitsOf(
       went = step;
     } else went += step;
     still = 0;
+    stillMs = 0;
   }
   return splits;
 }

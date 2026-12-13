@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { judgeOneMotion, splitsOf } from "../src/layout/oneMotion";
+import { judgeOneMotion, ONE_MOTION_QUIET_FRAMES, ONE_MOTION_SLACK_PX, splitsOf } from "../src/layout/oneMotion";
 
 // src/layout/oneMotion.ts: one change, one motion (Leo, 2026-12-12: "the layout moves as one, not
 // multiple motions").
@@ -60,4 +60,17 @@ test("the verdict counts each split track once", () => {
   );
   expect(verdict.split).toBe(1);
   expect(verdict.splits).toHaveLength(1);
+});
+
+test("one long render that held still for the quiet frames' time ends the burst", () => {
+  // WebKit, two lines typed 400 ms apart: the renderer drew nothing for 526 ms between them.
+  const top = [552, 529.25, 529.25, 506.5, 506.5, 506.5, 506.5, 506.5];
+  const times = [12707, 12783, 13309, 13383, 13549, 13560, 13576, 13592];
+  expect(splitsOf("composer.top", top).map((split) => split.kind)).toEqual(["restart"]);
+  expect(splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times)).toEqual([]);
+  // The same stop on display frames (16.7 ms) is a restart the eye sees.
+  const even = top.map((_, frame) => frame * 16.7);
+  expect(
+    splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, even).map((split) => split.kind),
+  ).toEqual(["restart"]);
 });
