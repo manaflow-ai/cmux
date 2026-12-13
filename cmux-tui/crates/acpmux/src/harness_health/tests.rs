@@ -2,6 +2,7 @@ use super::{
     Auth, Channel, HarnessHealth, HealthService, Subject, auth_failure, codex_login_in_file,
     codex_project_config,
 };
+use super::{channel, latest};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -57,6 +58,7 @@ fn expired_login_probe_is_not_just_signed_out() {
 fn log_in_signs_in_the_account_home_the_check_reads() {
     let subject =
         |id: &str, family: &str, env: &[(&str, &str)], login: Option<&str>| super::Subject {
+            copilot_cli: false,
             id: id.into(),
             program: format!("/nonexistent/{family}"),
             family: family.into(),
@@ -86,6 +88,8 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
         login(subject("codex-sr", "codex", &[("CODEX_HOME", "~/.codex-sr")], Some("sr login"))),
         Some("CODEX_HOME=~/.codex-sr sr login".into())
     );
+    assert_eq!(login(subject("copilot", "copilot", &[], None)), Some("copilot login".into()));
+    assert_eq!(login(subject("github-copilot", "github-copilot", &[], None)), None);
     // No account home: unchanged.
     assert_eq!(login(subject("codex", "codex", &[], None)), Some("codex login".into()));
     assert_eq!(
@@ -119,6 +123,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
         codex_bundle: None,
     }]);
     let subject = Subject {
+        copilot_cli: false,
         id: "codex-sr".into(),
         program: "codex".into(),
         family: "codex".into(),
@@ -388,4 +393,58 @@ fn profiles_on_one_program_share_its_version_answer() {
     }
     assert_eq!(versions.of("/usr/bin/claude", ask), Ok("1.2.3".to_owned()));
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A native Claude Code asks its installer's bucket, not npm (whose `latest` is another channel).
+#[test]
+fn native_claude_asks_its_own_release_bucket() {
+    let sources = latest::Sources::public();
+    let native = channel::Install {
+        channel: channel::Channel::Native,
+        package: Some(channel::CLAUDE_PACKAGE.into()),
+        writes: None,
+    };
+    let url = latest::url(&native, &sources).unwrap();
+    assert!(url.starts_with(&sources.claude), "{url}");
+    assert!(url.ends_with("/latest") || url.ends_with("/stable"), "{url}");
+    let npm = channel::Install { channel: channel::Channel::Npm, ..native };
+    assert!(latest::url(&npm, &sources).unwrap().starts_with(&sources.npm));
+    let body = latest::plain_version(b"2.1.339\n").unwrap();
+    assert_eq!(latest::parse(channel::Channel::Native, &body).as_deref(), Some("2.1.339"));
+    assert!(latest::plain_version(b"<html>nope</html>").is_none());
+}
+
+/// cmux#79890: no `auth.json` and no `model_provider` in config.toml, but the `codex` the harness
+/// runs is a wrapper that routes Codex itself. The picker and a chat start read it signed in, not
+/// "`codex login status`: not logged in".
+#[cfg(unix)]
+#[test]
+fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, env) = home_with(30, None);
+    assert!(!home.join("auth.json").exists());
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = codex.display().to_string();
+    let profile = serde_json::from_value(json!({
+        "argv": [program, "app-server"],
+        "env": env,
+    }))
+    .unwrap();
+
+    let (auth, detail) = super::fresh_auth("codex", &profile, None).expect("the route answers");
+    assert_eq!(auth, Auth::SignedIn, "{detail}");
+    assert!(detail.contains("model_provider"), "{detail}");
+    // The account readiness (first run, Chief) reads the same rule.
+    let route = super::codex_route(&program, &env);
+    assert_eq!(route.as_deref(), Some(detail.as_str()));
+
+    let _ = std::fs::remove_dir_all(home);
 }

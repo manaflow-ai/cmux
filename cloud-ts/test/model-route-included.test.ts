@@ -1,0 +1,395 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { ThreadInfo } from "@cloud-ts/protocol";
+import type { AccountTokenResult, IncludedModels, ModelUsageResponse } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_ROUTE_ACCOUNT_TOKEN, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { CloudClient } from "@cloud-ts/client";
+import { accountAuth } from "../apps/cmux-bridge/src/auth.ts";
+import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { setIncludedVouch, includedBody, includedModel, includedUpstream, jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { start } from "../server/control/src/main.ts";
+
+// The models a cmux plan includes, on Cloud v2 (Austin, 2026-12-05: included inference is on by
+// default for cmux NEXT Plus, Pro and Max). The whole flow against a fake cmux platform router:
+// the cmux bridge signs in as the account and hands its token to the control plane
+// (`account.token`); a Claude chat with no login of its own gets the model route on its machine;
+// the harness's call reaches the router as that person, with Claude's model named the router's
+// way; the router's 402 (the plan's credits used up) reaches the harness as it is; and
+// `GET /v1/model-route/included` reads the plan's credits. No token is ever on the machine.
+
+const ISSUER = "https://cmux-api.test/development";
+const AUDIENCE = "api";
+const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
+const dir = `/tmp/cloud-ts-included-test-${process.pid}`;
+const tokenFile = `${dir}/token.json`;
+
+let app: Awaited<ReturnType<typeof start>>;
+let jwks: ReturnType<typeof Bun.serve>;
+let key: CryptoKeyPair;
+
+const b64 = (v: string | ArrayBuffer) => Buffer.from(typeof v === "string" ? v : new Uint8Array(v)).toString("base64url");
+async function jwt(claims: Record<string, unknown>) {
+  const head = b64(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "k1" }));
+  const body = b64(JSON.stringify({ iss: ISSUER, aud: AUDIENCE, exp: Math.floor(Date.now() / 1000) + 600, ...claims }));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, new TextEncoder().encode(`${head}.${body}`));
+  return `${head}.${body}.${b64(sig)}`;
+}
+
+// The cmux platform's model router, as far as this route uses it: Messages as the signed-in person
+// (`pay: included`), the plan's read, and a 402 once the month's credits are used.
+type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null };
+const seen: Seen[] = [];
+const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined };
+const included = (): IncludedModels => ({
+  state: "included",
+  plan: "next_pro",
+  plan_label: "Pro",
+  models: [
+    { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+    { id: "particle-ai/particle-1", name: "Particle-1" },
+    { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5" },
+  ],
+  monthly_usd: 10,
+  daily_usd: 2,
+  used_usd: plan.used / 100,
+  used_today_usd: plan.used / 100,
+  monthly_credits: plan.monthly,
+  daily_credits: 200,
+  used_credits: plan.used,
+  used_today_credits: plan.used,
+  resets_at: Date.UTC(2027, 0, 1),
+  ...(plan.byDefault ? { default_model: plan.byDefault } : {}),
+});
+const router = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (req.method === "HEAD") return new Response(null, { status: 404 });
+    const auth = req.headers.get("authorization");
+    if (!auth?.startsWith("Bearer ") || jwtExpiry(auth.slice(7)) === null)
+      return Response.json({ error: { code: "auth.unauthorized", message: "sign in" } }, { status: 401 });
+    if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
+    if (url.pathname === "/v1/inference/v1/messages" && req.method === "POST") {
+      const body = (await req.json()) as Record<string, unknown>;
+      seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort") });
+      if (plan.used >= plan.monthly)
+        return Response.json(
+          { error: { code: "inference.included.reached", message: "this team used the model usage included with Pro for this month", type: "insufficient_quota" } },
+          { status: 402 },
+        );
+      plan.used += 17;
+      return Response.json({ type: "message", model: body.model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 30, output_tokens: 2 } });
+    }
+    return new Response("no such fake route", { status: 404 });
+  },
+});
+const ROUTER = `http://127.0.0.1:${router.port}/v1/inference`;
+const env: Record<string, string | undefined> = {
+  CLOUD_TS_JWT_ISSUER: ISSUER,
+  CLOUD_TS_JWT_AUDIENCE: AUDIENCE,
+  CLOUD_TS_JWT_TEAM_CLAIM: "team",
+  CLOUD_TS_SIGNUP: "open",
+  // No platform key: a Claude chat with no login of its own has only the plan's included models.
+  CLOUD_TS_INCLUDED_UPSTREAM: ROUTER,
+};
+
+beforeAll(async () => {
+  mkdirSync(dir, { recursive: true });
+  key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pub = { ...(await crypto.subtle.exportKey("jwk", key.publicKey)), kid: "k1", alg: "ES256", use: "sig" };
+  jwks = Bun.serve({ port: 0, fetch: () => Response.json({ keys: [pub] }) });
+  env.CLOUD_TS_JWT_JWKS_URL = `http://127.0.0.1:${jwks.port}/jwks.json`;
+  app = await start({ port: 0, dataDir: `${dir}/control`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "operator-token", env });
+  env.CLOUD_TS_MODEL_ROUTE_URL = app.url;
+});
+afterAll(() => {
+  app.stop();
+  jwks.stop(true);
+  router.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function bridge(extra: Record<string, string>) {
+  const proc = Bun.spawn(["bun", BRIDGE], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+    env: { ...process.env, BUN_OPTIONS: "", CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_AGENT: "echo", CMUX_CLOUD_V2_STATE: `${dir}/state`, ...extra },
+  });
+  const peer = new RpcPeer((line) => {
+    proc.stdin.write(line);
+    proc.stdin.flush();
+  });
+  void (async () => {
+    const dec = new TextDecoder();
+    const reader = proc.stdout.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      peer.feed(dec.decode(value, { stream: true }));
+    }
+  })();
+  const open = async () => {
+    await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    return (await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] })).sessionId;
+  };
+  const prompt = (sessionId: string, t: string) => peer.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: t }] });
+  return { open, prompt, stop: () => proc.kill() };
+}
+
+async function until<T>(f: () => T | undefined | false | null | Promise<T | undefined | false | null>, ms = 10_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timeout");
+    await Bun.sleep(5);
+  }
+}
+const as = (token: string) => ({ authorization: `Bearer ${token}` });
+const threadsOf = async (token: string) => ((await (await fetch(`${app.url}/v1/threads`, { headers: as(token) })).json()) as { threads: ThreadInfo[] }).threads;
+/** A Claude Code call from the thread's machine, with the route env the machine got (never a token of the person's). */
+const fromMachine = (thread: ThreadInfo, model: string) =>
+  app.control.exec(thread.machineId!, [
+    "/bin/sh",
+    "-c",
+    `curl -sS -w '\\n%{http_code}' "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}" -H "content-type: application/json" -d '{"model":"${model}","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'`,
+  ]);
+
+test("the full flow: the bridge's account token runs a keyless Claude chat on the plan's included models", async () => {
+  const token = await jwt({ sub: "cmux-pro-1", email: "pro@example.com", email_verified: true, name: "Pro" });
+  writeFileSync(tokenFile, JSON.stringify({ access_token: token, expires_in: 600 }));
+  const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) });
+  try {
+    const sessionId = await b.open();
+    expect((await b.prompt(sessionId, "hello included")).stopReason).toBe("end_turn");
+    const [thread] = await until(async () => {
+      const t = await threadsOf(token);
+      return t.length && t[0]!.machineId ? t : null;
+    });
+
+    // The machine has the model route for Claude though the control plane has no Anthropic key, and never the token.
+    const machineEnv = (await app.control.exec(thread!.machineId!, ["/bin/sh", "-c", "env"])).stdout;
+    expect(machineEnv).toContain(`ANTHROPIC_BASE_URL=${app.url}/v1/model/anthropic`);
+    expect(machineEnv).toMatch(/ANTHROPIC_AUTH_TOKEN=cmr_/);
+    expect(machineEnv).not.toContain(token);
+
+    // Claude Code's names become the router's: Opus is Claude Opus, Haiku the fast model, any other the default.
+    seen.length = 0;
+    for (const [asked, routed] of [
+      ["claude-opus-5-5", "anthropic/claude-opus-5.5"],
+      ["claude-haiku-4-5", "deepseek/deepseek-v4-flash"],
+      ["claude-sonnet-5-5", "deepseek/deepseek-v4-pro"],
+      ["particle-ai/particle-1", "particle-ai/particle-1"],
+    ]) {
+      const r = await until(async () => {
+        const out = await fromMachine(thread!, asked!);
+        return out.stdout.trim().endsWith("200") ? out : null;
+      });
+      expect(r.stdout).toContain(`"model":"${routed}"`);
+    }
+    expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
+    // As the person: their own cmux token, at the router's Messages path.
+    expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
+    // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
+    // the model's default, and a level picked mid-chat is on the next call.
+    expect(seen.every((s) => s.effort === "default")).toBe(true);
+
+    // Each call is the thread's usage, paid by the plan.
+    const usage = (await (await fetch(`${app.url}/v1/model-route/usage?threadId=${thread!.id}&rows=10`, { headers: as(token) })).json()) as ModelUsageResponse;
+    expect(usage.rows?.length).toBe(4);
+    expect(usage.rows?.every((r) => r.credential === "included" && r.status === 200)).toBe(true);
+
+    // The plan's read: credits used so far, as the router answers them.
+    const read = (await (await fetch(`${app.url}/v1/model-route/included`, { headers: as(token) })).json()) as IncludedModels;
+    expect(read).toMatchObject({ state: "included", plan: "next_pro", plan_label: "Pro", monthly_credits: 1_000, used_credits: 68 });
+
+    // A level picked mid-chat is on the next call.
+    const picked = await fetch(`${app.url}/v1/threads/${thread!.id}/config`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ effort: "high" }) });
+    expect(picked.status).toBe(200);
+    await fromMachine(thread!, "particle-ai/particle-1");
+    expect(seen.at(-1)?.effort).toBe("high");
+
+    // The router says Particle-1 serves on zero data retention: a chat with no model login now starts on it (the
+    // status read says so, and Claude Code's default name is routed to it), with nothing to agree to.
+    plan.byDefault = "particle-ai/particle-1";
+    const status = (await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json()) as { default?: { model: string; tier: string; consent_needed: boolean } };
+    expect(status.default).toEqual({ agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false } as never);
+    expect((await fromMachine(thread!, "claude-sonnet-5-5")).stdout).toContain('"model":"particle-ai/particle-1"');
+    expect((await fromMachine(thread!, "claude-haiku-4-5")).stdout).toContain('"model":"particle-ai/particle-1"');
+    plan.byDefault = undefined;
+
+    // The month's credits used up: the router's 402 reaches the harness as it is, with its words.
+    plan.used = plan.monthly;
+    const over = await fromMachine(thread!, "claude-opus-5-5");
+    expect(over.stdout.trim().endsWith("402")).toBe(true);
+    expect(over.stdout).toContain("inference.included.reached");
+  } finally {
+    b.stop();
+    plan.used = 0;
+    plan.byDefault = undefined;
+  }
+});
+
+test("another person's call never carries this person's token, and a person with none is told to sign in", async () => {
+  const token = await jwt({ sub: "cmux-pro-2", email: "two@example.com", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  // A thread of a person whose bridge sent no token: the route says to sign in, in the harness's error shape.
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "no token" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  const refused = await fromMachine(ready, "claude-opus-5-5");
+  expect(refused.stdout.trim().endsWith("401")).toBe(true);
+  expect(refused.stdout).toContain("Open cmux and sign in to continue");
+  expect((await (await fetch(`${app.url}/v1/model-route/included`, { headers: as(token) })).json()) as IncludedModels).toEqual({
+    state: "unavailable",
+    reason: "signed_out",
+  });
+
+  // The account token ext: a JWT that has not expired is kept; anything else is refused.
+  const live = client.live(() => {});
+  try {
+    const send = (t: string) => live.ext<AccountTokenResult>(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token: t });
+    expect(await send("not-a-jwt")).toEqual({ error: "token is not a cmux account token" });
+    expect(await send(await jwt({ sub: "cmux-pro-2", exp: Math.floor(Date.now() / 1000) - 5 }))).toEqual({ error: "token has expired" });
+    const kept = await send(token);
+    expect("ok" in kept && kept.expiresAt).toBe(jwtExpiry(token)!);
+    seen.length = 0;
+    const ok = await until(async () => {
+      const out = await fromMachine(ready, "claude-opus-5-5");
+      return out.stdout.trim().endsWith("200") ? out : null;
+    });
+    expect(ok.stdout).toContain("anthropic/claude-opus-5.5");
+    expect(seen.map((s) => s.auth)).toEqual([`Bearer ${token}`]);
+  } finally {
+    live.close();
+  }
+});
+
+test("a host that vouches for a machine's owner serves an included call with no account token held", async () => {
+  // The platform's Worker knows each machine's owner durably: a chat keeps running after this plane restarts and
+  // while the person's own cmux is closed, where a handed account token (memory only) is gone.
+  const token = await jwt({ sub: "cmux-pro-3", email: "three@example.com", email_verified: true });
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "vouched" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  // No host vouches: the person is told to sign in.
+  expect((await fromMachine(ready, "claude-opus-5-5")).stdout).toContain("Open cmux and sign in to continue");
+  const word = await jwt({ sub: "host-vouched" });
+  const asked: string[] = [];
+  let refuse = false;
+  setIncludedVouch(async (machineId) => {
+    asked.push(machineId);
+    return refuse ? undefined : word;
+  });
+  try {
+    seen.length = 0;
+    const ok = await fromMachine(ready, "claude-opus-5-5");
+    expect(ok.stdout.trim().endsWith("200")).toBe(true);
+    // The call and the router read that names the model both went with the host's word, for this machine only.
+    expect(seen.map((s) => s.auth)).toEqual([`Bearer ${word}`]);
+    expect(new Set(asked)).toEqual(new Set([ready.machineId!]));
+    // A host that will not vouch (the owner left the team): the call is refused, and nothing is sent upstream.
+    refuse = true;
+    seen.length = 0;
+    const refused = await fromMachine(ready, "claude-opus-5-5");
+    expect(refused.stdout.trim().endsWith("401")).toBe(true);
+    expect(seen).toEqual([]);
+  } finally {
+    setIncludedVouch(undefined);
+  }
+});
+
+test("the bridge hands each freshly minted account token on, and a fixed token never", async () => {
+  const handed: string[] = [];
+  let n = 0;
+  const opts: { baseUrl: string; token?: string; fetch?: typeof fetch } = { baseUrl: "http://127.0.0.1:1", fetch: (async () => new Response("{}")) as unknown as typeof fetch };
+  const auth = accountAuth(opts, ["mint"], { run: async () => JSON.stringify({ access_token: `a.b${++n}.c`, expires_in: 600 }), onToken: (t) => handed.push(t) });
+  await opts.fetch!("http://127.0.0.1:1/v1/x");
+  auth.close();
+  expect(handed).toEqual(["a.b1.c"]);
+  const fixed: string[] = [];
+  accountAuth({ baseUrl: "http://127.0.0.1:1", token: "cmux_pat_x" }, ["mint"], { onToken: (t) => fixed.push(t) });
+  expect(fixed).toEqual([]);
+});
+
+test("a Claude session is given the route whatever its machine was booted with", async () => {
+  // A standby made before included models were turned on here has no route in its own environment: the first chat
+  // that took it ended "Authentication required". The session start hands the route over, and so does a resume.
+  const token = await jwt({ sub: "cmux-pro-4", email: "four@example.com", email_verified: true });
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "standby" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  const feature = app.control.features.find((f) => f.name === "model-route")!;
+  const machine = app.control.getMachine(ready.machineId!)!;
+  const claude = { ...ready, agent: "claude" } as ThreadInfo;
+  const started = await feature.beforeSessionStart!({ thread: claude, machine, req: {} as never }, app.control.ctx);
+  const env = (started as { env?: Record<string, string> } | undefined)?.env;
+  expect(env?.ANTHROPIC_BASE_URL).toBe(`${app.url}/v1/model/anthropic`);
+  expect(env?.ANTHROPIC_AUTH_TOKEN?.startsWith("cmr_")).toBe(true);
+  expect(env?.ANTHROPIC_CUSTOM_HEADERS).toBe(`${MODEL_ROUTE_THREAD_HEADER}: ${ready.id}`);
+  // The same route for a session the machine lost, with the same token: a prompt mints nothing.
+  expect(feature.sessionEnv!(claude, app.control.ctx)).toEqual(env!);
+  // The token is good for this machine's calls.
+  const word = await jwt({ sub: "host-vouched-4" });
+  setIncludedVouch(async () => word);
+  try {
+    const out = await app.control.exec(ready.machineId!, [
+      "/bin/sh",
+      "-c",
+      `curl -sS -o /dev/null -w '%{http_code}' "${env!.ANTHROPIC_BASE_URL}/v1/messages" -H "authorization: Bearer ${env!.ANTHROPIC_AUTH_TOKEN}" -H "${env!.ANTHROPIC_CUSTOM_HEADERS}" -H "content-type: application/json" -d '{"model":"claude-opus-5-5","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}'`,
+    ]);
+    expect(out.stdout.trim()).toBe("200");
+  } finally {
+    setIncludedVouch(undefined);
+  }
+  // An agent with no model family gets nothing.
+  expect(await feature.beforeSessionStart!({ thread: ready, machine, req: {} as never }, app.control.ctx)).toBeUndefined();
+});
+
+test("included upstream, model names and bodies", () => {
+  expect(includedUpstream({})).toBeNull();
+  expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "off" })).toBeNull();
+  expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "ftp://x" })).toBeNull();
+  expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "https://cmux.com/v1/inference/" })).toBe("https://cmux.com/v1/inference");
+  expect(includedModel({}, "claude-opus-5-5")).toBe("anthropic/claude-opus-5.5");
+  // Claude Code's own default is an Opus name: where the router does not offer Claude Opus to the person, the call
+  // runs on the default model; where it does, or nothing is known of what it offers, on Claude Opus.
+  const offered = new Set(["particle-ai/particle-1"]);
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1", offered)).toBe("particle-ai/particle-1");
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1", new Set(["anthropic/claude-opus-5.5"]))).toBe("anthropic/claude-opus-5.5");
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1")).toBe("anthropic/claude-opus-5.5");
+  expect(includedModel({}, "claude-opus-5-5", undefined, offered)).toBe("anthropic/claude-opus-5.5");
+  expect(includedModel({ CLOUD_TS_INCLUDED_MODEL: "particle-ai/particle-1" }, "sonnet")).toBe("particle-ai/particle-1");
+  expect(includedModel({}, "moonshotai/kimi-k2.7-code")).toBe("moonshotai/kimi-k2.7-code");
+  const dec = (b: ArrayBuffer | undefined) => JSON.parse(new TextDecoder().decode(b));
+  expect(dec(includedBody({}, new TextEncoder().encode('{"model":"claude-haiku-4-5","stream":true}').buffer as ArrayBuffer))).toEqual({
+    model: "deepseek/deepseek-v4-flash",
+    stream: true,
+  });
+  const raw = new TextEncoder().encode("not json").buffer as ArrayBuffer;
+  expect(includedBody({}, raw)).toBe(raw);
+  expect(jwtExpiry("a.b.c")).toBeNull();
+});

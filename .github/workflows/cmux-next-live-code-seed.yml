@@ -1,0 +1,240 @@
+name: cmux-next live-code seed
+
+# The DerivedData seed of a live code build (scripts/live-code/seed.sh, docs/cmux-next/live-code.md): one fleet
+# Mac builds the commit once with scripts/live-code/build.sh and saves the pruned DerivedData to the NEXT cache
+# bucket (cmux-ci-cache-next, the writer environment next-cache-writer, feat-cmux-next only) under the commit's
+# key. Any Mac's first `cmux live start --swift` (build.sh) then fetches the seed of its commit, or its nearest
+# ancestor's, from the bucket's public URL with no key, and compiles what differs instead of the whole app.
+#
+# It runs on the feat-cmux-next tip at most once per HOLD window (base-coalesce.yml), which is the commit the
+# NIGHTLY train builds from, and on a dispatch for any commit. The job takes one pool Mac like every other NEXT
+# Mac job (the RUNNER_POOLS label, no custom label) and is packed by the pool's own cores/RAM slots, never a
+# whole Mac (RFD 0106).
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit (40 hex) to seed; empty is the dispatched head
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+env:
+  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-live-code-seed-run-push-{0}', github.ref) || format('cmux-next-live-code-seed-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-live-code-seed
+      public: true
+
+  coalesce:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-next-live-code-seed
+      hold_minutes: 60
+      no_coalesce: ${{ format('{0}', vars.NEXT_LIVE_CODE_SEED_COALESCE) == '0' }}
+
+  # The seed's placement (scripts/ci/side_lane_placement.py), as nightly-next-launch-smoke.yml's pick: an idle
+  # owned Mac's side label, else a free Blacksmith macOS slot. Anything unread places nothing and the seed takes
+  # the pool label.
+  place:
+    needs: [ci-infra-overlay, coalesce]
+    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    environment: ci-routing-agent
+    permissions:
+      actions: read
+    outputs:
+      runner: ${{ steps.place.outputs.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Mint the owned-pool read token
+        id: route-token
+        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.route-token.outputs.token != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Place the seed
+        id: place
+        if: steps.route-token.outputs.token != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
+          SNAPSHOT_TOKEN: ${{ github.token }}
+          CI_FLEET_GATES: ${{ vars.CI_FLEET_GATES }}
+          SIDE_LABEL: ${{ vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER || '' }}
+          JOBS: live-code-seed
+        run: python3 scripts/ci/side_lane_placement.py
+
+  seed:
+    needs: [ci-infra-overlay, coalesce, place]
+    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: Seed the live code build
+    concurrency:
+      group: cmux-next-live-code-seed-${{ github.ref }}
+      cancel-in-progress: false
+    # The place job's live route on attempt 1 (an idle owned Mac's side label, else a free Blacksmith slot),
+    # then the side label while Blacksmith macOS is off (docs/ci/cmux-next-workflow-notes.md#note-350), else the pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.place.outputs.runner || vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # 60 min, plus the cmux-tui client build of a tree no cmux-tui-artifacts run published (below).
+    timeout-minutes: 90
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          ref: ${{ inputs.commit || github.sha }}
+
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.commit): read the pins (.node-version*) of this workflow's own commit. Before the lay
+      # step: a checkout after it would undo the lay for the steps that read scripts/ci
+      # (tests/test_ci_infra_overlay_steps.py).
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      # The seed step reads scripts/ci (media_pinned_zig.sh): lay the ci-stable copy first (RFD 0284).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
+      # seed.sh build runs reload.sh, which builds the web bundles (build-web-bundles.sh) with the bun
+      # webviews/package.json pins and runs the webviews app's `vp build` on node. A pool Mac's runner PATH has
+      # neither, so every seed failed at "the cmux-next web bundles need bun 1.4.4 or newer" (job 150504035209)
+      # after ten minutes of Rust helpers. Same setup as reload-build.yml. Detector:
+      # tests/test_ci_web_bundle_builders_set_up_bun.py.
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash scripts/ci/toolchain-r2.sh restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .build/node-pin/.node-version
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash scripts/ci/toolchain-r2.sh restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Build and save the seed
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CMUX_DEV_BACKEND_MODE: local
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          for sub in ghostty ghostty-next; do
+            [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
+          done
+          if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
+            rm -rf GhosttyKit.xcframework
+            if [ -z "${GHOSTTYKIT_ARCHIVE_CACHE_DIR:-}" ] && [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
+              export GHOSTTYKIT_ARCHIVE_CACHE_DIR="$CI_SHARED_CACHE_DIR/ghosttykit-archives"
+            fi
+            ./scripts/download-prebuilt-ghosttykit.sh
+          fi
+          # The bundle takes this tree's cmux-tui client set. cmux-tui-artifacts never publishes a tree a newer push
+          # replaced, and reload.sh's fetch then waits 45 min and fails (run 48288381175): build the set here instead,
+          # as a fleet step does (reload.sh, build-cmux-tui-client.sh).
+          if ! scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready ('; then
+            echo "cmux-tui for this tree is not published: building its client set on this runner"
+            # A pool Mac's runner PATH may carry no cargo and only Homebrew's older zig, while ghostty-vt-sys builds
+            # ghostty-next with the Zig it pins: "cargo is required to build cmux-tui" (job 150769796949) and
+            # "ghostty-next pins Zig 0.17.0 ... no zig of that series was found" (job 150776456697). Install both,
+            # the Zig under a per-runner cache as media_build_app.sh does (never over the Mac's zig).
+            # Detector: tests/test_ci_local_cmux_tui_client_builds_set_up_toolchains.py.
+            ./scripts/install-rust-ci.sh
+            export PATH="$HOME/.cargo/bin:$PATH"
+            CMUX_ZIG="$(scripts/ci/media_pinned_zig.sh "$PWD")"
+            export CMUX_ZIG
+            CMUX_TUI_CLIENT_LOCAL="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
+            export CMUX_TUI_CLIENT_LOCAL
+          fi
+          export CMUX_LIVE_CODE_SEED_DERIVED_DATA="$RUNNER_TEMP_DIR/live-seed-dd"
+          export CMUX_LIVE_CODE_SEED_OUT="$RUNNER_TEMP_DIR/live-seed-out"
+          export CMUX_SEED_LOCAL_CACHE="$RUNNER_TEMP_DIR/live-seed-cache"
+          bash scripts/live-code/seed.sh build HEAD | tee "$RUNNER_TEMP_DIR/seed.log"
+          # seed.sh falls back to a Mac-local seed without credentials: here that is a failure.
+          if grep -q "not saved to R2" "$RUNNER_TEMP_DIR/seed.log"; then
+            echo "::error::the live code seed was not saved to R2"; exit 1
+          fi
+          rev="$(git rev-parse HEAD)"
+          # Read it back the way any Mac does (public URL, no key): this proves the upload.
+          rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_SEED_LOCAL_CACHE"
+          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY bash scripts/live-code/seed.sh restore "$RUNNER_TEMP_DIR/live-seed-readback" "$rev"
+          rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"

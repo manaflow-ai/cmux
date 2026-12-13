@@ -63,13 +63,6 @@ final class MessageCell: UICollectionViewCell {
     private(set) lazy var accessibility = MessageCellAccessibility(cell: self)
 
     private(set) var model: MessageRowModel?
-    weak var activeTextSelection: BubbleTextSelectionView?
-    var selectableLabel: UILabel? {
-        if !textLabel.isHidden, (textLabel.attributedText?.length ?? 0) > 0 { return textLabel }
-        if !emojiLabel.isHidden, !(emojiLabel.text ?? "").isEmpty { return emojiLabel }
-        return nil
-    }
-
     private var previousRowID: String?
     /// The row's send flight is in the air (see `setFlightHidden`).
     var isFlightHidden = false
@@ -82,17 +75,30 @@ final class MessageCell: UICollectionViewCell {
     private var timeLabelSizedFor: (text: String?, font: UIFont?)?
 
     /// Swipe-left timestamp reveal, 0...1 of the reveal distance (applied by the controller).
-    var timestampReveal: CGFloat = 0 { didSet { applyShifts() } }
+    var timestampReveal: CGFloat = 0 {
+        didSet {
+            if oldValue <= 0, timestampReveal > 0 { placeTimeLabel() }
+            applyShifts()
+        }
+    }
     /// Drawer travel at a full reveal (set per swipe); see `TimestampDrawerRows`.
     var timestampRevealDistance: CGFloat = 58 { didSet { applyShifts() } }
     /// Swipe-right reply drag offset in points (the bubble's travel).
     var replyDrag: CGFloat = 0 { didSet { applyShifts() } }
     /// Select mode leading shift for incoming rows.
     var selectionShift: CGFloat = 0 { didSet { applyShifts() } }
+    /// The transcript's horizontal safe-area insets (set before `configure`):
+    /// the swipe-left time ends inside the right one and select mode's check
+    /// circle starts inside the left one. Zero on an iPhone in portrait.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
     /// Where the reply line starts above the row (negative: in the gap over
     /// it), for a reply that joins the thread block above; the transcript
     /// sets it from the row spacing before `configure`.
     var threadLeadIn: CGFloat = 0
+    /// How far above the row's bottom the line ends, with a round end, when
+    /// the next row draws none of it; the transcript sets it before
+    /// `configure`.
+    var threadStopsShort: CGFloat = 0
     /// Clips the line at a row edge it runs on across, so it does not
     /// overlap the neighbor's (the color is translucent).
     private let threadClip = CALayer()
@@ -114,6 +120,12 @@ final class MessageCell: UICollectionViewCell {
         // A row scrolled on before its effect glyphs were rendered ahead
         // shows them when ready instead of typesetting them in the frame.
         textLabel.rendersEffectsOffMainThread = true
+        // A bubble's text is drawn on a background thread at commit, as the
+        // Feed's and the agent chat's rows do. Drawing its glyphs was the
+        // largest single cost of a frame that shows a screen of new rows
+        // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
+        // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
+        for label in [textLabel, quoteLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
         emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize)
         emojiLabel.numberOfLines = 0
         footerLabel.font = ConversationTheme.footerFont
@@ -123,7 +135,7 @@ final class MessageCell: UICollectionViewCell {
         editedLabel.textColor = .systemBlue
         repliesLabel.font = ConversationTheme.footerFont
         repliesLabel.textColor = .systemBlue
-        quoteRepliesLabel.font = ConversationTheme.footerFont
+        quoteRepliesLabel.font = ConversationTheme.quoteRepliesFont
         quoteRepliesLabel.textColor = .systemBlue
         failedBadge.tintColor = ConversationTheme.notDelivered
         failedBadge.contentMode = .scaleAspectFit
@@ -148,11 +160,20 @@ final class MessageCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The collection view hides a row it scrolled away (and keeps it for reuse): its loading
+    /// bands stop sweeping until it shows again.
+    override var isHidden: Bool {
+        didSet {
+            guard isHidden != oldValue else { return }
+            for view in imageViews { (view as? ConversationPhotoView)?.isOnScreen = !isHidden }
+        }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
-        activeTextSelection?.end()
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
+        for view in imageViews { (view as? ConversationPhotoView)?.isLoadingMedia = false }
         previousRowID = nil
         isFlightHidden = false
         statusGrowsOnLanding = false
@@ -190,11 +211,6 @@ final class MessageCell: UICollectionViewCell {
     }
 
     private func configureContents(model: MessageRowModel, layout: MessageCellLayout, text: NSAttributedString) {
-        if let selection = activeTextSelection, selection.rowID != model.rowID ||
-            selection.frame != (layout.textFrame ?? layout.emojiFrame.map { MessageCellLayout.emojiGlyphFrame(in: $0) }) ||
-            selection.text != (layout.textFrame == nil ? model.message.text : text.string) {
-            selection.end()
-        }
         let wasScheduled = self.model?.rowID == model.rowID && self.model?.message.isScheduled == true
         self.model = model
         self.cellLayout = layout
@@ -218,7 +234,7 @@ final class MessageCell: UICollectionViewCell {
             quoteBubble.strokeColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingStroke : ConversationTheme.quoteStroke
             quoteBubble.frame = quoteFrame
             quoteLabel.font = ConversationTheme.quoteFont
-            quoteLabel.text = quote.text
+            quoteLabel.text = quote.line
             quoteLabel.textColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingText : ConversationTheme.quoteText
             quoteLabel.frame = quoteTextFrame
         } else {
@@ -242,7 +258,7 @@ final class MessageCell: UICollectionViewCell {
             bubble.isHidden = false
             textLabel.isHidden = layout.textFrame == nil
             bubble.side = model.isOutgoing ? .trailing : .leading
-            bubble.hasTail = model.showsTail && !layout.linkCardIsLast
+            bubble.hasTail = model.showsTail && layout.lastPiece == .bubble
             bubble.fillColor = model.isOutgoing
                 ? (message.delivery?.isFailed == true && ConversationTheme.bubbleColors?.sent == nil ? ConversationTheme.failedBubble : ConversationTheme.sentFill)
                 : ConversationTheme.receivedFill
@@ -419,18 +435,24 @@ final class MessageCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         placeShiftable()
-        guard let cellLayout else { return }
-        // The time waits just past the trailing edge until a swipe reveals it.
-        // Measured only when its text or font changes (layout runs on every
-        // reuse and scroll-in).
+        guard cellLayout != nil else { return }
+        placeTimeLabel()
+        replyIndicator.place(at: replyIndicatorCenter)
+        applyShifts()
+    }
+
+    /// The time waits just past the trailing edge, clear, until a swipe reveals it. It is
+    /// measured and placed while a swipe shows it, not for every row a scroll brings in: in
+    /// a long history each row's time is new text to measure (8 ms of a page of rows, stack
+    /// samples, 2026-12-10). Its size is kept until its text or font changes.
+    private func placeTimeLabel() {
+        guard let cellLayout, timestampReveal > 0 else { return }
         if timeLabelSizedFor?.text != timeLabel.text || timeLabelSizedFor?.font != timeLabel.font {
             timeLabel.bounds.size = Self.timeLabelSize(timeLabel)
             timeLabelSizedFor = (timeLabel.text, timeLabel.font)
         }
         let anchor = cellLayout.contentFrame
-        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
-        replyIndicator.place(at: replyIndicatorCenter)
-        applyShifts()
+        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0, safeRight: safeSides.right), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
     }
 
     private func configureFiles(model: MessageRowModel, layout: MessageCellLayout) {
@@ -447,7 +469,7 @@ final class MessageCell: UICollectionViewCell {
             }
             view.isHidden = false
             view.frame = layout.fileFrames[index]
-            let tailed = model.showsTail && index == layout.fileFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && index == layout.fileFrames.count - 1 && layout.lastPiece == .file
             view.configure(files[index], side: model.isOutgoing ? .trailing : .leading, tailed: tailed)
         }
     }
@@ -458,7 +480,7 @@ final class MessageCell: UICollectionViewCell {
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         while imageViews.count < layout.imageFrames.count {
-            let view = UIImageView()
+            let view = ConversationPhotoView(frame: .zero)
             view.contentMode = .scaleAspectFill
             view.clipsToBounds = true
             view.layer.cornerRadius = ConversationTheme.bubbleCornerRadius
@@ -468,14 +490,15 @@ final class MessageCell: UICollectionViewCell {
             imageViews.append(view)
         }
         for (index, view) in imageViews.enumerated() {
-            guard index < layout.imageFrames.count, index < model.message.imageAttachments.count else {
+            let media = model.message.mediaAttachments
+            guard index < layout.imageFrames.count, index < media.count else {
                 view.isHidden = true
                 continue
             }
             view.isHidden = false
             // Images take the bubble outline; the last one in a run gets the
             // tail, which hangs below the full-height photo as in Messages.
-            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && model.message.text.isEmpty && layout.fileFrames.isEmpty
+            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && layout.lastPiece == .image
             var frame = layout.imageFrames[index]
             if tailed { frame.size.height += ConversationTheme.tailDrop }
             view.frame = frame
@@ -485,15 +508,22 @@ final class MessageCell: UICollectionViewCell {
             mask.path = BubbleShape.path(in: maskRect, side: model.isOutgoing ? .trailing : .leading, tail: tailed).cgPath
             view.layer.mask = mask
             view.layer.cornerRadius = 0
-            let attachment = model.message.imageAttachments[index]
+            let attachment = media[index]
+            // A video: its poster under the play disc and its length (Messages).
+            let photo = view as? ConversationPhotoView
+            photo?.setVideo(attachment.kind == .video, bottomInset: tailed ? ConversationTheme.tailDrop : 0)
             let pixelWidth = view.frame.width * (window?.screen.scale ?? 3)
             if let cached = ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) {
                 view.image = cached
+                photo?.isLoadingMedia = false
                 continue
             }
             // Keep what this row already shows (the local copy) while the
             // server copy decodes, so an ack never flashes the placeholder.
             if !sameImageRow { view.image = nil }
+            // Until the picture is there the tile, already at its final size,
+            // shows the loading band; nothing moves when it arrives.
+            photo?.isLoadingMedia = true
             let rowID = model.rowID
             imageTasks.append(Task { @MainActor [weak self, weak view] in
                 let image = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth)
@@ -501,6 +531,7 @@ final class MessageCell: UICollectionViewCell {
                 // motion: allow crossfade, the Reduce Motion form
                 UIView.transition(with: view, duration: 0.18, options: .transitionCrossDissolve) {
                     view.image = image
+                    (view as? ConversationPhotoView)?.isLoadingMedia = false
                 }
             })
         }
@@ -558,8 +589,8 @@ final class MessageCell: UICollectionViewCell {
         let width = contentView.bounds.width
         let labelWidth = timeLabel.bounds.width
         timeLabel.transform = CGAffineTransform(
-            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal)
-                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0),
+            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal, safeRight: safeSides.right)
+                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0, safeRight: safeSides.right),
             y: 0
         )
     }
@@ -569,7 +600,7 @@ final class MessageCell: UICollectionViewCell {
     private var replyIndicatorCenter: CGPoint {
         guard let model, let cellLayout else { return .zero }
         let balloon = cellLayout.bubbleFrame ?? cellLayout.linkCardFrame ?? cellLayout.imageFrames.first ?? cellLayout.contentFrame
-        let height = balloon.height + (model.showsTail ? ConversationTheme.tailDrop : 0)
+        let height = balloon.height + (model.showsTail && cellLayout.carriesTail(balloon) ? ConversationTheme.tailDrop : 0)
         let minX = ConversationReplyMotion.indicatorMinX(balloon: balloon, isOutgoing: model.isOutgoing)
         return CGPoint(x: minX + ReplySwipeIndicator.size / 2, y: balloon.minY + height / 2)
     }
@@ -697,16 +728,21 @@ final class MessageCell: UICollectionViewCell {
             }
             thread.top = .cap(y: threadLeadIn)
         }
+        var runsBelow = layout.threadRunsBelow
+        if threadStopsShort > 0, case let .cap(y) = thread.bottom {
+            thread.bottom = .cap(y: y - threadStopsShort)
+            runsBelow = false
+        }
         threadLine.path = thread.path
         threadLine.isHidden = false
         let clipsTop = layout.threadArrival == .line
-        guard clipsTop || layout.threadRunsBelow else {
+        guard clipsTop || runsBelow else {
             threadLine.mask = nil
             return
         }
         // Generous sideways: only the clipped edges matter.
         let top = clipsTop ? thread.top.y : -10_000
-        let bottom = layout.threadRunsBelow ? layout.height : layout.height + 10_000
+        let bottom = runsBelow ? layout.height : layout.height + 10_000
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         threadClip.backgroundColor = UIColor.black.cgColor
@@ -742,6 +778,9 @@ extension MessageCell {
 final class TimestampCell: UICollectionViewCell {
     static let reuseID = "timestamp"
     private let label = UILabel()
+    /// The transcript's horizontal safe-area insets: the label centres on
+    /// the safe band (zero on an iPhone in portrait).
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -792,7 +831,9 @@ final class TimestampCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: 10, width: contentView.bounds.width - 32, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight)))
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(
+            width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: 10, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight))
+        )
     }
 
     /// Where a label sized to one caption line (13.33 pt at Large, as
@@ -874,6 +915,8 @@ final class LoadingCell: UICollectionViewCell {
     /// ChatKit's load-more row (CKTranscriptHeaderCell.defaultCellHeight).
     static let height: CGFloat = 20
     let spinner = CmuxSpinnerView(side: 20)
+    /// The transcript's horizontal safe-area insets: the spinner centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -895,7 +938,7 @@ final class LoadingCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        spinner.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        spinner.center = CGPoint(x: contentView.bounds.midX + (safeSides.left - safeSides.right) / 2, y: contentView.bounds.midY)
     }
 }
 
@@ -954,6 +997,8 @@ final class ConversationStartCell: UICollectionViewCell {
 
     private let label = UILabel()
     private var content: (title: String, subtitle: String)?
+    /// The transcript's horizontal safe-area insets: the label centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -981,7 +1026,7 @@ final class ConversationStartCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: Self.topInset, width: contentView.bounds.width - 32, height: Self.textHeight)
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: Self.topInset, height: Self.textHeight)
     }
 }
 
@@ -1046,6 +1091,99 @@ extension UIView {
     func setUntransformedFrame(_ frame: CGRect) {
         bounds = CGRect(origin: bounds.origin, size: frame.size)
         center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+/// A photo balloon. Until (or unless) its bytes decode it shows a photo glyph on the
+/// placeholder fill, never a blank balloon (I27: a photo whose bytes never came drew as
+/// a tall empty gray bubble).
+final class ConversationPhotoView: UIImageView {
+    private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+    /// The loading state: a band sweeping over the fill until the picture or poster is there.
+    private let shimmer = ConversationMediaShimmerView()
+    /// A video's play button over its poster (nil for a photo).
+    private var videoOverlay: ConversationVideoOverlay?
+    /// The tail's drop under a tailed video: the play button centers on the bubble above it.
+    private var overlayBottomInset: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glyph.contentMode = .scaleAspectFit
+        glyph.tintColor = ConversationTheme.secondaryText
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        addSubview(shimmer)
+        addSubview(glyph)
+        updateGlyph()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var image: UIImage? {
+        didSet {
+            if image != nil { shimmer.isLoading = false }
+            videoOverlay?.poster = image
+            updateGlyph()
+        }
+    }
+
+    /// The picture is on its way (true) or the wait is over (false: it is shown, or it could not
+    /// be loaded and the glyph stands in). The tile keeps its size either way.
+    var isLoadingMedia: Bool {
+        get { shimmer.isLoading }
+        set {
+            shimmer.isLoading = newValue && image == nil
+            updateGlyph()
+        }
+    }
+
+    /// The tile's row is in view: the loading band sweeps only then.
+    var isOnScreen: Bool {
+        get { shimmer.isOnScreen }
+        set { shimmer.isOnScreen = newValue }
+    }
+
+    /// What the loading state does now (tests and the lab read it).
+    var loadingState: ConversationMediaShimmer.State { shimmer.state }
+
+    /// Whether this tile shows a video's play button.
+    var isVideo: Bool { videoOverlay != nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shimmer.frame = bounds
+        glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+        videoOverlay?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - overlayBottomInset))
+    }
+
+    /// Shows this tile as a video (its play button) or as a photo again. (VoiceOver reads the
+    /// bubble: "Video, 0:12", with a Play Video action.)
+    func setVideo(_ video: Bool, bottomInset: CGFloat) {
+        overlayBottomInset = bottomInset
+        if video {
+            if videoOverlay == nil {
+                let overlay = ConversationVideoOverlay()
+                overlay.poster = image
+                addSubview(overlay)
+                videoOverlay = overlay
+            }
+        } else {
+            videoOverlay?.removeFromSuperview()
+            videoOverlay = nil
+        }
+        glyph.image = UIImage(systemName: video ? "video" : "photo")
+        updateGlyph()
+        setNeedsLayout()
+    }
+
+    /// A received video being read before it plays: a spinner in the play disc.
+    func setVideoLoading(_ loading: Bool) {
+        videoOverlay?.isLoading = loading
+    }
+
+    private func updateGlyph() {
+        // The glyph stands in for a picture that could not be loaded: not while it loads, and
+        // not under a video's play button.
+        glyph.isHidden = image != nil || shimmer.isLoading || videoOverlay != nil
     }
 }
 #endif

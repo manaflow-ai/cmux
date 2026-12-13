@@ -7,7 +7,7 @@ invocation against the grammar of the Rust cmux CLI (cmux-tui):
 
 * `cmux browser <tab_…|page> VERB …` drives a browser tab of the app
   (cli/app/page.rs parse_page); VERB must be one of PAGE_VERBS.
-* `cmux browser right VERB …` drives the browser right of the Home chat
+* `cmux browser right VERB …` drives the browser right of the caller's own chat
   (cli/app/right.rs parse); VERB must be one of RIGHT_VERBS (PAGE_VERBS plus
   `release`).
 * `cmux browser <browser_…> VERB …` drives a daemon browser (cli/command.rs
@@ -73,7 +73,7 @@ UI_ACTIONS = frozenset(
         "delete-site-data", "import-cookies", "new-profile", "screenshot-page",
         "screenshot-section", "show-javascript-console", "split-down", "split-right",
         "toggle-design-mode", "toggle-developer-tools", "toggle-focus-mode",
-        "toggle-react-grab", "zoom-in", "zoom-out",
+        "zoom-in", "zoom-out",
     }
 )
 

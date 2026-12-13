@@ -363,7 +363,7 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
     """Each test job of cmux-tui.yml ends with the step the script reads by name."""
     import yaml
     doc = yaml.safe_load((ROOT / ".github" / "workflows" / "cmux-tui.yml").read_text())
-    exempt = {"validate-inputs", "build-artifacts", "hosted-verification"}
+    exempt = {"validate-inputs", "build-artifacts", "hosted-verification", "ci-infra-overlay"}  # RFD 0284's fetch
     bad = []
     for job_name, job in doc["jobs"].items():
         if job_name in exempt:
@@ -372,11 +372,13 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
         if (last.get("name") != "Fail fast (cancel the run)" or "failure()" not in str(last.get("if"))
                 or "inputs.fail_fast != false" not in str(last.get("if"))
                 # Both modes fail fast: a focused run's red is as final as a full run's.
-                or "inputs.mode" in str(last.get("if"))):
+                or "inputs.mode" in str(last.get("if"))
+                # The cancel is the job's own write, never the workflow's
+                # (tests/test_ci_workflow_permissions_are_job_scoped.py).
+                or (job.get("permissions") or {}).get("actions") != "write"):
             bad.append(job_name)
-    if bad or doc.get("permissions", {}).get("actions") != "write" or "fail_fast" not in doc[True]["workflow_dispatch"]["inputs"]:
-        failures.append(f"cmux-tui.yml fail fast: jobs without the last step: {bad}; "
-                        f"permissions {doc.get('permissions')}")
+    if bad or "fail_fast" not in doc[True]["workflow_dispatch"]["inputs"]:
+        failures.append(f"cmux-tui.yml fail fast: jobs without the last step or a job-level actions: write: {bad}")
 
 
 def cancel_on_timeout_flag_cancels(failures: list[str], name: str, box: Sandbox) -> None:

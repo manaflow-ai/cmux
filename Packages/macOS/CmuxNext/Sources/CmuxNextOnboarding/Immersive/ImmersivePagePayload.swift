@@ -1,0 +1,124 @@
+import CmuxNextSettings
+import Foundation
+
+nonisolated struct ImmersivePagePayload: Encodable, Equatable {
+    nonisolated struct SafeInsets: Encodable, Equatable, Sendable {
+        var top: Double
+        var bottom: Double
+        var left: Double
+        var right: Double
+    }
+
+    nonisolated struct RectBox: Encodable, Equatable, Sendable {
+        var x: Double
+        var y: Double
+        var width: Double
+        var height: Double
+    }
+
+    nonisolated struct AgentItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+        var installed: Bool
+        var signedIn: Bool
+        var accountLabel: String?
+        var installState: String?
+        var installMessage: String?
+        var icon: String?
+    }
+
+    nonisolated struct DensityItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    nonisolated struct ChromeStyleItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    nonisolated struct BackdropItem: Encodable, Equatable, Sendable {
+        var id: String?
+        var name: String
+        var preview: String?
+    }
+
+    nonisolated struct CueItem: Encodable, Equatable, Sendable {
+        var id: String
+        var label: String
+    }
+
+    nonisolated struct StageItem: Encodable, Equatable, Sendable {
+        var stageIndex: Int
+        var label: String
+    }
+
+    nonisolated struct LanguageItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    var immersive: Bool
+    var surface: String
+    var stage: String
+    var stageIndex: Int
+    var isExpandingFromSplash: Bool
+    var splashRealWindowReady: Bool
+    var splashAudioReady: Bool
+    var beat: Int
+    var tourCounter: String
+    var tourTitle: String
+    var tourSubtitle: String
+    var tourStatusHint: String?
+    var tourInteractiveComplete: Bool
+    var tourAutoAdvance: Bool
+    var isCurrentBeatGated: Bool
+    var nextRequiredShortcutID: String?
+    var missingRequirementHint: String?
+    var nudgeToken: Int
+    var nudgeMessage: String?
+    var isMuted: Bool
+    var safeInsets: SafeInsets
+    var showcaseRect: RectBox
+    var splashWindowRect: RectBox
+    var splashSidebarWidth: Double
+    var splashSidebarMetrics: SplashSidebarMetrics?
+    var splashTabBarHeight: Double
+    var windowSurfaceColor: String
+    var memberName: String
+    var detectedAgentCount: Int
+    var appIcon: String?
+    var computerUseIcon: String?
+    var splashReplayNonce: Int
+    var agentsLoaded: Bool
+    var agents: [AgentItem]
+    var signInAccounts: JSONValue
+    var signInReadiness: JSONValue
+    var launchAtLogin: Bool
+    var accessibilityGranted: Bool
+    var screenRecordingGranted: Bool
+    var allPermissionsGranted: Bool
+    var importer: OnboardingPageState.Importer?
+    var importerCanStart: Bool
+    var importerFlowProgress: Double?
+    var classicImport: ImmersiveClassicImportPayload?
+    var workStyle: String
+    var chromeStyle: String
+    var chromeStyles: [ChromeStyleItem]
+    var density: String
+    var densities: [DensityItem]
+    var textSize: Double?
+    var background: String?
+    var backgrounds: [BackdropItem]
+    var cues: [CueItem]
+    var completedShortcuts: [String]
+    var featureFlags: OnboardingFeatureFlags
+    var activeStages: [StageItem]
+    var mobileQRDataURI: String?
+    var mobileQRURL: String
+    var isSignedInToCmux: Bool
+    var handoffWait: OnboardingHandoffWait?
+    var language: String
+    var languageLabel: String
+    var languages: [LanguageItem]
+}

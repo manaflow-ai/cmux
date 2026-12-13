@@ -131,6 +131,7 @@ export const KINDS: { [kind in FailureKind]: true } = {
   "proxy-auth": true,
   auth: true,
   "needs-mac": true,
+  "login-ended": true,
   "disk-full": true,
   "context-full": true,
   "codex-config": true,
@@ -139,8 +140,9 @@ export const KINDS: { [kind in FailureKind]: true } = {
   "spawn-failed": true,
   other: true,
 };
-/// Kinds a Cloud chat cannot fail with: a proxy (`claude-sr`, `claude-cr`) is never a Cloud machine's route.
-export const NOT_ON_CLOUD: ReadonlySet<FailureKind> = new Set(["proxy-auth"]);
+/// Kinds a Cloud chat cannot fail with: a proxy (`claude-sr`, `claude-cr`) is never a Cloud machine's route,
+/// and a Cloud machine's acpmux runs in no macOS login that can end.
+export const NOT_ON_CLOUD: ReadonlySet<FailureKind> = new Set(["proxy-auth", "login-ended"]);
 
 export function turnFailureRoute(fixture: Pick<TurnFailureFixture, "teamMachine">): FailureRoute {
   return fixture.teamMachine ? { ...CLOUD_ROUTE, teamMachine: true } : CLOUD_ROUTE;

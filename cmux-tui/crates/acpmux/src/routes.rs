@@ -63,6 +63,9 @@ pub const NAME_KEY: &str = "ACPMUX_ROUTE_NAME";
 /// resolves it, `load` does not list it (the Account menu already shows the CLI login).
 pub const CODEX_LOGIN_ROUTE_ID: &str = "codex-login";
 
+/// The built-in route id for the Claude Code CLI's own signed-in login.
+pub const CLAUDE_LOGIN_ROUTE_ID: &str = "claude-login";
+
 /// Whether the Codex CLI is signed in in `home` (its `CODEX_HOME`), else in `~/.codex`: an
 /// `auth.json` with tokens or an API key, never an empty or broken one.
 pub fn codex_signed_in(home: Option<&Path>) -> bool {
@@ -340,8 +343,12 @@ impl Route {
         &self,
         profile: Option<&crate::config::HarnessProfile>,
     ) -> Result<(), RouteError> {
+        // A gateway launcher (`sr2 codex app-server`) runs its own route: the plan would not apply.
         if self.file.kind == RouteKind::ChatgptPlan
-            && !profile.is_some_and(|p| crate::codex_app_server::is_profile_launch(&p.argv))
+            && !profile.is_some_and(|p| {
+                crate::codex_app_server::is_profile_launch(&p.argv)
+                    && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            })
         {
             return Err(RouteError::ChatgptAppServerRequired);
         }
@@ -796,7 +803,8 @@ pub(crate) fn file_from_edit(
         auth,
         secret: text("secret"),
         claude_token_expires_at: None,
-        cloud_enabled: None,
+        // Unset keeps the provider's old default; the picker's API keys send false.
+        cloud_enabled: params.get("servesCloud").and_then(Value::as_bool),
         headers,
         health_url: text("healthUrl"),
         fallback: strings("fallback"),
@@ -1189,7 +1197,10 @@ pub(crate) fn remove_with<T, E>(
 ) -> Result<(String, T), E> {
     let _guard = lock_route_files(dir).map_err(&route_error)?;
     let route = find(dir, id).map_err(&route_error)?;
-    if route.path.as_os_str().is_empty() {
+    if route.path.as_os_str().is_empty()
+        || route.id == CODEX_LOGIN_ROUTE_ID
+        || route.id == CLAUDE_LOGIN_ROUTE_ID
+    {
         return Err(route_error(RouteError::BadParams("built-in routes cannot be removed".into())));
     }
     if instance.is_some_and(|expected| route.file.credential_instance.as_deref() != Some(expected))
@@ -1199,11 +1210,115 @@ pub(crate) fn remove_with<T, E>(
         )));
     }
     let result = cleanup(&route)?;
-    let backup = backup_removed_route(home, route).map_err(route_error)?;
+    let backup = backup_removed_route(dir, home, route).map_err(route_error)?;
     Ok((backup, result))
 }
 
-fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError> {
+fn is_cross_device(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EXDEV) {
+        return true;
+    }
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(17) {
+        return true;
+    }
+    false
+}
+
+fn move_route_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::home_fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if is_cross_device(&error) => {
+            crate::home_fs::copy(from, to)?;
+            if let Err(remove_error) = crate::home_fs::remove_file(from) {
+                let _ = crate::home_fs::remove_file(to);
+                return Err(remove_error);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn default_accounts_root() -> Option<PathBuf> {
+    dirs::home_dir().and_then(|home| {
+        crate::server::account_sign_in::account_home(&home, "_").parent().map(Path::to_path_buf)
+    })
+}
+
+fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root: Option<&Path>) {
+    if route.file.kind != RouteKind::DirectSubscription
+        || route.id == CODEX_LOGIN_ROUTE_ID
+        || route.id == CLAUDE_LOGIN_ROUTE_ID
+    {
+        return;
+    }
+    let Some(account_home) = route.file.account_home.as_deref().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Some(root) = accounts_root else { return };
+    let home_path = Path::new(account_home);
+    if home_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return;
+    }
+    let Ok(meta) = crate::home_fs::symlink_metadata(home_path) else { return };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(root) else { return };
+    let Ok(canon_home) = std::fs::canonicalize(home_path) else { return };
+    if canon_home.parent() != Some(canon_root.as_path()) || canon_home == canon_root {
+        return;
+    }
+    if load(dir).0.iter().any(|other| {
+        other.id != route.id && other.file.account_home.as_deref() == Some(account_home)
+    }) {
+        return;
+    }
+    let is_empty = crate::home_fs::read_dir_names(home_path, 1)
+        .map(|entries| entries.is_empty())
+        .unwrap_or(false);
+    let signed_in = if is_empty {
+        false
+    } else if route.file.families.is_empty() {
+        true
+    } else {
+        route.file.families.iter().any(|family| match family.as_str() {
+            "codex" => {
+                crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home_path)
+                    || crate::server::accounts::codex_login(home_path).signed_in
+            }
+            "claude" => {
+                crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home_path)
+                    || crate::server::accounts::claude_login(Some(home_path)).signed_in
+            }
+            _ => true,
+        })
+    };
+    if signed_in {
+        return;
+    }
+    if let Err(error) = crate::home_fs::remove_dir_all(home_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            route = %route.id,
+            home = %home_path.display(),
+            %error,
+            "could not remove unused account home on route removal"
+        );
+    }
+}
+
+fn backup_removed_route(
+    dir: Option<&Path>,
+    home: &Path,
+    route: Route,
+) -> Result<String, RouteError> {
     let id = route.id.as_str();
     let backups = prepare_backups(home)?;
     let stamp = std::time::SystemTime::now()
@@ -1240,7 +1355,7 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
     let removed = if token_route {
         crate::home_fs::remove_file(&route.path)
     } else {
-        crate::home_fs::rename(&route.path, &backup)
+        move_route_file(&route.path, &backup)
     };
     if let Err(error) = removed {
         discard_marker();
@@ -1251,17 +1366,19 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
     // family or global default that named it is cleared, so new chats fall
     // back too instead of failing on a route that is gone.
     let mut b = bindings(home);
-    b.chats.retain(|_, r| r != id);
-    b.workspaces.retain(|_, r| r != id);
-    b.families.retain(|_, r| r != id);
+    let pinned_prefix = format!("{id}:");
+    let matches_removed = |entry: &str| entry == id || entry.starts_with(&pinned_prefix);
+    b.chats.retain(|_, r| !matches_removed(r));
+    b.workspaces.retain(|_, r| !matches_removed(r));
+    b.families.retain(|_, r| !matches_removed(r));
     b.connection_order.retain(|r| r != id);
-    if b.global.as_deref() == Some(id) {
+    if b.global.as_deref().is_some_and(matches_removed) {
         b.global = None;
     }
     if let Err(error) = write_bindings(home, &b) {
         let restored = match token_text {
             Some(text) => write_route_text(&route.path, &text),
-            None => crate::home_fs::rename(&backup, &route.path).map_err(route_storage_error),
+            None => move_route_file(&backup, &route.path).map_err(route_storage_error),
         };
         match restored {
             Ok(()) => discard_marker(),
@@ -1271,6 +1388,7 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
         }
         return Err(error);
     }
+    cleanup_unused_account_home(dir, &route, default_accounts_root().as_deref());
     Ok(name)
 }
 
@@ -1349,7 +1467,7 @@ pub fn restore(dir: Option<&Path>, home: &Path, backup: &str) -> Result<Route, R
     if file.credential_instance.is_some() || local_key_reference(&file).is_some() {
         write_credential_instance(&from, &text, &file, &uuid::Uuid::new_v4().to_string())?;
     }
-    crate::home_fs::rename(&from, &to).map_err(|e| RouteError::Failed(e.to_string()))?;
+    move_route_file(&from, &to).map_err(|e| RouteError::Failed(e.to_string()))?;
     find(Some(dir), &id)
 }
 
@@ -1513,6 +1631,33 @@ pub fn set_binding(home: &Path, scope: &str, route: Option<&str>) -> Result<Bind
     })
 }
 
+/// Copy an explicitly selected chat route to a newly created child chat.
+///
+/// The read and write happen under the same bindings lock so a concurrent account
+/// switch cannot be lost between the parent lookup and child insertion.
+pub(crate) fn copy_chat_binding(home: &Path, parent: &str, child: &str) -> Result<(), RouteError> {
+    let _guard = BINDINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut b = bindings(home);
+    // A fork is published before all of its history has been copied. A person's
+    // explicit choice for that child takes precedence over inherited defaults.
+    if b.chats.contains_key(child) {
+        return Ok(());
+    }
+    let Some(route) = b.chats.get(parent).cloned() else {
+        return Ok(());
+    };
+    b.chats.insert(child.to_owned(), route);
+    write_bindings(home, &b)
+}
+
+/// Remove a chat route binding after a child chat is refused before it can start.
+pub(crate) fn remove_chat_binding(home: &Path, chat: &str) -> Result<(), RouteError> {
+    update_bindings(home, |b| {
+        b.chats.remove(chat);
+    })
+    .map(|_| ())
+}
+
 pub(crate) fn set_default_binding(
     config: &crate::config::Config,
     scope: &str,
@@ -1525,8 +1670,10 @@ pub(crate) fn set_default_binding(
         if found.file.kind == RouteKind::ChatgptPlan {
             for (name, profile) in &config.harnesses {
                 let family = crate::config::derive_family(name, profile);
+                // A gateway launcher keeps its own route; the default is the other profiles'.
                 if scope.strip_prefix("family:").is_none_or(|target| target == family)
                     && found.serves(&family)
+                    && !crate::codex_app_server::is_profile_launcher(&profile.argv)
                 {
                     found.check_local_harness(Some(profile))?;
                 }

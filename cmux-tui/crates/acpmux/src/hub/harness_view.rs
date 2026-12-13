@@ -5,6 +5,12 @@ use super::*;
 use crate::config::folder_profiles::{self, FolderProfile};
 use cmux_json::JsonSet as _;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread walked every chat in a daemon for a harness's `reported` row.
+    pub(super) static SESSION_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Every configured harness: its profile, family, defaults, launcher and
     /// probe problems, and a profile file's display, capability, auth and
@@ -13,6 +19,7 @@ impl Hub {
         // Before the config lock: the table reads it with `try_read`.
         let web_modes = self.web_modes();
         let cfg = self.config.read().await;
+        let chats = self.sessions_by_harness();
         let mut agents = serde_json::Map::new();
         for (name, p) in &cfg.harnesses {
             let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
@@ -56,7 +63,9 @@ impl Hub {
                 }
                 // The modes and options its chats report (`start_mode.rs` `reported_options`):
                 // a new chat's Mode and option pickers before any chat of it is open.
-                if let Some(reported) = self.reported_options(name, p) {
+                if let Some(reported) =
+                    self.reported_options(chats.get(name).map_or(&[], Vec::as_slice), name, p)
+                {
                     o.insert("reported".into(), reported);
                 }
                 // A profile file's display, capability, auth and sessions data.
@@ -150,3 +159,7 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
     }
     row
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_view_tests.rs"]
+mod tests;

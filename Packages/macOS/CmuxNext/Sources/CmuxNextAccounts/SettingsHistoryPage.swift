@@ -113,7 +113,7 @@ extension SettingsHistoryPage {
                                                                 idempotencyKey: UUID().uuidString, origin: origin)
                     return written == nil ? ActionWorkFailure(SettingsWriterDisconnected().description) : nil
                 } catch {
-                    return ActionWorkFailure(String(describing: error))
+                    return ActionWorkFailure(log: String(describing: error))
                 }
             }
         })
