@@ -3689,6 +3689,13 @@ jobs:
     # install-zig-ci.sh derives the version from that manifest, so the original
     # reason is likely gone -- but no helper build has run on a macos-26 image to
     # prove it, and the SDK assertion would fail there first regardless.
+    # MACOS_RUNNER_DUAL_XCODE is taken only when it names a macos-15 image
+    # (contains(..., '-macos-15')); any other value falls back to
+    # blacksmith-6vcpu-macos-15. On 2026-12-01 the variable held
+    # blacksmith-6vcpu-macos-26 with CI_PAID_MACOS_OVERFLOW=1, and main's full
+    # suite failed "No Xcode.app found under /Applications with macOS SDK major
+    # 15" (run 46692551258), the same failure the overflow switch caused on
+    # 2026-11-16. A variable's value is not reviewable, so the job checks it.
     # !cancelled() disables the implicit success() gate, which GitHub evaluates
     # over the transitive needs chain: linux-preflight runs behind routed linux
     # jobs that legitimately skip (web/go/agent-session paths), and that
@@ -3721,7 +3728,7 @@ jobs:
     # capacity ledger fits the light class; that mini checks out the commit
     # itself and streams the log and exit code back. PACKAGE_TESTS_VIA_STEP
     # below restates the runs-on branch for the steps.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15' || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && inputs.pr_grant != '' && fromJSON(inputs.pr_grant) || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'blacksmith-6vcpu-macos-15') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15' || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && inputs.pr_grant != '' && fromJSON(inputs.pr_grant) || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || contains(vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'blacksmith-6vcpu-macos-15', '-macos-15') && vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'blacksmith-6vcpu-macos-15') }}
     timeout-minutes: 60
     # actions: read lets the select step find the packages earlier runs of
     # this branch passed (scripts/ci/reuse_package_results.py).
