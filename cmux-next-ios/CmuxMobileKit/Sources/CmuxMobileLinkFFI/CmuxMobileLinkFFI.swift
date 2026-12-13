@@ -621,6 +621,327 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * The acpmux channel of a link, split by what is on screen.
+ */
+public protocol AcpmuxSplitHandleProtocol: AnyObject, Sendable {
+    
+    func bodyOnBodyLane()  -> Bool
+    
+    /**
+     * Waits until the chats-on-screen connection is open (or will not be), then names the
+     * chats that are on the wrong connection (each once): open but attached on the shared
+     * one, or closed and detached from the other. The caller attaches each again from its
+     * last record, which moves it. Call it after each `_cmux/open_chats` it sent. Empty when
+     * nothing moved, or without that connection.
+     */
+    func chatsToMove() async  -> [String]
+    
+    func close(code: String, reason: String) async 
+    
+    /**
+     * Whether large answers (a prompt's image) have a connection of their own now, and
+     * whether it rides the `body` lane's own stream.
+     */
+    func hasBodyConnection()  -> Bool
+    
+    /**
+     * Whether the chats on screen have a connection of their own now.
+     */
+    func hasSecondConnection()  -> Bool
+    
+    func id()  -> UInt32
+    
+    /**
+     * The next whole message of any of the connections. Calls are serialized; after `Closed`
+     * every call returns the same `Closed`.
+     */
+    func recv() async  -> ChannelMessage
+    
+    /**
+     * Whether that connection rides the `chat` lane's own stream.
+     */
+    func secondOnChatLane()  -> Bool
+    
+    /**
+     * One whole client message.
+     */
+    func send(data: Data) async throws 
+    
+    /**
+     * The acpmux session ids of the chats on screen now (empty: none), for a caller that
+     * sends no `_cmux/open_chats` (the split reads that hint by itself). A chat that came on
+     * or left must be attached again by the caller, from the last record it applied: that
+     * attach is what moves it (`cmux_mobile_link::chat_split`, "Handover").
+     */
+    func setOnScreen(sessions: [String]) async 
+    
+}
+/**
+ * The acpmux channel of a link, split by what is on screen.
+ */
+open class AcpmuxSplitHandle: AcpmuxSplitHandleProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_acpmuxsplithandle(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_acpmuxsplithandle(handle, $0) }
+    }
+
+    
+
+    
+open func bodyOnBodyLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_body_on_body_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Waits until the chats-on-screen connection is open (or will not be), then names the
+     * chats that are on the wrong connection (each once): open but attached on the shared
+     * one, or closed and detached from the other. The caller attaches each again from its
+     * last record, which moves it. Call it after each `_cmux/open_chats` it sent. Empty when
+     * nothing moved, or without that connection.
+     */
+open func chatsToMove()async  -> [String]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_chats_to_move(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func close(code: String, reason: String)async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_close(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(code),FfiConverterString.lower(reason)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Whether large answers (a prompt's image) have a connection of their own now, and
+     * whether it rides the `body` lane's own stream.
+     */
+open func hasBodyConnection() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_has_body_connection(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the chats on screen have a connection of their own now.
+     */
+open func hasSecondConnection() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_has_second_connection(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+open func id() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_id(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The next whole message of any of the connections. Calls are serialized; after `Closed`
+     * every call returns the same `Closed`.
+     */
+open func recv()async  -> ChannelMessage  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_recv(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeChannelMessage_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Whether that connection rides the `chat` lane's own stream.
+     */
+open func secondOnChatLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_second_on_chat_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * One whole client message.
+     */
+open func send(data: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_send(
+                    self.uniffiCloneHandle(),
+                    FfiConverterData.lower(data)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
+     * The acpmux session ids of the chats on screen now (empty: none), for a caller that
+     * sends no `_cmux/open_chats` (the split reads that hint by itself). A chat that came on
+     * or left must be attached again by the caller, from the last record it applied: that
+     * attach is what moves it (`cmux_mobile_link::chat_split`, "Handover").
+     */
+open func setOnScreen(sessions: [String])async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_set_on_screen(
+                    self.uniffiCloneHandle(),
+                    FfiConverterSequenceString.lower(sessions)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAcpmuxSplitHandle: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = AcpmuxSplitHandle
+
+    public static func lift(_ handle: UInt64) throws -> AcpmuxSplitHandle {
+        return AcpmuxSplitHandle(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: AcpmuxSplitHandle) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AcpmuxSplitHandle {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AcpmuxSplitHandle, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAcpmuxSplitHandle_lift(_ handle: UInt64) throws -> AcpmuxSplitHandle {
+    return try FfiConverterTypeAcpmuxSplitHandle.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAcpmuxSplitHandle_lower(_ value: AcpmuxSplitHandle) -> UInt64 {
+    return FfiConverterTypeAcpmuxSplitHandle.lower(value)
+}
+
+
+
+
+
+
+/**
  * Receives a browser stream's frames and messages on a library thread.
  * Implementations should hand off quickly (a decode queue).
  */
@@ -1506,9 +1827,24 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func debugNetworkChangeProbe(roam: Bool, windowMs: UInt32) async  -> String
     
     /**
+     * Whether the link has the stream for large bodies now.
+     */
+    func hasBodyLane()  -> Bool
+    
+    /**
+     * Whether the link has the open chat's own stream now.
+     */
+    func hasChatLane()  -> Bool
+    
+    /**
      * Whether the link has its own input-lane stream now.
      */
     func hasInputLane()  -> Bool
+    
+    /**
+     * Whether the link has the Workspaces list's own stream now.
+     */
+    func hasListLane()  -> Bool
     
     func isClosed()  -> Bool
     
@@ -1525,6 +1861,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func mediaState()  -> MediaState
     
     /**
+     * `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+     * `body`): images, video, attachments and file previews. With a Mac or
+     * a carrier that has no such stream it is an ordinary channel on the
+     * main stream.
+     */
+    func openBodyChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
      * Open a streamed Mac browser tab (`browser` service, args JSON
      * `{"tab", "url"}`): frames and host messages go to `observer`.
      */
@@ -1538,12 +1882,27 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func openChannel(service: String, argsJson: String) async throws  -> ChannelHandle
     
     /**
+     * `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+     * for the chat on screen, whose words then never wait behind other
+     * chats, the list or a file. With a Mac or a carrier that has no such
+     * stream it is an ordinary channel on the main stream.
+     */
+    func openChatChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
      * `open_channel` on the input lane (PROTOCOL.md "Lanes"): for terminal
      * keystrokes, resizes and their replies, which then never wait behind
      * bulk output. With a Mac that has no input lane the channel rides the
      * main stream at input priority.
      */
     func openInputChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
+     * `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+     * `list`). With a Mac or a carrier that has no such stream it is what
+     * `open_input_channel` opens, as the list's channel was before the lane.
+     */
+    func openListChannel(service: String, argsJson: String) async throws  -> ChannelHandle
     
     /**
      * Open a streamed Mac simulator surface (a phone tab: `surface` service,
@@ -1627,6 +1986,16 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      * beside this WireGuard link ahead of the first tab (no-op without one).
      */
     func warmMedia() 
+    
+    /**
+     * Open the `acpmux` channel with `args_json` as two connections behind one handle: the
+     * shared one now, and a second for the chats on screen, opened in the background on the
+     * `chat` lane. `second_on_main`: keep the second connection when the link has no `chat`
+     * lane (an older Mac, WebRTC); it is then one more channel on the main stream, which
+     * still takes turns with the shared one frame by frame. Without the second connection
+     * the handle is the shared channel and nothing else.
+     */
+    func openAcpmuxSplit(argsJson: String, secondOnMain: Bool) async throws  -> AcpmuxSplitHandle
     
 }
 /**
@@ -1723,11 +2092,44 @@ open func debugNetworkChangeProbe(roam: Bool, windowMs: UInt32)async  -> String 
 }
     
     /**
+     * Whether the link has the stream for large bodies now.
+     */
+open func hasBodyLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_body_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the link has the open chat's own stream now.
+     */
+open func hasChatLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_chat_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
      * Whether the link has its own input-lane stream now.
      */
 open func hasInputLane() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_input_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the link has the Workspaces list's own stream now.
+     */
+open func hasListLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_list_lane(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -1762,6 +2164,29 @@ open func mediaState() -> MediaState  {
             self.uniffiCloneHandle(),$0
     )
 })
+}
+    
+    /**
+     * `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+     * `body`): images, video, attachments and file previews. With a Mac or
+     * a carrier that has no such stream it is an ordinary channel on the
+     * main stream.
+     */
+open func openBodyChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_body_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
 }
     
     /**
@@ -1808,6 +2233,29 @@ open func openChannel(service: String, argsJson: String)async throws  -> Channel
 }
     
     /**
+     * `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+     * for the chat on screen, whose words then never wait behind other
+     * chats, the list or a file. With a Mac or a carrier that has no such
+     * stream it is an ordinary channel on the main stream.
+     */
+open func openChatChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_chat_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
      * `open_channel` on the input lane (PROTOCOL.md "Lanes"): for terminal
      * keystrokes, resizes and their replies, which then never wait behind
      * bulk output. With a Mac that has no input lane the channel rides the
@@ -1818,6 +2266,28 @@ open func openInputChannel(service: String, argsJson: String)async throws  -> Ch
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_input_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
+     * `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+     * `list`). With a Mac or a carrier that has no such stream it is what
+     * `open_input_channel` opens, as the list's channel was before the lane.
+     */
+open func openListChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_list_channel(
                     self.uniffiCloneHandle(),
                     FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
                 )
@@ -2015,6 +2485,31 @@ open func warmMedia()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
+}
+    
+    /**
+     * Open the `acpmux` channel with `args_json` as two connections behind one handle: the
+     * shared one now, and a second for the chats on screen, opened in the background on the
+     * `chat` lane. `second_on_main`: keep the second connection when the link has no `chat`
+     * lane (an older Mac, WebRTC); it is then one more channel on the main stream, which
+     * still takes turns with the shared one frame by frame. Without the second connection
+     * the handle is the shared channel and nothing else.
+     */
+open func openAcpmuxSplit(argsJson: String, secondOnMain: Bool)async throws  -> AcpmuxSplitHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_acpmux_split(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(argsJson),FfiConverterBool.lower(secondOnMain)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeAcpmuxSplitHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
 }
     
 
@@ -9471,7 +9966,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_debug_network_change_probe() != 3637) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_body_lane() != 24447) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_chat_lane() != 49195) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_input_lane() != 13960) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_list_lane() != 31396) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_is_closed() != 39285) {
@@ -9483,13 +9987,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_media_state() != 4127) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_body_channel() != 25275) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_browser() != 7869) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_channel() != 27670) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_chat_channel() != 49815) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_input_channel() != 47191) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_list_channel() != 17754) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_surface() != 44893) {
@@ -9531,6 +10044,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_warm_media() != 33318) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_acpmux_split() != 6069) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9565,6 +10081,36 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserstream_stats() != 19072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_body_on_body_lane() != 44402) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_chats_to_move() != 15368) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_close() != 61777) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_has_body_connection() != 28615) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_has_second_connection() != 64172) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_id() != 53588) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_recv() != 30054) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_second_on_chat_lane() != 39898) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_send() != 42046) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_set_on_screen() != 44194) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {

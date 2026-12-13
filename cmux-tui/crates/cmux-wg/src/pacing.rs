@@ -56,9 +56,11 @@ use crate::delay_window::DelayWindow;
 mod outage;
 #[path = "pacing_ranks.rs"]
 mod ranks;
+#[cfg(test)]
+use ranks::LINGER;
 pub(crate) use ranks::STARVE_AFTER;
-use ranks::{ABSOLUTE_RANKS, GUARD_MAX, GUARD_PART, Holders, VTIME_SCALE, rank_of, weight_of};
-pub use ranks::{STRICT_RANKS, UNRANKED};
+pub use ranks::{ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, STRICT_RANKS, UNRANKED};
+use ranks::{GUARD_MAX, GuardShare, Holders, VTIME_SCALE, rank_of, weight_of};
 
 /// Pacing gain over the measured rate (the usual slow-start pacing ratio).
 const GAIN: f64 = 2.0;
@@ -274,6 +276,8 @@ struct Connection {
     rank: u8,
     /// When data last left on it (its creation before any did).
     data_left: Instant,
+    /// When more than [`INTERACTIVE_QUEUE`] packets last waited here ([`ranks::LINGER`]).
+    backlog: Option<Instant>,
     /// Its bytes sent over its weight, for a rank past [`STRICT_RANKS`].
     vtime: u64,
 }
@@ -283,6 +287,7 @@ impl Connection {
         Self {
             rank: UNRANKED,
             data_left: now,
+            backlog: None,
             vtime: 0,
             queue: VecDeque::new(),
             next_free: now,
@@ -623,6 +628,8 @@ pub(crate) struct Pacer {
     vclock: u64,
     /// Bytes banked for the strict ranks a strict rank past [`ABSOLUTE_RANKS`] holds.
     guard: u64,
+    /// The share those bytes are banked at ([`GUARD_SHARE_PERCENT`]).
+    guard_share: GuardShare,
 }
 
 impl Pacer {
@@ -841,6 +848,9 @@ impl Pacer {
             return fresh;
         }
         connection.queue.push_back(packet);
+        if connection.queue.len() > INTERACTIVE_QUEUE {
+            connection.backlog = Some(now);
+        }
         fresh
     }
 
@@ -1004,7 +1014,7 @@ impl Pacer {
         }
         let bulk_free = self.bulk_next_free.filter(|_| !self.bulk.is_empty());
         let full = !self.has_room();
-        let holders = self.holders();
+        let holders = self.holders(now);
         let earliest = self
             .connections
             .values()
@@ -1077,7 +1087,7 @@ impl Pacer {
     /// sat at 4096 packets with nothing leaving for 60 s).
     fn pop_connection(&mut self, now: Instant, interactive: bool) -> Option<Vec<u8>> {
         let full = !self.has_room();
-        let holders = if interactive { Holders::default() } else { self.holders() };
+        let holders = if interactive { Holders::default() } else { self.holders(now) };
         let flow = self
             .connections
             .iter()
@@ -1111,7 +1121,7 @@ impl Pacer {
             // What the holder sends banks the held strict ranks their part; with none
             // waiting nothing is banked.
             self.guard = if holders.strict_waits {
-                (self.guard + packet.len() as u64 / (GUARD_PART - 1)).min(GUARD_MAX)
+                (self.guard + self.guard_share.banked(packet.len() as u64)).min(GUARD_MAX)
             } else {
                 0
             };
@@ -1135,7 +1145,7 @@ impl Pacer {
     /// that cannot leave soon ([`Connection::ack_held`]); it leaves with
     /// the interactive class, unpaced (one per new ACK).
     fn pop_held_ack(&mut self, now: Instant) -> Option<Vec<u8>> {
-        let holders = self.holders();
+        let holders = self.holders(now);
         let connection =
             self.connections.values_mut().find(|connection| connection.ack_held(now, holders))?;
         connection.held_ack()

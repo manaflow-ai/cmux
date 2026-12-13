@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{Pacer, STARVE_AFTER, segment};
+use super::{LINGER, Pacer, STARVE_AFTER, segment};
 
 const SEGMENT: u32 = 1200;
 /// The ports of a better and a worse stream, and one no rank names.
 const CHAT: u16 = 7430;
 const BODY: u16 = 7431;
 const PLAIN: u16 = 7420;
-/// The list's stream: a strict rank better than the chat's, which leaves the chat the guard.
+/// The list's stream: a strict rank after the open chat's, which leaves it the guard's share.
 const LIST: u16 = 7432;
 /// A stream given the input rank where a test needs one.
 const INPUT: u16 = 7433;
@@ -39,9 +39,9 @@ fn tcp(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8
 
 fn ranked() -> Pacer {
     let mut pacer = Pacer::default();
-    pacer.set_port_rank(CHAT, 50);
+    pacer.set_port_rank(CHAT, 40);
     pacer.set_port_rank(BODY, 200);
-    pacer.set_port_rank(LIST, 40);
+    pacer.set_port_rank(LIST, 50);
     pacer
 }
 
@@ -122,58 +122,99 @@ fn an_unranked_port_waits_for_a_strict_rank_and_shares_with_a_worse_one() {
     assert!((190..=210).contains(&plain), "{plain} of 300 were the unranked stream's");
 }
 
-/// The list's rank (40) is strict over the open chat's (50) and over the weighted ranks: its
-/// backlog leaves before any new data of the unranked stream or the body stream, and the
-/// open chat's backlog after it leaves before theirs too.
+/// The open chat's rank (40) and the list's (50) are strict over the weighted ranks: the
+/// backlog of each leaves before any new data of the unranked stream or the body stream.
 #[test]
-fn the_lists_rank_is_strict_over_the_open_chats_and_the_weighted_ranks() {
+fn the_open_chats_and_the_lists_ranks_are_strict_over_the_weighted_ranks() {
     let now = Instant::now();
     let mut pacer = ranked();
     push(&mut pacer, BODY, 0, 300, now);
     push(&mut pacer, PLAIN, 0, 300, now);
-    push(&mut pacer, CHAT, 0, 100, now);
-    push(&mut pacer, LIST, 0, 200, now);
+    push(&mut pacer, LIST, 0, 100, now);
+    push(&mut pacer, CHAT, 0, 200, now);
     let order = drain(&mut pacer, now);
     assert_eq!(order.len(), 900, "everything left");
-    let (list_done, chat_done) = (last_of(&order, LIST), last_of(&order, CHAT));
+    let (list_done, chat_done) = (last_of(&order, CHAT), last_of(&order, LIST));
     assert!(list_done < first_of(&order, PLAIN) && list_done < first_of(&order, BODY), "{order:?}");
     assert!(chat_done < first_of(&order, PLAIN) && chat_done < first_of(&order, BODY), "{order:?}");
 }
 
-/// The guard: while the list's backlog holds the open chat's, the chat still sends one
-/// packet in five, spread out, so a long list slows the chat on screen and never stops it.
-/// The weighted ranks get none of it, and the input rank (25) leaves the chat none.
+/// The tab on screen is first, and the list keeps a floor under it: while the open chat's
+/// backlog holds the list's, the list still sends one packet in five, spread out, so a chat
+/// that streams for minutes slows a full read of the list and never stops it. The weighted
+/// ranks get none of it, and the input rank (25) leaves the chat none.
 #[test]
-fn a_strict_rank_the_list_holds_keeps_a_fifth() {
+fn a_list_the_open_chat_holds_keeps_a_fifth() {
     let now = Instant::now();
     let mut pacer = ranked();
     push(&mut pacer, PLAIN, 0, 300, now);
-    push(&mut pacer, CHAT, 0, 300, now);
-    push(&mut pacer, LIST, 0, 400, now);
+    push(&mut pacer, LIST, 0, 300, now);
+    push(&mut pacer, CHAT, 0, 400, now);
     let order: Vec<u16> = (0..400).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
-    let chat = order.iter().filter(|port| **port == CHAT).count();
-    assert!((76..=84).contains(&chat), "{chat} of 400 were the chat's");
-    assert!(order.iter().all(|port| *port != PLAIN), "the unranked stream sent under the list");
-    let longest = order.split(|port| *port == CHAT).map(<[u16]>::len).max().unwrap();
-    assert!(longest <= 8, "{longest} list packets in a row");
+    let chat = order.iter().filter(|port| **port == LIST).count();
+    assert!((76..=84).contains(&chat), "{chat} of 400 were the list's");
+    assert!(
+        order.iter().all(|port| *port != PLAIN),
+        "the unranked stream sent under the open chat"
+    );
+    let longest = order.split(|port| *port == LIST).map(<[u16]>::len).max().unwrap();
+    assert!(longest <= 8, "{longest} chat packets in a row");
 
-    // A chat that had no backlog banked nothing: it does not start with a burst.
+    // A list that had no backlog banked nothing: it does not start with a burst.
     let mut pacer = ranked();
-    push(&mut pacer, LIST, 0, 400, now);
+    push(&mut pacer, CHAT, 0, 400, now);
     for _ in 0..200 {
-        assert_eq!(pop_data(&mut pacer, now).unwrap().0, LIST);
+        assert_eq!(pop_data(&mut pacer, now).unwrap().0, CHAT);
     }
-    push(&mut pacer, CHAT, 0, 300, now);
+    push(&mut pacer, LIST, 0, 300, now);
     let order: Vec<u16> = (0..10).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
-    assert!(order.iter().filter(|port| **port == CHAT).count() <= 3, "{order:?}");
+    assert!(order.iter().filter(|port| **port == LIST).count() <= 3, "{order:?}");
 
     // The input rank is absolute: nothing of the chat's leaves under it.
     let mut pacer = ranked();
     pacer.set_port_rank(INPUT, 25);
-    push(&mut pacer, CHAT, 0, 100, now);
+    push(&mut pacer, LIST, 0, 100, now);
     push(&mut pacer, INPUT, 0, 100, now);
     let order = drain(&mut pacer, now);
-    assert!(last_of(&order, INPUT) < first_of(&order, CHAT), "{order:?}");
+    assert!(last_of(&order, INPUT) < first_of(&order, LIST), "{order:?}");
+}
+
+/// The list's floor is one number ([`Pacer::set_guard_share`]). At 0 the tab on screen is
+/// strictly first: nothing of the list's leaves while the open chat has a backlog. At 50
+/// they alternate, and it goes no higher.
+#[test]
+fn the_lists_floor_is_tunable_and_zero_is_the_open_chat_alone() {
+    let now = Instant::now();
+    let list_of = |share: u64| {
+        let mut pacer = ranked();
+        pacer.set_guard_share(share);
+        push(&mut pacer, LIST, 0, 300, now);
+        push(&mut pacer, CHAT, 0, 400, now);
+        let order: Vec<u16> = (0..400).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
+        order.iter().filter(|port| **port == LIST).count()
+    };
+    assert_eq!(list_of(0), 0, "the list sent under the open chat with the floor at 0");
+    let fifth = list_of(20);
+    assert!((76..=84).contains(&fifth), "{fifth} of 400 at 20 %");
+    let tenth = list_of(10);
+    assert!((36..=44).contains(&tenth), "{tenth} of 400 at 10 %");
+    let half = list_of(50);
+    assert!((196..=204).contains(&half), "{half} of 400 at 50 %");
+    assert_eq!(list_of(90), half, "past a half the open chat would not be first");
+}
+
+/// With no tab on screen nothing but the input rank is ahead of the list: its backlog
+/// leaves before any new data of the unranked stream (the other chats, the list's deltas)
+/// and of the body stream, whole.
+#[test]
+fn with_no_open_chat_the_list_is_first() {
+    let now = Instant::now();
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 300, now);
+    push(&mut pacer, PLAIN, 0, 300, now);
+    push(&mut pacer, LIST, 0, 300, now);
+    let order: Vec<u16> = (0..300).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
+    assert!(order.iter().all(|port| *port == LIST), "something left ahead of the list");
 }
 
 /// The ranks past the strict ones share by weight while each has a backlog: 6 to 3 for
@@ -377,4 +418,94 @@ fn a_few_packets_on_a_worse_rank_do_not_wait() {
     let first: Vec<u16> =
         (0..2).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
     assert_eq!(first, [BODY, BODY]);
+}
+
+/// The peer's acknowledgement of the stream to `port`, up to data segment `upto` (not included).
+fn acknowledge(pacer: &mut Pacer, port: u16, upto: u32, now: Instant) {
+    let mut ack = tcp(port, local(port), 1, Some(1 + upto * SEGMENT), 0);
+    ack[12..20].rotate_left(4); // The peer's: the addresses the other way round.
+    pacer.received(&ack, now);
+}
+
+/// Queue the first window (ten segments) of the stream to `port`, with its handshake
+/// acknowledged (so what left counts as unacknowledged), and let it leave.
+fn first_window(pacer: &mut Pacer, port: u16, now: Instant) {
+    push(pacer, port, 0, 10, now);
+    acknowledge(pacer, port, 0, now);
+    assert_eq!(drain(pacer, now), [port; 10]);
+}
+
+/// Measured (bench, a 2000 KB list with 8 background chats and no tab open): in the list's first
+/// two seconds its window is small, so between two windows it has nothing queued here while it
+/// waits for acknowledgements, and 144 KB of background left through those gaps. With no tab
+/// open the full list read is first (Aziz, 2026-12-13): the gaps are the list's too.
+#[test]
+fn between_two_windows_the_list_still_holds_the_weighted_ranks() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    // The list's window is on the wire, unacknowledged; its next one is not queued yet.
+    let gap = start + Duration::from_millis(50);
+    push(&mut pacer, PLAIN, 0, 100, gap);
+    push(&mut pacer, BODY, 0, 100, gap);
+    assert_eq!(pop_data(&mut pacer, gap), None, "the background left in the list's gap");
+    // Its next window comes: still first, and the hold starts over.
+    push(&mut pacer, LIST, 10, 20, gap);
+    assert_eq!(drain(&mut pacer, gap), [LIST; 10]);
+    assert_eq!(pop_data(&mut pacer, gap + Duration::from_millis(100)), None);
+}
+
+/// The hold never freezes the background: each held stream still sends its one packet of the
+/// starve rule, as it does under a list with a backlog.
+#[test]
+fn the_lists_gap_still_lets_the_starve_rules_packet_through() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    let later = start + Duration::from_millis(100);
+    push(&mut pacer, PLAIN, 0, 100, later);
+    assert_eq!(pop_data(&mut pacer, later), None, "held in the list's gap");
+    assert_eq!(pop_data(&mut pacer, later + Duration::from_millis(10)), None);
+    // The list keeps sending windows, so the hold goes on; the starve rule's packet still leaves.
+    let next = later + STARVE_AFTER - Duration::from_millis(50);
+    push(&mut pacer, LIST, 10, 20, next);
+    assert_eq!(drain(&mut pacer, next), [LIST; 10]);
+    assert_eq!(drain(&mut pacer, later + STARVE_AFTER), [PLAIN]);
+}
+
+/// The hold's bounds: once the peer acknowledged everything, or the list queued no window for
+/// [`LINGER`], the weighted ranks go.
+#[test]
+fn the_lists_hold_ends_when_all_is_acknowledged_or_after_the_linger() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    let done = start + Duration::from_millis(300);
+    push(&mut pacer, PLAIN, 0, 100, done);
+    acknowledge(&mut pacer, LIST, 10, done);
+    assert_eq!(
+        pop_data(&mut pacer, done).map(|(port, _)| port),
+        Some(PLAIN),
+        "the list is done: nothing is held"
+    );
+
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    // A list that stalls (its peer says nothing) does not hold the rest past the linger.
+    push(&mut pacer, PLAIN, 0, 100, start + LINGER);
+    assert_eq!(drain(&mut pacer, start + LINGER).len(), 100);
+}
+
+/// The hold's other bound: only the list's rank lingers. A tab on screen sends as its program
+/// writes: its gaps are idle time, and the list and the background use them.
+#[test]
+fn a_tab_on_screen_between_two_bursts_holds_nothing() {
+    let start = Instant::now();
+    for waiting in [LIST, PLAIN] {
+        let mut pacer = ranked();
+        first_window(&mut pacer, CHAT, start);
+        let gap = start + Duration::from_millis(50);
+        push(&mut pacer, waiting, 0, 100, gap);
+        assert_eq!(pop_data(&mut pacer, gap).map(|(port, _)| port), Some(waiting));
+    }
 }

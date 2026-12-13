@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );
@@ -681,8 +681,8 @@ async fn daemon(
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
     // A phone's channel on a stream of its own may be the one its Workspaces list is read on
     // (`list_first.rs`): the link's chat rows wait while it reads.
-    let own_stream = sender.on_input_stream() || sender.lane() == cmux_mobile_link::Lane::List;
-    let list_gate = (!machine && own_stream).then(|| crate::list_first::gate(&peer.session_id));
+    let reads_list = crate::list_first::may_read_list(machine, sender.on_input_stream(), sender.lane());
+    let list_gate = reads_list.then(|| crate::list_first::gate(&peer.session_id));
     // A terminal's channel asks for one deflate stream over all its lines instead
     // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
     let framing = DaemonFraming::asked(args);
