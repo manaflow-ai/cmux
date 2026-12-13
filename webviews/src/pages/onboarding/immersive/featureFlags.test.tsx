@@ -87,21 +87,34 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  const stepLabels = () =>
+    Array.from(root.querySelectorAll(".imm-dot-btn"), (button) => button.getAttribute("aria-label"));
+  const defaultSteps = [
+    "Step 1: Agents",
+    "Step 2: Permissions",
+    "Step 3: Import",
+    "Step 4: Make Yours",
+    "Step 5: Card",
+  ];
+  expect(stepLabels()).toEqual(defaultSteps);
 
   await push(
     makePayload({
       featureFlags: { pricingWall: true, mobileQR: true },
     }),
   );
-  const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(9);
-  expect(labels[4]).toContain("iPhone");
-  expect(labels[7]).toContain("Plans");
-  expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
+  expect(stepLabels()).toEqual([
+    "Step 1: Agents",
+    "Step 2: Permissions",
+    "Step 3: iPhone",
+    "Step 4: Import",
+    "Step 5: Make Yours",
+    "Step 6: Plans",
+    "Step 7: Card",
+  ]);
 
   await push(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(stepLabels()).toEqual(defaultSteps);
 });
 
 test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall actions", async () => {
@@ -190,7 +203,6 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
   await act(async () => freeBtn?.click());
   expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 });
-
 
 test("does not offer GitHub Copilot in the Agents stage", async () => {
   const agents = await mount(
