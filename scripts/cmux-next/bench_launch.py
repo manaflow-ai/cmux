@@ -16,7 +16,7 @@ blocked its main thread about 40 s on ViewBridge (`HostCallsAuxiliary: Connectio
 socket often never answered, then crashed it (MadeAheadOpenPanel; the crash fixed in c41e7e7296a, and the
 warm-up runs only when this account is the console user, and never again after a dead panel, since the
 review-pl-fleet-gui fixes). Found on the AWS measure workers 2026-10-23, where only aws-m4pro-9 had ec2-user on
-the console. The warm-up has no deadline: AppKit makes an NSOpenPanel only on the main thread and cannot ask its view
+the console (or, on a fleet step, its own per-user session: below). The warm-up has no deadline: AppKit makes an NSOpenPanel only on the main thread and cannot ask its view
 service first, so an app of the console user whose panel service hangs still blocks its main thread once, up to
 about 40 s (open; plans/cmux-next/picker.md).
 
@@ -25,8 +25,13 @@ readConsoleUser, and the app's open-panel warm-up, CmuxNextDesign OpenPanelWarmG
 shell script asks `bench_launch.py console-user`): the console user is the session
 IOConsoleUsers marks kCGSSessionOnConsoleKey (`ioreg -n Root -d1 -a`), not scutil's State:/Users/ConsoleUser `Name`,
 which is the last GUI login (a hidden Screen Sharing account on a gui-ci-users mini); `loginwindow`, no on-console
-session, or no answer at all means nobody, and the check fails closed. This account has a GUI session only
-when it is that user. A locked screen is reported (`screen_locked`, from IOConsoleUsers) but does not fail the
+session, or no answer at all means nobody, and the check fails closed. This account has a GUI session when it is
+that user, or when it is a fleet step started in this account's own per-user session (2026-12-10): the hq worker
+starts a display step in a hidden gui-ci-users account's session with `launchctl asuser` and sets
+CMUX_CI_GUI_SESSION_ID, and IOConsoleUsers lists that account's own login-done session off the console (its own
+Screen Sharing display, which ticks). Both must hold; the variable alone passes nothing. Leo: "we have different
+users" and RFD 0106 "GUI: per-user screens, never whole Macs": before this, a frame bench (relaunch-shift,
+instant-new-surfaces) could only run as the console user, so it held a whole Mac. A locked screen is reported (`screen_locked`, from IOConsoleUsers) but does not fail the
 check.
 `launch()` checks the session first and raises LaunchError("no-gui-session") at once; every other failure gets its
 reason after the wait. Nothing in the environment turns the check off. The one launch without a session is a
@@ -402,34 +407,76 @@ def bundle_id(app):
         return None
 
 
+def _control_socket_locations(state_name, temp_name):
+    """Control socket names under the app account's state, the temp link, and the caller's state."""
+    paths = [os.path.join(account_home(), ".local/state/cmux", state_name), os.path.join("/tmp", temp_name)]
+    home = os.environ.get("HOME")
+    if home and os.path.join(home, ".local/state/cmux", state_name) not in paths:
+        paths.append(os.path.join(home, ".local/state/cmux", state_name))
+    return paths
+
+
 def socket_candidates(tag):
     """Where a tagged DEV build's control socket can be, most likely first (ControlSocketPath.swift)."""
     name = f"cmux-debug-{tag}.sock"
-    paths = [os.path.join(account_home(), ".local/state/cmux", name), f"/tmp/{name}"]
-    home = os.environ.get("HOME")
-    if home and os.path.join(home, ".local/state/cmux", name) not in paths:
-        paths.append(os.path.join(home, ".local/state/cmux", name))
-    return paths
+    return _control_socket_locations(name, name)
 
 
 def rpc_at(path, method, params=None, timeout=60):
     """One newline-JSON request on the control socket; the result, or {"error": ..., "unreachable": bool}."""
     try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(path)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 22)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+            conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = conn.recv(1 << 22)
+                if not chunk:
+                    break
+                buf += chunk
         reply = json.loads(buf)
     except (OSError, ValueError) as error:
         return {"error": str(error), "unreachable": True}
+    if not isinstance(reply, dict):
+        return {"error": "invalid control socket reply"}
     return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+
+
+def control_socket_for_pid(pid, named=None, *, named_authoritative=False):
+    """Find this app's control socket, including side-instance.sh's private named path.
+
+    Never trust a path alone: another running app can own an inherited environment socket.
+    Capture callers can make an existing named path authoritative to avoid scanning during launch.
+    """
+    def belongs_to_app(path):
+        reply = rpc_at(path, "system.identify", timeout=5)
+        return isinstance(reply, dict) and reply.get("pid") == pid
+
+    if named_authoritative and named and os.path.exists(named):
+        return named if belongs_to_app(named) else None
+    explicit = [named, os.environ.get("CMUX_SOCKET_PATH"), os.environ.get("CMUX_NEXT_SOCKET_PATH")]
+    seen = set()
+
+    def probe(paths):
+        for path in paths:
+            if not path:
+                continue
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            if belongs_to_app(path):
+                return path
+        return None
+
+    found = probe(explicit)
+    if found:
+        return found
+    patterns = _control_socket_locations("*.sock", "cmux-*.sock")
+    patterns.append(os.path.join(os.environ.get("TMPDIR") or "/tmp", "cmux-side-*.sock"))
+    candidates = {path for pattern in patterns for path in glob.glob(pattern)}
+    return probe(sorted(candidates))
 
 
 def socket_in_use(path):
@@ -508,29 +555,58 @@ def screen_locked(user):
     return bool(entry.get("CGSSessionScreenIsLocked", False))
 
 
+# The hq worker sets this on a display step it starts in a per-user session (build-fleet gui_session_room.go).
+STEP_SESSION_ENV = "CMUX_CI_GUI_SESSION_ID"
+
+
+def own_session(user):
+    """`user`'s own login-done IOConsoleUsers session off the console (a gui-ci-users account's Screen Sharing
+    session), or None."""
+    for entry in console_sessions() or []:
+        if (entry.get("kCGSSessionUserNameKey") == user and not entry.get("kCGSSessionOnConsoleKey")
+                and entry.get("kCGSessionLoginDoneKey", True)):
+            return entry
+    return None
+
+
 def gui_session():
-    """Whether an app this account starts gets a GUI session: the console user must be this account.
+    """Whether an app this account starts gets a GUI session: this account is the console user, or this is a fleet
+    step the worker started in this account's own per-user session (STEP_SESSION_ENV set and IOConsoleUsers has the
+    account's own login-done session off the console). `session` says which: "console", "own-user" or None.
 
     Nobody on the console is the login window (or no answer); another name is someone else's session.
     """
     me = pwd.getpwuid(os.getuid()).pw_name
     console = console_user()
     ok = console == me
+    kind = "console" if ok else None
+    step = os.environ.get(STEP_SESSION_ENV, "")
+    own = own_session(me) if not ok and step else None
+    locked = None
     if ok:
         detail = f"{me} is the console user"
+        locked = screen_locked(me)
+    elif own is not None:
+        ok, kind = True, "own-user"
+        detail = (f"{me} runs in its own GUI session off the console (fleet per-user session {step}; the console is "
+                  f"{console or 'the login window'}'s)")
+        locked = bool(own.get("CGSSessionScreenIsLocked", False))
     elif console is None:
         detail = f"nobody is logged in on the console (login window); {me} has no GUI session"
     else:
         detail = f"the console session belongs to {console}, not {me}; {me}'s apps get no working GUI session"
-    locked = screen_locked(me) if ok else None
+    if not ok and step:
+        detail += f" ({STEP_SESSION_ENV}={step} is set, but {me} has no login-done session of its own)"
     if locked:
         detail += " (its screen is locked: frames may not be comparable)"
-    return {"ok": ok, "user": me, "console_user": console, "screen_locked": locked, "detail": detail}
+    return {"ok": ok, "user": me, "console_user": console, "session": kind, "screen_locked": locked,
+            "detail": detail}
 
 
 def no_session_detail(session):
     return (f"{session['detail']}. Log {session['user']} in on the console (auto-login, or Screen Sharing as "
-            f"{session['user']}), or run GUI steps only on hosts where it is the console user")
+            f"{session['user']}), run GUI steps only on hosts where it is the console user, or start the step in "
+            f"a per-user session of its own (the hq worker's gui-ci-users sessions set {STEP_SESSION_ENV})")
 
 
 def require_gui_session(who="bench", argv=None, session=None):

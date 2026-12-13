@@ -599,7 +599,9 @@ function ThreadMinimapView({
   const cardId = useId();
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
-  const scrub = useRef<{ pointer: number; y: number; moved: boolean; at?: number } | undefined>(undefined);
+  const scrub = useRef<
+    { pointer: number; y: number; startRow: number; startScrollTop: number; moved: boolean; at?: number } | undefined
+  >(undefined);
   /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
   const [readerQuiet] = useState(() => new ReaderQuiet());
   /// Last clientY of the pointer over the list while on the rail: when the list scrolls under a
@@ -1464,21 +1466,41 @@ function ThreadMinimapView({
   // keeps the list where it is while the whole band shows clear of the fades, so the tick under the
   // pointer moves only once the band would leave the rail. Only a scrub, whose pointer is on the
   // row it shows, holds the list.
+  /// Resolve a pointer target to its exact tick before falling back to list geometry for padding and
+  /// gap spacers. Pointer events over a rendered row never need a layout read.
+  const tickIndexFromTarget = (target: EventTarget | null, clientY?: number): number | undefined => {
+    if (!(target instanceof Element)) return undefined;
+    const node = list.current;
+    if (!node || !node.contains(target)) return undefined;
+    const row = target.closest<HTMLElement>("[data-tick]");
+    if (row && node.contains(row)) {
+      const index = Number(row.dataset.tick);
+      return Number.isInteger(index) && index >= 0 && index < live.current.turns.length ? index : undefined;
+    }
+    const count = live.current.turns.length;
+    if (clientY !== undefined && count > 0) {
+      const relY = clientY - listOrigin(node);
+      if (relY >= 0 && relY < count * rowPitch) return Math.max(0, Math.min(count - 1, Math.floor(relY / rowPitch)));
+    }
+    return undefined;
+  };
+
   /// After the list moved under a pointer that did not (the reader wheels the chat with the pointer
   /// on the rail, or a key focuses a tick past the list's end and the browser scrolls the list to it),
   /// no pointerenter comes, so the magnified row would stay the old one while another sits under the
-  /// pointer (#24058 review rounds 5 and 6). The hovered row becomes the one under it now. A scrub
-  /// sets its own row from its pointer.
+  /// pointer. The hovered row becomes the one under it now. A scrub sets its own row from its pointer.
   const followPointer = useCallback(
-    (node: HTMLElement) => {
+    (node: HTMLElement): number | undefined => {
       const over = live.current.hovered;
       const y = pointerY.current;
-      if (over === undefined || y === undefined || scrub.current?.moved) return;
+      const count = live.current.turns.length;
+      if (over === undefined || y === undefined || count === 0 || scrub.current?.moved) return undefined;
       const under = Math.floor((y - listOrigin(node)) / rowPitch);
-      const index = Math.max(0, Math.min(live.current.turns.length - 1, under));
-      if (index === over) return;
+      const index = Math.max(0, Math.min(count - 1, under));
+      if (index === over) return undefined;
       setHovered(index);
       setCardRow(index);
+      return index;
     },
     [rowPitch],
   );
@@ -1775,12 +1797,6 @@ function ThreadMinimapView({
   }, [shown, dismiss, wave]);
 
   if (!shown) return null;
-  const indexAt = (clientY: number) => {
-    const node = list.current;
-    if (!node) return 0;
-    const index = Math.floor((clientY - listOrigin(node)) / rowPitch);
-    return Math.max(0, Math.min(turns.length - 1, index));
-  };
   /// Ends press `state` on `node` (watchPress: pointerup, or a release the page never heard).
   const endScrub = (state: NonNullable<typeof scrub.current>, node: HTMLElement, how: PressEnd) => {
     stopPress.current = undefined;
@@ -1803,10 +1819,6 @@ function ThreadMinimapView({
     rowPitch,
   );
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
-  const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
-    const y = event.clientY - listOrigin(node);
-    return y >= 0 && y < turns.length * rowPitch;
-  };
   // If the pane can't fit the compact rail beside the transcript, keep the edge strip live and reveal the rail over the text only while strip, rail, card or focus holds it open.
   const magnified = hovered;
   const cardMarked = cardTurn ? marks.has(cardTurn) : false;
@@ -1965,42 +1977,47 @@ function ThreadMinimapView({
               if (!within(event.currentTarget, event.relatedTarget)) setDomFocus(undefined);
             }}
             onScroll={(event) => {
-              const offset = event.currentTarget.scrollTop;
+              const node = event.currentTarget;
+              const offset = node.scrollTop;
               // The rail's own write (chat switch placing the list, rows added above), already drawn at this offset with no pointer to follow: nothing to commit. A flushSync here rendered every pending pane update before paint (7-10 ms in each chat switch's first frame; settled-page bench, chat_switch).
               if (offset === listOffset.current && offset === listTop && pointerY.current === undefined) return;
+              dropListOrigin(node);
               listOffset.current = offset;
               // Committed in the scroll event, before paint: React renders a scroll's update in a task after the frame, so the frame showed the new offset with old rows (blank at the edge on a fast wheel, Leo 2026-10-31: "it can flicker and disapper at the edges"). The row under a still pointer (the card's row) moves in the same commit.
-              const node = event.currentTarget;
+              let followed: number | undefined;
               flushSync(() => {
                 setListTop(listOffset.current);
-                followPointer(node);
+                followed = followPointer(node);
               });
               // Ticks moved under a still pointer: the wave follows to the row now under it.
-              if (pointerY.current !== undefined) wave?.follow(pointerY.current);
+              if (followed !== undefined) wave?.followRow(followed);
             }}
             onPointerOver={(event) => {
               pointerY.current = event.clientY;
-              if (!reduce && inTickContent(event, event.currentTarget)) wave?.aim(event.clientY);
+              const hit = tickIndexFromTarget(event.target, event.clientY);
+              if (!reduce && hit !== undefined && !readerQuiet.quiet) wave?.aimRow(hit);
             }}
             onPointerDown={(event) => {
               pressed.current = undefined;
               if (event.button !== 0 || event.pointerType === "touch") return;
-              if (!inTickContent(event, event.currentTarget)) return;
+              const hit = tickIndexFromTarget(event.target, event.clientY);
+              if (hit === undefined) return;
               pressing.current = true;
               swallowClick.current = false;
               const state: NonNullable<typeof scrub.current> = {
                 pointer: event.pointerId,
                 y: event.clientY,
+                startRow: hit,
+                startScrollTop: event.currentTarget.scrollTop,
                 moved: false,
               };
               scrub.current = state;
               // The jump comes with the press, not with its release: the row under the pointer, as its click names it. A drag from here scrubs on from that row. The bookmark dot's spot keeps its click (it toggles the mark), and a touch its tap.
-              const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tick]") : null;
-              const index = row ? Number(row.dataset.tick) : undefined;
-              const turn = index === undefined ? undefined : turns.at(index);
+              const index = hit;
+              const turn = turns.at(index);
               const dot = event.target instanceof Element && event.target.closest("[data-dot-hit]") !== null;
               // A press with Control held opens the rail's menu on macOS and sends no click: it never jumped.
-              if (index !== undefined && turn && !event.ctrlKey && !(dot && marks.can(turn))) {
+              if (turn && !event.ctrlKey && !(dot && marks.can(turn))) {
                 pressed.current = ticks.at(index)?.key;
                 state.at = index;
                 setPressHeld(true);
@@ -2018,24 +2035,25 @@ function ThreadMinimapView({
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
-              // After a wheel of the transcript put the card away, only a real move brings it back.
-              if (readerQuiet.quiet && !scrub.current) {
-                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
-                if (inTickContent(event, event.currentTarget)) actions.enter(indexAt(event.clientY));
-              }
               const state = scrub.current;
-              if (!inTickContent(event, event.currentTarget)) {
-                if (!state?.moved) {
+              const hit = state?.moved ? undefined : tickIndexFromTarget(event.target, event.clientY);
+              // After a wheel of the transcript put the card away, only a real move brings it back.
+              if (readerQuiet.quiet && !state) {
+                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
+                if (hit !== undefined) actions.enter(hit);
+              }
+              if (!state?.moved) {
+                if (!state && hit === undefined) {
+                  // Leaving the rendered rows into list padding hands the ticks back to their
+                  // resting transforms even though the pointer is still inside the rail.
                   wave?.release();
                   setHovered(undefined);
                   setCardRow(undefined);
-                  if (!within(card.current, event.relatedTarget)) intend(null);
+                  intend(null);
+                  return;
                 }
-                return;
+                if (!state && hit !== undefined && hit !== hovered) actions.enter(hit);
               }
-              // The wave follows the pointer's y on every move, scrubs too; Reduce Motion keeps the stepped fisheye, switching at once.
-              if (reduce) wave?.leave();
-              else wave?.aim(event.clientY);
               if (!state) return;
               if (!state.moved) {
                 if (Math.abs(event.clientY - state.y) < SCRUB_SLOP) return;
@@ -2046,7 +2064,8 @@ function ThreadMinimapView({
                   event.currentTarget.setPointerCapture?.(state.pointer);
                 } catch {}
               }
-              const index = indexAt(event.clientY);
+              const deltaPx = event.clientY - state.y + (event.currentTarget.scrollTop - state.startScrollTop);
+              const index = Math.max(0, Math.min(turns.length - 1, state.startRow + Math.round(deltaPx / rowPitch)));
               if (index === state.at) return;
               state.at = index;
               setHovered(index);

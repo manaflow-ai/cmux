@@ -52,8 +52,12 @@ DEFAULT_RESTORE_LEASE_SECONDS = 2 * 60 * 60
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_TAR_MEMBERS = 250_000
 MAX_WAITERS_PER_FILL = 64
-# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`.
-OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-glaeda(?:-[0-9]+)?")
+# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`; the CI v2 scheduler's asker (hq
+# build-fleet/mini-ops/sched-mac-asker.py runner_name) names its one-job runners `<mac>-cv2-<yymmddHHMMSS>-<hex>`,
+# on the same persistent Macs as the same user. Without the cv2 form, every scheduler-placed consumer kept no
+# store and pulled the 572 MB product from GitHub (360-523 s per CLI regressions shard, run 48455294839),
+# even on the Mac whose admission had just built it.
+OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+)?|cv2-[0-9]{12}-[0-9a-f]{4})")
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an

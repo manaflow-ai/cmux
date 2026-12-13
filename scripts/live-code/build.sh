@@ -85,27 +85,44 @@ if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
   echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
 else
   mkdir -p "$list_dir" && cp "$out/interposable.txt" "$list"
-  app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
-  [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  # The first pass's logged link alone, with the new list, then the app signed again as reload.sh signs it:
+  # about a minute. A second reload re-ran every target's script phases, signing and post-build steps, four
+  # to six minutes on a warm slot. No link in the log, or one that fails, still takes the second reload.
+  if python3 -I scripts/live-code/lib/relink.py "$log" "$bin" "$list" >&2 \
+    && /usr/bin/codesign --force --sign "${CMUX_DEV_SIGN_IDENTITY:--}" --timestamp=none --generate-entitlement-der "$app" >&2; then
+    echo "live-code build: linked again in place with the new list" >&2
+  else
+    app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
+    [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  fi
   printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
   t_relink=$((SECONDS - t)); t=$SECONDS
 fi
 # Whether the CmuxNext modules compiled a file at a time, unoptimized and testable, as the live build
 # asks; printed before the check, which a whole-module module can fail.
 # One line for CmuxNextApp, and the other modules named only when one is not as asked.
-while IFS= read -r module; do
-  commands="$(grep -E -- "-module-name $module " "$log" || true)"
-  [[ -n "$commands" ]] || continue
-  total="$(grep -c . < <(printf '%s\n' "$commands"))"
-  wmo="$(grep -c -- "-whole-module-optimization" < <(printf '%s\n' "$commands") || true)"
-  onone="$(grep -c -- "-Onone" < <(printf '%s\n' "$commands") || true)"
-  testing="$(grep -c -- "-enable-testing" < <(printf '%s\n' "$commands") || true)"
-  # The engine's `#if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE`: without one, it compiles to nothing.
-  defined="$(grep -cE -- "-D (DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)|-D(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)" < <(printf '%s\n' "$commands") || true)"
-  if [[ "$module" == CmuxNextApp || "$module" == CmuxNextLiveCode || "$wmo" != 0 || "$onone" != "$total" || "$testing" != "$total" ]]; then
-    echo "live-code build: $module frontend commands: $total, whole-module: $wmo, -Onone: $onone, -enable-testing: $testing, live code defined: $defined" >&2
-  fi
-done < <(live_code_targets)
+# One read of the log for every module: a grep of it per module, and four more of its command lines, took
+# 49 s of a 134 s warm one-file build (swift-rebuild-delta step 766025cb, "flags 49 s").
+# The engine's `#if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE`: without one, it compiles to nothing.
+awk -v mods="$(live_code_targets | paste -sd ' ' -)" '
+  BEGIN { n = split(mods, m, " ") }
+  {
+    for (i = 1; i <= n; i++) {
+      if (!index($0, "-module-name " m[i] " ")) continue
+      total[i]++
+      if (index($0, "-whole-module-optimization")) wmo[i]++
+      if (index($0, "-Onone")) onone[i]++
+      if (index($0, "-enable-testing")) testing[i]++
+      if ($0 ~ /-D ?(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)/) defined[i]++
+    }
+  }
+  END {
+    for (i = 1; i <= n; i++) {
+      if (!total[i]) continue
+      if (m[i] == "CmuxNextApp" || m[i] == "CmuxNextLiveCode" || wmo[i] + 0 != 0 || onone[i] + 0 != total[i] || testing[i] + 0 != total[i])
+        printf "live-code build: %s frontend commands: %d, whole-module: %d, -Onone: %d, -enable-testing: %d, live code defined: %d\n", m[i], total[i], wmo[i], onone[i], testing[i], defined[i]
+    }
+  }' "$log" >&2
 t_flags=$((SECONDS - t)); t=$SECONDS
 live_code_check "$bin" "$out" || exit 1
 echo "live-code build: built in $((SECONDS - build_start)) s (reload $t_reload s, carry $t_carry s, list $t_list s, relink $t_relink s, flags $t_flags s, check $((SECONDS - t)) s)"

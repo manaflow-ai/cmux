@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1537,
-    "shortcuts": 212
+    "entries": 1529,
+    "shortcuts": 211
   },
   "sections": [
     {
@@ -352,12 +352,6 @@
           "command": "cmux app merge-all-windows"
         },
         {
-          "id": "home.messageChiefPet",
-          "title": "Message the Chief",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "minimizeWindow",
           "title": "Minimize",
           "shortcut": null,
@@ -676,12 +670,6 @@
           "command": "cmux home unmute"
         },
         {
-          "id": "home.toggleChiefPet",
-          "title": "Show Chief Pet",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "showMainWindow",
           "title": "Show cmux",
           "shortcut": null,
@@ -780,7 +768,7 @@
         {
           "id": "window.toggleDockRight",
           "title": "Toggle Right Dock",
-          "shortcut": null,
+          "shortcut": "⌥⌘B",
           "command": "cmux window toggle-dock-right"
         },
         {
@@ -3588,7 +3576,7 @@
         {
           "id": "openBrowser",
           "title": "New Browser Tab",
-          "shortcut": "⇧⌘L",
+          "shortcut": null,
           "command": "cmux tab new-browser"
         },
         {
@@ -4870,6 +4858,12 @@
           "command": "cmux phone list"
         },
         {
+          "id": "browser.cloudEgress",
+          "title": "Load Sites From…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "browser.extensions.loadUnpacked",
           "title": "Load Unpacked Extension…",
           "shortcut": null,
@@ -5788,12 +5782,6 @@
       "title": "Sidebar",
       "entries": [
         {
-          "id": "sidebar.home.add",
-          "title": "Add Chief to Sidebar",
-          "shortcut": null,
-          "command": "cmux sidebar add-home"
-        },
-        {
           "id": "sidebar.item.add",
           "title": "Add to Sidebar…",
           "shortcut": null,
@@ -5930,6 +5918,12 @@
           "title": "Hide App",
           "shortcut": null,
           "command": "cmux sidebar hide-app"
+        },
+        {
+          "id": "sidebar.home.remove",
+          "title": "Hide Chief",
+          "shortcut": null,
+          "command": "cmux sidebar remove-home"
         },
         {
           "id": "sidebar.profileControl.hide",
@@ -6100,12 +6094,6 @@
           "command": "cmux sidebar remove-checklist-item"
         },
         {
-          "id": "sidebar.home.remove",
-          "title": "Remove Chief from Sidebar",
-          "shortcut": null,
-          "command": "cmux sidebar remove-home"
-        },
-        {
           "id": "sidebar.item.remove",
           "title": "Remove from Section",
           "shortcut": null,
@@ -6226,6 +6214,12 @@
           "command": "cmux sidebar section-layout-list"
         },
         {
+          "id": "sidebar.home.add",
+          "title": "Show Chief",
+          "shortcut": null,
+          "command": "cmux sidebar add-home"
+        },
+        {
           "id": "sidebar.sections.showHidden",
           "title": "Show Hidden Sections",
           "shortcut": null,
@@ -6306,7 +6300,7 @@
         {
           "id": "sidebar.custom.toggle",
           "title": "Toggle Custom Sidebar",
-          "shortcut": "⌃⌥⌘B",
+          "shortcut": null,
           "command": "cmux sidebar toggle-custom"
         },
         {
@@ -7243,12 +7237,6 @@
           "id": "agentPane.composer.showContextUsage",
           "title": "Show Context Usage",
           "shortcut": "⌃⌥⌘U",
-          "command": null
-        },
-        {
-          "id": "agentPane.showInMini",
-          "title": "Show in Mini",
-          "shortcut": null,
           "command": null
         },
         {
@@ -9166,6 +9154,12 @@
           "command": null
         },
         {
+          "id": "usage.open",
+          "title": "Usage & Billing",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "browser.defaultEngine.chromium",
           "title": "Use Chromium for New Browser Tabs",
           "shortcut": null,
@@ -9244,34 +9238,10 @@
           "command": "cmux settings whats-new"
         },
         {
-          "id": "appearance.chromeStyle.bare",
-          "title": "Window Style: Bare",
+          "id": "appearance.chromeStyle.connectedTabSheet",
+          "title": "Window Style: Connected Tab Sheet",
           "shortcut": null,
-          "command": "cmux settings window-style-bare"
-        },
-        {
-          "id": "appearance.chromeStyle.blocks",
-          "title": "Window Style: Blocks",
-          "shortcut": null,
-          "command": "cmux settings window-style-blocks"
-        },
-        {
-          "id": "appearance.chromeStyle.card",
-          "title": "Window Style: Card",
-          "shortcut": null,
-          "command": "cmux settings window-style-card"
-        },
-        {
-          "id": "appearance.chromeStyle.cardOutlined",
-          "title": "Window Style: Card with Outlines",
-          "shortcut": null,
-          "command": "cmux settings window-style-card-outlined"
-        },
-        {
-          "id": "appearance.chromeStyle.default",
-          "title": "Window Style: Default",
-          "shortcut": null,
-          "command": "cmux settings window-style-default"
+          "command": "cmux settings window-style-connected-tab-sheet"
         },
         {
           "id": "appearance.chromeStyle.flat",
@@ -9280,28 +9250,10 @@
           "command": "cmux settings window-style-flat"
         },
         {
-          "id": "appearance.chromeStyle.flatSidebarLine",
-          "title": "Window Style: Flat with Sidebar Line",
+          "id": "appearance.chromeStyle.shell",
+          "title": "Window Style: Shell",
           "shortcut": null,
-          "command": "cmux settings window-style-flat-sidebar-line"
-        },
-        {
-          "id": "appearance.chromeStyle.floating",
-          "title": "Window Style: Floating Panes",
-          "shortcut": null,
-          "command": "cmux settings window-style-floating"
-        },
-        {
-          "id": "appearance.chromeStyle.panes",
-          "title": "Window Style: Panes",
-          "shortcut": null,
-          "command": "cmux settings window-style-panes"
-        },
-        {
-          "id": "appearance.chromeStyle.twoTone",
-          "title": "Window Style: Two-Tone",
-          "shortcut": null,
-          "command": "cmux settings window-style-two-tone"
+          "command": "cmux settings window-style-shell"
         }
       ]
     }

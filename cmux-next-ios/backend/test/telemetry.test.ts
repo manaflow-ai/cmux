@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
 import handler from "../src/index.ts"
-import { CATALOGS, compileCatalog, datasetFor, flattenRecord, HISTOGRAM_BOUNDS_V1, histogramQuantile, LIMITS, parseBatch, RESERVED_KEYS, telemetrySwitch } from "../src/telemetry.ts"
+import { CATALOGS, compileCatalog, datasetFor, flattenRecord, HISTOGRAM_BOUNDS_V1, histogramQuantile, LIMITS, parseBatch, RESERVED_KEYS, telemetrySwitch, timelineEnabled } from "../src/telemetry.ts"
 import { call, token } from "./helpers.ts"
 
 const PATH = "/v1/diagnostics/telemetry"
@@ -109,13 +109,75 @@ describe("catalogs", () => {
   })
 })
 
+// MARK: The verbose session timeline
+
+describe("the session timeline is for verified manaflow.ai accounts only", () => {
+  const timeline = files["timeline_event.json"]!
+  const grant = async (sub?: string, envOver: Record<string, unknown> = {}) => {
+    const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext
+    const req = new Request("https://api.test/v1/diagnostics/timeline", { headers: sub ? { authorization: `Bearer ${await token(sub)}` } : {} })
+    const res = await handler.fetch(req, { ...testEnv, ...envOver } as Env, ctx)
+    return { status: res.status, json: (await res.json()) as any }
+  }
+
+  it("grants a verified manaflow.ai person and no one else", async () => {
+    expect(await grant("tina")).toMatchObject({ status: 200, json: { granted: true } })
+    // Unverified, a look-alike, a prefix, another company, another team domain, a subdomain, agents and services.
+    const refused: Record<string, string> = { una: "unverified", look: "not_manaflow", pre: "not_manaflow", out: "not_manaflow", ted: "not_manaflow", tom: "not_manaflow", sub: "not_manaflow", agent: "agent_account", alice: "not_manaflow" }
+    for (const [sub, why] of Object.entries(refused)) expect(await grant(sub), sub).toMatchObject({ status: 200, json: { granted: false, why } })
+    expect((await grant()).status).toBe(401)
+  })
+
+  it("is off in production until TIMELINE_ENABLED says true, and off wherever telemetry is off", async () => {
+    expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(false)
+    expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "true" })).toBe(true)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(true)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: "false", TELEMETRY_ENABLED: "true" })).toBe(false)
+    expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "false" })).toBe(false)
+    expect(await grant("tina", { TIMELINE_ENABLED: "false" })).toMatchObject({ status: 200, json: { granted: false, why: "disabled" } })
+    for (const [name, deployed] of Object.entries(JSON.parse(testEnv.TEST_DEPLOYED_BINDINGS!) as Record<string, { vars: Record<string, string> }>)) {
+      if (deployed.vars.ENVIRONMENT === "prod") expect(deployed.vars.TIMELINE_ENABLED ?? "", `${name} keeps the timeline off`).not.toBe("true")
+    }
+  })
+
+  it("exports a granted account's events with its user id, and refuses everyone else's whatever the body claims", async () => {
+    const calls = fakeAxiom()
+    const ok = await post(batch([record(timeline)]), { tok: await token("tina") })
+    expect(ok).toMatchObject({ status: 202, json: { accepted: 1, rejected: [] } })
+    expect(calls[0]!.events[0]).toMatchObject({ kind: "timeline_event", user_id: "tina", side: "mac" })
+    for (const sub of ["out", "una", "look", "pre", "ted", "sub", "agent", undefined]) {
+      calls.length = 0
+      const mine = record(timeline, { audience: "team", user_id: "tina" })
+      const r = await post(batch([mine, record(launchCatalog)]), sub ? { tok: await token(sub) } : {})
+      expect(r, String(sub)).toMatchObject({ status: 202, json: { accepted: 1, rejected: [{ id: mine.id, reason: "not_allowed" }] } })
+      // The launch record still lands; the timeline event never reaches Axiom.
+      expect(calls.flatMap((c) => c.events).map((e) => e.kind), String(sub)).toEqual(["launch"])
+    }
+    calls.length = 0
+    const off = await post(batch([record(timeline)]), { tok: await token("tina"), env: { TIMELINE_ENABLED: "false" } })
+    expect(off).toMatchObject({ status: 202, json: { accepted: 0, rejected: [{ reason: "not_allowed" }] } })
+    expect(calls).toHaveLength(0)
+  })
+
+  it("holds no field that can carry text: words, numbers and flags only", () => {
+    for (const [key, spec] of Object.entries(timeline.fields)) expect(["code", "number", "flag"], key).toContain(spec.type)
+    for (const banned of ["title", "name_text", "path_text", "cwd", "directory", "workspace", "workspace_name", "text", "message", "detail", "email", "token", "url", "host", "ip"]) expect(timeline.fields).not.toHaveProperty(banned)
+    // A word is one short token (the route's CODE rule): a sentence, a path or an address is refused, record and all.
+    for (const text of ["My Workspace", "/Users/me/project", "me@example.com", "10.0.0.7", "a".repeat(41)]) {
+      const r = parseBatch(batch([record(timeline, { fields: { area: { code: "link" }, name: { code: "up" }, reason: { code: text } } })]), LIMITS.signedIn)
+      expect(r.rejected.map((x) => x.reason), text).toEqual(["bad_code"])
+    }
+  })
+})
+
 // MARK: Validation, per record
 
 describe("a record is checked against its catalog", () => {
   for (const c of catalogs) {
     it(`accepts the valid sample of ${c.kind}`, async () => {
       const calls = fakeAxiom()
-      const r = await post(batch([record(c)]))
+      // The verbose timeline is accepted from a verified manaflow.ai account only (below); the rest from anyone.
+      const r = await post(batch([record(c)]), c.kind === "timeline_event" ? { tok: await token("tina") } : {})
       expect(r).toMatchObject({ status: 202, json: { accepted: 1, rejected: [] } })
       expect(calls).toHaveLength(1)
       expect(calls[0]!.events[0]).toMatchObject({ kind: c.kind })

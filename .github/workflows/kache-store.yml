@@ -1,7 +1,7 @@
 name: Kache store bucket
 
 # The kache compile cache store: R2 bucket cmux-kache in the cmux account, private; objects under kache/v1/ expire
-# after 30 days. One trusted writer host pushes compiled crates; build Macs read with a read-only key. The push
+# after one day so the store rotates with the refreshed cache supply. One trusted writer host pushes compiled crates; build Macs read with a read-only key. The push
 # trigger (this file or its script) checks only. A dispatch from feat-cmux-next with seal_pubkey creates the bucket if
 # missing, keeps it private, sets the expiry rule, mints two bucket-scoped tokens (writer write, reader read) and
 # uploads their S3 credentials sealed to that key (artifact kache-credentials.sealed); the dispatching host unseals
@@ -33,7 +33,7 @@ jobs:
     with:
       name: kache-store
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bucket:
     if: github.ref == 'refs/heads/feat-cmux-next'

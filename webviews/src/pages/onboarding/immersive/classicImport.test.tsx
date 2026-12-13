@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
 import { createStrings } from "../../shared/i18n";
 import table from "../generated/strings.json";
-import { ImmersiveOnboardingRoot, type ImmersiveClassicImportPayload } from "./ImmersiveOnboarding";
+import { ImmersiveOnboardingRoot } from "./ImmersiveOnboarding";
 import { basePayload } from "./testPayload";
 
 const restore = installDom();
@@ -19,13 +19,9 @@ afterEach(async () => {
 });
 afterAll(restore);
 
-async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
-  const calls: { op: string; params: unknown }[] = [];
+test("Import stage shows only browser data and never renders an inline cmux Classic card", async () => {
   const client = {
-    call: async (op: string, params: unknown) => {
-      calls.push({ op, params });
-      return {} as never;
-    },
+    call: async () => ({}) as never,
     subscribe: async () => () => {},
     handle: () => () => {},
   };
@@ -35,66 +31,11 @@ async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
   mounted.push({ root: reactRoot, el });
   await act(async () =>
     reactRoot.render(
-      <ImmersiveOnboardingRoot
-        client={client}
-        initial={basePayload(classicImport)}
-        strings={createStrings(table, ["en"])}
-      />,
+      <ImmersiveOnboardingRoot client={client} initial={basePayload()} strings={createStrings(table, ["en"])} />,
     ),
   );
-  return { root: el, calls };
-}
 
-test("hides cmux Classic card and keeps browser title when classic is unavailable", async () => {
-  const { root } = await mount({ phase: "unavailable", progress: 0, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-classic-card")).toBeNull();
-  expect(root.querySelector(".imm-card-title")?.textContent).toBe("Import Browser Data");
-});
-
-test("shows cmux Classic import card when available and sends importClassic on click", async () => {
-  const { root, calls } = await mount({ phase: "available", progress: 0, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-card-title")?.textContent).toBe("Import Your Data");
-  const card = root.querySelector(".imm-classic-card");
-  expect(card).not.toBeNull();
-  expect(card!.textContent).toContain("cmux Classic");
-  expect(card!.textContent).toContain("Opens saved pages, reconnects SSH hosts, and resumes chats.");
-  const btn = card!.querySelector<HTMLButtonElement>("button");
-  expect(btn?.textContent?.trim()).toBe("Import");
-  await act(async () => btn!.click());
-  expect(
-    calls.some(
-      (c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic",
-    ),
-  ).toBe(true);
-});
-
-test("shows progress and disables Continue while cmux Classic is importing", async () => {
-  const { root } = await mount({ phase: "importing", progress: 0.5, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-classic-card")?.textContent).toContain("50%");
-  expect(root.querySelector(".imm-classic-progress")).not.toBeNull();
-  const primary = root.querySelector<HTMLButtonElement>(".imm-primary-full");
-  expect(primary?.disabled).toBe(true);
-  expect(primary?.textContent).toContain("Importing cmux Classic");
-});
-
-test("shows imported workspace count when done and retry when classic is running", async () => {
-  const { root: doneRoot } = await mount({
-    phase: "done",
-    progress: 1,
-    workspaces: 4,
-    settingsOnly: false,
-    message: "Workspaces from classic cmux are open.",
-  });
-  expect(doneRoot.querySelector(".imm-classic-card")?.textContent).toContain("Imported 4 workspaces and settings");
-  expect(doneRoot.querySelector(".imm-classic-card")?.textContent).toContain("Done");
-
-  const { root: runningRoot } = await mount({
-    phase: "classicRunning",
-    progress: 0,
-    workspaces: 0,
-    settingsOnly: false,
-    message: "cmux (classic) is open.",
-  });
-  expect(runningRoot.querySelector(".imm-classic-card")?.textContent).toContain("cmux (classic) is open.");
-  expect(runningRoot.querySelector(".imm-classic-card button")?.textContent?.trim()).toBe("Import");
+  expect(el.querySelector(".imm-classic-card")).toBeNull();
+  expect(el.querySelector(".imm-card-title")?.textContent).toBe("Import Browser Data");
+  expect(el.textContent).not.toContain("cmux Classic");
 });

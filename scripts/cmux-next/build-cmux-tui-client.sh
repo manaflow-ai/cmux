@@ -14,8 +14,8 @@
 #
 #   build-cmux-tui-client.sh [--print-path] [--check-build-allowed]
 #
-# Output: cmux-tui/target/client-local/<tree key>/ (reused while the tree key
-# and the build commit's tree key match). Cargo builds in the persistent
+# Output: cmux-tui/target/client-local/<tree key>/<profile key>/ (reused when
+# the source tree and explicit compiler-profile environment match). Cargo builds in the persistent
 # cmux-tui/target/client-app (CMUX_TUI_CLIENT_TARGET_DIR), so the next commit
 # compiles incrementally. A developer Mac never runs Cargo (same rule as
 # build-acpmux.sh).
@@ -41,10 +41,31 @@ say() { if [[ "$print_path" -eq 1 ]]; then echo "$@" >&2; else echo "$@"; fi; }
 
 key="$("$pin" key)"
 [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "error: no cmux-tui tree key for this checkout" >&2; exit 1; }
-out="$repo_root/cmux-tui/target/client-local/$key"
+# The published tree key identifies source, not environment profile overrides.
+# Keep local output variants separate so switching LTO/CGUs/incremental settings
+# cannot return a previously built executable before Cargo sees the new settings.
+profile_key="$(python3 - <<'PY'
+import hashlib, json, os
+
+extra = {
+    "CARGO_INCREMENTAL", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS",
+    "RUSTUP_TOOLCHAIN", "RUSTC", "CARGO_BUILD_RUSTC", "CARGO_BUILD_TARGET",
+    "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+}
+inputs = {k: v for k, v in os.environ.items()
+          if k.startswith("CARGO_PROFILE_RELEASE_") or k in extra}
+print(hashlib.sha256(json.dumps({"schema": 2, "overrides": inputs}, sort_keys=True).encode()).hexdigest())
+PY
+)"
+out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
 # Uncommitted edits (an nx-remote warm tree syncs them) are not in the key:
-# such a tree always rebuilds, incrementally.
-dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui first-party-apps/cloud/server ghostty-next 2>/dev/null | grep -v ' cmux-tui/target/' || true)"
+# such a tree always rebuilds, incrementally, and never replaces the clean set.
+dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui first-party-apps/cloud/server workers/cmux-vm/cli ghostty ghostty-next)"
+dirty="$(printf '%s\n' "$dirty" | grep -v ' cmux-tui/target/' || true)"
+if [[ -n "$dirty" ]]; then
+  out="$repo_root/cmux-tui/target/client-local/$key/dirty-$profile_key"
+fi
 if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1; then
   say "cmux-tui client set for tree $key already built: $out"
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
@@ -100,12 +121,12 @@ fi
 source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
 # CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
-# cmux-tui/Cargo.toml holds at one unit by package (acpmux, cmux-tui-core, cmux-tui): cargo reads no
+# cmux-tui/Cargo.toml holds at one unit by package, plus cmux-tui-lib (the large library): cargo reads no
 # environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
 # (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
 giant_units_config=()
 if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
-  for giant in acpmux cmux-tui-core cmux-tui; do
+  for giant in acpmux cmux-tui-core cmux-tui-lib cmux-tui; do
     giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
   done
 fi

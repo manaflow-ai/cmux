@@ -66,12 +66,21 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
     echo "FAIL: $(basename "$workflow") must install the prebuilt Ghostty CLI helper into the app" >&2
     exit 1
   fi
-
-  if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must verify the app binary was built with a macOS 26 SDK" >&2
-    exit 1
-  fi
 done
+
+if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$RELEASE_FILE"; then
+  echo "FAIL: release.yml must verify the app binary was built with a macOS 26 SDK" >&2
+  exit 1
+fi
+
+if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
+  echo "FAIL: CI release-build must verify the SDK major selected by the job" >&2
+  exit 1
+fi
+if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
+  echo "FAIL: CI release-build must require SDK 26 unless it selected Xcode 27" >&2
+  exit 1
+fi
 
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
   echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2

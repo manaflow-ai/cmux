@@ -1037,3 +1037,70 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
 }
+
+/// Leo, 2026-12-10: "it seemed to cache a previous version of the agy harness and didnt show
+/// reasoning levels". An Antigravity updated under a running daemon: the first chat on the new
+/// binary reports its levels through its effort option (no `availableModels`), and the picker
+/// shows them at once, with no restart and no probe; the disk copy keeps them for the next start.
+#[tokio::test]
+async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
+    const AGENT: &str = "antigravity";
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("acp-models");
+    let binary = home.path().join("agy");
+    std::fs::write(&binary, b"agy 1.5.20").unwrap();
+    let hub =
+        hub_with_harnesses(json!({AGENT: {"argv": [binary, "acp"], "env": {"HOME": home.path()}}}));
+    let profile = hub.config.read().await.harnesses[AGENT].clone();
+    let old = crate::live_models::CacheKey::of(&binary);
+    let report = hub.remember_models_from_with(
+        AGENT,
+        Some(&model_options(&["gemini-4-neon"])),
+        None,
+        Some((old.clone(), None)),
+        hub.model_lists.stamp(),
+    );
+    assert!(report.changed());
+    hub.keep_probed_models_in(cache.clone(), AGENT, &profile, true).await;
+    let levels =
+        |hub: &Hub| hub.model_lists.acp_list(AGENT).unwrap().efforts.get("gemini-4-neon").cloned();
+    assert_eq!(levels(&hub), None, "the old agy named no levels");
+
+    // The update: a new binary in place, the daemon still running.
+    std::fs::write(&binary, b"agy 1.5.27, with reasoning levels").unwrap();
+    let mut options = model_options(&["gemini-4-neon"]).as_array().unwrap().clone();
+    options.push(effort_option("thinking_level", &["low", "medium", "high", "xhigh"]));
+    let mut meta = session_meta(AGENT, Some(Value::Array(options)), None);
+    meta.harness_argv = vec![binary.display().to_string(), "acp".into()];
+    hub.remember_models(AGENT, &meta);
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+    let current = crate::live_models::CacheKey::of(&binary);
+    assert_ne!(current, old);
+    assert_eq!(
+        hub.model_lists.acp_fingerprint(AGENT).unwrap().0,
+        current,
+        "kept as the new binary's"
+    );
+
+    // The picker's row names them.
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["harness"] == AGENT)
+        .unwrap()
+        .clone();
+    let neon = row["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "gemini-4-neon")
+        .unwrap()
+        .clone();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+
+    // A chat still on the old binary's report (no harness_argv to read) changes nothing.
+    hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+}

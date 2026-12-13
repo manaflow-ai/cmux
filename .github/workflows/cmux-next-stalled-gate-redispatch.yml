@@ -1,0 +1,40 @@
+name: cmux next stalled gate redispatch
+
+# A dispatched gate run whose first job never gets a runner posts nothing, and land-judge reads a missing gate as
+# "running": cmux#79803's fast-gates sat queued 33 min after CI_GATE_LINUX moved (2026-12-11 04:29Z). Every 5 min this
+# cancels a queued gate dispatch older than 5 min and dispatches it again (twice at most), then prints an ALARM line
+# and a red run. Leo, 2026-12-11: "these need to be guarded and caught super fast". It runs on the Mac gateway, not on
+# the Linux gate labels it watches, so a dead Linux label cannot also stop the watcher. Off switch: CI_STALLED_GATE=0.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cmux-next-stalled-gate-redispatch
+  cancel-in-progress: true
+
+jobs:
+  stalled-gate-fleet:
+    name: redispatch stalled gates
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (vars.CI_STALLED_GATE || '1') != '0' }}
+    runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch the script from feat-cmux-next
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/cmux-next/stalled_gate_redispatch.py?ref=feat-cmux-next" > "$RUNNER_TEMP/stalled_gate_redispatch.py"
+      - name: Cancel and dispatch again
+        run: |
+          set -euo pipefail
+          out=$(python3 "$RUNNER_TEMP/stalled_gate_redispatch.py" --repo "$GITHUB_REPOSITORY")
+          echo "$out"
+          if grep -q '^ALARM' <<<"$out"; then echo "::error title=stalled gate::$(grep '^ALARM' <<<"$out" | head -1)"; exit 1; fi

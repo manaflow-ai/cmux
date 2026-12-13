@@ -65,7 +65,7 @@ jobs:
     with:
       name: cmux-tui-team-signed
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   plan:
     name: plan Team-signed tree

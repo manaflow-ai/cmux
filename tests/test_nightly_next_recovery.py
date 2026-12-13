@@ -316,6 +316,12 @@ RECOVERED = dict(
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_one_job_paths_pass_the_single_arm64_variant(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        anchor = text.split("      - &one-paths\n", 1)[1].split("      - *x55\n", 1)[0]
+        self.assertIn("VARIANTS: '[\"arm64\"]'", anchor)
+        self.assertNotIn("VARIANTS: ${{ needs.decide.outputs.variants }}", anchor)
+
     def test_recovery_jobs_run_only_for_published_nightly_next(self):
         jobs = workflow()["jobs"]
         for name in ("find-nightly-next-recovery", "recover-nightly-next-notarization"):

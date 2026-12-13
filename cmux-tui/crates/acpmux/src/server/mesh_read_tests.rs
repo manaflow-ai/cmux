@@ -13,8 +13,12 @@ use std::sync::Mutex;
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
 fn machine_b() -> Arc<Hub> {
+    machine_b_with_env(json!({}))
+}
+
+fn machine_b_with_env(env: Value) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE], "env": env}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))
@@ -405,7 +409,7 @@ async fn a_chat_detail_of_any_size_reads_through_the_hub_in_one_round_trip() {
         info["omitted"]["fields"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(omitted.contains(&"availableCommands"), "{omitted:?}");
     // `acpmux last`'s id: what it reads from the detail is whole.
-    assert_eq!(crate::cli::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
+    assert_eq!(crate::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
 }
 
 /// The queue an `_acpmux/info` through the hub carries is its next [`HUB_QUEUE_KEEP`] prompts
@@ -781,6 +785,74 @@ async fn rename_reaches_a_session_only_the_hub_reaches_and_no_verb_answers_no_se
     // A host the hub does not list is still no session.
     let typo = call_error(&a, method::MUX_PAUSE, json!({"sessionId": "machine-z/own-e2e"})).await;
     assert_ne!(typo.pointer("/data/reason"), Some(&json!("mesh.read_unsupported")), "{typo}");
+}
+
+/// `session/set_model` and `session/set_config_option` reach a session only the hub reaches,
+/// with the same control authorization as the other idempotent session changes.
+#[tokio::test]
+async fn model_and_config_option_reach_a_session_only_the_hub_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let b = machine_b_with_env(json!({
+        "FAKE_PICKER": "1",
+        "FAKE_CALLS": calls.to_str().unwrap(),
+    }));
+    let made = call(
+        &b,
+        "session/new",
+        json!({
+            "cwd": std::env::temp_dir(),
+            "mcpServers": [],
+            "_meta": {"acpmux": {"harness": "fake", "name": "picker-e2e"}}
+        }),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let a = machine_b();
+    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
+    let _ = a.mesh.set(mesh);
+    a.set_mesh_book(
+        std::collections::BTreeMap::from([(String::from("machine-b"), 1)]),
+        vec![crate::mesh::BookSession {
+            name: "picker-e2e".into(),
+            session_id: session.clone(),
+            host: "machine-b".into(),
+            daemon_id: "inst_b".into(),
+            harness: "fake".into(),
+            state: "idle".into(),
+            last_seen_at: 1,
+            ..Default::default()
+        }],
+    );
+    let by_id = format!("machine-b/{session}");
+
+    let model = call(
+        &a,
+        method::SESSION_SET_MODEL,
+        json!({"sessionId": by_id, "modelId": "claude-opus-5-5"}),
+    )
+    .await;
+    assert_eq!(model["via"], "hub", "{model}");
+    let effort = call(
+        &a,
+        method::SESSION_SET_CONFIG_OPTION,
+        json!({"sessionId": format!("machine-b/{session}"), "configId": "effort", "value": "medium"}),
+    )
+    .await;
+    assert_eq!(effort["via"], "hub", "{effort}");
+
+    let records: Vec<Value> = std::fs::read_to_string(calls)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        records.iter().map(|record| record["method"].as_str().unwrap()).collect::<Vec<_>>(),
+        [method::SESSION_SET_MODEL, method::SESSION_SET_CONFIG_OPTION]
+    );
+    assert_eq!(records[0]["params"]["modelId"], "claude-opus-5-5");
+    assert_eq!(records[1]["params"]["configId"], "effort");
+    assert_eq!(records[1]["params"]["value"], "medium");
 }
 
 /// `acpmux session hold|release HOST/ID` and `acpmux session tag HOST/ID` for a session only the
@@ -2179,7 +2251,7 @@ async fn last_reads_a_long_turns_reply_through_the_hub_in_one_round_trip() {
     let key = format!("machine-b/{session}");
 
     // Before: the pages `acpmux last` read from a daemon without `_acpmux/last`.
-    let mut pages = crate::cli::last_reply::Pages::new(1);
+    let mut pages = crate::last_reply::Pages::new(1);
     while let Some(query) = pages.next_query(&key) {
         pages.take(&call(&a, method::MUX_EVENTS, query).await);
     }

@@ -38,7 +38,7 @@ jobs:
     with:
       name: cmux-next-pane-transport-bench
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bench-fleet:
     name: agent pane transport budgets (build fleet)
@@ -66,6 +66,7 @@ jobs:
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

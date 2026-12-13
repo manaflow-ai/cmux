@@ -1295,6 +1295,20 @@ impl Default for TuiConfig {
     }
 }
 
+/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
+/// profiles to answer `tools/list`).
+pub fn artifacts_settings_from(
+    text: &str,
+) -> (ArtifactsConfig, Option<crate::mesh_http::MeshRelayConfig>) {
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+    let artifacts = value
+        .get("artifacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
+    (artifacts, relay)
+}
+
 /// `artifacts` in the config: the agent artifact tools (`acpmux_mcp_artifacts.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

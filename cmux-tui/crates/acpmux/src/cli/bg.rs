@@ -17,9 +17,9 @@ use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -115,8 +115,8 @@ fn shell_quote(word: &str) -> String {
 /// only when it matched the session's own thread; one that could not be matched (no proven
 /// session, or the info call did not answer in 2 s) says so, so it acts on no one's tasks rather
 /// than the lead's (a1435's review, 2026-12-03).
-pub(crate) fn caller_flags(sending: &crate::cli::sender::SendingAs) -> (bool, bool) {
-    use crate::cli::sender::CodexThread;
+pub(crate) fn caller_flags(sending: &crate::sender::SendingAs) -> (bool, bool) {
+    use crate::sender::CodexThread;
     if sending.subagent.is_some() {
         return (false, false);
     }
@@ -146,7 +146,7 @@ fn narrow_old_reply(params: &Value, reply: &mut Value) {
 
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
-    let sending = crate::cli::sender::sending_as_on(client, None).await;
+    let sending = crate::sender::sending_as_on(client, None).await;
     let caller_subagent = sending.subagent.as_ref().map(|s| s.to_value());
     let (caller_lead, caller_unknown) = caller_flags(&sending);
     let (method, params) = match cmd {

@@ -1,6 +1,58 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "releaseGate.cloud.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux Cloud is not available yet."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "cmux Cloud غير متاح بعد."}},
+        "bs": {"stringUnit": {"state": "translated", "value": "cmux Cloud još nije dostupan."}},
+        "da": {"stringUnit": {"state": "translated", "value": "cmux Cloud er ikke tilgængelig endnu."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux Cloud ist noch nicht verfügbar."}},
+        "es": {"stringUnit": {"state": "translated", "value": "cmux Cloud aún no está disponible."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "cmux Cloud n’est pas encore disponible."}},
+        "it": {"stringUnit": {"state": "translated", "value": "cmux Cloud non è ancora disponibile."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud はまだ利用できません。"}},
+        "km": {"stringUnit": {"state": "translated", "value": "cmux Cloud មិនទាន់អាចប្រើបាននៅឡើយទេ។"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud는 아직 사용할 수 없습니다."}},
+        "nb": {"stringUnit": {"state": "translated", "value": "cmux Cloud er ikke tilgjengelig ennå."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "cmux Cloud nie jest jeszcze dostępny."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "O cmux Cloud ainda não está disponível."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "cmux Cloud пока недоступен."}},
+        "th": {"stringUnit": {"state": "translated", "value": "cmux Cloud ยังไม่พร้อมให้ใช้งาน"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "cmux Cloud henüz kullanılamıyor."}},
+        "uk": {"stringUnit": {"state": "translated", "value": "cmux Cloud ще недоступний."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "cmux Cloud chưa khả dụng."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux Cloud 尚未开放。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux Cloud 尚未開放。"}}
+      }
+    },
+    "releaseGate.pricing.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux plans are not available yet."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خطط cmux غير متاحة بعد."}},
+        "bs": {"stringUnit": {"state": "translated", "value": "cmux planovi još nisu dostupni."}},
+        "da": {"stringUnit": {"state": "translated", "value": "cmux-abonnementer er ikke tilgængelige endnu."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux-Tarife sind noch nicht verfügbar."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los planes de cmux aún no están disponibles."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les forfaits cmux ne sont pas encore disponibles."}},
+        "it": {"stringUnit": {"state": "translated", "value": "I piani cmux non sono ancora disponibili."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux のプランはまだ利用できません。"}},
+        "km": {"stringUnit": {"state": "translated", "value": "គម្រោង cmux មិនទាន់អាចប្រើបាននៅឡើយទេ។"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 요금제는 아직 사용할 수 없습니다."}},
+        "nb": {"stringUnit": {"state": "translated", "value": "cmux-abonnementer er ikke tilgjengelige ennå."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Plany cmux nie są jeszcze dostępne."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Os planos do cmux ainda não estão disponíveis."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Тарифы cmux пока недоступны."}},
+        "th": {"stringUnit": {"state": "translated", "value": "แพ็กเกจ cmux ยังไม่พร้อมให้ใช้งาน"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "cmux planları henüz kullanılamıyor."}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Тарифи cmux ще недоступні."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Các gói cmux chưa khả dụng."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 套餐尚未开放。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 方案尚未開放。"}}
+      }
+    },
     "action.cloud.chiefComputer": {
       "comment": "Command title: a Chief that runs on this Mac uses its own Cloud computer (screenshot, click, type).",
       "extractionState": "manual",

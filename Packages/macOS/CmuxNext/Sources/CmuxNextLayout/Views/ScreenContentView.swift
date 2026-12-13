@@ -261,7 +261,7 @@ final class ScreenContentView: NSView {
         let moving = reconcile(animated: animated, structural: structural, zooming: zooming, floatsOnly: floatsOnly, presents: false,
                                snapWaitsForFrame: snapWaitsForFrame)
         // A structural change took the screen over from a key resize's spring: its pane views post again.
-        if structural { releasePaneFrameNoticesIfSettled() }
+        if structural { releasePaneFrameNoticesIfSettled() }; showTrailingEdge() // and each pane hears whether it touches the right edge
         #if DEBUG
         if let shapeBefore { columnWidths.noteChange(from: shapeBefore, to: restColumns, viewportWidth: bounds.width) }
         #endif

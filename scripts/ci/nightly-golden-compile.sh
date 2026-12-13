@@ -74,10 +74,12 @@ echo "golden swiftpm: seed $swiftpm_seed_state (key ${resolved_key:-none}, from 
 # the same way (nightly-steps/app-build-release.sh). Seeding links each artifact of the pinned graph from the
 # host's checksum-keyed store, downloading what the store lacks, and replaces any cache entry whose bytes are not
 # the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
-if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
-  echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
-  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
-    | tee -a "$log" || true
+# It seeds -packageCachePath's own artifacts/: seeding the default cache, as this did before, left xcodebuild to
+# download every binary target on a seed miss (run 48471380662, scripts/ci/lib/swiftpm-seed.sh).
+if [[ "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$PWD" "$package_cache" 2>&1 | tee -a "$log" || true
 fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
 # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh

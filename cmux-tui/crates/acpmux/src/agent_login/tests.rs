@@ -1525,3 +1525,33 @@ async fn codex_device_flow_endings_are_named() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// An unsubmitted Claude sign-in (no code sent yet) can be superseded cleanly via
+/// `cancel_unsubmitted_claude` so starting a fresh sign-in in the same store succeeds.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_unsubmitted_claude_allows_starting_a_new_attempt() {
+    let root = dir("claude-supersede");
+    let home = root.join("home");
+    let store = home.join(".claude");
+    std::fs::create_dir_all(&store).unwrap();
+    let program = stub(
+        &root,
+        "claude",
+        "echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s1 '\nread code\nexit 1\n",
+    );
+    let m = Machine { root: root.clone(), home: home.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("CLAUDE_CONFIG_DIR".into(), store.display().to_string());
+
+    let first = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("first");
+    assert!(running(&first.login_id));
+    assert_eq!(cancel_unsubmitted_claude(&store).await.as_deref(), Some(first.login_id.as_str()));
+    assert!(!running(&first.login_id));
+
+    let second = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("second");
+    assert!(running(&second.login_id));
+    assert!(cancel(&second.login_id));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -808,8 +808,10 @@ fi
 # phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
 # by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
 # (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
-# both files are put back and the break is left to a person.
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+# both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
+# target, so the step is gated on its file, not only the crate: else every run printed "no test target named
+# `phone_api_contract`" as a left (base autofix run 48353199152).
+if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
   if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then

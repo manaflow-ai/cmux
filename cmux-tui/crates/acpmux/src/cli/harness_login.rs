@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::harness::wire::{TempFolder, Wire};
+use crate::cli::harness::wire::{TempFolder, Wire};
 use crate::config::profiles;
 use crate::config::{Config, HarnessKind, HarnessProfile};
 

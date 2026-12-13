@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""An RC dry run (rc-dry/<name>) builds the RC app, Intel included, and signs, publishes, tags, uploads to a feed or
+promotes nothing.
+
+Leo, 2026-12-10: "make sure it's only for the release candiddate and its workflow an making it good without actually
+releasing". decide.cjs reads rc-dry/<name> as the RC track with should_publish false, rc_dry_run true and no
+environment. This test runs that decide.cjs in node (GitHub stubbed), then evaluates every nightly.yml job's `if:`
+for a dispatch on rc-dry/intel-check with three-valued logic (an unknown value, such as a repository variable or a
+job's output, may be either): a job that holds a publishing environment or whose name says it publishes, promotes,
+tags, signs or writes deltas or release notes must be off for certain, and so must any step of a job that can run
+whose name says it publishes, promotes, tags or writes a feed or appcast. Job outputs of an off job read empty, and a
+job whose `if:` has no status function is off when a job it needs is off.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/nightly.yml"
+DECIDE = ROOT / "scripts/ci/nightly-steps/decide.cjs"
+REF = "refs/heads/rc-dry/intel-check"
+PUBLISH_ENVS = re.compile(r"decide\.outputs\.environment|'release'|release-next|content-signing|nightly-next-promote|pr-media")
+PUBLISH_JOB = re.compile(r"publish|promote|tag|sign|deltas|release|notes", re.I)
+# A guard that stops a run which can no longer publish is not itself a publish.
+NOT_A_PUBLISH_STEP = re.compile(r"^(stop|skip|check|refuse|verify)\b|no longer publish", re.I)
+PUBLISH_STEP = re.compile(r"\b(publish|promote|tag|appcast|feed)\b|release asset|github release|upload .*\br2\b", re.I)
+# The repository variables the runner choice reads, as set today; every other variable may be anything.
+VARS = {"CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"}
+# Labels only the nightly-only and signing runners serve: their admission hook takes protected refs alone, so an
+# rc-dry/** job routed there is refused at runner-preflight (run 48602701934, 2026-12-10).
+NIGHTLY_ONLY = re.compile(r"glaeda-nightly-only|mac-nightly|trusted-next-signing|CI_NIGHTLY_ONLY_RUNNER")
+SIGNING_STEP = re.compile(r"notari[sz]|staple|developer id|signing (identity|certificate)|import .*certificate", re.I)
+HARNESS = r"""
+const path = require('path');
+const [,, file, ref, eventName] = process.argv;
+const outputs = {};
+const core = { setOutput: (k, v) => { outputs[k] = String(v); }, notice() {}, warning() {}, info() {}, debug() {}, error() {},
+  setFailed: (m) => { outputs.__failed = m; },
+  summary: new Proxy({}, { get: (t, p) => (p === 'write' ? async () => {} : p === 'then' ? undefined : function () { return core.summary; }) }) };
+const fail = async () => { const e = new Error('stub'); e.status = 404; throw e; };
+const any = new Proxy(function () {}, { get: (t, p) => (p === 'then' ? undefined : any), apply: () => fail() });
+const github = { rest: any, request: fail, paginate: async () => [], graphql: fail };
+const context = { ref, eventName, sha: 'a'.repeat(40), repo: { owner: 'o', repo: 'r' }, payload: {}, runId: 1, runAttempt: 1 };
+const exec = { getExecOutput: async () => ({ exitCode: 1, stdout: '', stderr: '' }), exec: async () => 1 };
+require(path.resolve(file))({ require, __original_require__: require, github, octokit: github, getOctokit: () => github,
+  context, core, exec, glob: {}, io: {} }).then(() => console.log(JSON.stringify(outputs)),
+  (e) => console.log(JSON.stringify({ ...outputs, __threw: String(e) })));
+"""
+
+
+class Unknown:
+    def __repr__(self) -> str:
+        return "?"
+
+
+U = Unknown()
+TOKEN = re.compile(r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<num>-?\d+(?:\.\d+)?)|(?P<op>==|!=|<=|>=|&&|\|\||[!()<>,\[\]])|(?P<id>[A-Za-z_][A-Za-z0-9_\-]*(?:\.[A-Za-z_*][A-Za-z0-9_\-]*)*))")
+
+
+def tokenize(text: str) -> list[tuple[str, str]]:
+    out, pos = [], 0
+    text = text.strip()
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            raise ValueError(f"cannot tokenize at {text[pos:pos + 30]!r}")
+        kind = m.lastgroup
+        out.append((kind, m.group(kind)))
+        pos = m.end()
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    return out
+
+
+def truthy(v):
+    if v is U:
+        return U
+    return v not in (None, False, "", 0)
+
+
+def k_not(v):
+    t = truthy(v)
+    return U if t is U else not t
+
+
+def k_and(a, b):
+    ta, tb = truthy(a), truthy(b)
+    if ta is False:
+        return a
+    if ta is U:
+        return False if tb is False else U
+    return b
+
+
+def k_or(a, b):
+    ta, tb = truthy(a), truthy(b)
+    if ta is True:
+        return a
+    if ta is U:
+        return U
+    return b
+
+
+def eq(a, b):
+    if a is U or b is U:
+        return U
+    if isinstance(a, str) and isinstance(b, str):
+        return a.lower() == b.lower()
+    if isinstance(a, bool) or isinstance(b, bool):
+        return truthy(a) == truthy(b) if not (isinstance(a, str) or isinstance(b, str)) else str(a).lower() == str(b).lower()
+    return a == b
+
+
+class Evaluator:
+    def __init__(self, lookup):
+        self.lookup = lookup
+
+    def evaluate(self, text: str):
+        self.toks, self.i = tokenize(text), 0
+        v = self.or_()
+        if self.i != len(self.toks):
+            raise ValueError(f"trailing tokens in {text!r}")
+        return v
+
+    def peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None)
+
+    def take(self, value=None):
+        tok = self.peek()
+        if value is not None and tok[1] != value:
+            raise ValueError(f"expected {value}, got {tok}")
+        self.i += 1
+        return tok
+
+    def or_(self):
+        v = self.and_()
+        while self.peek()[1] == "||":
+            self.take()
+            v = k_or(v, self.and_())
+        return v
+
+    def and_(self):
+        v = self.cmp()
+        while self.peek()[1] == "&&":
+            self.take()
+            v = k_and(v, self.cmp())
+        return v
+
+    def cmp(self):
+        v = self.unary()
+        while self.peek()[1] in ("==", "!=", "<", ">", "<=", ">="):
+            op = self.take()[1]
+            w = self.unary()
+            if op == "==":
+                v = eq(v, w)
+            elif op == "!=":
+                r = eq(v, w)
+                v = U if r is U else not r
+            else:
+                v = U
+        return v
+
+    def unary(self):
+        if self.peek()[1] == "!":
+            self.take()
+            return k_not(self.unary())
+        return self.primary()
+
+    def primary(self):
+        kind, val = self.take()
+        if val == "(":
+            v = self.or_()
+            self.take(")")
+            return self.index(v)
+        if kind == "str":
+            return val[1:-1].replace("''", "'")
+        if kind == "num":
+            return float(val)
+        if kind == "id":
+            if val in ("true", "false"):
+                return val == "true"
+            if val == "null":
+                return None
+            if self.peek()[1] == "(":
+                self.take()
+                args = []
+                while self.peek()[1] != ")":
+                    args.append(self.or_())
+                    if self.peek()[1] == ",":
+                        self.take()
+                self.take(")")
+                return self.index(self.call(val, args))
+            return self.index(self.lookup(val))
+        raise ValueError(f"unexpected {val!r}")
+
+    def index(self, v):
+        while self.peek()[1] == "[" or (self.peek()[0] == "id" and False):
+            self.take("[")
+            self.or_()
+            self.take("]")
+            v = U
+        return v
+
+    def call(self, name, args):
+        name = name.lower()
+        if name in ("always", "success", "failure"):
+            return {"always": True, "success": U, "failure": U}[name]
+        if name == "cancelled":
+            return False
+        if any(a is U for a in args):
+            return U
+        if name == "startswith":
+            return str(args[0]).lower().startswith(str(args[1]).lower())
+        if name == "endswith":
+            return str(args[0]).lower().endswith(str(args[1]).lower())
+        if name == "contains":
+            hay = args[0]
+            if isinstance(hay, list):
+                return any(eq(x, args[1]) is True for x in hay)
+            return str(args[1]).lower() in str(hay).lower()
+        if name == "fromjson":
+            try:
+                return json.loads(args[0])
+            except (TypeError, ValueError):
+                return U
+        if name == "format":
+            s = str(args[0])
+            for n, a in enumerate(args[1:]):
+                s = s.replace("{%d}" % n, str(a))
+            return s
+        return U
+
+
+def strip_expr(value) -> str:
+    text = str(value).strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.S)
+    return m.group(1) if m else text
+
+
+STATUS_FN = re.compile(r"\b(always|cancelled|failure|success)\s*\(")
+
+
+def decide_outputs() -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        harness = Path(tmp) / "harness.js"
+        harness.write_text(HARNESS, encoding="utf-8")
+        out = subprocess.run(["node", str(harness), str(DECIDE), REF, "workflow_dispatch"], capture_output=True,
+                             text=True, check=True, timeout=120, stdin=subprocess.DEVNULL)
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    assert "__threw" not in result and "__failed" not in result, result
+    return result
+
+
+def analyse() -> tuple[dict, dict, dict]:
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    jobs = doc["jobs"]
+    trigger = doc.get("on", doc.get(True))
+    inputs = {k: v.get("default", "" if v.get("type") != "boolean" else False)
+              for k, v in ((trigger.get("workflow_dispatch") or {}).get("inputs") or {}).items()}
+    decide = decide_outputs()
+    off: dict[str, bool] = {}
+
+    def make_lookup(job_name):
+        def lookup(path: str):
+            parts = path.split(".")
+            if parts[0] == "github":
+                return {"ref": REF, "ref_name": REF[len("refs/heads/"):], "event_name": "workflow_dispatch",
+                        "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai", "run_attempt": "1",
+                        "event.schedule": ""}.get(".".join(parts[1:]), U)
+            if parts[0] == "inputs" and len(parts) == 2:
+                return inputs.get(parts[1], "")
+            if parts[0] == "vars" and len(parts) == 2:
+                return VARS.get(parts[1], U)
+            if parts[0] == "needs" and len(parts) >= 3:
+                need = parts[1]
+                if need == "decide":
+                    if parts[2] == "result":
+                        return "success"
+                    if parts[2] == "outputs" and len(parts) == 4:
+                        return decide.get(parts[3], "")
+                if off.get(need) is True:
+                    return "skipped" if parts[2] == "result" else ""
+                return U
+            return U
+        return lookup
+
+    for _ in range(len(jobs) + 1):
+        changed = False
+        for name, job in jobs.items():
+            if off.get(name) is True:
+                continue
+            cond = job.get("if")
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            value = True if cond is None else Evaluator(make_lookup(name)).evaluate(strip_expr(cond))
+            is_off = truthy(value) is False
+            if not is_off and (cond is None or not STATUS_FN.search(str(cond))):
+                is_off = any(off.get(n) is True for n in needs)
+            if is_off:
+                off[name] = True
+                changed = True
+        if not changed:
+            break
+    return jobs, off, decide, make_lookup
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryRunPublishesNothing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.jobs, cls.off, cls.decide, lookup_for = analyse()
+        cls.lookup_for = staticmethod(lookup_for)
+
+    def test_decide_reads_rc_dry_as_the_rc_build_that_publishes_nothing(self) -> None:
+        self.assertEqual(self.decide["track"], "rc")
+        self.assertEqual(self.decide["rc_dry_run"], "true")
+        self.assertEqual(self.decide["should_publish"], "false")
+        self.assertEqual(self.decide["environment"], "")
+        self.assertIn("x86_64", json.loads(self.decide["variants"]))
+
+    def test_no_publishing_job_runs(self) -> None:
+        running = []
+        for name, job in self.jobs.items():
+            env = json.dumps(job.get("environment"))
+            if (PUBLISH_ENVS.search(env) or PUBLISH_JOB.search(name)) and not self.off.get(name):
+                running.append(name)
+        self.assertEqual(running, [], "these jobs can sign, publish, tag or promote on rc-dry/**; gate them on "
+                                      "needs.decide.outputs.rc_dry_run != 'true' (or should_publish)")
+
+    def test_no_publishing_step_runs_in_a_running_job(self) -> None:
+        running = []
+        for name, job in self.jobs.items():
+            if self.off.get(name):
+                continue
+            for step in job.get("steps") or []:
+                step_name = str(step.get("name", ""))
+                if not PUBLISH_STEP.search(step_name) or NOT_A_PUBLISH_STEP.search(step_name):
+                    continue
+                cond = step.get("if")
+                lookup_job = name
+
+                def lookup(path, _job=lookup_job):
+                    parts = path.split(".")
+                    if parts[0] == "needs" and len(parts) >= 3 and parts[1] == "decide":
+                        return "success" if parts[2] == "result" else self.decide.get(parts[3], "") if len(parts) == 4 else U
+                    if parts[0] == "github":
+                        return {"ref": REF, "event_name": "workflow_dispatch"}.get(".".join(parts[1:]), U)
+                    if parts[0] == "needs" and len(parts) >= 3 and self.off.get(parts[1]):
+                        return "skipped" if parts[2] == "result" else ""
+                    return U
+                value = True if cond is None else Evaluator(lookup).evaluate(strip_expr(cond))
+                if truthy(value) is not False:
+                    running.append(f"{name}: {step.get('name')}")
+        self.assertEqual(running, [], "these publish steps can run on rc-dry/**")
+
+    def test_rc_dry_never_routes_to_the_nightly_only_pool(self) -> None:
+        bad = []
+        for name, job in self.jobs.items():
+            if self.off.get(name):
+                continue
+            runs_on = job.get("runs-on")
+            if isinstance(runs_on, dict):
+                runs_on = runs_on.get("group") or runs_on.get("labels")
+            text = json.dumps(runs_on)
+            if not NIGHTLY_ONLY.search(text):
+                continue  # names no nightly-only label and reads no variable that does
+            value = Evaluator(self.lookup_for(name)).evaluate(strip_expr(runs_on)) if isinstance(runs_on, str) else U
+            if not isinstance(value, str) or NIGHTLY_ONLY.search(value):
+                bad.append(f"{name}: {value!r}")
+        self.assertEqual(bad, [], "on rc-dry/** these jobs can land on a nightly-only runner, whose admission refuses "
+                                  "the ref; lead their runs-on with the RC_DRY_POOL clause")
+
+    def test_no_signing_step_runs(self) -> None:
+        running = []
+        for name, job in self.jobs.items():
+            if self.off.get(name):
+                continue
+            for step in job.get("steps") or []:
+                step_name = str(step.get("name", ""))
+                if not SIGNING_STEP.search(step_name):
+                    continue
+                cond = step.get("if")
+                value = True if cond is None else Evaluator(self.lookup_for(name)).evaluate(strip_expr(cond))
+                if truthy(value) is not False:
+                    running.append(f"{name}: {step_name}")
+        self.assertEqual(running, [], "these signing or notarizing steps can run on rc-dry/**")
+
+    def test_the_rc_build_itself_still_runs(self) -> None:
+        for name in ("decide", "build-nightly-app", "prepare-nightly-variant"):
+            self.assertFalse(self.off.get(name), f"{name} is off on rc-dry/**: the dry run would build nothing")
+
+
+if __name__ == "__main__":
+    unittest.main()

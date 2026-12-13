@@ -275,6 +275,67 @@ def may_rerun(run: Mapping[str, Any], cap: int = MAX_ATTEMPT) -> tuple[bool, str
     return True, f"attempt {attempt}"
 
 
+# SAME_FAILURE_SKIP: a re-run of a failed run repeats the same commit through the same steps. It can only change when
+# the failure was the platform's: a 5xx, a rate limit or a runner that went away. Leo, 2026-12-11: "what's the point of
+# retrying the exact same thing if it'd make no differene?" Run 48692109182 (rc/v2.0.0 at e1a1da148af2) was re-run
+# again after its tree preflight refused an arm64-only commit manifest that no re-run can change.
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
+FLAKY_TEXT = re.compile(
+    r"rate limit exceeded|secondary rate limit|too many requests|\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service "
+    r"Unavailable|Gateway Time-?out)|GitHub server error|server error \(5\d\d\)|lost communication with the server|"
+    r"runner has received a shutdown signal|The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+
+
+RATE_LIMIT_TEXT = re.compile(r"rate limit exceeded|secondary rate limit|too many requests", re.IGNORECASE)
+OTHER_FLAKY_TEXT = re.compile(
+    r"\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|GitHub server error|"
+    r"server error \(5\d\d\)|lost communication with the server|runner has received a shutdown signal|"
+    r"The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+RATE_LIMIT_RESET_S = 3600
+
+
+def _epoch(stamp: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[str, Any]]],
+                 log_of: Callable[[Mapping[str, Any]], str | None],
+                 now: Callable[[], float] = time.time) -> str | None:
+    """Why a re-run of RUN would fail the same way (None: re-run it). A run that did not fail, or whose failed jobs'
+    logs name a 5xx, a rate limit or a lost runner, may be re-run. Any other failure is the commit's own (a preflight
+    refusal, a compile error, a test): the same commit fails the same way. A failed job whose log cannot be read
+    counts as the commit's own: nothing says a re-run would differ."""
+    if run.get("conclusion") not in FAILED_CONCLUSIONS:
+        return None
+    if run.get("conclusion") == "startup_failure":
+        return None  # nothing ran: a runner or a workflow-file read, not the commit's steps
+    failed = [job for job in jobs_of(int(run["id"])) if job.get("conclusion") in ("failure", "timed_out")]
+    if not failed:
+        return None
+    rate_limited = []
+    for job in failed:
+        text = log_of(job)
+        if text and FLAKY_TEXT.search(text):
+            if not (RATE_LIMIT_TEXT.search(text) and not OTHER_FLAKY_TEXT.search(text)):
+                return None
+            rate_limited.append(job)
+    names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    if rate_limited:
+        # RATE_LIMIT_NOT_RESET: nightly-next run 48726927703's adopt job failed persisting its attestation on the
+        # installation's spent hour; the re-run 13 min later hit the same limit in the same two jobs. A rate-limit
+        # failure is re-run only once its hour can have reset.
+        ended = [_epoch(job.get("completed_at")) for job in rate_limited]
+        if all(t is not None and now() - t < RATE_LIMIT_RESET_S for t in ended):
+            return (f"its attempt {run.get('run_attempt') or 1} failed in {names} on a GitHub rate limit under "
+                    f"{RATE_LIMIT_RESET_S // 60} min ago: a re-run now hits the same spent hour (RATE_LIMIT_NOT_RESET)")
+        return None
+    return (f"its attempt {run.get('run_attempt') or 1} failed in {names} with no 5xx, rate limit or lost runner in "
+            "the log: the same commit fails the same way (SAME_FAILURE_SKIP)")
+
+
 def superseded(run: Mapping[str, Any], newest: Mapping[str, Any] | None) -> bool:
     """A feat-cmux-next run a newer push at another commit superseded: that push builds and publishes its own tree
     (latest wins, as cmux_tui_artifacts_retry.py treats a cancelled run). A run on another branch, or an unreadable
@@ -322,6 +383,29 @@ def _list(path: str, key: str, *, run_id: int | None = None) -> list[dict]:
         return gh_pages.items(fetch, path)
     except gh_pages.PageCapError as error:
         raise RuntimeError(str(error)) from None
+
+
+def _job_log(repo: str, job_id: Any) -> subprocess.CompletedProcess[str]:
+    """A job's log. gh 2.82+ refuses a log's color escapes without --allow-escape-sequences; an older gh (a pool VM's
+    apt gh) refuses that flag ("unknown flag", run 48736278181), so the read is repeated without it."""
+    result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    if result.returncode != 0 and "unknown flag" in (result.stderr or ""):
+        result = _gh("api", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    return result
+
+
+def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Callable[[Mapping[str, Any]], str | None]]:
+    """(jobs of a run, a job's log or None): the reads same_failure makes, one each, only for a failed run."""
+    def jobs_of(run_id: int) -> list[Mapping[str, Any]]:
+        try:
+            return _list(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", "jobs", run_id=run_id)
+        except RuntimeError:
+            return []
+
+    def log_of(job: Mapping[str, Any]) -> str | None:
+        result = _job_log(repo, job["id"])
+        return result.stdout if result.returncode == 0 else None
+    return jobs_of, log_of
 
 
 def rerun_manifest(repo: str, run_id: int) -> tuple[subprocess.CompletedProcess[str], str]:
@@ -392,6 +476,10 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
+        same = same_failure(run, *_job_reader(repo))
+        if same:
+            print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
+            continue
         rerun, what = rerun_manifest(repo, deferred)
         if rerun.returncode != 0:
             failed.append(f"could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}")
@@ -418,7 +506,7 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         if job["id"] in logs:
             return logs[job["id"]]
         # gh refuses a log's color escapes without --allow-escape-sequences (as nightly_next_retry_exhausted.py).
-        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        result = _job_log(repo, job["id"])
         if result.returncode != 0:
             print(f"::warning::could not read the log of job {job['id']} ({job.get('name')}): {result.stderr.strip()}")
         logs[job["id"]] = result.stdout if result.returncode == 0 else None
@@ -458,6 +546,10 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         allowed, why = may_rerun(record)
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
+            continue
+        same = same_failure(record, *_job_reader(repo))
+        if same:
+            print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
             continue
         rerun = _gh("run", "rerun", str(deferred), "--repo", repo)
         if rerun.returncode != 0:

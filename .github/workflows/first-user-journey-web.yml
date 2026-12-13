@@ -39,7 +39,7 @@ jobs:
     with:
       name: first-user-journey-web
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   journey:
     if: github.repository == 'manaflow-ai/cmux'

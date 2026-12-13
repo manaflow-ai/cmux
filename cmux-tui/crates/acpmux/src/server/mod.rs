@@ -31,8 +31,8 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
-mod account_sign_in;
-mod accounts;
+pub(crate) mod account_sign_in;
+pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
@@ -284,6 +284,7 @@ pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
 mod team_settings;
+mod transport;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
@@ -473,24 +474,6 @@ impl MessageNoticeBook {
     /// The connection no longer hears raw id `id` from any owner but `keep`.
     pub(super) fn forget_others(&mut self, keep: Option<&str>, id: &str) {
         self.chats.retain(|(o, i), _| i != id || o.as_deref() == keep);
-    }
-}
-
-/// Only the local byte stream can switch from JSON-RPC to a pipe on its first line.
-enum Transport {
-    Messages,
-    LocalStream {
-        /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
-        provisioner: bool,
-        /// What a take-over needs to capture this connection (`conn_capture.rs`).
-        movable: Option<Arc<conn_handover::Movable>>,
-    },
-}
-
-impl Transport {
-    /// The verified root peer of a Cloud VM's non-root daemon (`daemon/provision.rs`).
-    fn provisioner(&self) -> bool {
-        matches!(self, Transport::LocalStream { provisioner: true, .. })
     }
 }
 
@@ -2221,11 +2204,17 @@ fn origin_usage_key(origin: Origin) -> &'static str {
 }
 
 use connection_loop::serve_connection_from;
+use transport::Transport;
 
 use delivery::deliver;
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
+}
+
+/// Starts the watch that pushes sign-ins made outside cmux (`account_sign_in/watch.rs`).
+pub(crate) fn start_account_watch(hub: &Arc<Hub>) {
+    account_sign_in::watch::start(hub);
 }
 
 pub(crate) fn session_key(params: &Value) -> Result<&str, RpcError> {

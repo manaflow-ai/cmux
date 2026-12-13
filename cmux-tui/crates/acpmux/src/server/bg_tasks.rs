@@ -217,7 +217,7 @@ fn list_filter(params: &Value) -> Result<BgListFilter, RpcError> {
 fn caller_subagent(params: &Value) -> Option<Value> {
     let sub = params.get("callerSubagent")?;
     let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::sender::subagent_word(w))
     };
     Some(json!({"id": word("id")?, "type": word("type")?}))
 }

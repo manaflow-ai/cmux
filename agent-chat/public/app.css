@@ -524,6 +524,13 @@ details.thinking .t-body { white-space: pre-wrap; font-size: calc(var(--font-siz
 }
 .activity-elapsed { color: var(--text-faint); }
 .activity-hint { margin-left: 10px; color: color-mix(in srgb, var(--fg) 26%, var(--bg)); font-size: calc(var(--font-size-base) - 2px); }
+.transcript-loading {
+  max-width: 760px; min-height: 30px; margin: 0 auto 16px; padding: 0 24px;
+  display: flex; align-items: center; color: var(--text-faint);
+  visibility: hidden;
+}
+.transcript-loading[data-visible="true"] { visibility: visible; }
+.transcript-loading-slot { width: 12px; height: 12px; display: inline-flex; align-items: center; justify-content: center; }
 @keyframes thinkingPulse {
   0%, 100% { opacity: .55; }
   50% { opacity: .85; }

@@ -27,7 +27,7 @@ enum AppActions {
         FilesPaneHandlers.bind(into: registry, context: context); laps.lap("FilesPaneHandlers.bind")
         TabSearchHandlers.bind(into: registry, context: context); laps.lap("TabSearchHandlers.bind")
         PaletteScopeHandlers.bind(into: registry, context: context); laps.lap("PaletteScopeHandlers.bind")
-        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind")
+        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind"); registry.addReleaseGates(cloudOpen: { DesignSettings.shared.releaseGate("cloudRelease") }, pricingOpen: { DesignSettings.shared.releaseGate("pricingRelease") }) // Cloud and pricing actions leave every surface while their server release gates are closed
         CustomSidebarToggle(apps: { [weak services] in services?.apps.client }, environment: ProcessInfo.processInfo.environment, window: { [weak services] in services?.windows.active?.window }).bind(into: registry); laps.lap("CustomSidebarToggle")
         TasksHandlers.bind(into: registry, context: context); laps.lap("TasksHandlers.bind")
         TaskManagerHandlers.bind(into: registry, context: context); laps.lap("TaskManagerHandlers.bind")

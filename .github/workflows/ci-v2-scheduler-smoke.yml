@@ -18,7 +18,7 @@ jobs:
     with:
       name: ci-v2-scheduler-smoke
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   linux:
     # The scheduler grants this exact label to this run and attempt. A

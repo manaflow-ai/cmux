@@ -37,7 +37,7 @@ jobs:
     with:
       name: nightly-next-feed-watch
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   watch:
     if: github.repository_owner == 'manaflow-ai'

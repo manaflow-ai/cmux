@@ -11,8 +11,11 @@ tree_markdown rows are read; an error is kept for the note; an empty tree or a p
 Run: python3 -I scripts/measure/tests/cloud-mvp-nightly-readback.test.py
 """
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -37,6 +40,145 @@ class FakeCua:
         if tool == "list_windows":
             return {"windows": [{"window_id": 7}]}
         return self.state
+
+
+class FirstSendReconnectTest(unittest.TestCase):
+    def test_the_published_build_and_its_source_both_have_to_match(self):
+        source = "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c"
+        build = "4848082832201"
+        info = {"CFBundleVersion": build, "CMUXCommit": source[:12]}
+        self.assertEqual(rb.nightly_commit(info, build, source), source[:12])
+        self.assertIsNone(rb.nightly_commit(info, build, "0" * 40))
+        self.assertIsNone(rb.nightly_commit(info, "4848082832202", source))
+        self.assertIsNone(rb.nightly_commit(info, build, source[:12]))
+
+    def test_the_folder_picker_and_single_send_after_the_isolated_daemon_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_reconnect(Path(tmp).resolve())
+
+    def check_reconnect(self, folder):
+        app = folder / "copy.app"
+        daemon = app / "Contents/Resources/bin/acpmux"
+        home = str(folder / "side-home")
+        # The fake driver advances only when it receives the exact UI action for that state.
+        actions = []
+        state = {"page": "initial", "cloud": False, "folder": None, "prompt": None, "stopped": False}
+        canary = "a" * 32
+        dirname = "cloud-folder-" + "a" * 16
+        expected = "CMUX-FOLDER-" + "a" * 16 + ":" + canary
+
+        def element(index, role, label):
+            return {"element_index": index, "role": role, "label": label, "_window": 7}
+
+        def nodes(_pid):
+            if state["page"] == "run-picker":
+                return [element(3, "AXRadioButton", "Cloud")]
+            if state["page"] == "folder-picker":
+                return [element(4, "AXTextField", "Search folders or type a path"),
+                        element(5, "AXRow", f"Use {folder / dirname}")]
+            rows = [element(1, "AXButton", "Computer: " + ("Cloud" if state["cloud"] else "This Mac")),
+                    element(2, "AXButton", "Folder"), element(6, "AXTextArea", "Type a question")]
+            if state["folder"]:
+                rows.append(element(7, "AXStaticText", dirname))
+            if state["page"] == "reply":
+                rows.append(element(8, "AXStaticText", expected))
+            return rows
+
+        def cua(tool, args, timeout=90):
+            if tool == "hotkey":
+                self.assertEqual(args["keys"], ["cmd", "n"])
+                actions.append("New Tab")
+            elif tool == "click":
+                index = args["element_index"]
+                if index == 1:
+                    state["page"] = "run-picker"
+                elif index == 3:
+                    state.update(page="composer", cloud=True)
+                elif index == 2:
+                    self.assertTrue(state["cloud"])
+                    state["page"] = "folder-picker"
+                elif index == 5:
+                    self.assertEqual(state["folder"], folder / dirname)
+                    state["page"] = "composer"
+                    actions.append("pick folder")
+                else:
+                    self.assertIn(index, (4, 6))
+            elif tool == "type_text":
+                if state["page"] == "folder-picker":
+                    state["folder"] = Path(args["text"])
+                else:
+                    state["prompt"] = args["text"]
+                    self.assertNotIn(canary, args["text"])
+            elif tool == "press_key":
+                self.assertEqual(args["key"], "return")
+                self.assertTrue(state["stopped"])
+                self.assertIn("readback.txt", state["prompt"])
+                self.assertEqual((state["folder"] / "readback.txt").read_text().strip(), canary)
+                state["page"] = "reply"
+                actions.append("Send")
+            else:
+                self.fail(f"unexpected driver action {tool}")
+            return {}
+
+        def kill(pid, sig):
+            self.assertEqual((pid, sig), (81, rb.signal.SIGKILL))
+            state["stopped"] = True
+            actions.append("daemon exit")
+
+        def executable(pid):
+            return None if pid == 81 and state["stopped"] else daemon
+
+        def call(program, env, words, timeout):
+            if program == str(daemon):
+                self.assertEqual(words, ["--json", "daemon", "status"])
+                return 0, {"pid": 82 if state["stopped"] else 81, "home": home}, ""
+            self.assertEqual((words[0], words[-1]), ("cloud", "--json"))
+            verb = words[1:-1]
+            chat = {"thread_id": "th_proof", "machine_id": "m_proof"}
+            if verb == ["chats"]:
+                result = {"chats": [chat] if state["page"] == "reply" else []}
+            elif verb == ["events", "th_proof"]:
+                result = {"events": [{"t": "user", "text": state["prompt"]}]}
+            elif verb == ["status", "th_proof", "--wait", "30"]:
+                result = {"reply": expected, "state": "ended"}
+            elif verb == ["chats", "delete", "th_proof"]:
+                actions.append("delete proof chat")
+                result = {"deleted": ["th_proof"], "failed": []}
+            else:
+                self.fail(f"unexpected Cloud command {verb}")
+            return 0, result, ""
+
+        def load_move(module):
+            module.cli_of = lambda app, sock: ("app-cli", {})
+            module.bridge_of = lambda cli, env: ("cloud-bridge", {"ACPMUX_HOME": home})
+            module.call = call
+
+        move_spec = SimpleNamespace(loader=SimpleNamespace(exec_module=load_move))
+        receipt = {"steps": []}
+        with (
+            patch.object(rb.importlib.util, "spec_from_file_location", return_value=move_spec),
+            patch.object(rb.importlib.util, "module_from_spec", return_value=SimpleNamespace()),
+            patch.object(rb, "nodes", side_effect=nodes),
+            patch.object(rb, "window_id", return_value=7),
+            patch.object(rb, "process_executable", side_effect=executable),
+            patch.object(rb.os, "kill", side_effect=kill),
+            patch.object(rb.secrets, "token_hex", side_effect=lambda size: "a" * (2 * size)),
+            patch.object(rb.lkr, "cua", side_effect=cua),
+            patch.object(rb.lkr, "rpc", return_value={}),
+            patch.object(rb.lkr, "wait_for", side_effect=lambda fn, *_a, **_kw: fn()),
+        ):
+            rb.first_send_reconnect(SimpleNamespace(app=app, folder=folder), 72, "/app.sock", receipt)
+
+        self.assertEqual(actions, ["New Tab", "pick folder", "daemon exit", "Send", "delete proof chat"])
+        proof, = receipt["steps"]
+        self.assertEqual(proof["disconnected_daemon_pid"], 81)
+        self.assertEqual(proof["reconnected_daemon_pid"], 82)
+        self.assertEqual(proof["ui_send_count"], 1)
+        self.assertEqual(proof["cloud_prompt_count"], 1)
+        self.assertTrue(proof["folder_before_disconnect"])
+        self.assertTrue(proof["folder_readback"])
+        self.assertTrue(proof["folder_after_reply"])
+        self.assertNotIn(canary, str(receipt))
 
 
 class ReadTest(unittest.TestCase):

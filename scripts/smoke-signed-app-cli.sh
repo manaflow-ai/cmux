@@ -254,7 +254,13 @@ echo "ok: cmux app ping"
 
 # 3. Control socket protocol check.
 STEP="cmux app identify --json"
-IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"
+if ! IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"; then
+  # The app answered ping, so a silent identify is the app waiting on something:
+  # sample it, so the log shows what (2026-12-10: the daemon read barrier).
+  echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+  /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+  fail "cmux app identify --json did not answer"
+fi
 python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict) and d, d' < <(printf '%s\n' "$IDENTIFY_JSON") \
   || fail "cmux app identify --json returned no JSON object: $IDENTIFY_JSON"
 echo "ok: cmux app identify --json"

@@ -99,7 +99,7 @@ jobs:
     with:
       name: machine-vault-e2e
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     if: github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'

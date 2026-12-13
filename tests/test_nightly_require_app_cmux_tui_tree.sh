@@ -110,6 +110,9 @@ sys.exit(0 if "CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off
 PY
 grep -q 'install_client && static_capabilities && client_contract' "$ROOT/scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh" \
   || fail "the bundle step must ask a fallback tree's binary --contract before it keeps it"
-grep -q 'NIGHTLY_TREE_MATCH:-on' "$ROOT/scripts/ci/nightly-steps/resolve-tree-pending.sh" \
-  || fail "resolve-tree-pending.sh must build the newest commit with its own tree when NIGHTLY_TREE_MATCH is on"
+# RFD 0021's in-run tree (Leo, 2026-12-10: "ok in these cases i hope you're just building off the latest"): the
+# tip builds with its own tree or the client set the run builds from it. The older resolver built the newest commit
+# with its own tree (NIGHTLY_TREE_MATCH); either keeps the app on its own commit's tree.
+grep -qE 'NIGHTLY_TREE_MATCH:-on|in-run tree' "$ROOT/scripts/ci/nightly-steps/resolve-tree-pending.sh" \
+  || fail "resolve-tree-pending.sh must build the tip with its in-run tree (or the newest commit with its own tree) when the tip's tree is not published"
 echo "PASS: a Nightly bundles its own app commit's cmux-tui tree (or, with NIGHTLY_TREE_MATCH=off, one that serves every subcommand the app spawns), or fails"

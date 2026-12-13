@@ -716,6 +716,14 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         {
             return task_stop_answer(&input);
         }
+        // The lead's message to a subagent its stop cut says the stop was no person's
+        // (`stop_note.rs`).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str)
+                == Some(crate::stop_note::SEND_MESSAGE_TOOL) =>
+        {
+            return crate::stop_note::send_message_answer(&input);
+        }
         // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
         // model names the one its kind is routed to.
         Some("PreToolUse") if crate::model_router::starts_subagent(&input) => {

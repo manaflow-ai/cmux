@@ -144,7 +144,7 @@ open(os.path.join(d, "meta"), "w").write(f"{rc}\n{cli}\n{src}\n")
 PY
     rc="$(sed -n 1p "$d/meta")"; cli="$(sed -n 2p "$d/meta")"; src="$(sed -n 3p "$d/meta")"
   else
-    (eval "$("$side" cli-env "$name")"; cd / && perl -e 'alarm shift; exec @ARGV' 35 "$cli" --json auth token) \
+    (eval "$("$side" cli-env "$name")"; cd / && perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 35 "$cli" --json auth token) \
       >"$d/auth-token.out" 2>"$d/auth-token.err"; rc=$?
     src="copy cli-env (no daemon running yet)"
   fi
@@ -196,8 +196,8 @@ fi
 if [[ -x "$codex_bin" ]]; then
   # A move reads and restores the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts), so the stub's
   # Codex goes there unless that HOME holds a real login or config (a person's Mac), which it never touches.
-  codex_home="$work/codex-home"
-  if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+  # codex-stub-home.py pick-home: an earlier run's stub sign-in there is reused, a real one never touched.
+  codex_home="$(python3 -I scripts/measure/codex-stub-home.py pick-home "$HOME" "$work")" || codex_home="$work/codex-home"
   codex_home_arg=()
   if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
     codex_stub_pid="${stub##* }"; codex_home_arg=(--home "$codex_home")
@@ -211,6 +211,37 @@ if [[ -x "$codex_bin" ]]; then
   else
     echo "CMV codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
   fi
+fi
+
+archive_report() {
+  tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
+}
+
+# The local Codex login only serves this Mac. Import the synthetic Cloud connection into the side copy before
+# its daemon starts, as the move matrix does. Run 48554944849 signed in to cmux but failed its first move without it.
+prepare_cloud_codex() {
+  if [[ "$harness" != codex || -z "${codex_stub_pid:-}" ]]; then
+    echo "CMV FAIL rig: the local Codex stub is unavailable" | tee "$out/run.log"
+    return 1
+  fi
+  local login_home="${ACPMUX_HOME:-}" account_home
+  # cli-env supplies ACPMUX_HOME when the fleet step's HOME differs from the app's account home.
+  if [[ -z "$login_home" && -n "${CMUX_BUNDLE_ID:-}" ]]; then
+    if account_home="$(python3 -I -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" && [[ -d "$account_home" ]]; then
+      login_home="$account_home/.acpmux/builds/$CMUX_BUNDLE_ID"
+    fi
+  fi
+  if ACPMUX_HOME="$login_home" python3 -I scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 \
+    | redact >"$out/codex-cloud-login.log"; then
+    echo "CMV codex Cloud fixture imported"
+  else
+    echo "CMV FAIL rig: $(tail -n 1 "$out/codex-cloud-login.log")" | tee "$out/run.log"
+    return 1
+  fi
+}
+if [[ -z "$local_only" ]] && ! prepare_cloud_codex; then
+  archive_report
+  exit 3
 fi
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 # Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
@@ -263,6 +294,6 @@ for cls, e in sorted((store.get("classes") or {}).items()):
 PY
 done
 [[ $learned == 1 ]] || echo "CMV learned none: no move-levels.json in the copy's acpmux home" | tee -a "$out/run.log"
-tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
+archive_report
 echo "CMV exit=$status"
 exit "$status"

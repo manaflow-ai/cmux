@@ -13,7 +13,8 @@
 # its commit's marker: that names a tree it did not install. It passes once tree
 # INSTALLED_KEY is published and verified (tree-commit-marker.sh tree-ready) with
 # INSTALLED as its publisher, so the app still carries exactly a published tree's
-# client (RFD 0021 row 2).
+# client (RFD 0021 row 2). A client of the build commit itself (INSTALLED == BUILD_SHA, INSTALLED_KEY == KEY:
+# the in-run tree, or the commit's own manifest) passes at once.
 # Env: BUILD_SHA, KEY, INSTALLED, INSTALLED_KEY (optional; the tree the build
 # installed); CMUX_TREE_MARKER_WAIT_SECONDS (default 3000),
 # CMUX_TREE_MARKER_POLL_SECONDS (default 20), CMUX_TUI_PIN_BASE.
@@ -27,6 +28,13 @@ deadline=$(( $(date +%s) + ${CMUX_TREE_MARKER_WAIT_SECONDS:-3000} ))
 installed_key="${INSTALLED_KEY:-}"
 if [[ -n "$installed_key" ]]; then
   [[ "$installed_key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: INSTALLED_KEY '$installed_key' is not a 40-hex tree key" >&2; exit 1; }
+  # The in-run tree (RFD 0021; app-bundle-cmux-tui-client.sh tree=in-run): the bundle installed the client
+  # set this run built from the build commit itself, so it is the build's own tree whether or not tree/KEY
+  # is published yet. Leo, 2026-12-10: "ok in these cases i hope you're just building off the latest".
+  if [[ "$INSTALLED" == "$BUILD_SHA" && "$installed_key" == "$KEY" ]]; then
+    echo "the client is the build commit's own ($BUILD_SHA, tree $KEY), built in this run or installed from its own manifest; no published-tree or marker wait is needed"
+    exit 0
+  fi
   # One read, no wait: a tree the bundle step installed is already published. tree-ready
   # verifies its sha256 against its publisher's manifest; any read failure refuses.
   rc=0

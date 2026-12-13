@@ -166,11 +166,15 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". Every job that
+    # reads the overlay runs only on workflow_dispatch (`advisory`), so a pull request run fetched and uploaded an artifact nothing read
+    # (a hosted job per event, plus its skipped twin). Gated on the consumers' own condition.
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-checks
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   advisory:
     name: PR checks (advisory)
@@ -411,8 +415,17 @@ jobs:
             scripts/ci/fleet_config.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py

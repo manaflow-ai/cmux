@@ -16,7 +16,7 @@ pub fn state_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join("acpmux").join("collate"))
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -27,7 +27,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-fn hex(key: &str) -> String {
+pub(super) fn hex(key: &str) -> String {
     crate::sha256::sha256_hex(key.as_bytes())
 }
 
@@ -37,7 +37,7 @@ fn hex32(key: &str) -> String {
 }
 
 /// An exclusive lock on `path`, waited for up to `wait`; `None` past it or on any error.
-fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
+pub(super) fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
     let file = crate::home_fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -85,6 +85,9 @@ pub struct Kept {
     /// The `FETCH_HEAD` a fetch wrote (fetches only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetch_head: Option<String>,
+    /// The `ETag` GitHub sent with a `gh api` answer, asked for again with `If-None-Match`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
 }
 
 /// Whether `kept` answers a caller that asked at `asked_ms` for `key`, `now_ms` being now: the
@@ -96,11 +99,11 @@ pub fn reusable(kept: &Kept, key: &str, asked_ms: u64, now_ms: u64, ttl_ms: u64)
             || (kept.exit == 0 && ttl_ms > 0 && now_ms.saturating_sub(kept.end_ms) <= ttl_ms))
 }
 
-fn read_kept(path: &Path) -> Option<Kept> {
+pub(super) fn read_kept(path: &Path) -> Option<Kept> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn write_kept(path: &Path, kept: &Kept) {
+pub(super) fn write_kept(path: &Path, kept: &Kept) {
     let Ok(bytes) = serde_json::to_vec(kept) else { return };
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     if crate::home_fs::write(&tmp, &bytes).is_ok() && crate::home_fs::rename(&tmp, path).is_err() {
@@ -119,7 +122,12 @@ fn exit_code(s: cmux_process::ExitStatus) -> i32 {
 }
 
 /// Runs `program args` in `cwd` with its output kept: (exit, stdout, stderr).
-fn run_kept(program: &str, args: &[String], cwd: &Path, path_env: &str) -> (i32, Vec<u8>, Vec<u8>) {
+pub(super) fn run_kept(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+) -> (i32, Vec<u8>, Vec<u8>) {
     let out = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -134,7 +142,7 @@ fn run_kept(program: &str, args: &[String], cwd: &Path, path_env: &str) -> (i32,
 }
 
 /// What a shared or kept call's caller sees: the output and the exit it would have had.
-fn replay(kept: &Kept) -> i32 {
+pub(super) fn replay(kept: &Kept) -> i32 {
     let _ = std::io::stdout().write_all(kept.stdout.as_bytes());
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().write_all(kept.stderr.as_bytes());
@@ -209,6 +217,7 @@ pub fn single_read(
         stdout: String::from_utf8_lossy(&out).into_owned(),
         stderr: String::from_utf8_lossy(&err).into_owned(),
         fetch_head: if exit == 0 { capture() } else { None },
+        etag: None,
     };
     let outcome = if held.is_some() { Outcome::Ran } else { Outcome::Unshared };
     if held.is_some() && out.len() + err.len() <= MAX_KEPT {
@@ -365,7 +374,7 @@ pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<Fil
 /// Counts by kind over `rows`: requested, executed (ran or unshared), shared, cached, and the
 /// scans' waits.
 pub fn stats_of(rows: &[Value], since_ms: u64) -> Value {
-    let mut by: std::collections::BTreeMap<String, (u64, u64, u64, u64, Vec<u64>)> =
+    let mut by: std::collections::BTreeMap<String, (u64, u64, u64, u64, Vec<u64>, u64)> =
         Default::default();
     for row in rows {
         if row.get("atMs").and_then(Value::as_u64).unwrap_or(0) < since_ms {
@@ -381,19 +390,25 @@ pub fn stats_of(rows: &[Value], since_ms: u64) -> Value {
         match row.get("outcome").and_then(Value::as_str).unwrap_or("") {
             "shared" => e.2 += 1,
             "cached" => e.3 += 1,
+            // A 304: GitHub was asked (so executed) but it cost no rate limit.
+            "revalidated" => {
+                e.1 += 1;
+                e.5 += 1;
+            }
             _ => e.1 += 1,
         }
         e.4.push(row.get("waitMs").and_then(Value::as_u64).unwrap_or(0));
     }
     let mut out = serde_json::Map::new();
-    for (kind, (requested, executed, shared, cached, mut waits)) in by {
+    for (kind, (requested, executed, shared, cached, mut waits, revalidated)) in by {
         waits.sort_unstable();
         let p50 = waits.get(waits.len() / 2).copied().unwrap_or(0);
         let max = waits.last().copied().unwrap_or(0);
         out.insert(
             kind,
             json!({"requested": requested, "executed": executed, "shared": shared,
-                   "cached": cached, "waitMsP50": p50, "waitMsMax": max}),
+                   "cached": cached, "revalidated": revalidated, "waitMsP50": p50,
+                   "waitMsMax": max}),
         );
     }
     Value::Object(out)
@@ -417,11 +432,12 @@ pub fn stats_main(since_s: Option<u64>, json_out: bool) -> anyhow::Result<()> {
     for (kind, s) in map {
         let n = |k: &str| s.get(k).and_then(Value::as_u64).unwrap_or(0);
         println!(
-            "{kind:<16} requested {:>5}  executed {:>5}  shared {:>5}  cached {:>5}  wait p50 {} ms, max {} ms",
+            "{kind:<16} requested {:>5}  executed {:>5}  shared {:>5}  cached {:>5}  304 {:>5}  wait p50 {} ms, max {} ms",
             n("requested"),
             n("executed"),
             n("shared"),
             n("cached"),
+            n("revalidated"),
             n("waitMsP50"),
             n("waitMsMax")
         );

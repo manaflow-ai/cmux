@@ -469,6 +469,14 @@ class GuestPinTests(unittest.TestCase):
         self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
                          '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
 
+    def test_no_guest_pin_when_no_runner_carries_the_guest_label(self):
+        pin = pick_mod.pin_for("ultra1-glaeda") if False else '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        have = {"glaeda-host-ultra1-compile-guest"}
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, have),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, set()), "")
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, {"glaeda-host-other-compile-guest"}), "")
+
     def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
         self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")
         self.assertEqual(pick_mod.guest_pin_for("evil", '["glaeda-trusted-next-signing","x"]'), "")

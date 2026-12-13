@@ -19,6 +19,7 @@ import {
   turnView,
   WORKED,
 } from "../src/agent-session/acpmux/conversation/turns";
+import { turnFoldSteered } from "../src/agent-session/acpmux/conversation/turnFoldSteered.experiment";
 
 const START = Date.UTC(2026, 10, 11, 21, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -78,6 +79,11 @@ afterEach(() => {
 const repliesInSight = () => {
   globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "turn-fold-replies": "replies" };
 };
+
+test("the shipped steered-turn default stays in order", () => {
+  expect(turnFoldSteered.defaultArm).toBe("in-order");
+  expect(ids(view(steered, "codex"))).toEqual(["u-0", `${WORKED}-u-0`, "a-before", "s-1", `${WORKED}-s-1`, "a-final"]);
+});
 
 for (const family of FAMILIES)
   test(`${family ?? "an unknown family"}: no work after the steer draws above it`, () => {

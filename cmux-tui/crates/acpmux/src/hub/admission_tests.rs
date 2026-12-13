@@ -498,6 +498,19 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
 }
 
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
+    let held = saturated_refusal(&over, "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["maxLanes"], json!(16));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
+}
+
 /// The refusal names the host, its count, why it is saturated and where to start instead.
 #[test]
 fn the_saturated_refusal_names_the_next_step() {

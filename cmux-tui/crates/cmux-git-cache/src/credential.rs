@@ -11,8 +11,10 @@
 use cmux_process::{Command, Stdio};
 use std::io::{Read, Write};
 
-/// Longest `credential get|store|erase` waits for the machine's own helpers.
-const HELPER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+/// Longest `credential get|store|erase` waits for the machine's own helpers. git waits on this
+/// helper for every fetch and push through the proxy, so a stalled chain costs every git call
+/// this long; past it the caller gets the anonymous marker (or nothing, for store and erase).
+const HELPER_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The rewritten request, or `None` when it is not one of the proxy's github.com paths.
 pub fn map_request(input: &str) -> Option<String> {
@@ -81,7 +83,10 @@ pub fn run(op: &str) -> u8 {
         .env_remove("SSH_ASKPASS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        // Its own group: `git credential` starts the helpers (`gh auth git-credential`), and a
+        // stalled one must end with it, not keep running after this process answered.
+        .process_group(0);
     let filled = cmd.spawn().ok().and_then(|mut child| {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(request.as_bytes());
@@ -96,8 +101,9 @@ pub fn run(op: &str) -> u8 {
             }
             Ok(Some(_)) | Err(_) => None,
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                // Dropping the child ends its whole group (SIGTERM, then SIGKILL after a grace)
+                // and reaps it on a thread of its own, so this answer is not held by the reap.
+                drop(child);
                 eprintln!("git-cache: credential helper chain gave no answer in {HELPER_BOUND:?}; failing fast");
                 None
             }

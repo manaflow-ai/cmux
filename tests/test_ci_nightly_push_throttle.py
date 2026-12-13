@@ -478,7 +478,9 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
                      "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
                      "/scripts/ci/nightly-steps/net-retry.sh",
-                     "/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/git_fetch_retry.py",
+                     "/scripts/ci/nightly-steps/decide.cjs",
+                     "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
+                     "/scripts/ci/git_fetch_retry.py",
                      "/scripts/ci/nightly_version.py", "/scripts/cmux-next/safe_storage_keys.py",
                      "/scripts/ci/timeout.sh",
                      "/.node-version", "/.node-version-22", "/.gitmodules"]
