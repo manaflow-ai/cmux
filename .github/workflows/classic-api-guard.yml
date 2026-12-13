@@ -16,8 +16,7 @@ on:
     paths:
       - ".github/workflows/classic-api-guard.yml"
       - "config/iroh/managed-relay-catalog.json"
-      - "scripts/ci/classic-auto-deploy.json"
-      - "scripts/ci/classic_api_guard.py"
+      - "scripts/ci/**"
       - "web/app/api/**"
       - "web/app/authorize/**"
       - "web/app/env.ts"
@@ -67,6 +66,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event.action == 'edited' && !github.event.changes.base && !(github.event.changes.body && (contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:')))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: classic-api-guard
@@ -103,6 +103,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Check the changed paths against classic's auto-deploys
         env:
           GH_TOKEN: ${{ github.token }}

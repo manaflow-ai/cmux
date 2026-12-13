@@ -137,11 +137,6 @@ const AccountRow = memo(function AccountRow({
         <div className="harness-account-name" id={nameId}>
           {displayName}
           {account.builtin && <span className="accounts-badge">{t("settingsWindow.harnesses.accounts.cliLogin")}</span>}
-          {account.default && (
-            <span className="accounts-badge" data-account-default="">
-              {t("settingsWindow.harnesses.accounts.default")}
-            </span>
-          )}
         </div>
         <div className="row-help" data-account-auth={account.signedIn ? "signedIn" : "signedOut"}>
           {authSummary}
@@ -182,18 +177,6 @@ const AccountRow = memo(function AccountRow({
         )}
         <div className="accounts-buttons">
           <BusyControls>
-            {/* A disabled account is no default: new chats would keep running on an account turned off. */}
-            {!account.default && account.enabled && (
-              <Button
-                type="button"
-                className="button"
-                data-account-action="default"
-                aria-describedby={nameId}
-                onClick={() => run({ action: "accountDefault", account: account.id })}
-              >
-                {t("settingsWindow.harnesses.accounts.makeDefault")}
-              </Button>
-            )}
             {renamable && renaming === null && (
               <Button
                 type="button"

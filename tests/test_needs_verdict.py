@@ -10,6 +10,7 @@ a result with success itself; `test_no_summary_job_is_skipped_or_fed_by_a_needs_
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -78,7 +80,6 @@ NOT_MERGE_GATES = {
     ("cmux-next-perf-budgets.yml", "report"): "a perf report, not a merge gate",
     ("cmux-next.yml", "compile-status-handoff"): "a status poster: cmux-next/compile carries the fallback's verdict; "
                                                  "no fallback run posts error with the no-verdict marker (exit 3)",
-    ("cmux-tui-artifacts.yml", "coalesce-failed"): "re-opens the coalescing window after a failed run; it passes publish-tree's result as `held`, never judges the change",
     ("cmux-next.yml", "generated-verdict"): "its own no-verdict line (base_red_excuse GENERATED_NO_VERDICT)",
     ("cmux-next.yml", "same-tree-status-daemon"): "a status poster: scripts/ci/cmux_next_same_tree_status.py judges "
                                                   "toJSON(needs) with needs_verdict.judge; no verdict posts error",
@@ -91,6 +92,7 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "prepare-nightly-variant"): "nightly, not a merge gate",
     ("nightly.yml", "publish-nightly"): "nightly, not a merge gate",
     ("nightly.yml", "report-nightly-failure"): "nightly report, not a merge gate",
+    ("nightly.yml", "nightly-shipping-summary"): "an advisory report explaining publication evidence for one run attempt",
     ("stable-next.yml", "report"): "stable release report, not a merge gate",
     ("billing-nightly.yml", "alert"): "a nightly's issue, not a merge gate",
     ("cloudflare-relay.yml", "deploy-staging"): "a deploy: the migration approval's result picks a flag, after the merge",
@@ -113,7 +115,6 @@ NOT_MERGE_GATES = {
     ("cmux-next.yml", "release-compile"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
     ("cmux-next.yml", "cmux-scheme-compile"): "a Mac fallback: the fleet result picks the fleet's app or a Mac build; "
                                               "its verdict is its own",
-    ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "a fallback plan for failed macOS legs, not a summary",
     ("cmux-tui-artifacts.yml", "sign-nightly-linux-release"): "a nightly publish, not a merge gate",
     ("cmux-tui-artifacts.yml", "point-machine-channel"): "a channel publish, not a merge gate",
     ("ios-fast-verdict-dispatch.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error "
@@ -121,6 +122,8 @@ NOT_MERGE_GATES = {
     ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
                                           "never failure",
     ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
+    ("nightly.yml", "nightly-next-one"): "nightly, not a merge gate: its slot step reads nightly-next-build's "
+                                         "result only to reuse a prebuilt app",
     ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
     ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }
@@ -145,30 +148,38 @@ JOB_IF_READS = {
 }
 
 
+@functools.lru_cache(maxsize=1)
+def workflow_inventory(directory: Path) -> dict[str, dict]:
+    """The immutable checkout's jobs, parsed once per guard invocation.
+
+    All consumers in this suite read these jobs; synthetic mutation cases
+    construct their own dictionaries. A different checkout gets a fresh scan.
+    """
+    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+            for path in sorted(directory.glob("*.yml"))}
+
+
 def summary_jobs():
     """(workflow file, job id, job) for every job with a step that reads a needs result, or a `with:` that does."""
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job_id, job in (doc.get("jobs") or {}).items():
+    for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+        for job_id, job in jobs.items():
             if NEEDS_RESULT.search(json.dumps(job.get("with") or {})) or any(
                     NEEDS_RESULT.search(json.dumps(step.get("env") or {})) or NEEDS_RESULT.search(step.get("run") or "")
                     for step in job.get("steps") or []):
-                yield path.name, job_id, job
+                yield workflow, job_id, job
 
 
 def summary_steps():
     """(workflow file, job id, step) for every step that reads a needs result."""
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job_id, job in (doc.get("jobs") or {}).items():
+    for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+        for job_id, job in jobs.items():
             for step in job.get("steps") or []:
                 if NEEDS_RESULT.search(json.dumps(step.get("env") or {})) or NEEDS_RESULT.search(step.get("run") or ""):
-                    yield path.name, job_id, step
+                    yield workflow, job_id, step
 
 
 def step(workflow: str, job: str, name: str) -> dict:
-    doc = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
+    return next(s for s in workflow_inventory(WORKFLOWS)[workflow][job]["steps"] if s.get("name") == name)
 
 
 def run_bash(body: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -176,6 +187,37 @@ def run_bash(body: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]
         # A CI run's own push event never reaches a step under test: superseded_push would read the live branch head.
         full = {**os.environ, "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary"), "GITHUB_EVENT_NAME": "", **env}
         return subprocess.run(["bash", "-e", "-c", body], env=full, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+class WorkflowInventory(unittest.TestCase):
+    def test_all_readers_share_one_parse_per_workflow(self):
+        workflow_inventory.cache_clear()
+        self.addCleanup(workflow_inventory.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.yml").write_text(json.dumps({"jobs": {
+                "plain": {"steps": [{"name": "plain", "run": "true"}]},
+                "reader": {"steps": [{"name": "judge", "env": {"RESULT": "needs.build.result"}, "run": "echo result"}]},
+                "reusable": {"with": {"result": "needs.build.result"}},
+            }}), encoding="utf-8")
+            (root / "b.yml").write_text(json.dumps({"jobs": {
+                "reader": {"steps": [{"name": "judge", "run": "echo needs.test.result"}]},
+            }}), encoding="utf-8")
+            with mock.patch(__name__ + ".WORKFLOWS", root), \
+                    mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                self.assertEqual([(w, j) for w, j, _ in summary_jobs()],
+                                 [("a.yml", "reader"), ("a.yml", "reusable"), ("b.yml", "reader")])
+                self.assertEqual([(w, j, s["name"]) for w, j, s in summary_steps()],
+                                 [("a.yml", "reader", "judge"), ("b.yml", "reader", "judge")])
+                self.assertEqual(step("a.yml", "reader", "judge")["run"], "echo result")
+                self.assertEqual(list(rule_jobs()), [])
+                self.assertEqual(list(workflow_inventory(root)), ["a.yml", "b.yml"])
+                self.assertEqual(parse.call_count, 2)
+                other = root / "other"
+                other.mkdir()
+                (other / "a.yml").write_text('jobs: {different: {}}', encoding="utf-8")
+                self.assertEqual(workflow_inventory(other), {"a.yml": {"different": {}}})
+                self.assertEqual(parse.call_count, 3)
 
 
 class Rule(unittest.TestCase):
@@ -478,12 +520,12 @@ class Superseded(unittest.TestCase):
     def test_every_copy_is_verbatim_and_listed(self):
         first = nv.SUPERSEDED_RULE.splitlines()[0]
         carrying = set()
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job_id, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+        for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+            for job_id, job in jobs.items():
                 for st in job.get("steps") or []:
                     body = st.get("run") or ""
                     if SUPERSEDED_CALL.search(body):
-                        carrying.add((path.name, job_id, st.get("name")))
+                        carrying.add((workflow, job_id, st.get("name")))
                         with self.subTest(job=job_id):
                             self.assertIn(first, body, "call superseded_push only beside its verbatim copy")
                             self.assertIn(nv.SUPERSEDED_RULE, body, "the copy drifted from needs_verdict.SUPERSEDED_RULE")
@@ -494,13 +536,12 @@ class Superseded(unittest.TestCase):
         (needs_verdict.push_queue_jobs) carries SUPERSEDED_RULE, so a new summary cannot turn the replacement into a
         base red. Each such step is also in SUPERSEDED_STEPS, whose rows run it."""
         readers = set()
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+        for workflow, jobs in workflow_inventory(WORKFLOWS).items():
             for job_id, name, read, carries in nv.push_queue_readers(jobs):
-                if (path.name, job_id) in NOT_MERGE_GATES and not carries:
+                if (workflow, job_id) in NOT_MERGE_GATES and not carries:
                     continue  # not a summary: the result only routes or explains (NOT_MERGE_GATES says why)
-                readers.add((path.name, job_id, name))
-                with self.subTest(workflow=path.name, job=job_id, step=name):
+                readers.add((workflow, job_id, name))
+                with self.subTest(workflow=workflow, job=job_id, step=name):
                     self.assertTrue(carries, f"reads the result of push-queue job(s) {sorted(read)}, which a newer push "
                                              "replaces while it waits: copy needs_verdict.SUPERSEDED_RULE into the step "
                                              "and call superseded_push for a cancelled result")

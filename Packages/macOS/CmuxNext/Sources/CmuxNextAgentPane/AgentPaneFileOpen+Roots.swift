@@ -29,8 +29,7 @@ extension AgentPaneModel {
     /// in the pane's scope (the pane started it or the user opened it here). Never the home folder,
     /// any ancestor above home (such as `/Users` or `/`), or an un-granted sensitive home folder.
     func sessionRoots() -> [String] {
-        guard let id = sessionId, transport.sessions.contains(id), let folder = transport.sessions.folder(of: id),
-              let canonical = AcpmuxPathPolicy.canonical(folder),
+        guard let id = sessionId, transport.sessions.contains(id), let canonical = transport.sessions.canonicalFolder(of: id),
               !isHomeOrAbove(canonical),
               !AgentPaneTransport.isSensitiveHomeFolder(canonical, home: transport.homeFolder) else { return [] }
         return [canonical]

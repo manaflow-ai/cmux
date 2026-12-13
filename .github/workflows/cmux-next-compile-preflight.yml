@@ -103,6 +103,9 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Only web consumes this overlay. Skip its runner when routing excludes the build,
+    # including on PRs that call this reusable workflow on every tier.
+    if: ${{ inputs.web != 'false' || inputs.force_web }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-compile-preflight
@@ -119,14 +122,17 @@ jobs:
     if: ${{ inputs.web != 'false' || inputs.force_web }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Budget: a cache hit or an unchanged web source is under 30 s; a cold build on a warm runner about 2 min
-    # (bun install from the runner's own package cache, then the four bundles).
-    timeout-minutes: 8
+    # (bun install from the runner's own package cache, then the four bundles). On a shared owned host it is more:
+    # cmux#75859 run 47697346686 job 146255478816 (a shared runner host, beside a cargo clippy) spent 248 s making the root
+    # checkout's worktree and 115 s building, and the 8 min bound ended it as cancelled at 8m19s with no verdict, 2
+    # min before it would have finished. 12 min keeps the bound a backstop, not the verdict.
+    timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
       transport: ${{ steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
-      GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
@@ -145,13 +151,15 @@ jobs:
       # The caller is independent of the general tier/carry route: unknown diffs and possible web inputs still
       # reach this live-base check. never-web-check verifies that the ignored paths exclude every bundle input.
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      # The live-base helper detaches the root checkout below. Keep the artifact outside the checkout until that
+      # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
+      - name: Stage the ci-stable overlay outside the checkout for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: ${{ runner.temp }}/ci-infra-overlay
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
       # answer the touched step below reads from web-source is this tree's. Asking it here skips a second checkout of
       # the same commit on a head that reaches no web bundle: 11-18 s of a 32-61 s no-op run (jobs 140780388922,
@@ -161,7 +169,7 @@ jobs:
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I scripts/ci/compile_preflight.py web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.
@@ -219,7 +227,21 @@ jobs:
           GIT_AUTH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -I scripts/ci/compile_preflight.py merge-live-base . "$BASE_REF" "$PR_NUMBER"
+        run: |
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          if [ ! -f "$preflight" ]; then
+            preflight="$(git rev-parse --show-toplevel)/$(printf 'scripts/%s/compile_preflight.py' ci)"
+          fi
+          python3 -I "$preflight" merge-live-base . "$BASE_REF" "$PR_NUMBER"
+
+      # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
 
       - name: Does this change reach a web bundle
         id: touched
