@@ -112,7 +112,7 @@ impl Drop for Ended {
         {
             let mut state = self.0.lock();
             state.ended = true;
-            state.closed = true;
+            self.0.close(&mut state);
             if panicked {
                 state.stats.failing =
                     Some("the journal writer stopped: a panic on its thread".into());
@@ -280,6 +280,8 @@ impl Writer {
         stats.records = stats.records.saturating_add(state.pending_records);
         stats.bytes = stats.bytes.saturating_add(len64(state.pending.len()));
         stats.max_batch_records = stats.max_batch_records.max(state.pending_records);
+        // The batch leaves the queue: its bytes are room for appends again.
+        self.shared.give_room(state.pending.len());
         if self.retained.is_empty() {
             // The emptied buffer goes back as the next pending one.
             std::mem::swap(&mut self.retained, &mut state.pending);
