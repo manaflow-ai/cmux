@@ -1314,7 +1314,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let view = self.collectionView
             let taller = view.contentSize.height > view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
             guard self.source.pagesHistory, self.store.hasEarlierHistory, self.steadyWaitingTurns == 0,
-                  !(self.surface.following && taller),
+                  !(self.surface.following && taller), !self.topJumpPending,
                   let path = self.dataSource.indexPath(for: "session-start"),
                   self.collectionView.indexPathsForVisibleItems.contains(path) else { return }
             self.store.loadEarlier()
@@ -1872,9 +1872,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// page before once a frame (`readOlderForTop`); asked for here as well, at each offset it
     /// set, two pages (or more) went in within one frame.
     var placingAtTop = false
+    /// A jump to the top holds for the chat's first page or is landing on it (`ChatKeyboardDock`'s
+    /// `topWait`, `topLanding`): the offsets on the way are the jump's, not the reader's scroll, so they
+    /// ask for no older page. Asked then, the page being read kept the first page from being shown
+    /// (`AgentChatStore.showFirstPage` waits while one is read) and the jump went page by page.
+    var topJumpPending = false
 
     private func readAheadIfNear() {
-        if placingAtTop { return }
+        if placingAtTop || topJumpPending { return }
         // Far over the room kept for turns on disk: the page there, not the pages on the way.
         if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).

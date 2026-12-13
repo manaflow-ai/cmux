@@ -2295,10 +2295,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// (`landAtTop`). The list's reload in between moves the offset over content that is, for that pass,
     /// a screen or two tall: read as "at the newest row", the chat took up following and the jump ended at
     /// the bottom (a five-turn chat on a slot, 2026-12-12).
-    private var topLanding = false
+    private var topLanding = false {
+        didSet { list.topJumpPending = topLanding || topWait != nil }
+    }
     /// A jump to the top holds the reader in place until the chat's first page is on this phone
     /// (`holdForTop`): its timeout, and whether the jump is animated when it goes.
-    private var topWait: (timeout: Task<Void, Never>, animated: Bool)?
+    private var topWait: (timeout: Task<Void, Never>, animated: Bool)? {
+        didSet { list.topJumpPending = topLanding || topWait != nil }
+    }
     /// How long a jump holds for the first page before it gives up, the reader where they were.
     static let topWaitLimit: Duration = .seconds(10)
 
