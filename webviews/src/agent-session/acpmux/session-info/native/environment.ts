@@ -357,7 +357,6 @@ export function environmentSection(
       symbol: "cloud",
       title: t("hybrid.pin"),
       trailing: t(names[cloud.view.pin]),
-      // No Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
       menu: gatedPlaceModes(["local", "auto", "cloud"] as const).map((pin) => ({
         label: t(names[pin]),
         action: actions.add(`environment.runsOn:${pin}`, () => cloud.setPin(pin)),
