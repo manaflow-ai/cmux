@@ -189,6 +189,9 @@ jobs:
             /*
             !/*/
             /.github/actions/cache-restore/
+            # "Set up cmux-tui Rust for the GitHub references wasm" runs this action, which runs runner-cargo-home.sh.
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
             /webviews/
             /scripts/
             /schemas/
