@@ -128,6 +128,7 @@ def _load(directory: Path, name: str):
     finally:
         sys.path.remove(str(directory))
         sys.modules.pop("select_package_tests", None)
+        sys.modules.pop("cmux_next_rust_inputs", None)
     return module
 
 
