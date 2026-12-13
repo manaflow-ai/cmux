@@ -21,9 +21,11 @@ mod bridge_lanes;
 mod bridge_loopback;
 
 /// The daemon answers a stream open the bridge makes for a local socket (mux control, a loopback
-/// tunnel) within this, or the open fails with a clear error and the socket gets an answer.
-/// Longer than the daemon's own worst case for a tunnel open (its role stamp, up to 15 s, then the
-/// splice answer, up to 20 s, `services_loopback.rs`), so a daemon that answers is heard.
+/// tunnel) within this much time with the carrier up, or the open fails with a clear error (a
+/// loopback open gets a `loopback.timeout` answer; a mux control socket is closed). Longer than
+/// the daemon's own worst case for a tunnel open (its role stamp, up to 15 s, then the splice
+/// answer, up to 20 s, `services_loopback.rs`), so a daemon that answers is heard. A carrier
+/// outage does not count ([`ServiceMultiplexer::within_carrier_time`]).
 const STREAM_OPEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(45);
 
 pub const DEFAULT_MAX_FORWARD_CONNECTIONS: usize = 128;
@@ -285,9 +287,10 @@ async fn open_mux_control_within(
     multiplexer: &Arc<ServiceMultiplexer>,
     within: std::time::Duration,
 ) -> Result<OpenedMuxControl, BridgeError> {
-    tokio::time::timeout(within, OpenedMuxControl::open(multiplexer))
+    multiplexer
+        .within_carrier_time(within, OpenedMuxControl::open(multiplexer))
         .await
-        .map_err(|_| BridgeError::OpenTimedOut { service: Service::MuxControl, within })?
+        .ok_or(BridgeError::OpenTimedOut { service: Service::MuxControl, within })?
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -531,8 +534,8 @@ where
         local_writer.shutdown().await?;
         Ok::<_, BridgeError>(())
     };
-    // No arm for the stream's failure: the download reads chunks the daemon sent before a
-    // reset, and `receive` returns the failure after them.
+    // No arm for the stream's failure: the download's `receive` returns it (a reset drops the
+    // chunks it had not delivered yet; the stream failed, so their lines fail with it).
     let sends = lane_sends.run();
     tokio::pin!(upload);
     tokio::pin!(download);

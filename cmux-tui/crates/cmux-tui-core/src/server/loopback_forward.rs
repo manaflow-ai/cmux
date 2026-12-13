@@ -65,6 +65,14 @@ const THREAD_STACK_BYTES: usize = 256 * 1024;
 #[path = "loopback_splice.rs"]
 pub(super) mod splice;
 
+#[cfg(unix)]
+#[path = "loopback_splice_frames.rs"]
+mod splice_frames;
+
+#[cfg(all(test, unix))]
+#[path = "loopback_splice_tests.rs"]
+mod splice_tests;
+
 // MARK: Policy
 
 /// Daemon-side switch and port rules, from `server.loopback_forward` in

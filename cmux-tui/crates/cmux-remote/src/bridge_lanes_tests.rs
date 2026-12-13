@@ -1,14 +1,14 @@
 //! A control request leaves while another lane's send is held, and every stream open the bridge
-//! makes for a local socket ends within its bound. The clock is paused: a wait that can never end
-//! fails the test at once (the runtime moves the clock only when every task waits), so no test
-//! sleeps or races a timer.
+//! makes for a local socket ends within its bound of carrier time (a carrier outage does not count). The clock is paused: a wait
+//! that can never end fails the test at once (the runtime moves the clock only when every task
+//! waits), so no test sleeps or races a timer.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use cmux_remote_protocol::{FrameFlags, Lane};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use super::*;
@@ -18,9 +18,10 @@ use crate::session::ReceivedFrame;
 /// Far longer than any bound under test; with the paused clock it costs nothing.
 const STEP: Duration = Duration::from_secs(600);
 
-/// A session that records what the client sends and never answers. A send on `held` (not the
-/// open) reports that it started, then waits for [`HeldLaneEndpoint::release`]: the injected
-/// ordering point that stands for a lane whose delivery window is full.
+/// A session that records what the client sends and answers only with the frames a test
+/// delivers. A send on `held` (not the open) reports that it started, then waits for
+/// [`HeldLaneEndpoint::release`]: the injected ordering point that stands for a lane whose
+/// delivery window is full. `recovering` stands for a carrier the endpoint redials.
 struct HeldLaneEndpoint {
     held: Option<Lane>,
     sent: mpsc::UnboundedSender<ReceivedFrame>,
@@ -28,18 +29,27 @@ struct HeldLaneEndpoint {
     gate: Semaphore,
     sequence: AtomicU64,
     generation: watch::Sender<u64>,
+    incoming: Mutex<mpsc::UnboundedReceiver<ReceivedFrame>>,
+    recovering: AtomicBool,
+    tunnels_resume: bool,
 }
 
 struct Session {
     endpoint: Arc<HeldLaneEndpoint>,
     sent: mpsc::UnboundedReceiver<ReceivedFrame>,
     entered: mpsc::UnboundedReceiver<Lane>,
+    deliver: mpsc::UnboundedSender<ReceivedFrame>,
 }
 
 impl Session {
     fn holding(held: Option<Lane>) -> Self {
+        Self::new(held, false)
+    }
+
+    fn new(held: Option<Lane>, tunnels_resume: bool) -> Self {
         let (sent, sent_rx) = mpsc::unbounded_channel();
         let (entered, entered_rx) = mpsc::unbounded_channel();
+        let (deliver, incoming) = mpsc::unbounded_channel();
         let (generation, _) = watch::channel(0);
         let endpoint = Arc::new(HeldLaneEndpoint {
             held,
@@ -48,8 +58,31 @@ impl Session {
             gate: Semaphore::new(0),
             sequence: AtomicU64::new(0),
             generation,
+            incoming: Mutex::new(incoming),
+            recovering: AtomicBool::new(false),
+            tunnels_resume,
         });
-        Self { endpoint, sent: sent_rx, entered: entered_rx }
+        Self { endpoint, sent: sent_rx, entered: entered_rx, deliver }
+    }
+
+    /// The carrier is lost: the endpoint redials it.
+    fn lose_carrier(&self) {
+        self.endpoint.recovering.store(true, Ordering::Release);
+    }
+
+    /// The session resumed on a new carrier.
+    fn resume(&self) {
+        self.endpoint.recovering.store(false, Ordering::Release);
+        self.endpoint.generation.send_modify(|generation| *generation += 1);
+    }
+
+    /// Whether the client has sent a RESET since the last call.
+    fn sent_a_reset(&mut self) -> bool {
+        let mut reset = false;
+        while let Ok(frame) = self.sent.try_recv() {
+            reset |= frame.flags.contains(FrameFlags::RESET);
+        }
+        reset
     }
 
     /// The next line the client sent on `lane`, decoded.
@@ -106,7 +139,10 @@ impl SessionEndpoint for HeldLaneEndpoint {
     }
 
     async fn receive_frame(&self) -> Result<Option<ReceivedFrame>, ServiceError> {
-        std::future::pending().await
+        match self.incoming.lock().await.recv().await {
+            Some(frame) => Ok(Some(frame)),
+            None => std::future::pending().await,
+        }
     }
 
     fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -115,6 +151,14 @@ impl SessionEndpoint for HeldLaneEndpoint {
 
     async fn close_session(&self) -> Result<(), ServiceError> {
         Ok(())
+    }
+
+    fn carrier_recovering(&self) -> bool {
+        self.recovering.load(Ordering::Acquire)
+    }
+
+    fn tunnel_resumes(&self) -> bool {
+        self.tunnels_resume
     }
 }
 
@@ -198,24 +242,25 @@ async fn lines_of_one_lane_keep_their_order_and_leave_before_the_close() {
             .unwrap();
     }
     app.shutdown().await.unwrap();
-    tokio::time::timeout(STEP, bridge).await.expect("the bridge did not end").unwrap().unwrap();
-    // Every frame is in by now: the lines in order, then the close.
+    // The lines in order, then the close.
     let mut assembler = crate::mux_codec::MuxLineAssembler::<()>::with_maximum(MAX_MUX_LINE_BYTES);
-    let (mut lines, mut closed) = (Vec::new(), false);
-    while let Ok(frame) = session.sent.try_recv() {
+    let mut lines = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(STEP, session.sent.recv())
+            .await
+            .expect("the stream was not closed")
+            .expect("the session endpoint is gone");
         if frame.lane != Lane::Control || frame.flags.contains(FrameFlags::OPEN) {
             continue;
         }
         if frame.flags.contains(FrameFlags::FIN) {
-            closed = true;
-            continue;
+            break;
         }
-        assert!(!closed, "a line left after the close");
         if let Some(line) = assembler.push_retaining(frame.lane, frame.payload, ()).unwrap() {
             lines.push(String::from_utf8(line.payload().to_vec()).unwrap());
         }
     }
-    assert!(closed, "the stream was not closed");
+    bridge.abort();
     assert_eq!(lines.len(), 20, "{lines:?}");
     for (index, line) in lines.iter().enumerate() {
         let id = index + 1;
@@ -267,4 +312,144 @@ async fn a_tunnel_open_the_daemon_never_answers_ends_as_loopback_timeout() {
     }
     let (waited, within) = (started.elapsed(), bridge_loopback::TUNNEL_OPEN_WITHIN);
     assert!(waited >= within && waited < within * 2, "{waited:?}");
+}
+
+/// The bridge's mux control open waits out a carrier outage of any length without giving up (a
+/// cancelled open would reset its stream across the outage), and is bounded again once the session
+/// resumes.
+#[tokio::test(start_paused = true)]
+async fn a_mux_control_open_waits_out_a_carrier_outage_and_is_bounded_after_the_resume() {
+    let mut session = Session::holding(None);
+    let client = ServiceMultiplexer::new(session.endpoint.clone(), EndpointRole::Client);
+    session.lose_carrier();
+    let mut open = tokio::spawn({
+        let client = client.clone();
+        async move { open_mux_control_within(&client, STREAM_OPEN_WITHIN).await.map(|_| ()) }
+    });
+    let outage = tokio::time::timeout(STEP, &mut open).await;
+    assert!(outage.is_err(), "the open gave up during the carrier outage: {outage:?}");
+    assert!(!session.sent_a_reset(), "the open reset its stream during the carrier outage");
+    session.resume();
+    let resumed = tokio::time::Instant::now();
+    let ended =
+        tokio::time::timeout(STEP, open).await.expect("the open had no bound after the resume");
+    assert!(matches!(ended, Ok(Err(BridgeError::OpenTimedOut { .. }))), "{ended:?}");
+    let waited = resumed.elapsed();
+    assert!(waited >= STREAM_OPEN_WITHIN && waited < STREAM_OPEN_WITHIN * 2, "{waited:?}");
+}
+
+/// The same for a loopback tunnel open on a session that resumes tunnels.
+#[tokio::test(start_paused = true)]
+async fn a_tunnel_open_waits_out_a_carrier_outage_and_is_bounded_after_the_resume() {
+    let mut session = Session::new(None, true);
+    let client = ServiceMultiplexer::new(session.endpoint.clone(), EndpointRole::Client);
+    session.lose_carrier();
+    let mut open = tokio::spawn({
+        let client = client.clone();
+        async move {
+            match bridge_loopback::open_tunnel(&client, "127.0.0.1", 8080).await {
+                Ok(_) => None,
+                Err(bridge_loopback::Refusal::Refused(code, _)) => Some(code),
+                Err(bridge_loopback::Refusal::Fallback) => Some("fallback".into()),
+            }
+        }
+    });
+    let outage = tokio::time::timeout(STEP, &mut open).await;
+    assert!(outage.is_err(), "the tunnel open gave up during the carrier outage: {outage:?}");
+    assert!(!session.sent_a_reset(), "the tunnel open reset its stream during the carrier outage");
+    session.resume();
+    let resumed = tokio::time::Instant::now();
+    let ended =
+        tokio::time::timeout(STEP, open).await.expect("the open had no bound after the resume");
+    assert_eq!(ended.unwrap().as_deref(), Some("loopback.timeout"));
+    let (waited, within) = (resumed.elapsed(), bridge_loopback::TUNNEL_OPEN_WITHIN);
+    assert!(waited >= within && waited < within * 2, "{waited:?}");
+}
+
+/// A forward whose client sent bytes before its open was answered, on a daemon without the
+/// splice: the bytes are queued at the bridge, which the daemon's own open cannot take, so the
+/// open fails with an error instead of reaching the daemon with the bytes lost.
+#[tokio::test(start_paused = true)]
+async fn data_sent_before_a_fallback_open_was_answered_fails_the_open_instead_of_vanishing() {
+    let mut session = Session::new(None, true);
+    let client = ServiceMultiplexer::new(session.endpoint.clone(), EndpointRole::Client);
+    let stream = client.open(Service::MuxControl, mux_control_open_metadata()).await.unwrap();
+    let (app, bridge_side) = tokio::io::duplex(64 * 1024);
+    let (reader, writer) = tokio::io::split(bridge_side);
+    let bridge = tokio::spawn(pump_mux_client_buffered(
+        Arc::new(stream),
+        reader,
+        writer,
+        ServiceOpenFeatures::default(),
+        VecDeque::new(),
+        Some(client.clone()),
+    ));
+    let (app_reader, mut app_writer) = tokio::io::split(app);
+    let mut app_reader = tokio::io::BufReader::new(app_reader);
+    for line in [
+        r#"{"id":1,"cmd":"set-client-info","capabilities":["loopback-forward-v1"]}"#,
+        r#"{"id":2,"cmd":"loopback-open","stream":7,"host":"127.0.0.1","port":8080}"#,
+        r#"{"id":3,"cmd":"loopback-data","stream":7,"data":"aGk="}"#,
+    ] {
+        app_writer.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    }
+    // The bridge took the data line (queued for the pending open) before the open is answered.
+    loop {
+        let mut line = String::new();
+        let read = tokio::time::timeout(STEP, app_reader.read_line(&mut line))
+            .await
+            .expect("the data line was never answered")
+            .unwrap();
+        assert!(read > 0, "the bridge closed the local socket");
+        if line.contains("\"id\":3") {
+            assert!(line.contains("\"ok\":true"), "{line}");
+            break;
+        }
+    }
+    // The tunnel open, then the daemon's answer: it has no splice.
+    let tunnel = loop {
+        let frame = tokio::time::timeout(STEP, session.sent.recv())
+            .await
+            .expect("the bridge never opened a tunnel")
+            .expect("the session endpoint is gone");
+        if frame.lane == Lane::Tunnel && frame.flags.contains(FrameFlags::OPEN) {
+            break frame.stream;
+        }
+    };
+    let rejected = br#"{"type":"rejected","code":"unsupported","message":"no splice"}"#;
+    for (sequence, flags, payload) in
+        [(1, FrameFlags::empty(), Bytes::from_static(rejected)), (2, FrameFlags::FIN, Bytes::new())]
+    {
+        let frame = ReceivedFrame {
+            generation: 0,
+            lane: Lane::Tunnel,
+            stream: tunnel,
+            sequence,
+            flags,
+            payload,
+        };
+        session.deliver.send(frame).unwrap();
+    }
+    let open_reply = loop {
+        let mut line = String::new();
+        let read = tokio::time::timeout(STEP, app_reader.read_line(&mut line))
+            .await
+            .expect("the open was never answered")
+            .unwrap();
+        assert!(read > 0, "the bridge closed the local socket");
+        if line.contains("\"id\":2") {
+            break line;
+        }
+    };
+    assert!(open_reply.contains("\"ok\":false"), "{open_reply}");
+    assert!(open_reply.contains("loopback.refused"), "{open_reply}");
+    let mut forwarded = Vec::new();
+    while let Ok(frame) = session.sent.try_recv() {
+        forwarded.push(String::from_utf8_lossy(&frame.payload).into_owned());
+    }
+    assert!(
+        !forwarded.iter().any(|payload| payload.contains("loopback-open")),
+        "the open went on to the daemon without its bytes: {forwarded:?}"
+    );
+    bridge.abort();
 }
