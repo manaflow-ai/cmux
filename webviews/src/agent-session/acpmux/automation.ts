@@ -1,8 +1,7 @@
 import { focusedArea } from "./composerFocus";
 import { sessionModels } from "./modelCatalog";
 import { turnFiles, turnPathsOnly } from "./diff";
-import { type AcpmuxRow, type AcpmuxSnapshot } from "./model";
-import { pathKey } from "./toolPaths";
+import { pathKey, type AcpmuxRow, type AcpmuxSnapshot } from "./model";
 import { permissionKeys, permissionOption } from "./permissionKeys";
 import type { PermissionDecision } from "./permissions/protocol";
 import type { RunMode } from "./sandboxRun";

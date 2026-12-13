@@ -1,5 +1,4 @@
-import { contentsUnknown, plainEditLabels, type AcpmuxActivity, type AcpmuxFileDiff, type AcpmuxRow } from "./model";
-import { pathKey } from "./toolPaths";
+import { contentsUnknown, pathKey, plainEditLabels, type AcpmuxActivity, type AcpmuxFileDiff, type AcpmuxRow } from "./model";
 import { opensTurn } from "./turnStart";
 import type { DiffEdit, DiffHunk, DiffLine, TurnFile } from "./diffTypes";
 

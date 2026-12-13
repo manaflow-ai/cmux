@@ -56,7 +56,7 @@ import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
 import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
-import { editedPaths, pathKey } from "./toolPaths";
+import { editedPaths } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
 import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
@@ -123,6 +123,7 @@ import { mcpCall } from "./conversation/mcpCalls";
 import { hidesEveryCall, visibleToolItems } from "./conversation/mcpPresentation";
 import { subsessionCall } from "./conversation/subsessionCalls";
 import { agentMessage } from "./conversation/agentMessages";
+import { SEND_PAGE_SIZE } from "./conversation/sentMessageLineModel";
 import type { ChatTool } from "./summary/chatTools";
 import type { TaskGoal } from "./goal";
 import { MessagePlacement } from "./conversation/messagePlacement";
@@ -1112,6 +1113,11 @@ export type AcpmuxLocation = {
   line?: number;
   canonical?: string;
 };
+
+/// Identity of a tool call path: acpmux's canonical path (absolute; links, `.`, `..` and volume case
+/// resolved, so `./notes.txt` and `Notes.txt` on a case-insensitive volume match; in a repo the turn
+/// checkpoint's `${root}/${path}`). Without one (older log or peer) it is `path`. Rows, diffs and Undo use `path`.
+export const pathKey = (file: { path: string; canonical?: string }) => file.canonical ?? file.path;
 
 /// The canonical path this tool call recorded for `path` on a diff, location or its input.
 export function toolCanonical(tool: NonNullable<AcpmuxActivity["tool"]>, path: string): string | undefined {
@@ -2532,13 +2538,14 @@ function foldedGroupHeight(
   if (group.type === "sendGroup") {
     let height = messageRowHeight(true);
     if (closed) return height;
-    for (const entry of group.entries) {
+    for (const entry of group.entries.slice(0, SEND_PAGE_SIZE)) {
       height +=
         entry.type === "send"
           ? messageRowHeight(entry.send.state !== "failed" && Boolean(entry.send.text?.trim() || entry.send.file)) +
             openSendBody(entry.item.tool!, width, sessionId, [entry.send])
           : activityStepHeight(entry.item, width, { sessionId });
     }
+    if (group.entries.length > SEND_PAGE_SIZE) height += toolRowHeight();
     return height;
   }
   if (group.type === "group") return toolRowHeight();

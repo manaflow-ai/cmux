@@ -1,8 +1,7 @@
 // A run of tool calls between two pieces of text, summarized once it settles:
 // "Edited a file and read 6 files", opened to list the calls.
 import type { Translate } from "../i18n";
-import { toolCanonical, type AcpmuxActivity } from "../model";
-import { pathKey } from "../toolPaths";
+import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
 import { toolKind } from "../toolNames";
 import { editedPaths } from "../toolPaths";
 import { mcpCall } from "./mcpCalls";
