@@ -4896,6 +4896,39 @@ class NoHostTipTests(OneRunRule):
         self.assertNotIn("web-ui-ladder", cur["parts_todo"], "a second Chrome setup failure ends it")
 
 
+class LateNoHostResultTests(unittest.TestCase):
+    """2026-12-13: tip 01b3712c asked the controller for its Mac batch at 09:38Z. At 12:37Z no_host_for_tip ended every
+    Mac part still to do as no_host, but the controller kept the batch and ran it on
+    another bench host: tabs, switch, chat-anim and seven more finished between 13:20Z and 17:55Z, and result_refusal dropped
+    each one ("not for the measurement in flight") because no_host had taken it out of parts_todo. tabs-keep-speed had
+    no row since 12-08 while its part ran green. A done result of a part the measurement in flight ended as no_host
+    measured it after all: it is stored."""
+
+    PARTS = ["build", "motion", "tabs", "web-ui-flat"]
+    SHA = "a" * 40
+
+    def ended_no_host(self):
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.SHA, None, lambda sha: self.PARTS, None, controller_route=True)
+        cur = state["current"]
+        for name in ("motion", "tabs"):
+            cur["parts"][name] = {"state": "no_host", "reason": "no measure host took a Mac part for 2 h"}
+            cur["parts_todo"].remove(name)
+        return state
+
+    def test_a_late_done_result_of_a_no_host_part_is_stored_not_dropped(self):
+        state = self.ended_no_host()
+        value = {"part": "tabs", "sha": self.SHA, "state": "done", "step_id": "late-1", "ended_at": cron.iso(at(6))}
+        self.assertIsNone(cron.result_refusal(state, value))
+        self.assertIn("not for the measurement in flight",
+                      cron.result_refusal(state, {**value, "sha": "b" * 40}), "another commit's result is still dropped")
+        cur = state["current"]
+        self.assertTrue(cron.reopen_late_no_host(cur, "tabs"))
+        self.assertIn("tabs", cur["parts_todo"])
+        self.assertFalse(cron.reopen_late_no_host(cur, "tabs"), "reopened once")
+        self.assertFalse(cron.reopen_late_no_host(cur, "web-ui-flat"), "a Linux part is never no_host-reopened")
+
+
 class PendingAndBuildingTests(unittest.TestCase):
     """Review 2 of the host-keyed rows: a pending value is confirmed only by the next tip measurement on its own host,
     which the tip pin steers there; a baseline still building takes no regressed value."""
