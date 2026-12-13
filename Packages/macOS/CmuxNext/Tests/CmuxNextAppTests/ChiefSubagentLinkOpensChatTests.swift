@@ -66,6 +66,7 @@ struct ChiefSubagentLinkOpensChatTests {
             let source = try #require(content.focusedPane)
             let tabs = services.agentTabs
             let chat = try await tabs.open(in: source.pane.handle, of: source.daemon).value()
+            source.selectWhenReported(surface: chat.surface)
             try await PinnedPageTests.until({ source.currentTabKey == chat.key && tabs.existingView(chat.key) != nil })
             services.linkOpener.placement = { .splitRight }
 
