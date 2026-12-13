@@ -189,7 +189,10 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
     // The first read of a long chat starts at its newest turn, not at its first record.
     if c.seq == 0
         && !c.jumped
-        && c.initial.as_ref().and_then(|i| i["lastSeq"].as_u64()).is_some_and(|l| l > WATCH_JUMP_MIN)
+        && c.initial
+            .as_ref()
+            .and_then(|i| i["lastSeq"].as_u64())
+            .is_some_and(|l| l > WATCH_JUMP_MIN)
     {
         let newest: Option<Option<u64>> = if let Ok(local) = hub.resolve(key) {
             crate::hub::EventFilter::parse(Some(&json!(["turn_started"])))
