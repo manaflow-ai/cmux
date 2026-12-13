@@ -716,7 +716,7 @@ jobs:
       # paths" clears them at the next start anyway. Clear them at the end too,
       # so a persistent runner does not keep the DerivedData between jobs.
       - name: Clear the admission build paths
-        if: always() && env.SEED_VIA_STEP != '1' && env.CMUX_COMPILE_ADMISSION_DERIVED_DATA != ''
+        if: env.SEED_VIA_STEP != '1' && (always() && env.CMUX_COMPILE_ADMISSION_DERIVED_DATA != '')
         continue-on-error: true
         run: scripts/ci/clear-dirs.sh "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$CMUX_COMPILE_ADMISSION_CAS"
 
