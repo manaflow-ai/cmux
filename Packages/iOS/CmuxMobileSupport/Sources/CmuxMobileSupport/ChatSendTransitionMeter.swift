@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 import Foundation
 
 /// What a send in the agent chat must look like, frame by frame, from the tap on (Aziz,

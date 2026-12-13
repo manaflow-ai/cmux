@@ -5,6 +5,9 @@ import CryptoKit
 import Crypto  // swift-crypto, the Linux shape
 #endif
 public import Foundation
+#if canImport(FoundationNetworking)
+public import FoundationNetworking
+#endif
 #if canImport(Security)
 import Security
 #endif

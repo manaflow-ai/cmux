@@ -170,7 +170,7 @@ public final class UnsentStore: @unchecked Sendable {
                     writes.append((file, item.data))
                 }
                 entries.append(Entry(id: id, key: key, payload: payload, at: at, blobs: blobs, failure: nil, lostMedia: false))
-                files.async { Self.write(writes, in: folder) }
+                files.async { [writes] in Self.write(writes, in: folder) }
             }
             persist(folder, removing: [])
             return true

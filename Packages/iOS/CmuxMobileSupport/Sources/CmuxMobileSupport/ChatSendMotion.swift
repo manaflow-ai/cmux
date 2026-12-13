@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 import Foundation
 
 /// How a message the person sends leaves the composer and lands in the agent chat's transcript.

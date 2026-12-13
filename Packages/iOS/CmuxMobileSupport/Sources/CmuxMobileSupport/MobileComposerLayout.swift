@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 
 /// Shared horizontal geometry for the terminal composer and its keyboard dock.
 ///

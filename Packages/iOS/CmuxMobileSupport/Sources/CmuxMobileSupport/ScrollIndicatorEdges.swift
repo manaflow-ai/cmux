@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 
 /// Where the vertical scroll indicator of a scroll view runs when chrome sits over it and a
 /// composer or dock under it (T28, Aziz 2026-12-04: "Scrollbar (aka scroll thumb) doesn't go all
