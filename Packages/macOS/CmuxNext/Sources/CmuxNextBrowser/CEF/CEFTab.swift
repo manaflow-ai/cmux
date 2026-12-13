@@ -275,6 +275,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var zoomSync = CEFZoomSync()
     /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
     @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
+    /// Bumped by app-driven loads so an adopted-page retry cannot duplicate a later user navigation.
+    @ObservationIgnored var adoptedUserLoadGeneration: UInt64 = 0
     /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
     @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
@@ -725,6 +727,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func load(_ url: URL) {
         guard !isClosed else { return }
+        adoptedUserLoadGeneration &+= 1
         if firstRequestedURL == nil { firstRequestedURL = url }
         automaticDownloads.userGesture()
         refusesDownloadsUntilGesture = false
@@ -822,6 +825,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func stop() {
+        adoptedUserLoadGeneration &+= 1
         clearTitleBeforeCommit(); placeholderThaw.url = nil
         browserID.map { runtime.shim?.stop($0) }
         machine.apply(.stopped)

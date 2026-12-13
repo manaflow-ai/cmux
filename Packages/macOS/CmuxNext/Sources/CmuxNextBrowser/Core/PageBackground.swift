@@ -197,6 +197,16 @@ nonisolated enum PageBackground {
 
     /// Parses `[bg, chrome, hasViewport]`, `[bg, chrome]` from `appearanceScript`, or a legacy `backdropScript` answer.
     static func parseAppearance(from value: BrowserJSValue, darkCanvasARGB: UInt32) -> ParsedAppearance {
+        // Older callers return the document background directly as `[r, g, b]`.
+        // Check that shape before the newer `[background, chrome, hasViewport]`
+        // tuple, otherwise the first two channel values are mistaken for the
+        // tuple's background and chrome values and the page remains on the pane
+        // ground after its first paint.
+        if let legacyBackground = rgbARGB(from: value) {
+            let dark = canvasDark(from: value)
+            return ParsedAppearance(backdrop: legacyBackground, canvasDark: dark, chrome: legacyBackground,
+                                    isNullBackdrop: false, hasViewport: true)
+        }
         if case .array(let pair) = value, pair.count >= 2 {
             let bgVal = pair[0]
             let bg = rgbARGB(from: bgVal)
