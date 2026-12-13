@@ -151,6 +151,7 @@ final class ConversationLinkPreviewView: UIView {
     }
 
     private func applyColors() {
+        glyphView.tintColor = Self.glyphColor(for: preview?.pullRequestState)
         let tinted = tint != nil && cardLayout?.kind != .tapToLoad && cardLayout?.kind != .loading
         let background = tinted ? tint! : ConversationTheme.incomingBubble
         fill.fillColor = background.resolvedColor(with: traitCollection).cgColor
@@ -161,6 +162,15 @@ final class ConversationLinkPreviewView: UIView {
         } else {
             titleLabel.textColor = .label
             domainLabel.textColor = ConversationTheme.secondaryText
+        }
+    }
+
+    private static func glyphColor(for state: ConversationLinkPreview.PullRequestState?) -> UIColor {
+        switch state {
+        case .open: return .systemGreen
+        case .merged: return .systemPurple
+        case .closed, nil: return ConversationTheme.secondaryText
+        case .draft: return .systemYellow
         }
     }
 

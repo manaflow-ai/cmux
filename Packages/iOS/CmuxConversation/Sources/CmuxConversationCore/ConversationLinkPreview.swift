@@ -32,6 +32,13 @@ public struct ConversationLinkPreview: Sendable, Hashable, Codable {
         case tapToLoad
     }
 
+    public enum PullRequestState: String, Sendable, Hashable, Codable {
+        case open
+        case merged
+        case closed
+        case draft
+    }
+
     public var url: URL
     public var title: String?
     /// Display domain; defaults to the URL host without `www.`.
@@ -39,14 +46,16 @@ public struct ConversationLinkPreview: Sendable, Hashable, Codable {
     public var image: Image?
     public var icon: Image?
     public var state: State
+    public var pullRequestState: PullRequestState?
 
-    public init(url: URL, title: String? = nil, siteName: String? = nil, image: Image? = nil, icon: Image? = nil, state: State = .loaded) {
+    public init(url: URL, title: String? = nil, siteName: String? = nil, image: Image? = nil, icon: Image? = nil, state: State = .loaded, pullRequestState: PullRequestState? = nil) {
         self.url = url
         self.title = title
         self.siteName = siteName
         self.image = image
         self.icon = icon
         self.state = state
+        self.pullRequestState = pullRequestState
     }
 
     public var domain: String {
