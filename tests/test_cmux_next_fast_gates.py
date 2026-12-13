@@ -3793,6 +3793,11 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
                 self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
                 self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
                 self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
+                self.assertIn("controller_wait=1200", ctrl[0]["run"])
+                self.assertIn("controller_wait=180", ctrl[0]["run"])
+                self.assertIn("controller_down_after=30", ctrl[0]["run"])
+                self.assertIn('--wait "$controller_wait"', ctrl[0]["run"])
+                self.assertIn('--down-after "$controller_down_after"', ctrl[0]["run"])
 
         static = fg["jobs"]["static-checks"]
         route = fg["jobs"]["compile-route"]
