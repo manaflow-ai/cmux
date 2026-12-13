@@ -175,3 +175,22 @@ fn index_follows_wal_updates_and_keeps_rows_on_read_failure() {
     index.paths_changed(&[db]);
     assert!(index.chats().is_empty());
 }
+
+#[test]
+fn file_uri_decoder_handles_escape_boundaries_and_rejects_nonlocal_paths() {
+    for (uri, expected) in [
+        ("", None),
+        ("file://", None),
+        ("https:///tmp", None),
+        ("file://host/tmp", None),
+        ("file:///", Some("/")),
+        ("file:///My%20Project", Some("/My Project")),
+        ("file:///tmp/%", Some("/tmp/%")),
+        ("file:///tmp/%A", Some("/tmp/%A")),
+        ("file:///tmp/%GG", Some("/tmp/%GG")),
+        ("file:///tmp/%F0%9F%92%A1", Some("/tmp/💡")),
+        ("file:///tmp/%FF", None),
+    ] {
+        assert_eq!(file_uri_path(uri).as_deref(), expected, "{uri}");
+    }
+}
