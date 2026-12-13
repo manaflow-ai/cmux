@@ -144,7 +144,7 @@ impl Hub {
         let (mut count, mut bytes) = (0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: std::collections::BTreeMap<String, u64> = Default::default();
-        for session in sessions {
+        for session in &sessions {
             if self.shutting_down() {
                 break;
             }
