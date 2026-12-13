@@ -87,8 +87,9 @@ public struct TerminalLinkRoute: Equatable, Sendable {
     public func menu(for url: URL, reach: TerminalLinkReach) -> [TerminalLinkMenuItem] {
         var items: [TerminalLinkMenuItem] = []
         if destination(for: url, reach: reach, action: .openLink) != .none { items.append(.openLink) }
-        if reach == .phone { items.append(.openInSafari) }
+        // Copy Link before Open in Safari: the edit menu shows two items a page on a phone.
         if reach != .notWeb { items.append(.copyLink) }
+        if reach == .phone { items.append(.openInSafari) }
         return items
     }
 }

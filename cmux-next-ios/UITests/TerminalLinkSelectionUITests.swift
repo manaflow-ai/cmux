@@ -38,12 +38,12 @@ final class TerminalLinkSelectionUITests: XCTestCase {
                 XCTAssertTrue(value.contains("link=\(link ?? "none")"), "\(scenario) \(mode): \(value)")
                 let open = app.menuItems["Open Link"]
                 if link == nil {
-                    XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5), "\(scenario): the menu shows\n\(app.debugDescription)")
-                    XCTAssertFalse(open.exists, "\(scenario): no Open Link without one link")
+                    XCTAssertTrue(menuItem(app, "Copy"), "\(scenario): the menu shows\n\(app.debugDescription)")
+                    XCTAssertFalse(menuHas(app, "Open Link"), "\(scenario): no Open Link without one link")
                 } else {
                     XCTAssertTrue(open.waitForExistence(timeout: 5), "\(scenario) \(mode): Open Link\n\(app.debugDescription)")
                     let copyTitle = link?.hasPrefix("file:") == true ? "Copy Path" : "Copy Link"
-                    XCTAssertTrue(app.menuItems[copyTitle].exists, "\(scenario): \(copyTitle)")
+                    XCTAssertTrue(menuItem(app, copyTitle), "\(scenario): \(copyTitle)\n\(app.debugDescription)")
                 }
                 attach(app, "\(scenario)-\(mode)")
                 app.terminate()
@@ -61,9 +61,10 @@ final class TerminalLinkSelectionUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5), "Open Link\n\(app.debugDescription)")
         attach(app, "open-link-menu")
         open.tap()
-        let address = app.descendants(matching: .any)["browser.addressLabel"]
-        XCTAssertTrue(address.waitForExistence(timeout: 15), "a browser tab opened\n\(app.debugDescription)")
-        XCTAssertTrue((address.label + (address.value as? String ?? "")).contains("cmux.com"), "at the link: \(address.label)")
+        // The demo workspace has a browser tab already; the new one shows the link's host.
+        let address = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'browser.addressLabel' AND label CONTAINS 'cmux.com'")).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 15), "a browser tab at the link opened\n\(app.debugDescription)")
         pause(2)
         attach(app, "open-link-browser-tab")
     }
@@ -77,7 +78,7 @@ final class TerminalLinkSelectionUITests: XCTestCase {
             let app = launch(scenario)
             _ = ready(app, scenario)
             let copy = app.menuItems[title]
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "\(scenario): \(title)\n\(app.debugDescription)")
+            XCTAssertTrue(menuItem(app, title), "\(scenario): \(title)\n\(app.debugDescription)")
             UIPasteboard.general.string = ""
             copy.tap()
             pause(1)
@@ -99,15 +100,36 @@ final class TerminalLinkSelectionUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
                 .press(forDuration: 0.9)
-            let copy = app.menuItems["Copy"]
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "\(scenario): the menu after a long press\n\(app.debugDescription)")
-            XCTAssertEqual(app.menuItems["Open Link"].exists, scenario != "prose", scenario)
+            XCTAssertTrue(app.menuItems.firstMatch.waitForExistence(timeout: 5), "\(scenario): the menu after a long press\n\(app.debugDescription)")
+            XCTAssertEqual(menuHas(app, "Open Link"), scenario != "prose", scenario)
             attach(app, "\(scenario)-long-press")
             app.terminate()
         }
     }
 
     // MARK: Helpers
+
+    /// Waits for the edit menu, then pages through it (a phone shows two or three items a
+    /// page) until `title` is on screen. False when no page has it.
+    @MainActor
+    private func menuItem(_ app: XCUIApplication, _ title: String) -> Bool {
+        guard app.menuItems.firstMatch.waitForExistence(timeout: 5) else { return false }
+        for _ in 0..<4 {
+            if app.menuItems[title].exists { return true }
+            let next = app.buttons["Next Page"]
+            guard next.exists, next.isHittable else { return false }
+            next.tap()
+            pause(0.5)
+        }
+        return app.menuItems[title].exists
+    }
+
+    /// Whether the menu offers `title` on its first page (where Open Link always sits).
+    @MainActor
+    private func menuHas(_ app: XCUIApplication, _ title: String) -> Bool {
+        _ = app.menuItems.firstMatch.waitForExistence(timeout: 5)
+        return app.menuItems[title].exists
+    }
 
     @MainActor
     private func launch(_ scenario: String, press: Bool = false) -> XCUIApplication {

@@ -39,13 +39,13 @@ import Testing
     }
 
     @Test func theMenuOffersOpenLinkSafariForPublicPagesAndCopyLinkAlways() {
-        #expect(withMac.menu(for: github, reach: .phone) == [.openLink, .openInSafari, .copyLink])
+        #expect(withMac.menu(for: github, reach: .phone) == [.openLink, .copyLink, .openInSafari])
         // Safari on the phone can't reach the Mac's localhost.
         #expect(withMac.menu(for: devServer, reach: .mac) == [.openLink, .copyLink])
         #expect(withMac.menu(for: file, reach: .macFile) == [.openLink, .copyLink])
         // A file with no Mac to open it: only its path to copy.
         #expect(noMac.menu(for: file, reach: .macFile) == [.copyLink])
-        #expect(noMac.menu(for: github, reach: .phone) == [.openLink, .openInSafari, .copyLink])
+        #expect(noMac.menu(for: github, reach: .phone) == [.openLink, .copyLink, .openInSafari])
     }
 
     @Test func onlyPagesAndFilesOpen() throws {
