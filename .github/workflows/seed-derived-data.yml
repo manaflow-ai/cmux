@@ -711,6 +711,15 @@ jobs:
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         run: scripts/ci/git-seed.sh save "$GITHUB_WORKSPACE"
 
+      # The seed is in R2 (and cloned into the local seed cache) by now, so the
+      # root's DerivedData and CAS are no later job's: "Prepare admission build
+      # paths" clears them at the next start anyway. Clear them at the end too,
+      # so a persistent runner does not keep the DerivedData between jobs.
+      - name: Clear the admission build paths
+        if: always() && env.SEED_VIA_STEP != '1' && env.CMUX_COMPILE_ADMISSION_DERIVED_DATA != ''
+        continue-on-error: true
+        run: scripts/ci/clear-dirs.sh "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$CMUX_COMPILE_ADMISSION_CAS"
+
       - name: Summarize
         if: always()
         env:
