@@ -34,8 +34,9 @@ public struct ProvisionalTab: Sendable, Hashable {
     /// key's turn, and the daemon's tab takes its place when the reply names it
     /// (``created(_:surface:in:)``). The daemon's `tab-added` carries no transaction, so a browser
     /// tab of the pane that arrives first is only hidden until then (``matched(_:in:)``).
-    public func browser(url: String, engine: String, profile: String?) -> TabSnapshot {
-        var snapshot = TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), kind: .browser, title: "",
+    public func browser(url: String, engine: String, profile: String?, title: String? = nil) -> TabSnapshot {
+        var snapshot = TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), kind: .browser,
+                                   title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url,
                                    url: url, browserRenderer: "frontend", browserEngine: engine)
         snapshot.browserProfileID = profile
         return snapshot
@@ -99,7 +100,7 @@ public struct ProvisionalTab: Sendable, Hashable {
     /// The provisional tab a create intent shows: a created tab's, a split's, or a new workspace's first tab.
     private static func createdTab(of intent: Intent) -> TabSnapshot? {
         switch intent {
-        case .createTab(_, let provisional): provisional
+        case .createTab(_, let provisional, _): provisional
         case .splitPane(_, _, _, let provisional): provisional.tab
         case .createWorkspace(let provisional, _): provisional.tab
         default: nil
@@ -165,7 +166,7 @@ public struct ProvisionalTab: Sendable, Hashable {
             guard entry.createdSurface == nil else { return false }
             let provisional: TabSnapshot
             switch entry.kind {
-            case .createTab(let target, let tab) where target == pane: provisional = tab
+            case .createTab(let target, let tab, _) where target == pane: provisional = tab
             case .createWorkspace(let workspace, _) where workspace.key == workspaceKey: provisional = workspace.tab
             default: return false
             }
@@ -182,7 +183,7 @@ public struct ProvisionalTab: Sendable, Hashable {
     /// even when the daemon's `tab-added` beats its reply (Ctrl-`).
     @MainActor private static func claimTerminal(_ surface: SurfaceID, terminal: TerminalID, in store: DaemonStore) {
         guard let entry = store.intentLog.entries.first(where: { entry in
-            guard !entry.createdConfirmed, case .createTab(_, let provisional) = entry.kind else { return false }
+            guard !entry.createdConfirmed, case .createTab(_, let provisional, _) = entry.kind else { return false }
             return provisional.kind == .pty && provisional.terminalID == terminal
         }) else { return }
         store.intentLog.noteCreated(entry.transaction, surface: surface)
@@ -208,7 +209,7 @@ public struct ProvisionalTab: Sendable, Hashable {
             guard entry.createdSurface == nil else { return false }
             let provisional: TabSnapshot
             switch entry.kind {
-            case .createTab(let target, let tab) where target == pane: provisional = tab
+            case .createTab(let target, let tab, _) where target == pane: provisional = tab
             case .createWorkspace(let workspace, _) where workspace.key == workspaceKey: provisional = workspace.tab
             default: return false
             }

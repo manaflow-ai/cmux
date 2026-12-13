@@ -23,20 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse
+          # (tests/test_ci_sparse_checkout_own_path.py).
+          path: lay
           sparse-checkout: |
             .github/actions/ci-infra-lay
       - name: Lay scripts/ci
         id: scripts
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./lay/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: lay/scripts/ci
       - name: Lay copied tests
         id: tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./lay/.github/actions/ci-infra-lay
         with:
-          path: tests
+          path: lay/tests
           what: tests
       - name: Both laid one ci-infra/stable commit
+        working-directory: lay
         env:
           SCRIPTS_REF: ${{ steps.scripts.outputs.ref }}
           TESTS_REF: ${{ steps.tests.outputs.ref }}
