@@ -235,7 +235,8 @@ test("a real Stop still reads You stopped after", async () => {
       ["mux", "user_message", { text: "Fix the flaky login test", promptId: "p-1", turnId: "turn-1" }, 0],
       ["mux", "turn_started", { promptId: "p-1", turnId: "turn-1" }, 0],
       ["in", "tool_call", call("t-1", "bun test login"), 20],
-      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }, 40],
+      // acpmux names the person's own Stop (hub/stop_cause.rs); only that reads "You stopped after".
+      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1", stopCause: "person" }, 40],
       ["mux", "user_message", { text: "try again", promptId: "p-2", turnId: "turn-2" }, 60],
       ["mux", "turn_started", { promptId: "p-2", turnId: "turn-2" }, 60],
       ["in", "tool_call", call("t-2", "bun test login --retry"), 70],
@@ -435,7 +436,11 @@ test("an older page cut off after a Send now does not make the next real Stop re
   const { client, rows, push } = await clientOf(history, open.length);
   await client.loadOlder();
   // The person presses Stop.
-  push(recordFrom(history.length + 1, [["mux", "turn_result", { status: "cancelled", turnId: "turn-3" }, 120]]));
+  push(
+    recordFrom(history.length + 1, [
+      ["mux", "turn_result", { status: "cancelled", turnId: "turn-3", stopCause: "person" }, 120],
+    ]),
+  );
   const view = turnView(rows(), new Set());
   const stopped = view.filter((row) => row.kind === WORKED && row.status === "cancelled");
   expect(stopped).toHaveLength(1);
@@ -513,14 +518,25 @@ test("a turn that failed while a Send now waited still shows its failure", async
 
 /// The chain up to acpmux taking the Send now: `p-2` waits, sent now, while turn-1 runs.
 const sentNow: Step[] = steerChain.slice(0, 6);
-const cancelAt = (seconds: number): Step => ["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }, seconds];
-/// The drawn turn of the first prompt reads "You stopped after" (timed to its answer, 40s in), and
-/// its summary ends the turn.
-function readsStopped(rows: AcpmuxRow[], working = false) {
+const cancelAt = (seconds: number, stopCause?: string): Step => [
+  "mux",
+  "turn_result",
+  { status: "cancelled", turnId: "turn-1", ...(stopCause ? { stopCause } : {}) },
+  seconds,
+];
+/// The drawn turn of the first prompt reads stopped (timed to its end, 55s in), and its summary ends
+/// the turn. "You stopped after" only for the person's own Stop, which acpmux names (stopCause
+/// "person", hub/stop_cause.rs); a cancel acpmux made for a Send now names no person and reads
+/// "Stopped after" (Leo 2026-12-08: "it shouldnt really say "you stopped"").
+function readsStopped(
+  rows: AcpmuxRow[],
+  working = false,
+  key: "turn.stopped" | "turn.stoppedAfter" = "turn.stoppedAfter",
+) {
   const view = turnView(rows, new Set(), { working });
   const stopped = view.filter((row) => row.kind === WORKED && row.status === "cancelled");
   expect(stopped).toHaveLength(1);
-  expect(workedLabel(translate, stopped[0]!)).toBe(translate("turn.stopped", { time: "55s" }));
+  expect(workedLabel(translate, stopped[0]!)).toBe(translate(key, { time: "55s" }));
   const summary = rows.find((row) => row.kind === "turnSummary")!;
   expect(summary.continued).toBeUndefined();
   expect(view.some((row) => row.kind === "turnSummary" && row.status === "cancelled")).toBe(true);
@@ -600,11 +616,11 @@ test("Stop, then Send now before the cancel lands: the turn reads stopped", asyn
   const { client, rows, push } = await clientOf(head);
   await client.cancel();
   push(
-    record([...sentNow, cancelAt(55)])
+    record([...sentNow, cancelAt(55, "person")])
       .slice(4)
       .map((event, index) => ({ ...event, seq: head.length + 1 + index })),
   );
-  readsStopped(rows());
+  readsStopped(rows(), false, "turn.stopped");
 });
 
 test("a Send now whose request the dropped socket fails still continues the turn", async () => {
