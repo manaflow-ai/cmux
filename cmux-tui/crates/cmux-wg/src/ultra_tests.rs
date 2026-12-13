@@ -872,3 +872,53 @@ fn screen_is_repaired_only_above_one_percent_loss() {
         assert!(class_cost(mode, Priority::Screen, 20, 1000).1 > 0, "{mode:?}: 2 %");
     }
 }
+
+/// An underlay in the Auto setting's mode with repair on, and what it sent.
+fn repairing() -> (UltraUnderlay, Wire) {
+    let sent: Wire = Arc::default();
+    let script = Script { inbox: VecDeque::new(), sent: Arc::clone(&sent) };
+    (UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default()), sent)
+}
+
+/// A paced bulk flow on a link it fills sends one datagram a pass. While the pacer holds
+/// more, those datagrams fill groups of four with two parities each: half as many bytes
+/// again, not three times.
+#[test]
+fn a_paced_bulk_flows_one_datagram_a_pass_fills_its_groups() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for counter in 0..8 {
+        ultra.send_classified(&data([3, 3, 3, 3], counter, 1200, 1), Priority::Bulk);
+        ultra.flush();
+    }
+    assert_eq!(ultra.counters.snapshot().parity_sent, 4, "two groups of four, two parities each");
+    assert_eq!(wire.lock().unwrap().len(), 12);
+}
+
+/// The last datagrams of a held group get their parity at the first pass that ends with
+/// nothing held by the pacer: no later than that.
+#[test]
+fn a_held_groups_parity_leaves_when_the_pacer_holds_nothing() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 1, "the group waits for the pacer's next datagram");
+    ultra.hold_bulk(false);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 3, "a lone datagram and its two parities");
+}
+
+/// A keystroke's group is never held: its parity leaves with its pass, whatever the pacer
+/// holds. A bulk group waiting in front of it closes first.
+#[test]
+fn a_keystrokes_parity_never_waits_for_the_pacer() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    ultra.send_classified(&data([3, 3, 3, 3], 1, 60, 2), Priority::Interactive);
+    assert_eq!(wire.lock().unwrap().len(), 4, "the bulk group closed when the keystroke came");
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 6, "and the keystroke's two parities left in its pass");
+}

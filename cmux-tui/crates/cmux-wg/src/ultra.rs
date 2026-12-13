@@ -814,6 +814,8 @@ pub(crate) struct UltraUnderlay {
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
+    /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
+    holding: bool,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
     /// While off, only datagrams Auto's floor protects are kept.
@@ -858,6 +860,7 @@ impl UltraUnderlay {
             window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
+            holding: false,
             received: Kept::default(),
             pending: VecDeque::new(),
             trusted: Vec::new(),
@@ -868,6 +871,14 @@ impl UltraUnderlay {
             counters,
             tapped_parity: Vec::new(),
         }
+    }
+
+    /// Whether the pacer still holds data that leaves on its own clock. While it does, a
+    /// bulk group short of its size stays open over a pass's end: a paced flow on a link
+    /// it fills sends one datagram a pass, and a group of one costs two parities (three
+    /// times the bytes) where a full group costs half as much again.
+    pub(crate) fn hold_bulk(&mut self, hold: bool) {
+        self.holding = hold;
     }
 
     /// Measurement only: the parity datagrams `poll_recv` consumed since the
