@@ -1,0 +1,45 @@
+{
+  "steps": [
+    {
+      "shot": "home"
+    },
+    {
+      "chat": {
+        "prompt": "cap-fail-once: chat retry receipt",
+        "reply": false,
+        "harness": "codex",
+        "show": true,
+        "timeout": 30
+      },
+      "name": "open a chat with one deterministic capacity failure"
+    },
+    {
+      "wait": 8
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "label": "Retry"
+        },
+        "timeout": 20
+      },
+      "name": "failed turn exposes Retry"
+    },
+    {
+      "click": {
+        "element": {
+          "role": "AXButton",
+          "label": "Retry"
+        }
+      },
+      "name": "retry the failed turn"
+    },
+    {
+      "wait": 20
+    },
+    {
+      "shot": "retry-finished"
+    }
+  ]
+}
