@@ -52,6 +52,8 @@ by session, not the home's (DaemonLauncher.swift runtimeBase): "connected" count
 launch's app copy (app_daemons), else the read is not judged and is no pass. With its own daemon connected,
 the bundled CLI reads Computer Use status. An off mode or a reason that points to cmux Remote fails that arm.
 A worker that lacks a macOS permission can answer from a fresh home.
+With both arms the empty home also reports whether the bundled CLI creates a new tab ID after sync.
+This observation has no vote in the verdict. The existing crash checks and the seeded arm still run.
 
 --dmg copies the app out of the DMG (mounted read-only, detached at once);
 --app copies it too. Every process the run starts runs from its private root
@@ -739,13 +741,12 @@ def daemon_at_end(socket_path: Path, app: Path) -> list[dict]:
     return reads
 
 
-def new_tab_sync(socket_path: Path) -> str:
+def new_tab_sync(socket_path: Path, deadline: float) -> tuple[str, dict | None]:
     """Probe the read barrier that refused New Tab on build 4905109572501 (ControlRouter+Barrier.swift).
     One read only. Never log the snapshot or the error's cause. A slow or lost reply is inconclusive."""
-    deadline = time.monotonic() + 1
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(1)
+            sock.settimeout(max(0, deadline - time.monotonic()))
             sock.connect(str(socket_path))
             sock.settimeout(max(0, deadline - time.monotonic()))
             sock.sendall(b'{"id":5,"method":"snapshot.get","params":{"after":"sync"}}\n')
@@ -753,29 +754,85 @@ def new_tab_sync(socket_path: Path) -> str:
             while len(line) < 1 << 20:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    return "unknown"
+                    return "unknown", None
                 sock.settimeout(left)
                 chunk = sock.recv(65536)
                 if not chunk:
-                    return "unknown"
+                    return "unknown", None
                 line.extend(chunk)
                 if b"\n" in chunk:
                     break
             else:
-                return "unknown"
+                return "unknown", None
         reply = json.loads(line.partition(b"\n")[0])
     except (OSError, ValueError, RecursionError):
-        return "unknown"
-    if not isinstance(reply, dict) or reply.get("id") != 5:
-        return "unknown"
+        return "unknown", None
+    if time.monotonic() >= deadline or not isinstance(reply, dict) or reply.get("id") != 5:
+        return "unknown", None
     result, error = reply.get("result"), reply.get("error")
     if reply.get("ok") is True and isinstance(result, dict) and result.get("sequence") is not None:
-        return "ready"
+        return "ready", result
     if isinstance(error, dict) and error.get("code") == "unavailable":
         data = error.get("data")
         if isinstance(data, dict) and data.get("not_run") is True:
-            return "not_run"
-    return "unknown"
+            return "not_run", None
+    return "unknown", None
+
+
+def tab_ids(result: dict | None) -> set[str] | None:
+    """Compare complete tab lists only. A missing baseline could make an existing tab look new."""
+    if result is None:
+        return None
+    try:
+        topology = result["topology"]
+        if topology["daemon_state"] != "connected" or topology.get("daemon_failure"):
+            return None
+        nodes = [topology]
+        for field in ("workspaces", "screens", "panes", "tabs"):
+            if any(not isinstance(node[field], list) for node in nodes):
+                return None
+            nodes = [child for node in nodes for child in node[field]]
+        ids = {tab["id"] for tab in nodes}
+    except (KeyError, TypeError):
+        return None
+    if ids and len(ids) == len(nodes) and all(isinstance(key, str) and key.strip() for key in ids):
+        return ids
+    return None
+
+
+def new_tab_action(app: Path, socket_path: Path, env: dict[str, str], baseline: dict | None) -> str:
+    """One signed canary action in this launch's private home. No new launch or retry.
+    The command and confirming barrier share three seconds, plus process cleanup on timeout.
+    Neither CLI output nor tab IDs leave this probe. Only a fresh ID proves creation."""
+    before = tab_ids(baseline)
+    if not before or run_bounded is subprocess.run:  # standalone captures lack process-tree cleanup
+        return "unknown"
+    cli = app / "Contents" / "Resources" / "bin" / "cmux"
+    budget = 3
+    deadline = time.monotonic() + budget
+    try:
+        done = run_bounded([str(cli), "--app-socket", str(socket_path), "--json", "tab", "new-page"],
+                           cwd=env["HOME"], env={**env, "CMUX_SOCKET_PATH": str(socket_path)},
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=budget)
+    except subprocess.TimeoutExpired:
+        # The app might already have taken the action. Never retry it or judge the build on a slow host.
+        log("New Tab CLI timed out, creation unknown")
+        return "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if time.monotonic() >= deadline:
+        log("New Tab CLI exceeded the probe budget, creation unknown")
+        return "unknown"
+    if done.returncode:
+        return "action_failed" if done.returncode > 0 else "unknown"
+    _, result = new_tab_sync(socket_path, deadline)
+    after = tab_ids(result)
+    if time.monotonic() >= deadline:
+        log("New Tab confirmation timed out, creation unknown")
+        return "unknown"
+    if not after:
+        return "unknown"
+    return "created" if after - before else "no_new_id"
 
 
 def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
@@ -1846,8 +1903,12 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         reads = seen.get("daemon")
         if (args.daemon and SEEDED in args.arms and seen["exit"] is None and not seen["daemon_down"]
                 and reads and reads[-1]["state"] == "connected" and reads[-1].get("of_launch", True)):
-            report["empty_home_sync"] = new_tab_sync(socket_path)
+            report["empty_home_sync"], baseline = new_tab_sync(socket_path, time.monotonic() + 1)
             log(f"New Tab sync: {report['empty_home_sync']}")
+            if report["empty_home_sync"] == "ready" and not args.warm and AFTER_RENDER is None and PREPARE_HOME is None:
+                started = time.monotonic()
+                report["empty_home_new_tab"] = new_tab_action(app, socket_path, env, baseline)
+                log(f"New Tab action: {report['empty_home_new_tab']} ({time.monotonic() - started:.3f}s, report only)")
         stop_child(process)
         stop(own_pids(root))
         if args.warm and seen["exit"] is None and seen["rendered_at"] is not None and not journey_failures:

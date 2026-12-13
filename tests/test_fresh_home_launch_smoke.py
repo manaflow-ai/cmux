@@ -271,6 +271,9 @@ while True:
         data += chunk
     if data:
         request = json.loads(data.split(b"\n", 1)[0])
+        if os.path.isfile(os.path.join(home, "tab-created")):
+            tabs = topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"]
+            tabs[1:] = [{"id": "private-new-tab-id", "kind": "page", "page": "new-tab"}]
         said = {**topology, **daemon_facts(request["id"])}
         reply = {"id": request["id"], "ok": True, "result": {"topology": said}}
         if request["params"].get("after") == "sync":
@@ -291,6 +294,18 @@ from pathlib import Path
 home = Path(os.environ["HOME"])
 assert Path.cwd().samefile(home) and os.environ["CFFIXED_USER_HOME"] == str(home)
 assert "GH_TOKEN" not in os.environ and "FRESH_SMOKE_SECRET" not in os.environ
+if sys.argv[1] == "--app-socket":
+    assert sys.argv[1:] == ["--app-socket", os.environ["CMUX_NEXT_SOCKET_PATH"], "--json", "tab", "new-page"]
+    assert os.environ["CMUX_SOCKET_PATH"] == sys.argv[2] and home.parent.name != "seeded"
+    assert "CMUX_TUI_STATE_DIR" not in os.environ and "CMUX_NEXT_STATE_ROOT" not in os.environ
+    (home / "tab-attempt").touch(exist_ok=False)
+    mode = (Path(__file__).resolve().parents[1] / "mode").read_text()
+    if mode.endswith("@refuse-action"):
+        sys.exit("private-cli-error")
+    if not mode.endswith("@no-tab"):
+        (home / "tab-created").touch()
+    print('{"ok":true}')
+    sys.exit()
 assert sys.argv[1:] == ["computer-use", "status", "--json"]
 arm = "seeded" if home.parent.name == "seeded" else "empty"
 fixtures = Path(__file__).resolve().parents[1] / "computer_use.json"
@@ -1598,6 +1613,9 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(report["computer_use"], {"state": "unavailable", "reason": denied[1]["message"]})
         self.assertEqual(report["arms"]["seeded"]["computer_use"]["state"], "ready")
         self.assertEqual(report["empty_home_sync"], "ready")
+        self.assertEqual(report["empty_home_new_tab"], "created", output)
+        self.assertEqual(output.count("New Tab action: created"), 1)
+        self.assertNotIn("private-new-tab-id", output + json.dumps(report))
         legacy = [1, {"code": "computer_use_unavailable", "message": "cmux Remote needs Screen Recording permission"}]
         status, output, report = self.run_smoke("healthy", *args, computer_use={"seeded": legacy})
         self.assertEqual(status, smoke.FAIL, output)
@@ -1606,18 +1624,91 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(report["computer_use"], report["arms"]["seeded"]["computer_use"])
         self.assertEqual(report["failures"], [f"seeded home: Computer Use: {legacy[1]['message']}"])
 
+    @staticmethod
+    def tab_snapshot(*ids):
+        pane = {"tabs": [{"id": key} for key in ids]}
+        return {"topology": {"daemon_state": "connected", "workspaces": [{"screens": [{"panes": [pane]}]}]}}
+
+    def test_new_tab_candidate_control_replay(self):
+        # Compare independent reports offline. The publisher has no authenticated control input,
+        # so it never downloads or launches a second build, retries an action, or decides blame.
+        def observe(mode):
+            root = Path(tempfile.mkdtemp(dir=self.dir))
+            app = make_app(root, mode)
+            path = root / "app.sock"
+            env = smoke.fresh_env(root, path, -1)
+
+            def answer(*_):
+                ids = ["home", "second"] if (root / "h/tab-created").exists() else ["home"]
+                return "ready", self.tab_snapshot(*ids)
+
+            with mock.patch.object(smoke, "new_tab_sync", side_effect=answer):
+                result = smoke.new_tab_action(app, path, env, self.tab_snapshot("home"))
+            self.assertTrue((root / "h/tab-attempt").exists())
+            return result
+
+        refused, control, repeated = (observe(mode) for mode in ("healthy@refuse-action", "healthy", "healthy@refuse-action"))
+        self.assertEqual((refused, control, repeated), ("action_failed", "created", "action_failed"))
+        # Same host symptom in the control invalidates the comparison. CLI success alone also proves nothing.
+        self.assertEqual((refused, observe("healthy@refuse-action"), repeated), ("action_failed",) * 3)
+        self.assertEqual(observe("healthy@no-tab"), "no_new_id")
+
+    def test_new_tab_timeout_reaps_the_cli_and_never_retries(self):
+        app = make_app(self.dir, "healthy")
+        path = self.dir / "app.sock"
+        env = smoke.fresh_env(self.dir, path, -1)
+        write_executable(app / "Contents/Resources/bin/cmux", """#!PYTHON
+import os, time
+with open("cli-pid", "x") as pid:
+    pid.write(str(os.getpid()))
+time.sleep(60)
+""")
+        with mock.patch.object(smoke, "new_tab_sync") as read, mock.patch.object(smoke, "log") as log:
+            result = smoke.new_tab_action(app, path, env, self.tab_snapshot("home"))
+        self.assertEqual(result, "unknown")
+        log.assert_called_once_with("New Tab CLI timed out, creation unknown")
+        read.assert_not_called()
+        self.assertFalse(smoke.alive(int((self.dir / "h/cli-pid").read_text())))
+
+    def test_new_tab_requires_two_complete_snapshots_with_a_fresh_id(self):
+        path = self.dir / "app.sock"
+        env = smoke.fresh_env(self.dir, path, -1)
+        with mock.patch.object(smoke, "run_bounded") as run, mock.patch.object(smoke, "new_tab_sync") as read:
+            run.return_value.returncode = 0
+            for bad in (None, {}, self.tab_snapshot(""), self.tab_snapshot("a", "a"), self.tab_snapshot(None)):
+                self.assertEqual(smoke.new_tab_action(self.dir, path, env, bad), "unknown")
+            run.assert_not_called()
+            for after, expected in ((None, "unknown"), (self.tab_snapshot("b", "a"), "no_new_id")):
+                read.return_value = ("ready", after)
+                self.assertEqual(smoke.new_tab_action(self.dir, path, env, self.tab_snapshot("a", "b")), expected)
+            with mock.patch.object(smoke.time, "monotonic", side_effect=[0, 2.9, 3.1]):
+                read.return_value = ("ready", self.tab_snapshot("a", "b"))
+                self.assertEqual(smoke.new_tab_action(self.dir, path, env, self.tab_snapshot("a")), "unknown")
+                read.assert_called_with(path, 3)
+
+    def test_new_tab_action_failure_after_healthy_sync_is_only_evidence(self):
+        verdicts = gate_verdicts()
+        status, output, report = self.run_smoke("healthy@refuse-action", "--seconds", "0", "--startup-timeout", "10",
+                                                "--daemon", "--arms", "empty,seeded", "--seeded-seconds", "0")
+        self.assertEqual(report["empty_home_sync"], "ready", output)
+        self.assertEqual(report["empty_home_new_tab"], "action_failed")
+        self.assertNotIn("private-cli-error", output + json.dumps(report))
+        self.assertEqual(verdicts.attempt_result(status, report, True), verdicts.PASS)
+        self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
+        self.assert_cleaned_up(report)
+
     def test_new_tab_sync_keeps_one_deadline_and_never_counts_a_partial_answer(self):
         with mock.patch.object(smoke.socket, "socket") as socket:
             peer = socket.return_value.__enter__.return_value
             peer.recv.side_effect = [b'{"id":5,', b'"ok":true,"result":{"sequence":0}}\n']
             with mock.patch.object(smoke.time, "monotonic", side_effect=[0, 0, 0.5, 1.1]):
-                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock"), "unknown")
+                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock", 1), ("unknown", None))
             peer.recv.assert_called_once()
             self.assertEqual(json.loads(peer.sendall.call_args.args[0]),
                              {"id": 5, "method": "snapshot.get", "params": {"after": "sync"}})
             for response in (b"", b"bad\n", TimeoutError(), b'{"id":5,"ok":true,"result":{}}\n'):
                 peer.recv.side_effect = [response]
-                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock"), "unknown")
+                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock", time.monotonic() + 1), ("unknown", None))
 
     def test_connected_does_not_prove_new_tab_sync_and_a_refusal_cannot_hold_the_feed(self):
         # Signed build 4905109572501 answered identify, but New Tab never got past after: "sync".
@@ -1626,6 +1717,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(status, smoke.PASS, output)
         self.assertEqual(report["daemon"], [self.CONNECTED])
         self.assertEqual(report["empty_home_sync"], "not_run")
+        self.assertNotIn("empty_home_new_tab", report)
         self.assertEqual(output.count("New Tab sync: not_run"), 1)
         self.assertNotIn("private-fixture-path", output + json.dumps(report))
         self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
@@ -1691,6 +1783,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(report["arms"]["seeded"]["daemon"], [{**self.CONNECTED, "of_launch": False}])
         self.assertEqual(output.count("daemon: not judged (not of this launch)\n"), 2, output)
         self.assertNotIn("empty_home_sync", report)
+        self.assertNotIn("empty_home_new_tab", report)
         self.assertEqual(verdicts.attempt_result(0, report, True), verdicts.CANNOT_RUN)
 
     def test_a_daemon_failure_names_the_daemons_of_its_session_that_are_not_of_this_launch_or_none(self):
