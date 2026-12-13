@@ -159,11 +159,11 @@ struct ACloseInTheTurnOfANewTabStaysClosedTests {
         }
         try #require(pane.stripModel.selectedID?.rawValue == standIn, "setup: the new tab is not selected")
         let created = store.intentLog.entries.last { entry in
-            if case .createTab(_, let provisional) = entry.kind { return provisional.tabResourceID?.rawValue == standIn }
+            if case .createTab(_, let provisional, _) = entry.kind { return provisional.tabResourceID?.rawValue == standIn }
             return false
         }
         let entry = try #require(created, "setup: the store has no creation intent for the new tab")
-        guard case .createTab(let paneHandle, let provisional) = entry.kind else { return }
+        guard case .createTab(let paneHandle, let provisional, _) = entry.kind else { return }
         frames.record()
 
         let victim: String
