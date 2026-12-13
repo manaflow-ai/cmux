@@ -279,12 +279,13 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
         const now = performance.now();
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
         const root = document.getElementById("root");
+        const held = scroller?.hasAttribute("data-open-hold") ?? false;
         const hidden = !root || getComputedStyle(root).opacity === "0" || root.style.opacity === "0";
         const view = scroller && !hidden ? scroller.getBoundingClientRect() : undefined;
         const rows: { id: string; top: number }[] = [];
         let marked = false;
         const fading = scroller?.getAnimations?.().some((animation) => animation.playState === "running") ?? false;
-        if (view && view.height > 0 && (fading || Number(getComputedStyle(scroller!).opacity) > 0))
+        if (!held && view && view.height > 0 && (fading || Number(getComputedStyle(scroller!).opacity) > 0))
           for (const row of Array.from(scroller!.querySelectorAll<HTMLElement>(rowSelector))) {
             const box = row.getBoundingClientRect();
             if (box.height <= 0 || box.bottom <= view.top || box.top >= view.bottom) continue;
@@ -298,9 +299,10 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
           rows,
           scrollTop: view ? scroller!.scrollTop : null,
           marker: marked,
-          held: scroller?.hasAttribute("data-open-hold") ?? false,
+          held,
         };
         const signature = JSON.stringify([
+          frame.held,
           rows.map((row) => [row.id, Math.round(row.top)]),
           frame.scrollTop === null ? null : Math.round(frame.scrollTop),
         ]);
@@ -334,6 +336,7 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
     const released = heldAt < 0 ? undefined : all.slice(heldAt).find((frame) => !frame.held);
     const heldMs = heldAt < 0 ? 0 : (released?.t ?? Number.POSITIVE_INFINITY) - all[heldAt]!.t;
     expect(heldMs).toBeLessThan(HOLD_MAX_MS);
+    expect(all.some((frame) => frame.held && (frame.marker || frame.rows.length > 0))).toBe(false);
     const frames = (start < 0 ? [] : all.slice(start)).filter((frame) => !(frame.held && frame.rows.length === 0));
     const shifts: string[] = [];
     let blank = 0;

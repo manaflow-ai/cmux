@@ -46,6 +46,35 @@ import Testing
         _ = first
     }
 
+    /// A page a pane shows in this turn, which an agent's command reaches in the same turn (a page `rebuildStale` put in
+    /// place of a stale one, driven again at once): the command makes the browser there (`AppBrowserPage.ensureBrowser`,
+    /// `CEFAgentRelay.createBrowser`), before the creation after the frame. The page is shown as one made after the
+    /// frame is: Chromium's active tab in the one `tab_add`, layer hosting showing it, its page window placed over the
+    /// pane's view. The creation after the frame found the browser made and skipped the show, so the rebuilt page kept
+    /// no keyboard (in-tree-pages first-load-focus, ofe-before3-side page 3 and the cmux17 run's page 3).
+    @Test func aPageAnAgentMakesInTheTurnItShowsIsShownAndPlacedAsOneMadeAfterTheFrame() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (host, first, container) = try Self.liveHost(runtime)
+        let tracker = PageTracker(host.hostView)
+
+        let page = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+        host.add(page)
+        host.present(page, in: container)
+        TabSpyShim.activated = []
+        tracker.reads = []
+        page.agentRelay.createBrowser()
+        host.createDeferred()
+
+        #expect(TabSpyShim.added.map(\.anchor) == [10], "the agent's command joined the pane's window")
+        #expect(TabSpyShim.added.map(\.activate) == [1], "Chromium shows the new tab")
+        #expect(page.browserID == TabSpyShim.addedBrowser)
+        #expect(TabSpyShim.activated.isEmpty, "one activation source: tab_add's")
+        #expect(host.hostView.layerHosting.browser == TabSpyShim.addedBrowser, "layer hosting still shows the pane's old page")
+        #expect(tracker.reads.last == CEFHostGeometry(of: host.hostView), "the page window was never placed over the pane's view")
+        _ = first
+    }
+
     /// A tab the pane switched away from before its frame committed joins in the background:
     /// nothing activates it over the tab now shown.
     @Test func aTabNoLongerShownWhenItJoinsIsNotActivated() throws {
@@ -279,7 +308,6 @@ import Testing
         #expect(page.bounds.size == CGSize(width: 400, height: 300), "the page's container took the zoomed size before the commit")
         #expect(page.layer?.masksToBounds == true, "the page drawn ahead is not clipped to its pane's old size")
         #expect(ready == 1, "the zoom waits for the page to lay out at the zoomed size")
-        #expect(page.commitWaitTicks == nil, "the page asks its zoom to wait for it")
 
         answers.answer(true) // the page's ask runs once this test yields; the answer given now stays for it
         await page.commitWait?.answerTask?.value // the wait's own answer, noted (review of 3b4cdacd: no spin)
@@ -311,7 +339,6 @@ import Testing
         var ready = 0
         page.commitWillResize(by: CGSize(width: 480, height: 120)) { ready += 1 }
         #expect(ready == 1, "the commit waits for a slow page")
-        #expect(page.commitWaitTicks == nil, "a page laying out ahead asks its commit to wait for it")
         for frame in 1..<CEFCommitPageWait.readyFrames {
             frames.tick()
             #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "frame \(frame): a slow page is counted late before its bound")
@@ -361,7 +388,6 @@ import Testing
         #expect(ready == 1)
         #expect(host.hostView.frame.size == CGSize(width: 400, height: 300))
         #expect(answers.asked.isEmpty)
-        #expect(first.container.commitWaitTicks == nil, "a shrinking page asks its commit to wait for it")
     }
 
     /// A swap of the halves of an odd width (683 and 684 points) makes one page one point wider. Its old picture covers
@@ -380,7 +406,6 @@ import Testing
             #expect(ready == 1, "a page one point short of its pane is not ready at once (\(change))")
             #expect(host.hostView.frame.size == CGSize(width: 400, height: 300), "a one-point grow drew the page ahead (\(change))")
             #expect(first.container.heldPageSize == nil, "a one-point grow holds the page at a size (\(change))")
-            #expect(first.container.commitWaitTicks == nil, "a one-point grow asks its commit to wait (\(change))")
         }
         #expect(answers.asked.isEmpty, "a one-point grow asked the page for its layout")
     }

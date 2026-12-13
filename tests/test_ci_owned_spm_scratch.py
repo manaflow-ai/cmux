@@ -14,6 +14,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
@@ -30,7 +32,7 @@ WORKFLOW = ROOT / ".github/workflows/ci-macos.yml"
 import sys as _step_sys  # noqa: E402
 from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
-from cmux_next_step_text import inline_steps  # noqa: E402
+from cmux_next_step_text import inline_steps, step_run  # noqa: E402
 NEXT_WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 RUNNER = "mini-glaeda-2"
 
@@ -61,13 +63,24 @@ class OwnedRunner(unittest.TestCase):
 
     def test_the_swift_link_steps_take_scheduler_runners(self):
         lines = NEXT_WORKFLOW.read_text().splitlines()
+        # The link runs inline or from a scripts/ci/cmux-next-steps/*.sh step script the workflow runs.
+        steps = ROOT / "scripts/ci/cmux-next-steps"
+        linkers = {p.name for p in steps.glob("*.sh") if "owned_spm_scratch.py link " in p.read_text(encoding="utf-8")}
         link_ifs = []
         for i, line in enumerate(lines):
-            if "owned_spm_scratch.py link " in line:
+            if "owned_spm_scratch.py link " in line or any(f"cmux-next-steps/{name}" in line for name in linkers):
                 link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
         self.assertGreaterEqual(len(link_ifs), 2)
         for cond in link_ifs:
             self.assertIn("contains(runner.name, '-cv2-')", cond)
+
+    def test_kept_seed_steps_require_a_seed_root(self):
+        jobs = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]
+        kept = [step for job in jobs.values() for step in job.get("steps", [])
+                if "owned_spm_scratch.py seed-kept " in step_run(step)]
+        self.assertGreaterEqual(len(kept), 2)
+        for step in kept:
+            self.assertIn("steps.spm-root.outputs.seed == '1'", step["if"])
 
 
 class Scratch(unittest.TestCase):
@@ -1246,20 +1259,40 @@ class SeedRoot(unittest.TestCase):
                       job)
         self.assertIn("owned_spm_scratch.py seeded", job)
 
+    def test_daemon_tests_reuse_a_compatible_kept_seed(self):
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["daemon-test"]["steps"]
+        steps_by_id = {step["id"]: step for step in steps if "id" in step}
+        kept = steps_by_id["seed-kept"]
+        restore = steps_by_id["seed-restore"]
+        self.assertLess(steps.index(kept), steps.index(restore))
+        self.assertIn("steps.spm-root.outputs.seed == '1'", kept["if"])
+        self.assertIn("steps.seed-key.outputs.swift-prefix", kept["env"]["PREFIX"])
+        self.assertIn('seed-kept "$ROOT" "$PREFIX"', kept["run"])
+        self.assertIn("steps.seed-kept.outputs.kept != '1'", restore["if"])
+        replay = next(step for step in steps if step.get("name") == "Replay the seed's input times")
+        self.assertIn("steps.seed-restore.outputs.cache-matched-key", replay["env"]["MATCHED"])
+        self.assertIn('seeded "$ROOT" "$MATCHED"', step_run(replay))
 
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
-        text = inline_steps(NEXT_WORKFLOW.read_text())
-        start = text.index("\n  generated-files:\n")
-        job = text[start:text.index("\n  generated-verdict:\n", start)]
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["generated-files"]["steps"]
 
         def block(name):
-            found = job[job.index(f"- name: {name}\n"):]
-            return found[:found.index("\n      - name:", 10)]
+            # The step as the workflow resolves it, one `key: value` line per field (env: and with: by their keys):
+            # #72844 made several of this job's blocks YAML aliases of the fast tier's (`run:
+            # *owned-spm-scratch-prefetch`, `with: *restore-the-cmuxnext-build-the-base-seed-with`) to keep the
+            # workflow under its size budget, and a moved step's run is its script (step_run).
+            step = next(step for step in steps if step.get("name") == name)
+            lines = []
+            for key, value in step.items():
+                value = step_run(step) if key == "run" else value
+                pairs = value.items() if isinstance(value, dict) else [(key, value)]
+                lines += [f"{inner}: {each}" for inner, each in pairs]
+            return "\n".join(lines)
 
         lease = block("Keep Swift package builds on this owned Mac")
-        self.assertIn("owned_spm_scratch.py lease", lease)
+        self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
         self.assertIn("CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}", lease)
         self.assertIn("steps.spm-root.outputs.seed == '1'", block("Compute the fast-tier seed keys"))
         self.assertIn("format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace)",

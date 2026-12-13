@@ -325,7 +325,7 @@ while IFS=$'\t' read -r open_id open_status open_title open_url; do
   echo "Wait on it: glaeda-gh wait run $REPO/$open_id" >&2
   echo "When it is done: gh run view --repo $REPO $open_id --log-failed, or gh run download --repo $REPO $open_id" >&2
   exit 4
-done <<< "$open_run_lookup"
+done < <(printf '%s\n' "$open_run_lookup")
 
 echo "Dispatching $mode verification for $commit"
 # return_run_details makes the dispatch answer with the run it created, so
@@ -374,7 +374,7 @@ for ((try = 1; ; try++)); do
   [[ $dispatch_status -eq 0 ]] && break
   dispatch_error="$(cat "$temp_dir/dispatch.err")"
   # GitHub refused the request (4xx): it created no run, and a new try gets the same answer.
-  if grep -Eq 'HTTP 4[0-9][0-9]' <<<"$dispatch_error"; then
+  if grep -Eq 'HTTP 4[0-9][0-9]' < <(printf '%s\n' "$dispatch_error"); then
     printf 'error: the workflow dispatch failed: %s\n' "$dispatch_error" >&2
     echo "error: GitHub refused the dispatch, so no run was created" >&2
     exit 1
@@ -390,7 +390,7 @@ for ((try = 1; ; try++)); do
     echo "error: not dispatched again, so there is no second run; check with: $check_runs_hint" >&2
     exit 1
   fi
-  run_id="$(head -n 1 <<<"$run_id")"
+  run_id="$(head -n 1 < <(printf '%s\n' "$run_id"))"
   if [[ "$run_id" =~ ^[0-9]+$ ]]; then
     echo "GitHub created run $run_id for request $request_id despite the error; using it"
     break
@@ -425,7 +425,7 @@ check_run_identity() {
   identity="$(gh run view --repo "$REPO" "$run_id" \
     --json headSha,headBranch,event \
     --jq '[.headSha, .headBranch, .event] | @tsv' 2>"$temp_dir/identity.err")" || return 2
-  IFS=$'\t' read -r run_head_sha run_head_branch run_event <<< "$identity"
+  IFS=$'\t' read -r run_head_sha run_head_branch run_event < <(printf '%s\n' "$identity")
   if [[ "$run_head_sha" != "$commit" || "$run_head_branch" != "$remote_branch" || \
         "$run_event" != "workflow_dispatch" ]]; then
     echo "error: dispatched workflow run $run_id is not this revision; refusing it" >&2

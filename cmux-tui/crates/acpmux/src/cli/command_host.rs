@@ -173,6 +173,11 @@ pub enum PeerCmd {
         /// Show cloud machine join status without reading stdin.
         #[arg(long)]
         status: bool,
+        /// Have the running daemon take this machine's join now (its mesh relay and hub
+        /// carrier), with no restart: nothing it runs stops. Reads no stdin. Exits non-zero
+        /// when no daemon took it (none runs, an older one, or no join here).
+        #[arg(long, conflicts_with_all = ["ticket", "replace", "status"])]
+        apply: bool,
     },
     /// Leave the cloud: revoke this joined machine's credential at the hub
     /// with the credential itself (`tailscale logout`), then remove

@@ -2,7 +2,7 @@
 // The map of what a chat's display does wrong, or plausibly can, and what it should do instead
 // (sim/README.md "The map").
 //
-// Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note
+// Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note
 // what expected behaviours are for all."
 //
 // Each entry is one case: what happens, what has gone (or can go) wrong, the expected behaviour, the
@@ -379,7 +379,7 @@ export const MAP: MapEntry[] = [
     id: "command-leaves-line-under-note",
     when: "A command runs on the live line; an earlier task's end is noted under its run; Claude Code then moves the command to the background, and the turn wraps up with a reply streaming over the card.",
     wrong:
-      'The command went back into its run above the note, and the run grew a line: every row above the note moved 22 px (coord-tool-burst, +48 s). Leo, 2026-11-22: "the content within neeeds to be fucking settling fucking night instantly without extraneous movement".',
+      'The command went back into its run above the note, and the run grew a line: every row above the note moved 22 px (coord-tool-burst, +48 s). Leo, 2026-11-22: "the content within neeeds to be settling night instantly without extraneous movement".',
     expected:
       "The command the live line named lands in a run under the note, never above it: from the note on, no row above it gains a call, and the reply streams in over the wrap-up card with nothing above it moving.",
     scenario: "stream-under-card",

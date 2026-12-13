@@ -98,7 +98,7 @@ public nonisolated struct TopRowLine: Equatable, Sendable {
 @MainActor
 extension WindowTitlebar {
     /// The top row's line in `window`, from its top edge, under a minimal titlebar with the traffic
-    /// lights showing and the tab bars on top; nil otherwise (the callers keep their own row middle).
+    /// lights showing (or in full screen, ``lightsCenterY(in:content:)``) and the tab bars on top; nil otherwise (the callers keep their own row middle).
     /// The line is where the top row's pills come to rest (``TopRowLine/reached(by:cardTop:scale:)``):
     /// the variant's line when the card can move to it, else the pills' own center. `off` keeps the
     /// lights' line (the look before 2026-11-07); floating panes report the pills' center in their
@@ -133,13 +133,23 @@ extension WindowTitlebar {
     /// The variant's line before the card's limits (``topRowLine(in:look:)``): what the card's top aims for.
     static func targetTopRowLine(in window: NSWindow, look: TopRowLineLook = TopRowLineLook.tunable.value) -> TopRowLine? {
         let settings = DesignSettings.shared
-        guard settings.titlebar == .minimal, settings.tabBarPosition == .top,
-              let lights = trafficLightsFrame(in: window), let content = window.contentView else { return nil }
-        let lightsCenter = content.bounds.maxY - content.convert(lights, from: nil).midY
+        guard settings.titlebar == .minimal, settings.tabBarPosition == .top, let content = window.contentView,
+              let lightsCenter = lightsCenterY(in: window, content: content) else { return nil }
         return TopRowLine.resolve(look, lightsCenterY: lightsCenter,
                                   tabsCenterY: TopRowLine.tabsCenterY(.current, scale: window.backingScaleFactor),
                                   titlebarHeight: Metrics.titlebarHeight,
                                   concentricCardTop: Metrics.floatingPanes ? Metrics.mainPaneGutter : topRowStripCardTop(in: window))
+    }
+
+    /// The traffic lights' center below `content`'s top edge: where they show, or in a full screen window, whose lights
+    /// are in the menu bar strip macOS slides down over it, where macOS centers them in its titlebar
+    /// (``TrafficLightsLine/nativeTitlebarHeight``). The top row is still there in full screen (the band, the sidebar's +,
+    /// the tab pills), so it keeps one line; with none (#37619 keyed the line to the lights) the band and the + sat on the
+    /// row's middle and the card took the gutter, its pills 6 pt under them (the user, 2026-12-07, a Studio Display). Nil
+    /// for a window that is not full screen and shows no lights (borderless, a panel).
+    public static func lightsCenterY(in window: NSWindow, content: NSView) -> CGFloat? {
+        if let lights = trafficLightsFrame(in: window) { return content.bounds.maxY - content.convert(lights, from: nil).midY }
+        return window.styleMask.contains(.fullScreen) ? TrafficLightsLine.nativeTitlebarHeight / 2 : nil
     }
 
     /// The main pane card's top under a minimal titlebar with the tab bars on top: the window's lit rim (``topRowRim(in:)``),

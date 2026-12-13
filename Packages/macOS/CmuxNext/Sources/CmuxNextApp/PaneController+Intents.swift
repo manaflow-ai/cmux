@@ -9,6 +9,7 @@ import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextFocus
 import CmuxNextLayout
+import CmuxNextSettings
 import os
 
 // Tab strip intents -> daemon commands. Local-only state (selection,
@@ -116,9 +117,10 @@ extension PaneController {
     /// terminal opened from the docked agent chat) sends only an explicit
     /// `cwd` and lets the daemon's resolver pick the rest
     /// (NEW-TERMINAL-INHERITS-CWD).
-    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
+    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running program: [String]? = nil, named name: String? = nil,
+                        typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
-                        placementOwner: Bool = false,
+                        placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
         // Placement owns selection in Home: selecting its provisional or real tab here releases
@@ -137,23 +139,22 @@ extension PaneController {
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
         // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
-        if fromSelectedTab, text == nil, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
+        if fromSelectedTab, page == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
+        let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
         guard let connection = daemon.connection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
         let intent = self.workspace?.beginFocusIntent()
-        // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation
-        // that types its own text first keeps the keys where they are.
+        // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
-        // The PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid).
-        let size = newTerminalSize
-        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
+        let size = newTerminalSize // the PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid)
+        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: startCwd, size: size, workspace: workspace, keep: keep))
         if text == nil, page == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
@@ -163,10 +164,16 @@ extension PaneController {
             var made: SurfaceID? // nil: refused, and the keys typed for the tab go with it
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             do {
-                var start = cwd
-                if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
-                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
-                if let text { try await connection.send(created.surface, text: text) }
+                var start = startCwd
+                if let agent, let agentCwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(agentCwd) { start = agentCwd }
+                let target = try await daemon.store.daemonTarget(handle)
+                // `program` (a Cloud v2 chat's machine terminal): the tab's own program, so `text` is never typed into a shell.
+                var ran: SurfaceCreated?
+                if let program, let workspace { ran = try await connection.newTab(running: program, name: name, in: target, workspace: workspace, cwd: start, size: size) }
+                let plain: SurfaceCreated? = ran == nil ? try await connection.newTab(in: target, options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)) : nil
+                guard let created = ran ?? plain else { return nil }; BenchSpans.mark("daemon.newTab.returned")
+                whenMade?(created.surface) // before the text goes and the tab is selected: what its cell needs from its first frame
+                if let text, ran == nil { try await connection.send(created.surface, text: text) }
                 if let page {
                     try await services.newTabTypeAhead.drain(page) { try await connection.send(created.surface, text: $0) }
                 }
@@ -196,7 +203,7 @@ extension PaneController {
         // task-owner: the selected agent's cwd, read while the stand-in shows (#16620)
         let agentCwd = agent.map { agent in
             Task { @MainActor () -> String? in
-                guard let cwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(cwd) else { return nil }
+                guard let cwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(cwd) else { return nil }
                 return cwd
             }
         }
@@ -256,15 +263,7 @@ extension PaneController {
     /// daemon refused the close (tab-spam-race).
     func close(_ ids: [StripTabID]) {
         guard let prepared = prepareClose(ids) else { return }
-        let daemon = daemon
-        let runs = daemon.closeRuns(surfaces: prepared.surfaces, commands: prepared.commands)
-        let userClose = CloseUndoToasts.isUserClose // a refused user close shows RefusedCloseNotice
-        services.registry.track(Task { [services] in
-            let outcome = await daemon.runReportingOutcomes(runs)
-            if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: view.window) }
-            await prepared.finish(outcome.failed, outcome.unknown)
-            return outcome.failed ? "close failed (see the app log)" : nil
-        })
+        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose)
     }
 
     /// The local half of a close of `ids`: app-local tabs and tabs still being
@@ -275,9 +274,8 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
-        var commands: [DaemonService.CloseRun] = []
-        var surfaces: [SurfaceID] = []
-        var keys: [String] = []
+        var commands: [DaemonService.CloseRun] = [], surfaces: [SurfaceID] = [], keys: [String] = []
+        let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
         for id in ids {
             // A mirror's close takes the mirror out; the tab and its page stay in their own pane.
             if isMirror(id) {
@@ -291,11 +289,26 @@ extension PaneController {
             }
             if BenchSpans.measure("closeLocalTab", { services.closeLocalTab(id.rawValue) }) { continue }
             if daemon.cancelCreation(tab: id.rawValue) { services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window); continue }
-            guard let tab = tab(id) else { continue }
+            guard let rawTab = tab(id) else { continue }
+            let tab: TabModel
+            if ProvisionalTab.isProvisional(surface: rawTab.surface) {
+                if let replaced = daemon.store.creations.replacement(ofStandIn: id.rawValue, in: pane),
+                   !ProvisionalTab.isProvisional(surface: replaced.surface) {
+                    tab = replaced
+                } else {
+                    services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window)
+                    if daemon.store.creations.isUnderway(standIn: id.rawValue) {
+                        closeStandInTabWhenCreated(id: id.rawValue, paneHandle: pane.handle, daemon: daemon)
+                    }
+                    continue
+                }
+            } else {
+                tab = rawTab
+            }
             surfaces.append(tab.surface)
             keys.append(tab.id)
             // Built from the records before the intent takes the tabs out of them.
-            let command = daemon.closeCommand(for: tab)
+            let command = daemon.closeCommand(for: tab, closeSizing: closeSizing)
             commands.append((command.label, command.run))
             // Its terminal's only view closes: that session may end it.
             if tab.kind == .remoteTerminal { services.remoteTerminals.viewClosed(tab) }
@@ -326,6 +339,27 @@ extension PaneController {
             for key in keys { services.cache.release(key) }
             if plan.resync { resyncStrip() }
         }
+    }
+
+    /// Closes a stand-in tab that `cancelCreation(tab:)` did not take (for example a provisional workspace's first tab
+    /// when another tab/pane already exists in that workspace): waits for its daemon pane via `daemonTarget` and closes
+    /// the confirmed daemon surface, never sending a stand-in surface to `close-surface` (`PaneNotReady`).
+    private func closeStandInTabWhenCreated(id: String, paneHandle: CmuxNextDaemon.PaneID, daemon: DaemonService) {
+        let store = daemon.store, coordinator = services.machines.reopenCoordinator, closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
+        let closeToken = coordinator.beginClose(on: daemon)
+        services.registry.track(Task { [weak self] in
+            guard let targetPane = try? await store.daemonTarget(paneHandle),
+                  let pane = store.pane(targetPane),
+                  let surface = store.creations.replacement(ofStandIn: id, in: pane)?.surface,
+                  !ProvisionalTab.isProvisional(surface: surface) else {
+                await coordinator.endClose(closeToken, on: daemon, succeeded: false)
+                return nil
+            }
+            let ok = await daemon.run("close-surface tab_kind=stand_in entrypoint=deferred_close") { try await $0.closeTab(surface, closeSizing: closeSizing) }
+            self?.services.cache.release(id)
+            await coordinator.endClose(closeToken, on: daemon, succeeded: ok)
+            return nil
+        })
     }
 
     /// Moves a tab into `target` at `index` (display order), optimistic.
@@ -405,13 +439,13 @@ extension PaneController {
             // Hibernation discards a page; a terminal has none (Restart only once its shell ended).
             // Reload, Mute and Picture in Picture are a page's rows (Chrome's Reload, Mute Site).
             let pageRows: Set<ActionID> = ["hibernateTab", "wakeTab", "neverHibernateSite", "toggleTabAudioMute", "reloadTab", PictureInPictureHandlers.actionID]
-            let entries = registry.contextMenuEntries(for: .tab, removing: kept.union(pageRows).union(TabRestart.hiddenMenuItems(tab)).union(CloudMove.hiddenMenuItems(tab)))
+            let entries = registry.contextMenuEntries(for: .tab, removing: kept.union(pageRows).union(TabRestart.hiddenMenuItems(tab)))
             return registry.makeContextMenu(for: .tab, target: target, entries: entries, arguments: arguments, customize: true, machineID: machineID)
         }
         // A browser tab offers the engine it is not on.
         let other: ActionID = tab.browserEngine == BrowserEngineTag.cef.rawValue ? "browser.openInChromium" : "browser.openInWebKit"
-        // Terminal themes and keep-running do not apply to a page.
-        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.setTheme", "terminal.clearTheme", "terminal.keep", TabRestart.action, CloudMove.action, CloudBringBack.action]))
+        // Keep-running does not apply to a page.
+        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.keep", TabRestart.action]))
         return registry.makeContextMenu(for: .tab, target: target, entries: entries, implied: .browserFocused, arguments: arguments, customize: true, machineID: machineID)
     }
 
@@ -426,15 +460,14 @@ extension PaneController {
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
             if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
-            return menu.themeRows(in: view.themeScope.fullStrength)
+            return (services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) ? menu.namingAgentChatLink() : menu).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
             return registry.makeContextMenu(for: .tabGroup, target: ActionTargetRef(kind: .tabGroup, id: group.rawValue),
                                             entries: TabGroupPinMenu.entries(saved: saved, registry: registry), customize: true).themeRows(in: view.themeScope.fullStrength)
-        case .emptyStrip:
-            // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu).
-            return registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
-                .themeRows(in: view.themeScope.fullStrength)
+        case .emptyStrip: // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu), with the address bar's layout row.
+            let menu = registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
+            return SearchBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
         case .newTabButton:
             // The engine menu predicts a Chromium tab (ChromiumWarmup).
             services.chromiumWarmup.chromiumLikely(.newTabMenu)

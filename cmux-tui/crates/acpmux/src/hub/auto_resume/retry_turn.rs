@@ -58,8 +58,15 @@ fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
+/// Busy passes once the turn ends, so it says `retryable`: a delivery the outbox carries
+/// (`server/outbox.rs` `next`) is tried again on its back-off instead of failing as a refusal.
+/// Without it a helper's report to a Chief mid-turn bounced to the dead letters (2026-12-07,
+/// delivery 01a25009-3d51 to `chief`: `retry.busy`).
 pub(crate) fn busy() -> RpcError {
-    refused("retry.busy", "a turn runs or is about to start in this chat; retry once it ends")
+    // retry-prompt-ok: an RPC refusal marked retryable: the outbox retries it on its back-off, no person sees it
+    let why = "a turn runs or is about to start in this chat; retry once it ends";
+    RpcError::invalid_params(format!("retry.busy: {why}"))
+        .with_data(json!({"reason": "retry.busy", "retryable": true}))
 }
 
 /// The account's rate limit holds the chat (`rate_hold.rs`): a retry now would be refused the same
@@ -68,6 +75,7 @@ pub(crate) fn busy() -> RpcError {
 fn rate_limited(until: u64) -> RpcError {
     let at = crate::hub::rate_hold::until_line(until);
     let why =
+        // retry-prompt-ok: names the RPC reason code; the text says the chat goes on by itself at the reset
         format!("retry.rate_limited: {at}: the chat goes on by itself at the reset; Stop parks it");
     RpcError::invalid_params(why).with_data(json!({"reason": "retry.rate_limited", "until": until}))
 }
@@ -261,6 +269,7 @@ impl Hub {
                     "control": by.control.as_str(),
                     "trustGate": by.trust_gate,
                     "fullAccessDevice": by.full_access_device.clone(),
+                    "phoneAsApp": self.phone_record(by.control, by.full_access_device.as_deref()),
                     "from": by.from.clone(),
                     "person": by.person,
                     "why": "manual",
@@ -368,11 +377,9 @@ impl Hub {
         subagent: Option<&str>,
     ) -> Result<Value, RpcError> {
         self.receiver_check(caller, target).await?;
-        let web = Self::web_turn(caller) || Self::web_turn(target);
-        let control = if web { Control::Web } else { Control::Local };
+        let (control, full_access_device) = self.family_control(caller, target);
         let from = Some(caller.id.clone());
-        let by =
-            RetryBy { control, trust_gate: false, full_access_device: None, from, person: false };
+        let by = RetryBy { control, trust_gate: false, full_access_device, from, person: false };
         self.retry(target, subagent, by).await
     }
 
@@ -387,7 +394,8 @@ impl Hub {
     ///   sent the whole context once a minute (2026-11-18).
     /// - Taken back: its waiting continuation runs now, compacted first past the line, with what
     ///   queued. With none waiting the hold ends: what queued goes on as the next turn, carrying
-    ///   the continuation's words, else this retry runs as on any chat.
+    ///   the continuation's words unless it was refused unsent ("the queue"), else this retry
+    ///   runs as on any chat.
     /// - Held: refused until the reset, whoever asks.
     pub(in crate::hub) fn retry_rate_gate(
         &self,
@@ -403,8 +411,10 @@ impl Hub {
             Some(Unparked::Continues(cut_turn)) => {
                 return Ok(Some(answer(format!("{cut_turn} (rate-limit continuation)"), None)));
             }
-            Some(Unparked::Queue) => {
-                return Ok(Some(answer("the queue (rate-limit continuation)".into(), None)));
+            Some(Unparked::Queue { words }) => {
+                // Without the words of a continuation refused unsent (`rate_hold.rs`).
+                let what = if words { "the queue (rate-limit continuation)" } else { "the queue" };
+                return Ok(Some(answer(what.into(), None)));
             }
             Some(Unparked::Released) | None => {}
         }

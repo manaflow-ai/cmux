@@ -36,10 +36,20 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
 def load(name: str, file: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts/ci" / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name, never by path: one module object per file, whichever test loads it first
+    # (tests/test_script_module_loads.py).
+    script = os.fspath(ROOT / "scripts/ci" / file)
+    sys.path.insert(0, os.path.dirname(script))
+    name = os.path.basename(script)[:-3]
+    if "-" not in name:
+        return importlib.import_module(name)
+    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
+    if canon not in sys.modules:
+        spec = importlib.util.spec_from_file_location(canon, script)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[canon] = module
+        spec.loader.exec_module(module)
+    return sys.modules[canon]
 
 
 coalesce = load("web_coalesce", "web_coalesce.py")
@@ -683,8 +693,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("web-lint", self.lint["jobs"])
         self.assertEqual(self.lint["concurrency"]["group"], "cmux-next-web-lint-${{ github.sha }}")
         self.assertNotIn("web-lint", self.web["jobs"])
-        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint needs `coalesce` only.
-        self.assertEqual(self.lint["jobs"]["web-lint"].get("needs"), "coalesce")
+        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint waits on `coalesce` and on
+        # nothing else but the ci-infra-overlay call its "Lay ci-stable scripts/ci" step downloads from (#78543,
+        # RFD 0284 step 2).
+        self.assertEqual(self.lint["jobs"]["web-lint"].get("needs"), ["ci-infra-overlay", "coalesce"])
+        self.assertEqual(self.lint["jobs"]["ci-infra-overlay"].get("uses"), "./.github/workflows/ci-infra-overlay.yml")
 
     def test_every_push_typechecks_the_whole_webviews_tree(self):
         # cmux#49052 (2026-11-22): a rename elsewhere broke webviews' types, and the range lint skips webviews on a

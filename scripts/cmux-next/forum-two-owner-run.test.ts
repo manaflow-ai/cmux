@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { wakeOnPaused } from "./forum-two-owner-run.ts";
+import { EXEC_BUSY_WAITS_MS, wakeOnPaused } from "./forum-two-owner-run.ts";
 
 const ok = { code: 0, stdout: "", stderr: "" };
 
@@ -37,5 +37,27 @@ describe("signInRetryDelayMs (Stack sign-in 429, job 142442882203)", () => {
   test("no Retry-After backs off 2, 4, 8 s up to 30 s", () => {
     expect([1, 2, 3, 6].map((n) => signInRetryDelayMs(n, null))).toEqual([2000, 4000, 8000, 30_000]);
     expect(signInRetryDelayMs(2, "Wed, 21 Oct 2015 07:28:00 GMT")).toBe(4000);
+  });
+});
+
+describe("wakeOnPaused on a busy host (run 46613600341)", () => {
+  const busy = () => new Error('exec: HTTP 503 "vm_unavailable" (overloaded)');
+  test("503 vm_unavailable waits and asks again, with no wake", async () => {
+    let calls = 0, wakes = 0; const slept: number[] = [];
+    const exec = wakeOnPaused(async () => { if (++calls < 3) throw busy(); return ok; }, async () => { wakes++; }, () => {}, async (ms) => { slept.push(ms); });
+    expect(await exec("true")).toEqual(ok);
+    expect([calls, wakes, slept]).toEqual([3, 0, [5000, 10000]]);
+  });
+  test("a host busy past every wait fails the step", async () => {
+    let calls = 0;
+    const exec = wakeOnPaused(async () => { calls++; throw busy(); }, async () => {}, () => {}, async () => {});
+    await expect(exec("true")).rejects.toThrow("vm_unavailable");
+    expect(calls).toBe(EXEC_BUSY_WAITS_MS.length + 1);
+  });
+  test("other 503s still fail at once", async () => {
+    let calls = 0;
+    const exec = wakeOnPaused(async () => { calls++; throw new Error("exec: HTTP 503 upstream"); }, async () => {}, () => {}, async () => {});
+    await expect(exec("true")).rejects.toThrow("upstream");
+    expect(calls).toBe(1);
   });
 });
