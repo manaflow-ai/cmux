@@ -103,13 +103,13 @@ import Testing
         print("add-device-join-line-shots: wrote \(out.path)")
     }
 
-    /// The default card (the pair code, no ssh) signed in and signed out, and Advanced open on the ssh
-    /// way: `Packages/macOS/CmuxNext/.build/add-device-default-shots.png`. When run with
+    /// The default card (the pair code, no ssh) signed in and signed out, and Connect over SSH open on
+    /// the ssh way: `Packages/macOS/CmuxNext/.build/add-device-default-shots.png`. When run with
     /// `FAST_CHECKS_OUT` set, the sheet is copied there too, so a fleet run returns it.
     @Test func theDefaultCardAndAdvancedRenderToTheContactSheet() async throws {
         _ = NSApplication.shared
         var shots: [(String, NSImage)] = []
-        for state in ["signed in: pair code", "signed out: one line", "Advanced: add over SSH"] {
+        for state in ["signed in: pair code", "signed out: one line", "Connect over SSH"] {
             let fake = MachineJoinLineFlowTests.Fake()
             let devices = AddDeviceFlowTests.Fake()
             var services = MachineJoinLineFlowTests.services(devices, fake)
@@ -117,10 +117,16 @@ import Testing
             let model = fake.deviceModel(services)
             await model.begin()
             #expect(model.way == .joinLine, "\(state): opens on the no-ssh way")
-            if state.hasPrefix("Advanced") { model.toggleAdvanced() }
-            let view = AddDeviceView(model: model)
+            #expect(Self.identifiers(AddDeviceView(model: model)).contains("cmux.addDevice.row.connectSSH"),
+                    "\(state): the ssh way is in reach")
+            let view = try state == "Connect over SSH"
+                ? AddDeviceFlowTests.open("cmux.addDevice.row.connectSSH", of: model)
+                : AddDeviceView(model: model)
             #expect(!Self.hostsSwiftUI(view), "\(state) hosts SwiftUI")
-            #expect(Self.identifiers(view).contains("cmux.addDevice.advanced"), "\(state): Advanced is in reach")
+            if state == "Connect over SSH" {
+                #expect(Self.identifiers(view).contains("cmux.addDevice.add.studio"),
+                        "\(state): lists the network's computers")
+            }
             let image = try AddMachineShotsTests.render(view)
             #expect(image.size.width >= 400, "\(state) is \(image.size.width) pt wide")
             shots.append((state, image))
@@ -137,21 +143,21 @@ import Testing
         print("add-device-default-shots: wrote \(out.path)")
     }
 
-    /// The Advanced triangle is one control: a click on it opens the ssh way, another closes it.
-    @Test func theAdvancedDisclosureOpensTheSSHWay() async throws {
+    /// The Connect over SSH row opens the ssh way (as the web sheet's row does), and Back closes it.
+    @Test func theConnectOverSSHRowOpensTheSSHWay() async throws {
         let fake = MachineJoinLineFlowTests.Fake()
         let devices = AddDeviceFlowTests.Fake()
         let model = fake.deviceModel(MachineJoinLineFlowTests.services(devices, fake))
         await model.begin()
-        let toggle = try #require(Self.find(AddDeviceView(model: model), id: "cmux.addDevice.advanced") as? NSButton)
-        toggle.performClick(nil)
+        let open = try AddDeviceFlowTests.open("cmux.addDevice.row.connectSSH", of: model)
         #expect(model.way == .network)
-        let open = AddDeviceView(model: model)
+        #expect(model.screen == .network)
+        #expect(devices.byName == 0, "the row opens the list; it does not jump to a blank name")
         #expect(Self.identifiers(open).contains("cmux.addDevice.add.studio"), "the ssh way lists the network's computers")
-        let again = try #require(Self.find(open, id: "cmux.addDevice.advanced") as? NSButton)
-        #expect(again.state == .on)
-        again.performClick(nil)
+        let back = try #require(Self.find(open, id: "cmux.addDevice.button.back") as? NSButton)
+        back.performClick(nil)
         #expect(model.way == .joinLine)
+        #expect(model.screen == .home)
         model.closeCard()
     }
 
@@ -163,7 +169,10 @@ import Testing
         services.copyConcealed = { concealed.append($0) }
         let model = fake.deviceModel(services)
         await model.begin(way: .joinLine)
-        #expect(Self.identifiers(AddDeviceView(model: model)).contains("cmux.addDevice.joinLine.name"))
+        let before = Self.identifiers(AddDeviceView(model: model))
+        #expect(before.contains("cmux.addDevice.setupLine"), "before a line is made the root shows the setup line")
+        #expect(before.contains("cmux.addDevice.button.copyLine"))
+        #expect(!before.contains("cmux.addDevice.joinLine.line"), "no join line is shown before one is made")
         await model.joinLine?.mint()
         let view = AddDeviceView(model: model)
         let ids = Self.identifiers(view)
@@ -179,11 +188,16 @@ import Testing
         let fake = AddDeviceFlowTests.Fake()
         let model = AddDeviceModel(services: fake.services())
         await model.begin()
-        let view = AddDeviceView(model: model)
+        let home = Self.identifiers(AddDeviceView(model: model))
+        #expect(home.contains("cmux.addDevice.row.enterCode"))
+        #expect(home.contains("cmux.addDevice.row.installNewDevice"))
+        #expect(home.contains("cmux.addDevice.row.connectSSH"))
+        #expect(home.contains("cmux.addDevice.header.close"))
+        let view = try AddDeviceFlowTests.open("cmux.addDevice.row.connectSSH", of: model)
         let ids = Self.identifiers(view)
-        #expect(ids.contains("cmux.addDevice.way"))
         #expect(ids.contains("cmux.addDevice.add.studio"))
-        #expect(ids.contains("cmux.addDevice.button.cancel"))
+        #expect(ids.contains("cmux.addDevice.button.back"))
+        #expect(ids.contains("cmux.addDevice.header.close"))
         let add = try #require(Self.find(view, id: "cmux.addDevice.add.studio") as? NSButton)
         add.performClick(nil)
         #expect(fake.added.map(\.0) == ["studio.tail1234.ts.net"], "the row's Add runs the same perform as the model")
