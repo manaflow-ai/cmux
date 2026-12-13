@@ -14,6 +14,8 @@ struct Fake {
     opens_after: Option<usize>,
     reads: AtomicUsize,
     write_error: Option<WriteError>,
+    /// Bluetooth turned off after the start.
+    off: bool,
     log: Mutex<Vec<String>>,
 }
 
@@ -54,6 +56,10 @@ impl Backend for Fake {
     fn sleep(&self, duration: Duration) {
         self.log.lock().unwrap().push(format!("sleep {}", duration.as_millis()));
     }
+
+    fn powered(&self) -> bool {
+        !self.off
+    }
 }
 
 fn code(result: Result<Value, Failure>) -> &'static str {
@@ -86,6 +92,24 @@ fn start_refusals_carry_the_swift_codes() {
     let failure =
         Session::default().handle(&fake, &json!({"op": "start", "record": "01"})).unwrap_err();
     assert_eq!(failure.message(), "Bluetooth permission is not granted to cmux Computer Use");
+}
+
+/// Regression (2026-12-13): Bluetooth turned off after a start answered "started" forever, so the
+/// app said Pair instead of Turn on Bluetooth and never republished the record once it came back.
+#[test]
+fn bluetooth_turned_off_after_a_start_starts_again() {
+    let mut fake = Fake::default();
+    let mut session = Session::default();
+    let request = json!({"op": "start", "record": "01"});
+    assert!(session.handle(&fake, &request).is_ok());
+    fake.off = true;
+    fake.start_error = Some(StartError::PoweredOff);
+    assert_eq!(code(session.handle(&fake, &request)), "bluetooth_off");
+    fake.off = false;
+    fake.start_error = None;
+    assert!(session.handle(&fake, &request).is_ok());
+    assert!(session.handle(&fake, &request).is_ok());
+    assert_eq!(fake.log(), vec!["start 1", "start 1", "start 1"]);
 }
 
 #[test]

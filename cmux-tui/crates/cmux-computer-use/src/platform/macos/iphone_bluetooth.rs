@@ -253,7 +253,9 @@ impl MacBluetooth {
     fn drop_manager(&self) {
         let state = Arc::clone(&self.state);
         let _ = self.queue.sync(move || {
-            lock(&state).manager = None;
+            // Released after the lock: the manager's blocks lock the state too.
+            let old = lock(&state).manager.take();
+            drop(old);
         });
     }
 
@@ -456,6 +458,10 @@ impl Backend for MacBluetooth {
                 Ok(())
             })
             .unwrap_or(Err(StartError::Unavailable))
+    }
+
+    fn powered(&self) -> bool {
+        self.manager_state() == STATE_POWERED_ON
     }
 
     fn connect(&self, address: &str) {

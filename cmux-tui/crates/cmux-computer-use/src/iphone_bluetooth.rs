@@ -260,6 +260,11 @@ pub trait Backend: Send + Sync {
     fn is_connected(&self) -> bool;
     /// Writes one report (HIDP header included) to the interrupt channel.
     fn write(&self, report: &[u8]) -> Result<(), WriteError>;
+    /// Whether the started manager is still powered on (Bluetooth turned off after a start
+    /// answers false, so the next start runs again and says so).
+    fn powered(&self) -> bool {
+        true
+    }
     /// Waits between reports of one gesture and while a connect settles.
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration);
@@ -277,6 +282,11 @@ impl Session {
     pub fn handle(&mut self, backend: &dyn Backend, request: &Value) -> Result<Value, Failure> {
         match Request::parse(request)? {
             Request::Start { record } => {
+                if self.started && !backend.powered() {
+                    // Turned off since the start: start again, so the refusal says Bluetooth is
+                    // off and the record is published anew once it is back on.
+                    self.started = false;
+                }
                 if !self.started {
                     backend.start(&record).map_err(|error| match error {
                         StartError::Unavailable => Failure::Unavailable,
