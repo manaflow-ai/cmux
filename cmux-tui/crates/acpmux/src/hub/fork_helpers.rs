@@ -142,6 +142,6 @@ pub(super) fn with_part(
     parts
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_helpers_tests.rs"]
 mod fork_helpers_tests;
