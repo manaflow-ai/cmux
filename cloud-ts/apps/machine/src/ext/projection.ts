@@ -1412,16 +1412,10 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     server.stop();
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
-  // Overlap the initial root listing, system git config, and kernel mounts (mounts only touch `tree.root`'s attributes,
-  // never its children). A computer that does not answer still fails the start in words and cleans up the mounts.
-  // Shown again: the agent may not have its control identity or link yet, and the computer may be away now; mount
-  // at once so `folder.ready()` never stalls on startup, and reads answer once the computer is reachable.
-  let rootFailed = false;
-  const rootReady = o.again
-    ? null
-    : tree.children(tree.root).catch(() => {
-        rootFailed = true;
-      });
+  // Start the initial root listing before the mounts so it warms the tree in parallel. The mount and system git config
+  // are enough to make the cwd usable, so the listing stays in the background and a slow computer never delays the
+  // first prompt. Shown again has no link to warm yet and starts reading once the computer is reachable.
+  const rootReady = o.again ? null : tree.children(tree.root).catch(() => {});
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these settings
   // it compares what does carry over (size and modified time), so `git status` reads no file, and commits never repack.
@@ -1444,8 +1438,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     await fail("mounting the chat's folder", ov.out);
   }
   destMounted = true;
-  await Promise.all([rootReady, gitConfig]);
-  if (rootFailed) await fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`);
+  await gitConfig;
   mounted.set(b.id, { server, tree, dest, lower, transport, execRoot: runRoot });
   // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
   try {
@@ -1561,18 +1554,62 @@ export function projectionRecords(home: string): MachineFolderProjectRequest[] {
  * chat folder is gone is left alone; one that cannot be shown again says so in the log and the others still are.
  */
 export async function showAgain(api: MachineApi, project: (b: MachineFolderProjectRequest) => Promise<unknown> = (b) => projectFolder(b, api, undefined, { again: true }), log: (line: string) => void = console.error): Promise<number> {
-  let shown = 0;
+  const results = await Promise.all(
+    projectionRecords(api.home).map(async (b) => {
+      if (mounted.has(b.id)) return 0;
+      if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) return 0;
+      try {
+        await project(b);
+        return 1;
+      } catch (e) {
+        log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
+        return 0;
+      }
+    }),
+  );
+  return results.reduce((shown, result) => shown + result, 0);
+}
+
+type ProjectionRemounts = {
+  ready(sessionId: string): Promise<void>;
+};
+
+/** Starts recorded remounts and exposes only the promise needed by each owning session. */
+export function startProjectionRemounts(
+  api: MachineApi,
+  project: (b: MachineFolderProjectRequest) => Promise<unknown> = (b) => projectFolder(b, api, undefined, { again: true }),
+): ProjectionRemounts {
+  const pending = new Map<string, Promise<void>>();
+  const finish = new Map<string, () => void>();
   for (const b of projectionRecords(api.home)) {
-    if (mounted.has(b.id)) continue;
-    if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) continue;
-    try {
-      await project(b);
-      shown++;
-    } catch (e) {
-      log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
-    }
+    let resolve!: () => void;
+    pending.set(
+      b.sessionId,
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    finish.set(b.sessionId, resolve);
   }
-  return shown;
+  void showAgain(
+    api,
+    async (b) => {
+      try {
+        return await project(b);
+      } finally {
+        finish.get(b.sessionId)?.();
+        finish.delete(b.sessionId);
+      }
+    },
+  )
+    .catch(() => 0)
+    .finally(() => {
+      for (const resolve of finish.values()) resolve();
+      finish.clear();
+    });
+  return {
+    ready: (sessionId) => pending.get(sessionId) ?? Promise.resolve(),
+  };
 }
 
 export async function unprojectAll() {
