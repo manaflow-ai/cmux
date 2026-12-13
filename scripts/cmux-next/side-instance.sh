@@ -319,9 +319,19 @@ clear_state() {
     path="$HOME/Library/Application Support/cmux-next/helper/$helper"
     if [[ -e "$path" ]]; then rm -rf "${path:?}"; fi
   fi
-  while IFS= read -r path; do
-    if [[ -e "$path" ]]; then rm -rf "$path"; fi
-  done < <(identity_roots "$bundle" "$key"; identity_chief_extra "$bundle" "$key")
+  # Under HOME and, when HOME is not the account's (a fleet step), the account's home as well: the app's Foundation
+  # home follows CFFIXED_USER_HOME, never HOME, so a copy launched from a step keeps its data (and a token store a
+  # driver staged for it) under the account's home.
+  local base homes=("$HOME") account
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+  if [[ -n "$account" && "$(cd "$account" 2>/dev/null && pwd -P)" != "$(cd "$HOME" 2>/dev/null && pwd -P)" ]]; then
+    homes+=("$account")
+  fi
+  for base in "${homes[@]}"; do
+    while IFS= read -r path; do
+      if [[ -e "$path" ]]; then rm -rf "$path"; fi
+    done < <(HOME="$base"; identity_roots "$bundle" "$key"; identity_chief_extra "$bundle" "$key")
+  done
 }
 
 # BUNDLE KEY: every data root one identity of a copy keeps, one per line, in a fixed order (two identities' lists

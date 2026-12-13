@@ -277,6 +277,18 @@ class CloudFirstSendTest(unittest.TestCase):
                 self.assertEqual(shown, [["Folder", "<seed>/other/<target-name>"]])
             elif case == "unrelated path":
                 self.assertEqual(shown, [["Folder"], ["<target>"]])
+            # Runs 49061035355 and 49076594830 drew no Folder button at all after the pick and folder_shown kept
+            # only one unrelated path: the miss keeps every row the composer read, paths and account words out.
+            outline = folder / "outline-folder-miss.txt"
+            if status == 1:
+                self.assertEqual(receipt["steps"][-1].get("outline"), "outline-folder-miss.txt")
+                rows = outline.read_text().splitlines()
+                self.assertIn("AXButton | Folder", "\n".join(rows))
+                self.assertTrue(any(row.startswith("AXTextArea | Type a question") for row in rows))
+                self.assertNotIn(str(folder), outline.read_text())
+                self.assertNotIn("private account", outline.read_text())
+            else:
+                self.assertFalse(outline.exists())
             self.assertNotIn(str(folder), json.dumps(receipt))
             self.assertNotIn("private account", json.dumps(receipt))
             return
@@ -579,6 +591,52 @@ class ReadTest(unittest.TestCase):
         self.assertIn('cp "$CMUX_SIDE_ROOT/$name/app-health.json" "$out/app-health.json"', script)
         self.assertIn('status=3', script)
         self.assertLess(script.index("grep -c 'models\\.empty'"), script.index("cloud-mvp-nightly-readback.py run"))
+
+
+class CleanupTest(unittest.TestCase):
+    """Runs 49036782935, 49061035355 and 49076594830 each ended "CMR FAIL rig: isolated copy cleanup failed": the copy's
+    daemon kept writing under side/state/.../cmux-next/builds after `side stop`, so one rm -rf answered "Directory not
+    empty" and every signed run exited 3, the rig's, over whatever the product step said."""
+
+    def remove_work(self):
+        import re
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        match = re.search(r"^remove_work\(\) \{\n.*?^\}\n", script, re.M | re.S)
+        self.assertIsNotNone(match, "the readback has no remove_work() for its own work folder")
+        return match.group(0)
+
+    def test_cleanup_removes_the_work_folder_through_remove_work(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('remove_work "$work" || cleanup_status=1', script)
+        self.assertNotIn('rm -rf "$work" || cleanup_status=1', script)
+
+    def test_a_writer_still_running_from_the_folder_does_not_fail_the_removal(self):
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "cloud-mvp-readback.fixture"
+            builds = work / "side/state/Library/Application Support/cmux-next/builds/copy"
+            builds.mkdir(parents=True)
+            # A stand-in for the copy's daemon: started from inside the work folder, writing until stopped.
+            daemon = work / "side/copy.app/acpmux"
+            daemon.parent.mkdir(parents=True)
+            daemon.write_text('#!/bin/bash\nwhile :; do mkdir -p "$1"; : > "$1/f$RANDOM"; done\n')
+            daemon.chmod(0o755)
+            writer = subprocess.Popen([str(daemon), str(builds)])
+            try:
+                time.sleep(0.3)
+                done = subprocess.run(["bash", "-c", self.remove_work() + 'remove_work "$1"', "_", str(work)],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertFalse(work.exists())
+                writer.wait(timeout=10)
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+
+    def test_the_report_keeps_the_folder_miss_outline(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('"$out"/outline-*.txt', script)
 
 
 class KeychainLocked(unittest.TestCase):

@@ -50,7 +50,8 @@ class RunToCompletion(unittest.TestCase):
         self.assertFalse(conc["cancel-in-progress"])
 
         preflight = self.jobs["tree-preflight"]
-        self.assertEqual(preflight["needs"], ["push-gate", "ci-infra-overlay"])
+        # ci-infra-overlay only while the job lays the artifact; .github/actions/ci-infra-lay needs no job (RFD 0284).
+        self.assertIn(preflight["needs"], (["push-gate", "ci-infra-overlay"], ["push-gate"]))
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", preflight["if"])
         self.assertFalse(any("base-coalesce.yml" in job.get("uses", "") for job in self.jobs.values()))
 
