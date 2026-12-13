@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49111726666",
+  "recorded_at": "2026-12-13T13:05:14Z",
+  "reason": "cmux-tui 26f61b18c2c4 changes the image's cmux-tui (pinned fef61b848e38)",
+  "dry_run": false,
+  "cmux_tui": "26f61b18c2c4d1e8b2067ee8724669dd2b4f23ca",
+  "fixes": [
+    {
+      "sha": "3c4845f4be6f35b08f6e6efcd383df2f42f874f6",
+      "mergedAt": "2026-12-13T04:26:52-08:00",
+      "subject": "cmux-tui spec: cloud.owner.flags joins the normative operation table (spec checks base red) (#82274)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T13:05:14Z",
+    "snapshot_id": "sh-a132c302965547fe8069b36cda72512a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49111726666): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9cc27a7a522073cdda687a659c5b0a7c0ede934a",
+    "image": "cloud-native-auto-26f61b18-49111726666-1",
+    "revision": "ci-49111726666-1",
+    "at": "2026-12-13T13:05:14Z"
+  },
+  "rolled_back": false
+}
