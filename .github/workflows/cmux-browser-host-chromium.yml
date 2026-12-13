@@ -89,7 +89,7 @@ jobs:
       - name: Install Xvfb for the headful tests
         run: |
           set -euo pipefail
-          command -v Xvfb >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
+          command -v Xvfb >/dev/null || { bash scripts/ci/apt-retry.sh -y -q xvfb; }
           command -v Xvfb
 
       - name: Set up pinned Rust
