@@ -373,7 +373,6 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

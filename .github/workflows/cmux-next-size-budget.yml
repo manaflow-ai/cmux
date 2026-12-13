@@ -287,6 +287,15 @@ jobs:
       # The rebuild below runs build-web-bundles.sh, whose wasm step runs cargo on the cmux-tui workspace.
       - name: Add the cmux-tui workspace cargo loads
         run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
+      - name: Lay ci-stable scripts/ci before the published bundle lookup (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the pre-lookup scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The base is a feat-cmux-next commit, so cmux-next-web-bundle-publish.yml has usually
       # published its bundles already (same key, same pinned toolchain): fetch, don't rebuild.
       - name: The base's published web bundles
