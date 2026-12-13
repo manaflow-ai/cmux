@@ -98,3 +98,50 @@ fn one_transcript_write_merges_one_chat() {
     assert_eq!(index.chats().len(), CHATS);
     assert_newest_first(&index);
 }
+
+#[test]
+fn same_millisecond_rewrite_updates_the_cached_chat() {
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let home = tempfile::tempdir().unwrap();
+    let projects = home.path().join("projects");
+    let file = session_file(&projects, 7);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let write = |second, text, nanos| {
+        std::fs::write(&file, format!("{}\n", line(7, second, text))).unwrap();
+        File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_times(
+                FileTimes::new().set_modified(UNIX_EPOCH + Duration::new(1_800_000_000, nanos)),
+            )
+            .unwrap();
+    };
+    write(1, "first", 100_000);
+    let before = cmux_chat_index::FileStamp::of(&std::fs::metadata(&file).unwrap());
+    let mut index = ChatIndex::new(vec![root(&projects)]);
+    index.rescan_all();
+    write(2, "other", 900_000);
+    let after = cmux_chat_index::FileStamp::of(&std::fs::metadata(&file).unwrap());
+    assert_eq!(before.size, after.size);
+    assert_eq!(before.mtime_ms, after.mtime_ms);
+    index.paths_changed(std::slice::from_ref(&file));
+    assert_eq!(index.chats()[0].entry.title.as_deref(), Some("other"));
+    let mut fresh = ChatIndex::new(vec![root(&projects)]);
+    fresh.rescan_all();
+    assert_eq!(index.chats(), fresh.chats());
+}
+
+#[test]
+fn a_cached_stamp_without_submillisecond_time_is_read_again() {
+    use cmux_chat_index::{Change, FileStamp};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let now = FileStamp::of(&file.as_file().metadata().unwrap());
+    let mut old = serde_json::to_value(now).unwrap();
+    old.as_object_mut().unwrap().remove("mtimeNs");
+    let old: FileStamp = serde_json::from_value(old).unwrap();
+    assert!(matches!(Change::between(&old, &now), Change::Rewritten));
+    assert_ne!(old, now, "the kept-entry fast path must refresh an older cache");
+}
