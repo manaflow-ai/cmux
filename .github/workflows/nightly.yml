@@ -8037,6 +8037,11 @@ jobs:
   # Why: 2026-12-03-nightly-next-hedge.md
   # Why: place-nightly-next-hedge.md
   place-nightly-next-hedge:
+    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
+    # job that reads one names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-bot
+      deployment: false
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-build]
     if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.nightly-next-build.result == 'skipped' && needs.pick-nightly-next-signer.result == 'success' && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.hedge_pin != '' && needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
     continue-on-error: true
@@ -9255,6 +9260,11 @@ jobs:
 
   # Why: 2026-11-26-fixit-handoff-1.md
   report-nightly-failure:
+    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
+    # job that reads one names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-bot
+      deployment: false
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews, nightly-next-variant-from-r2]
     # Why: 2026-11-26-report-nightly-failure-2.md
     if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))

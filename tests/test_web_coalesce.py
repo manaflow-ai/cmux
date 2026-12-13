@@ -13,6 +13,8 @@ import inspect
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -634,9 +636,19 @@ class WorkflowTests(unittest.TestCase):
         # a commit that routes the suite only through the bundle inputs is never a candidate.
         step = next(s for s in self.web["jobs"]["web-bisect"]["steps"] if s.get("name") == "Bisect the new webview reds")
         runner = step["env"]["WEB_BISECT_RUNNER"].replace("${{ runner.temp }}", "")
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tree:
             script = step["run"][:step["run"].index("shopt -s nullglob")]  # the copy, not the bisect
-            subprocess.run(["bash", "-euc", script], cwd=ROOT, check=True,
+            # The copy reads the job's laid scripts/ci, and a few of its files live only in cmux-infra's ci-stable
+            # (RFD 0284). A checkout that lays nothing (changed-tests.yml's first attempt: "cp: cannot stat
+            # 'scripts/ci/playwright-install.sh'") lacks them, so the copy runs over a tree with those as stubs.
+            for rel in sorted(set(re.findall(r"scripts/[\w./-]+\.(?:sh|py)", script))):
+                dest = Path(tree, rel)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if (ROOT / rel).is_file():
+                    shutil.copy2(ROOT / rel, dest)
+                else:
+                    dest.write_text("")
+            subprocess.run(["bash", "-euc", script], cwd=tree, check=True,
                            env=dict(os.environ, RUNNER_TEMP=tmp, WEB_BISECT_RUNNER=tmp + runner))
             spec = importlib.util.spec_from_file_location("copied_web_subareas", Path(tmp + runner, "web_subareas.py"))
             copied = importlib.util.module_from_spec(spec)

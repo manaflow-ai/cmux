@@ -813,6 +813,11 @@ jobs:
   # point-x86_64 alone, never on build-aarch64 or point-linux: an aarch64 leg that is slow, cancelled or red no
   # longer holds the roll, and so no longer holds image-roll-settle's verdict on it.
   request-image-roll:
+    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
+    # job that reads one names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-bot
+      deployment: false
     name: request the Cloud VM image roll for this machine build
     needs: [point-x86_64]
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}

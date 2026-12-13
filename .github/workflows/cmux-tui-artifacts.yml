@@ -1903,6 +1903,11 @@ jobs:
       linux_retry_now: true
 
   queued-leg-watch:
+    # Its secrets go through the ci-bot environment (no protection rules, no branch policy): a dispatchable
+    # job that reads one names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-bot
+      deployment: false
     name: watch the build legs for a stalled queue
     # QUEUED_LEG_STALL: GitHub never re-routes a queued job, and a leg queued on a label no runner takes holds
     # `build`, darwin-fallback-plan (it needs build to fail) and publish. On 2026-12-10 the NIGHTLY's
