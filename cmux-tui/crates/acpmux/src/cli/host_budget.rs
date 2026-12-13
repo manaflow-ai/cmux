@@ -10,10 +10,11 @@ pub(crate) fn host_pressure_line(p: &Value) -> Option<String> {
     if let Some(warning) = p.get("warning").and_then(Value::as_str) {
         return Some(warning.to_owned());
     }
-    let limit = p.get("load_limit").and_then(Value::as_f64)?;
-    let load = p.get("load1").and_then(Value::as_f64).map_or("?".into(), |l| format!("{l:.1}"));
+    let limit = p.get("cpu_limit_pct").and_then(Value::as_f64)?;
+    let busy =
+        p.get("cpu_busy_pct").and_then(Value::as_f64).map_or("?".into(), |b| format!("{b:.0}"));
     Some(format!(
-        "within budget: load1 {load} < {limit} ({} {} cores), memory pressure {}",
+        "within budget: CPU {busy}% busy < {limit}% ({} {} cores), memory pressure {}",
         p.get("cores").and_then(Value::as_u64).unwrap_or(0),
         p.get("cores_kind").and_then(Value::as_str).unwrap_or(""),
         p.get("pressure").and_then(Value::as_str).unwrap_or("unknown"),
