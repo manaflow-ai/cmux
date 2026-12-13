@@ -160,15 +160,16 @@ def _write_problem(path: Path) -> str:
 
 def _beside(real: Path) -> list[Path]:
     """What the module at REAL can import from its own directory: every .py, .pyc and .so beside it, every directory
-    beside it (a namespace package), and everything inside its __pycache__ and its packages (cmux#82127 review F1)."""
+    beside it, and everything importable inside each of those directories (cmux#82127 review F1)."""
     found = []
     for path in sorted(real.parent.iterdir()):
         if path == real:
             continue
         if path.is_dir() and not path.is_symlink():
             found.append(path)
-            if path.name == "__pycache__" or (path / "__init__.py").exists():
-                found += sorted(p for p in path.rglob("*") if p.is_dir() or p.suffix in (".py", ".pyc", ".so"))
+            # Every directory: a regular package, __pycache__, or a namespace package (no __init__.py; #82188 F1).
+            found += sorted(p for p in path.rglob("*") if p.is_dir() or p.is_symlink()
+                            or p.suffix in (".py", ".pyc", ".so"))
         elif path.suffix in (".py", ".pyc", ".so") or path.is_symlink():
             found.append(path)
     return found
@@ -259,12 +260,18 @@ def _trust_module():
                 code = compile(data, str(real), "exec", dont_inherit=True)
                 module = types.ModuleType("_review_receipt_trust")
                 module.__file__ = str(real)
-                saved = list(sys.path)
+                # While it runs: no bytecode written beside it, and it is in sys.modules as an import would put it
+                # (#82188 F2); both put back after.
+                saved, saved_bytecode = list(sys.path), sys.dont_write_bytecode
                 sys.path[:] = [str(real.parent), *_stdlib_path()]
+                sys.dont_write_bytecode = True
+                sys.modules[module.__name__] = module
                 try:
                     exec(code, module.__dict__)  # noqa: S102  the verified module, from the bytes just hashed
                 finally:
                     sys.path[:] = saved
+                    sys.dont_write_bytecode = saved_bytecode
+                    sys.modules.pop(module.__name__, None)
                 why = _contract_problem(module)
                 note = f"bot trust: loaded {real} sha256={digest}"
             except Exception as error:  # noqa: BLE001  an unloadable module means no bot trust, never a crash or a pass
