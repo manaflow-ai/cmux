@@ -15,6 +15,7 @@ import { accountIdFor } from "./addAccountDialogModel";
 import { agentDisplayName } from "./agents";
 import { signsInInPlace } from "./localAccountSignIn";
 import { Button } from "../../ui/Button";
+import { Tooltip } from "../../ui/Tooltip";
 
 type Kind = "direct-subscription" | "direct-api-key";
 /** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
@@ -494,26 +495,27 @@ export function AddAccountPanel({
             {choices.map((choice) => {
               const selected = choice.way === way;
               return (
-                <label
-                  key={choice.way}
-                  className="acpmux-add-account-tab"
-                  data-selected={selected ? "" : undefined}
-                  htmlFor={`${group}-${choice.way}`}
-                  title={choice.title}
-                >
-                  <input
-                    id={`${group}-${choice.way}`}
-                    className="acpmux-add-account-sr"
-                    aria-label={choice.title}
-                    type="radio"
-                    name={group}
-                    value={choice.way}
-                    checked={selected}
-                    disabled={pending}
-                    onChange={() => setWay(choice.way)}
-                  />
-                  <span className="acpmux-add-account-tab-label">{inlineTabLabel(choice.way)}</span>
-                </label>
+                <Tooltip label={choice.title}>
+                  <label
+                    key={choice.way}
+                    className="acpmux-add-account-tab"
+                    data-selected={selected ? "" : undefined}
+                    htmlFor={`${group}-${choice.way}`}
+                  >
+                    <input
+                      id={`${group}-${choice.way}`}
+                      className="acpmux-add-account-sr"
+                      aria-label={choice.title}
+                      type="radio"
+                      name={group}
+                      value={choice.way}
+                      checked={selected}
+                      disabled={pending}
+                      onChange={() => setWay(choice.way)}
+                    />
+                    <span className="acpmux-add-account-tab-label">{inlineTabLabel(choice.way)}</span>
+                  </label>
+                </Tooltip>
               );
             })}
           </ChoiceGroup>
