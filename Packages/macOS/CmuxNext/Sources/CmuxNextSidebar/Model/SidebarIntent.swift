@@ -119,18 +119,13 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
 }
 
 extension SidebarIntent {
-    /// Whether the intent can change the sidebar's row structure or layout.
+    /// Whether the direct new-workspace control should mark its daemon reply as user-requested.
     ///
-    /// `SidebarModel.send(_:)` uses this shared classification for direct sidebar
-    /// controls, so every successfully forwarded structural reply keeps the
-    /// user's animation eligibility. Selection, no-op commands, and presentation
-    /// or card actions intentionally remain calm/background intents.
-    var changesSidebarStructure: Bool {
+    /// Other structural intents remain outside this issue's reproduced surface until their
+    /// missing-animation path is observed independently.
+    var marksNewWorkspaceUserIntent: Bool {
         switch self {
-        case .reorder, .move, .reorderGroup, .createGroup, .ungroup, .setGroupPinned,
-             .closeGroup, .toggleCollapse, .close, .setPinned, .newWorkspace,
-             .layout, .dropOnLayoutSection, .toggleLayoutSection:
-            true
+        case .newWorkspace: true
         default:
             false
         }

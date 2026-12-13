@@ -484,14 +484,13 @@ public final class SidebarModel {
     /// Emits an intent to `onIntent`, or applies it locally when unset.
     public func send(_ intent: SidebarIntent) {
         guard let onIntent else {
-            if intent.changesSidebarStructure { noteUserIntent() }
+            if intent.marksNewWorkspaceUserIntent { noteUserIntent() }
             return apply(intent)
         }
         // A remote group (`SidebarSection.wrappedAsHostGroup`) is no document group: its daemon takes the machine's.
         let end = { [sections] (machine: MachineID) in sections.first { $0.id == .machine(machine) }?.documentNodeCount ?? 0 }
-        // Resolve first so rejected remote edits and no-op intents never open a user-intent window.
         guard let resolved = intent.resolvingHostGroup(end: end) else { return }
-        if resolved.changesSidebarStructure { noteUserIntent() }
+        if resolved.marksNewWorkspaceUserIntent { noteUserIntent() }
         onIntent(resolved)
     }
 

@@ -110,28 +110,6 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!Self.rowMotion(in: sidebar.list).isEmpty, "the user's own Move to Top did not move its rows")
     }
 
-    @Test(.enabled("needs an awake display and animations on, or every change snaps anyway") {
-        await SidebarInsertWhileDisplayAsleepTests.animatesHere()
-    })
-    func aDirectSidebarReorderTheUserAskedForStillMoves() throws {
-        let start = Self.sections([1, 2, 3, 4])
-        let model = SidebarModel(sections: start)
-        let (sidebar, window) = Self.sidebar(model, onScreen: true)
-        defer { window.close() }
-        try #require(window.screen != nil)
-        sidebar.list.pointerIsOverList = { _ in false }
-        Motion.reduceMotionOverride = false
-        defer { Motion.reduceMotionOverride = nil }
-
-        model.onIntent = { _ in }
-        let moved = try #require(start[0].workspaces.last?.id)
-        model.send(.reorder([moved], to: DropPosition(section: start[0].id, index: 0)))
-        model.sections = Self.reordered(start, [3, 0, 1, 2])
-        sidebar.renderNow()
-
-        #expect(!Self.rowMotion(in: sidebar.list).isEmpty, "the direct sidebar Move to Top did not move its rows")
-    }
-
     @Test func aChangeNobodyAskedForWaitsWhileThePointerIsOverTheRows() throws {
         let start = Self.sections([1, 2, 3, 4])
         let model = SidebarModel(sections: start)
@@ -188,33 +166,6 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!model.followsUserIntent)
         model.send(.newWorkspace(machine: nil, group: nil))
         #expect(model.followsUserIntent, "a direct sidebar control did not mark its daemon reply as user-requested")
-    }
-
-    @Test func everyStructuralSidebarIntentKeepsItsAnimationEligibility() {
-        let workspace = WorkspaceID("workspace")
-        let group = GroupID("group")
-        let intents: [SidebarIntent] = [
-            .reorder([workspace], to: DropPosition(section: .machine(.local), index: 0)),
-            .move([workspace], toGroup: group),
-            .reorderGroup(group, index: 0),
-            .createGroup(group, name: "Group", color: .palette(.blue), workspaces: [workspace]),
-            .ungroup(group),
-            .setGroupPinned(group, true),
-            .closeGroup(group),
-            .toggleCollapse(.group(group)),
-            .close([workspace]),
-            .setPinned([workspace], true),
-            .newWorkspace(machine: nil, group: nil),
-            .dropOnLayoutSection([workspace], section: LayoutSectionID("layout"), index: 0),
-            .toggleLayoutSection(LayoutSectionID("layout")),
-        ]
-
-        for intent in intents {
-            let model = SidebarModel(sections: Self.sections([1]))
-            model.onIntent = { _ in }
-            model.send(intent)
-            #expect(model.followsUserIntent, "structural intent did not mark its daemon reply: \(intent)")
-        }
     }
 
     @Test func reopeningAnEmptyGroupDoesNotMarkAFollowingChangeAsUserRequested() {
