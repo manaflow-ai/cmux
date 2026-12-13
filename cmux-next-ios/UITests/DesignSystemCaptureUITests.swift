@@ -53,4 +53,31 @@ final class DesignSystemCaptureUITests: UIStateCaptureCase {
         }
         capture(scenes)
     }
+
+    /// The Prompt brand in motion, for a recording (`video`): the cursors blinking as one on the
+    /// Workspaces list, an agent's working cursor after a send, and the + sheet opening.
+    @MainActor
+    func testCursorMotion() {
+        for look in [Look.dark, Look.light] {
+            XCUIDevice.shared.appearance = look.device
+            let list = XCUIApplication()
+            list.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            list.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces"] + Self.brand("prompt")
+            list.launch()
+            C.pause(7)
+            list.terminate()
+            let chat = XCUIApplication()
+            chat.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            chat.launchArguments += ["-cmuxMobile.setupComplete", "YES"] + Self.chat + Self.brand("prompt")
+            chat.launch()
+            C.pause(6)
+            _ = Self.draft(chat)
+            C.pause(1)
+            _ = C.tap(chat.buttons["Send"].firstMatch, "send")
+            C.pause(4)
+            _ = C.tap(chat.buttons["Add"].firstMatch, "+")
+            C.pause(2.5)
+            chat.terminate()
+        }
+    }
 }
