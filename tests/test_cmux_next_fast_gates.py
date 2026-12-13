@@ -181,13 +181,15 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
-            # post holds the App key and a statuses write, so it reads the hosted gate switch (Blacksmith, then the gate
-            # label on attempt 1, Namespace on a re-run) like pr-router's gate jobs, not cmux-linux (cmux#77433; Leo,
-            # 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least").
-            # tests/test_ci_namespace_overflow_read.py holds its exact tail.
+            # post holds the App key and a statuses write, so it runs on owned runners only: the gate label on attempt
+            # 1, else cmux-linux; no overflow switch and no vendor label (cmux#79871 moved it off the hosted gate switch
+            # of cmux#77433). tests/test_ci_namespace_overflow_read.py OWNED_GATE_JOBS holds the same tail.
             if key == "post":
-                self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
-                              "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                runs_on = str(each.get("runs-on"))
+                self.assertTrue(runs_on.endswith("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}"),
+                                runs_on)
+                for vendor in ("CI_GATE_LINUX", "CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-"):
+                    self.assertNotIn(vendor, runs_on)
                 continue
             # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
             # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
@@ -836,13 +838,11 @@ class WorkflowShape(unittest.TestCase):
             repo = root / "repo"
             repo.mkdir()
             git(repo, "init", "-q")
-            for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
-                        "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
-                        "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
-                        "scripts/ci/pr_head_ref.py"):
-                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / rel, repo / rel)
+            # All of scripts/ci, as the dispatch checks out: a hand list here missed ci_process_tree.py.
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (repo / ".github").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / ".github/runners.json", repo / ".github/runners.json")
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -3800,6 +3800,38 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         for mode in ("static-checks", "compile-rust"):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
+
+
+class DispatchPlanUnreadIsNoFork(unittest.TestCase):
+    """cmux#80272 at 7a00b403 (2026-12-12): the dispatch's plan step read the head repo on a spent token, got nothing,
+    took the PR for a fork, and compile (Swift test targets) passed with no test target compiled. resolve refuses a
+    fork head on dispatch already; an unread answer must still compile."""
+
+    def plan(self, gh_body: str) -> dict[str, str]:
+        step = step_named(job(workflow(), "compile-swift-tests")["steps"], "Plan the test targets (dispatch)")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            fake = root / "bin" / "gh"
+            fake.write_text("#!/bin/sh\n" + gh_body + "\n", encoding="utf-8")
+            fake.chmod(0o755)
+            out = root / "out"
+            out.write_text("", encoding="utf-8")
+            env = {"PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", "PR": "80272",
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
+            subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=root, check=True, capture_output=True,
+                           text=True, timeout=60)
+            return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+    def test_an_unread_head_repo_still_compiles(self):
+        got = self.plan('echo "API rate limit exceeded" >&2; exit 1')
+        self.assertNotEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "CmuxNext")  # no file list either: the whole package's test targets
+
+    def test_a_head_in_another_repo_is_a_fork(self):
+        got = self.plan('case "$*" in *head.repo.full_name*) echo someone/cmux ;; *) exit 1 ;; esac')
+        self.assertEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "")
 
 
 if __name__ == "__main__":
