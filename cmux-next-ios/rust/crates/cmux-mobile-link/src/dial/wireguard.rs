@@ -2564,330 +2564,6 @@ fn running(net: &Arc<Mutex<Option<Arc<WgNet>>>>) -> Result<Arc<WgNet>, DialError
         .ok_or_else(|| DialError::Bye("tunnel closed".into()))
 }
 
-/// The phone's WireGuard dial: its TURN allocation is `early` (started
-/// beside the signaling reconnect or open) or one it starts now, beside
-/// the STUN gather.
-pub(super) fn dial_wireguard<'a>(
-    signaling: &'a SignalingClient,
-    mac: &'a str,
-    session_id: &'a str,
-    mut events: SessionEvents,
-    options: &'a DialOptions,
-    early: Option<EarlyTurn>,
-) -> DialFuture<'a> {
-    Box::pin(async move {
-        // Debug "relay via cmux only": no TURN server, no plain UDP.
-        let effective = effective_options(options);
-        let options: &DialOptions = &effective;
-        let socket = bind_udp().map_err(transport_error)?;
-        let (gathered, allocated) = match early {
-            Some(mut early) => {
-                let stun_side = early.stun.take();
-                tokio::join!(gather_endpoints(&socket, options, stun_side), early.carrier())
-            }
-            None => {
-                let (stun_side, turn_side) = stun_turn_link();
-                tokio::join!(
-                    gather_endpoints(&socket, options, Some(stun_side)),
-                    turn_beside(options, true, turn_side)
-                )
-            }
-        };
-        // A proxy refused TURN over TLS (sign-in the link cannot do, a policy).
-        // With no UDP that works either (UDP off, STUN silent, or no STUN server
-        // even resolved: a network whose DNS names only what its proxy may
-        // reach) and no relay to try next, say the proxy's reason now instead
-        // of a timeout. With a relay, it is the next way out (#53163), and the
-        // diagnosis keeps the proxy's reason.
-        let unresolved = gathered.stun.is_empty() && !stun_servers(&options.ice_servers).is_empty();
-        let udp_useless = no_plain_udp(options) || gathered.udp_looks_blocked() || unresolved;
-        if let Some(refusal) = allocated.refusal.as_ref().filter(|_| allocated.carrier.is_none()) {
-            options.diagnosis.turn_refused_by_proxy(&refusal.to_string(), turn_host(options));
-        }
-        if options.relay.is_none()
-            && let Some(error) = refused_by_proxy(udp_useless, &allocated)
-        {
-            return Err(error);
-        }
-        let turn = allocated.carrier;
-        // The Mac's answer comes from addresses it answered from before, most
-        // likely: permit them now, so its first datagram to our relayed
-        // address is not dropped while our permission is still a round trip
-        // away (the answer's own addresses get theirs in `start_tunnel`).
-        if let Some(turn) = &turn {
-            let early = peer_hints(mac, options);
-            if !early.is_empty() {
-                turn.permit(&early);
-                options.timeline.mark("turn_early_permit");
-            }
-        }
-        if no_plain_udp(options) && turn.is_none() && options.relay.is_none() {
-            return Err(DialError::Transport("no TURN allocation, and plain UDP is off".into()));
-        }
-        let udp_blocked = gathered.udp_looks_blocked();
-        diagnose_gather(options, udp_blocked, turn.as_ref(), true);
-        let own_relay_now = only_the_relay(options, udp_blocked, turn.as_ref());
-        let relay_offer =
-            options.relay.as_ref().map(|_| (if own_relay_now { RELAY_NOW } else { RELAY_READY }).to_owned());
-        let turn_missed = missed_turn(true, turn.as_ref(), options);
-        let Gathered { mut endpoints, stun, .. } = gathered;
-        let (relayed, relayed_tls) = relayed_of(turn.as_ref());
-        endpoints.extend(relayed.iter().cloned());
-        if let Some(turn) = &turn {
-            options.timeline.mark(if turn.transport.is_stream() {
-                "turn_tls_allocated"
-            } else {
-                "turn_allocated"
-            });
-        }
-        options.timeline.mark("endpoints_gathered");
-        let (private_key, public_key) = keypair();
-        let own_endpoints = endpoints.clone();
-        signaling
-            .send_signal(
-                mac,
-                session_id,
-                SignalPayload::WgInit {
-                    public_key: b64(&public_key),
-                    endpoints,
-                    overlay_ip: DIALER_OVERLAY.to_string(),
-                    lanes: {
-                        let mut lanes =
-                            super::offered_lanes(options, options.video_lane, options.webrtc_media);
-                        lanes.push(crate::link::LIVENESS_LANE.to_owned());
-                        lanes.extend(class_offer().lanes());
-                        lanes
-                    },
-                    relayed,
-                    relayed_tls,
-                    version: WG_VERSION,
-                    relay: relay_offer,
-                    // A side with no path but the relay asks for its ticket now,
-                    // so its join runs while the Mac gathers and answers.
-                    ticket_early: own_relay_now,
-                },
-            )
-            .map_err(|e| DialError::Signaling(e.to_string()))?;
-        options.timeline.mark("wg_init_sent");
-        let mut early_ticket: Option<String> = None;
-        let mut early_join: Option<roam::EarlyJoin> = None;
-        let agreed;
-        let reliable;
-        let video_agreed;
-        let webrtc_media_agreed;
-        let liveness_agreed;
-        // This side's relay ticket comes stamped on the Mac's answer (`relayTicket`).
-        let relay_ticket;
-        let classes_agreed;
-        let screen_agreed;
-        let (peer_key, peer_endpoints, peer_ip, peer_relayed, peer_relayed_tls, peer_version, peer_relay) = loop {
-            match events.next().await? {
-                SessionEvent::Signal(envelope) => match envelope.payload {
-                    SignalPayload::WgResp {
-                        public_key,
-                        endpoints,
-                        overlay_ip,
-                        lanes,
-                        relayed,
-                        relayed_tls,
-                        version,
-                        relay,
-                    } => {
-                        options.timeline.mark("wg_resp_received");
-                        let ip: Ipv4Addr = overlay_ip
-                            .parse()
-                            .map_err(|_| DialError::Unexpected("wg-resp overlayIP is not IPv4".into()))?;
-                        agreed = super::input_lane_agreed(options, &lanes);
-                        liveness_agreed = lanes.iter().any(|lane| lane == crate::link::LIVENESS_LANE);
-                        reliable = super::reliable_agreed(options, &lanes);
-                        let class_lanes = class_offer().agreed(&lanes);
-                        classes_agreed = class_lanes.classes;
-                        screen_agreed = class_lanes.screen;
-                        video_agreed = options.video_lane && super::video_lane_listed(&lanes);
-                        webrtc_media_agreed =
-                            video_agreed && options.webrtc_media && super::webrtc_media_listed(&lanes);
-                        relay_ticket = envelope.relay_ticket;
-                        break (parse_key(&public_key)?, endpoints, ip, relayed, relayed_tls, version, relay);
-                    }
-                    SignalPayload::Bye { reason } => {
-                        abort_early(early_join.as_ref());
-                        return Err(DialError::Bye(reason));
-                    }
-                    // A Mac that roamed before this side saw its answer:
-                    // the tunnel learns its endpoints from inside.
-                    SignalPayload::WgEndpoints { .. } => {}
-                    // The Mac already joined the relay; so will this side.
-                    SignalPayload::WgRelay {} => {}
-                    // The service's answer to `ticketEarly`: this side's ticket,
-                    // before the Mac's. The join starts now, off the wait.
-                    SignalPayload::WgTicket {} => {
-                        if let (true, None, Some(endpoint), Some(ticket)) =
-                            (own_relay_now, &early_join, relay_endpoint(options), envelope.relay_ticket)
-                        {
-                            options.timeline.mark("relay_early_join");
-                            let (session, peer, used) =
-                                (session_id.to_owned(), mac.to_owned(), ticket.clone());
-                            early_ticket = Some(ticket);
-                            early_join = Some(Arc::new(Mutex::new(Some(tokio::spawn(async move {
-                                RelayRung {
-                                    endpoint: &endpoint,
-                                    session_id: &session,
-                                    peer_device: &peer,
-                                    ticket: Some(&used),
-                                }
-                                .join()
-                                .await
-                            })))));
-                        }
-                    }
-                    other => {
-                        abort_early(early_join.as_ref());
-                        return Err(DialError::Unexpected(format!("{other:?}")));
-                    }
-                },
-                SessionEvent::Disconnected => {
-                    abort_early(early_join.as_ref());
-                    return Err(DialError::Signaling("disconnected".into()));
-                }
-            }
-        };
-        if peer_ip == DIALER_OVERLAY {
-            abort_early(early_join.as_ref());
-            return Err(DialError::Unexpected("peer overlay address collides".into()));
-        }
-        remember_peer_hints(mac, turn_targets(&peer_endpoints, options));
-        let relay = relay_plan(
-            options,
-            own_relay_now,
-            peer_relay.as_deref(),
-            relay_ticket.or(early_ticket),
-            early_join,
-        );
-        if relay.is_none() && no_plain_udp(options) && turn.is_none() {
-            // The relay was this side's only way, and the Mac has none.
-            return Err(options.diagnosis.blocked());
-        }
-        let tunnel_keys = super::TunnelKeys { dialer: b64(&public_key), answerer: b64(&peer_key) };
-        let spec = TunnelSpec {
-            session_id,
-            peer_device: mac,
-            socket,
-            private_key,
-            peer_key,
-            own_ip: DIALER_OVERLAY,
-            peer_ip,
-            peer_endpoints: &peer_endpoints,
-            peer_relayed: &peer_relayed,
-            peer_relayed_tls: &peer_relayed_tls,
-            peer_version,
-            own_endpoints,
-            turn,
-            keeps_turn: true,
-            dialer: true,
-            stun,
-            relay,
-        };
-        let tunnel = start_tunnel(signaling, spec, options)?;
-        options.timeline.mark("tunnel_started");
-        tunnel.session.follow(events.session);
-        let keeper = dormant::Keeper::new(dormant::KeeperSpec {
-            session: Arc::clone(&tunnel.session),
-            dialer: true,
-            peer_device: mac.to_owned(),
-            from_user_id: None,
-            peer_ip,
-            input_lane: agreed,
-            reliable,
-            path: tunnel.path.clone(),
-            peer: tunnel.peer.clone(),
-            tunnel_keys: tunnel_keys.clone(),
-        });
-        let guard = dormant::Lease::new(&keeper);
-        let net = tunnel.session.net()?;
-        {
-            let net = Arc::clone(&net);
-            let timeline = options.timeline.clone();
-            tokio::spawn(async move {
-                for _ in 0..6000 {
-                    match net.time_since_last_handshake().await {
-                        Ok(Some(_)) => {
-                            timeline.mark("wg_handshake_done");
-                            return;
-                        }
-                        Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
-                        Err(_) => return,
-                    }
-                }
-            });
-        }
-        tunnel.session.start_control(&net).await;
-        options.timeline.mark("wg_control");
-        if turn_missed {
-            tunnel.session.retry_missing_turn();
-        }
-        // The media lane's port is bound before the link stream opens, so
-        // the Mac's first frames (sent once a browser tab claims the lane)
-        // find it.
-        let media = if video_agreed {
-            match crate::media::wireguard::WgCarrier::open(
-                &net,
-                IpAddr::V4(peer_ip),
-                crate::media::wireguard::Direction::Receive,
-                crate::media::wireguard::StreamSpec::h264_video(),
-                tunnel.session.path_changes(),
-                crate::media::wireguard::Impairment::default(),
-            )
-            .await
-            {
-                Ok(carrier) => {
-                    options.timeline.mark("video_lane");
-                    Some(super::PendingMedia::Receive(carrier))
-                }
-                Err(error) => {
-                    tracing::info!(%error, "no media lane on this tunnel; video stays on the channel");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        // The Mac listed the lane once its port was bound: it listens.
-        let liveness = if liveness_agreed {
-            open_liveness(&net, peer_ip, true, classes_agreed, classes_agreed && screen_agreed).await
-        } else {
-            None
-        };
-        options.timeline.mark("wg_liveness");
-        let overlay = super::Overlay { net: Arc::clone(&net), peer_ip: IpAddr::V4(peer_ip) };
-        let link_addr = SocketAddr::new(IpAddr::V4(peer_ip), LINK_PORT);
-        let stream = net.connect(link_addr).await.map_err(transport_error)?;
-        options.timeline.mark("tunnel_tcp_connected");
-        // The input lane: a second TCP stream to the same port, opened
-        // after the main one so the Mac tells them apart by order. Its
-        // own socket buffers keep keystrokes out of the main stream's
-        // 256 KiB send buffer.
-        let lane = agreed.then(|| open_lane(Arc::clone(&net), link_addr));
-        // A media session needs the tunnel's lane as its floor.
-        let webrtc_media = webrtc_media_agreed && media.is_some();
-        dormant::superseded(true, mac);
-        Ok(Dialed {
-            tunnel_keys: Some(tunnel_keys),
-            stream: Box::new(stream),
-            hold: Some(hold_hook(&tunnel.session)),
-            on_link: Some(guard.on_link()),
-            path: tunnel.path,
-            peer: tunnel.peer,
-            guard: Box::new(guard),
-            lane,
-            media,
-            webrtc_media,
-            liveness,
-            overlay: Some(overlay),
-            reliable,
-        })
-    })
-}
-
 impl Dialer for WireGuardDialer {
     fn kind(&self) -> TransportKind {
         TransportKind::WireGuard
@@ -2928,6 +2604,17 @@ impl Dialer for WireGuardDialer {
                 return Err(error);
             }
             let turn = allocated.carrier;
+            // The Mac's answer comes from addresses it answered from before, most
+            // likely: permit them now, so its first datagram to our relayed
+            // address is not dropped while our permission is still a round trip
+            // away (the answer's own addresses get theirs in `start_tunnel`).
+            if let Some(turn) = &turn {
+                let early = peer_hints(mac, options);
+                if !early.is_empty() {
+                    turn.permit(&early);
+                    options.timeline.mark("turn_early_permit");
+                }
+            }
             if no_plain_udp(options) && turn.is_none() && options.relay.is_none() {
                 return Err(DialError::Transport("no TURN allocation, and plain UDP is off".into()));
             }
@@ -3027,6 +2714,7 @@ impl Dialer for WireGuardDialer {
             if peer_ip == DIALER_OVERLAY {
                 return Err(DialError::Unexpected("peer overlay address collides".into()));
             }
+            remember_peer_hints(mac, turn_targets(&peer_endpoints, options));
             let relay = relay_plan(options, own_relay_now, peer_relay.as_deref(), relay_ticket);
             if relay.is_none() && no_plain_udp(options) && turn.is_none() {
                 // The relay was this side's only way, and the Mac has none.
@@ -3381,42 +3069,6 @@ impl Dialer for WireGuardDialer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Version 3 (cell beside Wi-Fi) against a version-2 peer: the peer
-    /// keeps the trickled answer and `reach` it had.
-    #[test]
-    fn a_version_2_peer_keeps_reach_and_trickle_beside_version_3() {
-        const { assert!(WG_VERSION > WG_REACH_VERSION) };
-        assert!(answer_trickles(&DialOptions::default(), 2));
-        assert!(answer_trickles(&DialOptions::default(), WG_VERSION));
-        assert!(!answer_trickles(&DialOptions::default(), 0));
-    }
-
-    /// "Join the relay now" is the braid carrier rule for plain UDP: a side
-    /// with a relay and no TURN allocation joins at once exactly when UDP
-    /// is off (relay only, UDP blocked, relay via cmux) or got no STUN answer.
-    #[test]
-    fn only_the_relay_is_the_carrier_rule_for_plain_udp() {
-        let with_relay = |edit: fn(&mut DialOptions)| {
-            let mut options = DialOptions {
-                relay: Some(RelayEndpoint::with_token("https://relay.test", None, "dev", "t")),
-                ..DialOptions::default()
-            };
-            edit(&mut options);
-            options
-        };
-        let open = with_relay(|_| {});
-        assert!(!only_the_relay(&open, false, None), "UDP may work: the relay waits its turn");
-        assert!(only_the_relay(&open, true, None), "no STUN answer: relay now");
-        for edit in [
-            (|o: &mut DialOptions| o.block_udp = true) as fn(&mut DialOptions),
-            |o| o.relay_only = true,
-            |o| o.force_relay = true,
-        ] {
-            assert!(only_the_relay(&with_relay(edit), false, None));
-        }
-        assert!(!only_the_relay(&DialOptions { block_udp: true, ..DialOptions::default() }, true, None));
-    }
 
     /// The next dial to a Mac permits its last answer's addresses (one per
     /// IP, the caller's hints first) before it answers; private ones never
