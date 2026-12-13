@@ -99,6 +99,25 @@ fn slow_start_stops_near_the_product_on_lte() {
     assert!(worst <= first_burst + TARGET, "queue reached {worst:?}");
 }
 
+/// The path of `tests/upload.rs` `an_upload_through_a_shallow_bottleneck_is_paced`:
+/// 20,000 segments a second, a 22 ms round trip, and a router queue of 64
+/// packets, which is 3.2 ms. Slow start may not put more than that queue
+/// holds in the path: what is past it is dropped, some 250 segments in one
+/// burst, and the stack repairs them go-back-N (0.74 s for 4 MiB against
+/// 0.40 s through a deep queue).
+///
+/// Red since the delay window (#54595): each time the window grows, what
+/// it newly lets out leaves at twice the path's rate, so half of it queues.
+#[test]
+fn slow_start_stays_within_a_shallow_queue() {
+    let rate = 20_000.0 * f64::from(SEGMENT);
+    let shallow = Duration::from_micros(3200);
+    let (_, goodput, _, worst) =
+        bottleneck_from_start(rate, Duration::from_millis(22), Duration::from_secs(2));
+    assert!(goodput > 0.9 * rate, "goodput {goodput:.0} of {rate:.0} B/s");
+    assert!(worst <= shallow, "the queue reached {worst:?}; a 64-packet queue holds {shallow:?}");
+}
+
 #[test]
 fn a_fast_short_path_is_not_slowed() {
     // A LAN: 300 Mbit/s, 2 ms.
