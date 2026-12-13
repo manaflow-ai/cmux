@@ -32,7 +32,15 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 
 /** What the overlay needs of an annotation. */
 /** `number`: its marker's number, when the store numbers them (else its place in the list). */
-export type OverlayAnnotation = { id: string; annotation?: string; number?: number };
+export type OverlayAnnotation = {
+  id: string;
+  annotation?: string;
+  number?: number;
+  /** Files on the comment (a store with `attach`). */
+  attachments?: readonly OverlayAttachment[];
+};
+/** A file on a comment: an image's bytes for its thumbnail. */
+export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
 export type OverlayDraft<A extends OverlayAnnotation> = {
@@ -78,6 +86,10 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
+  /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
+  attach?(id: string, files: File[]): Promise<string | undefined>;
+  /** Takes file `attachmentId` off annotation `id`'s comment. */
+  detach?(id: string, attachmentId: string): void;
 };
 
 export type AnnotationLabels = {
@@ -91,6 +103,14 @@ export type AnnotationLabels = {
   delete: string;
   cancel: string;
   save: string;
+  /** The editor's attach button (a store with `attach`). */
+  attach?: string;
+  /** A file chip's ×. */
+  removeAttachment?(name: string): string;
+  /** A chip standing for a file still being read. */
+  reading?: string;
+  /** The Send button's title while a file is still being read. */
+  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
