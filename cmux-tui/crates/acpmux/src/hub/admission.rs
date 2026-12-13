@@ -707,7 +707,7 @@ impl Hub {
             crate::placement::disk_floor(registry.as_deref(), &here.name),
         );
         let reason = super::admission_redirect::considered(
-            &ask,
+            ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
@@ -757,7 +757,7 @@ impl Hub {
             if scaling_up && let Some(result) = result {
                 // Tell the caller now that a machine is being added and its start waits for it.
                 if let Some(waiting) = &ask.waiting {
-                    waiting(waiting_note(over, &ask));
+                    waiting(waiting_note(over, ask));
                 }
                 let joined = wait_for_scale_up(
                     result,
@@ -852,7 +852,7 @@ impl Hub {
             saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| std::env::var(k).ok());
         let moved = admitted.placed.is_some() || admitted.freed.is_some();
         if let Some(over) = verdict.over.as_ref()
-            && chief_exempt(hold_on, busy, &ask, moved)
+            && chief_exempt(hold_on, busy, ask, moved)
         {
             let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
             tracing::info!(
@@ -865,7 +865,7 @@ impl Hub {
             );
         }
         if let Some(over) = verdict.over.as_ref()
-            && holds_saturated(hold_on, busy, &ask, moved)
+            && holds_saturated(hold_on, busy, ask, moved)
         {
             let suggested = peers
                 .as_ref()
@@ -882,7 +882,7 @@ impl Hub {
             return Err(saturated_refusal(over, why, suggested.as_deref(), scaling_up));
         }
         admitted.warning = match (&verdict.over, &peers) {
-            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
+            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, ask, scaling_up)),
             _ => None,
         };
         if let Some(lane) = lane.as_ref().filter(|l| l.over()) {
