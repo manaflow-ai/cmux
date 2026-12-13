@@ -163,8 +163,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_artifact_check.py"
-lane = "manual"
-reason = "Run by hand with python3 when nightly_next_artifact_check.py or the canary and launch-smoke workflows change; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_build_step_bound.py"
@@ -232,7 +231,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_next_launch_smoke.py"
 lane = "manual"
-reason = "Run by hand with python3 when nightly_next_launch_smoke.py or its workflow changes; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_nightly_next_launch_smoke.py"
 
 [[test]]
 path = "tests/test_nightly_next_live_feed_check.py"
@@ -241,7 +240,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_next_network_bounds.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_nightly_next_network_bounds.py yourself after changing the workflow steps it reads."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_nightly_next_network_bounds.py"
 
 [[test]]
 path = "tests/test_nightly_next_notary_full_import.py"
@@ -306,8 +305,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rollback_drill.py"
-lane = "manual"
-reason = "Run by hand after changing nightly-next-rollback-drill.yml, nightly-next-rollback.yml's drill call or scripts/ci/nightly_next_rollback_drill.py: python3 tests/test_nightly_next_rollback_drill.py (no network, no secrets); kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rolling_dmg_identity.py"
