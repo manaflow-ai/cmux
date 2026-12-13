@@ -247,7 +247,15 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             }
             ok(text, structured)
         }
-        Err(e) => refusal(e),
+        // A task id the daemon cannot read (gone, mistyped, another chat's) still says what
+        // run_wait did with it, as before #80327: an agent that gave a bg- id learns it is a
+        // background task and bg_output reads it, not "repo is required".
+        Err(e) => match task_wait {
+            Some((task, _)) => error_result(format!(
+                "{task} is a background task: run_wait read it as bg_output does, which refused: {e:#}"
+            )),
+            None => refusal(e),
+        },
     }
 }
 
