@@ -98,6 +98,15 @@ jobs:
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cef shim compile::ref must be 40 hex"; exit 2; }
+          # The fleet submit carries this run's OIDC token, and the controller pins the step to the token's commit
+          # (RFD 0253): a dispatch compiles the dispatched branch's tip, whatever inputs.ref says. Run 49021682333
+          # was dispatched on feat-cmux-next with ref=a97203453020 (cmux#81243), compiled e9577cca64e0, and posted
+          # success on a97203453020; the shim error it missed failed five NIGHTLY runs. Dispatch on the head's own
+          # branch (gh workflow run ... --ref BRANCH -f ref=HEAD), or this refuses rather than judge another commit.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error title=cef shim compile::dispatched on ${GITHUB_REF_NAME} at ${GITHUB_SHA:0:12}, asked for ${SHA:0:12}: the fleet compiles the run's own commit, so dispatch on the branch whose tip is ${SHA:0:12}"
+            exit 2
+          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! "$client" run --help 2>/dev/null | grep -q -- --detach; then
             # This runner has no client that can detach: take the controller's, sha256-checked against its manifest
