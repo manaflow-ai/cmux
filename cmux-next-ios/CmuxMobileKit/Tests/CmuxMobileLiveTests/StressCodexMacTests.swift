@@ -154,7 +154,8 @@ import Testing
     /// seed the list, its Developer switch and control, the Workspaces volatility bench that measures
     /// the fleet's rows (DEBUG only, #74516), and the launch hooks (`ShellView` since the split layout,
     /// #73971). The chat scroll bench (DEBUG only, #74802) may name it in its comments, and its launch
-    /// hook only on its one line. Nothing that draws a chat, a list row or the Feed is among them.
+    /// hook only on its one line. The rest and chat-open launch benches (DEBUG only, whole file, #81704)
+    /// may name it. Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
@@ -163,13 +164,19 @@ import Testing
         "CmuxMobileModel/DevSwitches/DevSwitch+StressMockAgents.swift": [],
         "CmuxMobileSettings/StressMockSection.swift": [],
         "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
+        // DEBUG-only launch benches that measure the seeded fleet (#81704); see `debugOnlyBenches`.
+        "CmuxMobileShell/RestBench.swift": [],
+        "CmuxMobileShell/ChatOpenBenchLaunch.swift": [],
         // Hooks: only these lines (comment lines are not checked).
-        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
+        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, !waitsForList || StressCodexLink.isListed, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
         // Comments only: the chat scroll bench names the stress Mac's stream in its docs, never in code.
         "CmuxMobileAgentChat/ChatScrollBench.swift": ["(comments only)"],
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
     ]
+    /// Benches let in whole only because none of their code ships: each must open with
+    /// `#if DEBUG` and close with `#endif`, so a release build holds nothing of them.
+    static let debugOnlyBenches = ["CmuxMobileShell/RestBench.swift", "CmuxMobileShell/ChatOpenBenchLaunch.swift"]
     static let stressNames = ["StressCodex", "StressMock", "MockCodex", "HarnessName", "codex-mock", "Codex (mock)", "stress.mockAgents"]
 
     @Test func noGUICodeNamesTheStressPathOrBranchesOnAMockHarness() throws {
@@ -190,6 +197,13 @@ import Testing
                 guard let allowed = Self.stressFiles[relative] else {
                     problems.append("\(relative): names the stress path (\(named.first!.trimmingCharacters(in: .whitespaces)))")
                     continue
+                }
+                if Self.debugOnlyBenches.contains(relative) {
+                    let code = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("//") }
+                    if code.first?.hasPrefix("#if DEBUG") != true || code.last != "#endif" || code.filter({ $0.hasPrefix("#if") }).count != 1
+                        || code.contains(where: { $0.hasPrefix("#else") || $0.hasPrefix("#elseif") }) {
+                        problems.append("\(relative): a bench that names the stress path must be DEBUG only, whole file")
+                    }
                 }
                 guard !allowed.isEmpty else { continue }
                 for line in named where !line.hasPrefix("//") && !line.trimmingCharacters(in: .whitespaces).hasPrefix("//")
