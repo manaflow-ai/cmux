@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Testing
 
@@ -10,12 +11,19 @@ struct SidebarCornerMorphLineTests {
         #expect(handle.isLineVisible)
         #expect(handle.resolvedLineFrame.minY == 0)
 
+        handle.setHovered(true)
+        #expect(handle.glow.state == .hovered)
+
         handle.lineSuppressed = true
         #expect(!handle.isLineVisible)
         #expect(handle.resolvedLineFrame.minY == handle.bounds.height)
+        #expect(handle.glow.state == .rest)
+        #expect(handle.layer?.sublayers?.compactMap { $0 as? WallpaperRimLayer }.first?.suppressed == true)
 
         handle.lineSuppressed = false
         #expect(handle.isLineVisible)
         #expect(handle.resolvedLineFrame.minY == 0)
+        #expect(handle.glow.state == .hovered)
+        #expect(handle.layer?.sublayers?.compactMap { $0 as? WallpaperRimLayer }.first?.suppressed == false)
     }
 }
