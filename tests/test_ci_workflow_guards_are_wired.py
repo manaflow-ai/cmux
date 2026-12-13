@@ -55,6 +55,9 @@ POOL_MANIFEST = re.compile(r"scripts/ci/run-checks-concurrently\.sh --start[^\n]
 # an allowlist that can be appended to without argument is the failure mode
 # this test exists to prevent.
 UNWIRED: set[str] = {
+    # Red at the tip on runner-label reads (goal linux-pickers-gone, the runner-label helper's work): wiring it now
+    # adds a red step. Exit: wire it into ci-guards.yml once tests/test_ci_linux_runs_on_no_variable.py passes.
+    "tests/test_ci_linux_runs_on_no_variable.py",
     # A shell test the registry does not take (it lists .py tests). Exit: wire it into ci-guards.yml or a nightly step.
     "tests/test_ci_nightly_warm_checkout_mirror.sh",
     # Red on feat-cmux-next at 2026-11-23 when #49253 wired the other guards: shard picks now carry an empty entry for
@@ -79,35 +82,15 @@ UNWIRED: set[str] = {
     # 2026-11-18). Pins run_ci_guards.py --affected's per-diff guard step selection; it reads the workflows as data. Run
     # it by hand when scripts/ci/guard_step_inputs.py or run_ci_guards.py changes. Exit: as below.
     "tests/test_guard_step_inputs.py",
-    # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). The pre-push hook refuses a push that adds an unbounded job (prepush-gate.py JOB_BOUNDS_CHECK); it
-    # reads the workflows as data. Run it by hand after changing scripts/ci/workflow_job_bounds.py or
-    # .github/workflow-job-bounds.json.
-    "tests/test_ci_workflow_job_bounds.py",
     # lane = "manual" in tests/test-execution.d/nightly.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
     # 2026-11-18). Checks the nightly health gate's verdicts; it reads nightly-next-health.yml only as data. Run it by
     # hand when nightly_next_health.py or that workflow changes. Exit: as below.
     "tests/test_nightly_next_health.py",
-    # lane = "manual" in tests/test-execution.d/app.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It checks that the app FFI release's Linux control jobs take the nightly lane's reserved label first,
-    # never the bulk route alone; it reads app-ffi-repin.yml and app-ffi-release.yml only as data. Run it by hand when
-    # those workflows change. Exit: as below.
-    "tests/test_app_ffi_release_linux_route.py",
-    # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It checks that a setup-bun step on a route that can reach an owned runner skips the Bun cache off the
-    # Blacksmith layout; it reads every workflow's setup-bun steps only as data. Run it by hand when those workflows
-    # change. Exit: as below.
-    "tests/test_ci_setup_bun_cache_layout.py",
     # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
     # 2026-11-18). It checks that every pool job in rust-workspaces, cmux-next-guards and the cloud VM image bake/roll
     # removes a reused workspace left sparse or broken before checkout; it runs that step on fixture repos and reads the
     # workflows as data. Run it by hand when those workflows change. Exit: as below.
     "tests/test_ci_reused_sparse_checkout.py",
-    # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It checks that every reader of the Linux pools (fast gates' receipt and post, rescue, reconcile,
-    # artifact runner sets) reads the ephemeral-only pools; it reads the workflows and runners.json only as data. Run it
-    # by hand when those readers change. Exit: as below.
-    "tests/test_ci_ephemeral_pool_readers.py",
     # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
     # 2026-11-18). Policy tests of scripts/ci/shed_superseded_runs.py over fixture runs (#47662); it reads
     # ci-shed-superseded-runs.yml only as data. Run it by hand when the script or that workflow changes. Exit: as below.
@@ -124,20 +107,6 @@ UNWIRED: set[str] = {
     # 2026-11-18). It pins scripts/cmux-next/check-single-host-fallbacks.py, which the pre-push gate runs strictly and
     # CI runs with --advisory; it reads the workflows only as that script's data. Exit: as below.
     "tests/test_ci_single_host_fallbacks.py",
-    # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It checks that every runs-on label, runners.json member and runner-label constant maps to one
-    # provider in tests/ci_label_providers.json; it reads the workflows only as data. Run it by hand after adding a
-    # runner label or moving a provider. Exit: as below.
-    "tests/test_ci_label_has_provider.py",
-    # lane = "manual" in tests/test-execution.d/other.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It pins scripts/install-axe-ci.sh's sha256 refusal and reads ios-e2e.yml only to check it calls that
-    # script, not the Homebrew tap. Run it by hand when either changes. Exit: as below.
-    "tests/test_install_axe_ci.py",
-    # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It evaluates every PR- and merge-queue-reachable runs-on, runner input and env against the reserved
-    # cmux-gcp-nightly(-jit)-x64 labels. Run it by hand when a PR-triggered or reusable workflow's runner changes. Exit:
-    # as below.
-    "tests/test_ci_nightly_labels_reserved.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, lifted 2026-11-18). It checks pool reads against
     # .github/runners.json and that copy against main's; run it by hand when a pool read or the pools change. Exit: as
     # below.
@@ -147,8 +116,6 @@ UNWIRED: set[str] = {
     # function in its if (tree-owner-wait, runs 44818589673, 44834489171), and a fleet-reachable job sources
     # ensure-gh-attestation.sh before `gh attestation` (#48350). Run them by hand when a job's needs/if or a gh
     # attestation step changes. Exit: as below.
-    "tests/test_ci_needs_skip_propagation.py",
-    "tests/test_ci_gh_attestation_has_gh.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, lifted 2026-11-18). It reads workflows and
     # scripts only as data: which callers read reload.sh's App path after --build-only without --keep-app. Run it after
     # adding such a caller. Exit: as below.
@@ -167,20 +134,15 @@ UNWIRED: set[str] = {
     # scripts/ci/fast-check-inputs.json); run it by hand when fast_check_route.py, that map or a routed workflow
     # changes. Exit: as below.
     "tests/test_ci_fast_check_route.py",
-    # lane = "manual": kept manual under the 2026-10-23 no-new-CI rule (lifted 2026-11-18). It reads every
-    # workflow only as data (each pull-request job's declared inputs via scripts/ci/job_inputs.py); run it by hand
-    # when job_inputs.py, job-inputs-always.json or a router's map changes. Exit: as below.
-    "tests/test_ci_job_inputs.py",
     # lane = "manual": kept manual under the 2026-10-23 no-new-CI rule (lifted 2026-11-18). Both read the
     # workflows only as data (the receipt jobs' verifier calls; each pull-request job's same-tree reuse or
     # denial in scripts/ci/same_tree_reuse.json); run them by hand when ci_receipt.py, same_tree_reuse.py,
     # its map or a covered workflow changes. Exit: as below.
     "tests/test_ci_receipt.py",
     "tests/test_same_tree_reuse.py",
-    # Both are lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
-    # (lifted 2026-11-18). Each reads a workflow only as data (a fixture nightly.yml; cmux-next.yml for stamp
-    # readers). Exit: wire it here when its toml entry moves to a CI lane.
-    "tests/test_cmux_next_guardrails.py",
+    # lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
+    # (lifted 2026-11-18). It reads a workflow only as data (cmux-next.yml for stamp readers). Exit: wire it
+    # here when its toml entry moves to a CI lane. (tests/test_cmux_next_guardrails.py is wired now.)
     "tests/test_settings_stamp_not_committed.py",
     # lane = "manual" for the same rule. It runs tree-preflight's inspect step with fakes and asserts
     # wall-clock bounds of its fallback owner election; run it by hand when that step changes.
@@ -211,10 +173,6 @@ UNWIRED: set[str] = {
     # an empty slot beside a temp git mirror and checks the slot borrows the mirror (glaeda's borrow record and the
     # alternates line) before its fetch; run it by hand after changing that step or glaeda's borrow record.
     "tests/test_nightly_warm_checkout_borrows_mirror.py",
-    # lane = "manual" for the same rule. It reads nightly.yml only to keep the pinned Sparkle key of
-    # nightly_next_artifact_check.py equal to NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY; run it by hand when that
-    # helper or the workflows that call it change.
-    "tests/test_nightly_next_artifact_check.py",
     # lane = "manual" for the same rule. It checks that the nightly-next tail jobs run in the dispatched
     # post-publish run, off the push group; run it by hand after changing those jobs or their dispatch.
     "tests/test_nightly_next_tail_off_push_group.py",
@@ -222,10 +180,6 @@ UNWIRED: set[str] = {
     # nightly-next-one, that the next notes start from the live feed, and the tick wake; run it by hand after
     # changing nightly.yml's concurrency, nightly-next-one or wake-nightly-next-tick.
     "tests/test_nightly_next_push_slot_at_build.py",
-    # lane = "manual" for the same rule. It checks the single nightly-next loop: one push group held through the
-    # GitHub release, the rest of the tail dispatched, and the retry at the newest head; run it by hand after
-    # changing decide, retry-nightly-next or dispatch-published-in.
-    "tests/test_nightly_next_single_loop.py",
     # lane = "manual" for the same rule. It checks that retry-nightly-next's third failure in a row comments on the
     # nightly-next-feed-stale issue (nightly_next_retry_exhausted.py) and that the job may write issues; run it by hand
     # after changing retry-ask-push-group.sh, that script or the job's permissions.
@@ -236,9 +190,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that the nightly deltas are built without the Sparkle key, off
     # the whole-Mac hold; run it by hand after changing build-nightly-deltas, generate-nightly-deltas or their scripts.
     "tests/test_nightly_deltas_keyless_prebuild.py",
-    # lane = "manual" for the same rule. It checks that build-nightly-deltas waits for a quiet nightly-next loop
-    # before the keyed job asks for the signer Mac; run it by hand after changing the yield script or the delta jobs.
-    "tests/test_nightly_deltas_yield.py",
     # lane = "manual" for the same rule. It checks that the nightly-next delta republish ships the deltas R2 serves past
     # one failed upload and fails red when the live feed's newest item offers none; run it by hand after changing
     # nightly_next_delta_check.py or republish-deltas-upload-next-appcasts.sh.
@@ -246,19 +197,12 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that nightly-next-one's Release compile has its own step bound;
     # run it by hand after changing that step or the job's timeout.
     "tests/test_nightly_next_build_step_bound.py",
-    # lane = "manual" for the same rule. It runs decide's browser-import block from nightly.yml in node and
-    # checks the outputs the build and publish jobs read; run it by hand after changing that block.
-    "tests/test_nightly_next_notary_full_import.py",
     # lane = "manual" for the same rule (their tests/test-execution.toml entries say so: wiring them as
     # linux-guard reddened tooling-tests on every pull request). Run each by hand after changing what it reads:
     # .github/runners.json linux_sizes or a Blacksmith Linux runs-on (#30360);
     "tests/test_ci_blacksmith_linux_sizes.py",
     # a Linux runs-on or the RUNNER_POOLS.linux picker (#30878);
     "tests/test_ci_overflow_pick_reads_pool.py",
-    # lane = "manual" for the same rule. It checks the weekly rollback drill (nightly-next-rollback-drill.yml) and
-    # its call into nightly-next-rollback.yml; run it by hand after changing either or
-    # scripts/ci/nightly_next_rollback_drill.py.
-    "tests/test_nightly_next_rollback_drill.py",
     # lane = "manual" for the same rule. It reads every workflow as data: a job in a secrets-only environment says
     # `deployment: false`, so the PR logs no "temporarily deployed" event. Run it by hand after adding an
     # environment to a job.
@@ -271,9 +215,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It fails when a job on a self-hosted selector downloads an artifact into a
     # relative directory a persistent worker may still hold files in; run it by hand after adding a download-artifact step.
     "tests/test_ci_self_hosted_downloads_are_fresh.py",
-    # lane = "manual" for the same rule. It fails when a publishing step of coderouter-release.yml or app-ffi-release.yml
-    # loses its release-ref gate or a workflow_dispatch can reach it; run it by hand after editing either workflow.
-    "tests/test_ci_release_publish_tag_gate.py",
     # lane = "manual" (tests/test-execution.d/ci.toml): it pins scripts/cmux-next/check-single-host-fallbacks.py,
     # which ci-guards.yml runs only with --advisory and the pre-push gate runs strictly. Run it by hand after
     # changing the checker or .github/single-host-fallbacks.json.
@@ -286,11 +227,6 @@ UNWIRED: set[str] = {
     # workflows only as text (each failing step asks cargo-locks.py explain) and lists cargo --locked wrappers. Run it
     # by hand after changing cargo-locks.py or a step that runs cargo with --locked.
     "tests/test_cargo_locks_explain.py",
-    # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that the cmux-tui tree
-    # build legs install Debian packages through scripts/ci/apt-ensure.sh (dpkg first, no sudo when all are there; run
-    # 44363923089). It reads cmux-tui- artifacts.yml, cmux-tui-build-package.yml and cmux-tui-tree-request.yml as data.
-    # Run it by hand after changing apt-ensure.sh or those install steps. Exit: as above.
-    "tests/test_ci_apt_ensure.py",
     # lane = "manual" (tests/test-execution.d/ci.toml; kept manual under the 2026-10-23 no-new-CI rule, since lifted).
     # It names .github/workflows/ paths only as data in its fixture runs: scripts/ci/ci_receipt.py accepts a same-tree
     # cmux-ci test run as the fast gates only from fast-checks.yml (fe0f9593). Run it by hand after changing
@@ -315,18 +251,10 @@ UNWIRED: set[str] = {
     # cloud-vm-image-roll.yml and the cmux-tui workflows as data. Run it by hand after changing those checkouts. Exit:
     # as above.
     "tests/test_ci_owned_route_checkout_repair.py",
-    # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that a required check
-    # of feat-cmux-next, and every job it needs, keeps its measured runner size, never the overflow upsize (#45823). Run
-    # it by hand after changing a required job's runs-on. Exit: as above.
-    "tests/test_ci_required_checks_keep_their_size.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that a superseded
     # lane-branch push of cmux-tui artifacts skips before it takes a Blacksmith runner (#45997). Run it by hand after
     # changing cmux-tui-artifacts.yml's gate. Exit: as above.
     "tests/test_cmux_tui_superseded_gate.py",
-    # lane = "manual" (no new CI tests, CLAUDE.md). It checks that feat-cmux-next tree publishing is latest-wins:
-    # tree-preflight's shared feat push group and supersede-feat-runs cancelling only never-started older push runs
-    # (#48296). Run it by hand after changing either or scripts/ci/cmux_tui_feat_supersede.py. Exit: as above.
-    "tests/test_cmux_tui_feat_latest_wins.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that every git fetch
     # and curl in nightly.yml's nightly- next-one job has its own bound and the ones that fail it retry (nightly run
     # 44232805509). Run it by hand after changing a fetch or download there. Exit: as above.
@@ -433,8 +361,12 @@ def test_generated_manual_reasons_are_not_exemptions() -> None:
             assert registered_manual() == expected, (lane, reason)
 
 
+def unwired_guards() -> set[str]:
+    return workflow_guards() - invoked_by_workflows() - UNWIRED - registered_manual()
+
+
 def test_every_workflow_guard_is_run_by_a_workflow() -> None:
-    unwired = sorted(workflow_guards() - invoked_by_workflows() - UNWIRED - registered_manual())
+    unwired = sorted(unwired_guards())
     assert not unwired, (
         "these tests read .github/workflows/ but no workflow runs them, so the "
         "invariants they assert are not enforced:\n  "
@@ -455,7 +387,50 @@ def test_allowlist_does_not_outlive_its_entries() -> None:
         assert entry not in invoked, f"{entry} is wired now; drop it from UNWIRED"
 
 
+# A pull request that adds or changes a test fails here, on its own pull request: changed-tests.yml runs
+# `--changed PATHS_FILE` with the pull request's diff. The whole check above runs only in the CI guard group, which a
+# feat-cmux-next pull request does not start (cmux-next-guards.yml: full-ci and CI_GUARD_GROUP_ON_FULL_CI), so 57
+# unwired guards reached feat-cmux-next one pull request at a time and turned its push run red (cmux#80061).
+CHANGED_WORKFLOW = ROOT / ".github" / "workflows" / "changed-tests.yml"
+CHANGED_COMMAND = 'python3 tests/test_ci_workflow_guards_are_wired.py --changed "$RUNNER_TEMP/changed-tests-paths"'
+
+
+def changed_unwired(changed: list[str], unwired: set[str]) -> list[str]:
+    """The pull request's own unwired guards: the changed paths the whole check would name."""
+    return sorted({path.strip() for path in changed if path.strip()} & unwired)
+
+
+def test_changed_names_only_the_changes_own_guards() -> None:
+    unwired = {"tests/test_new_guard.py", "tests/test_base_debt.py"}
+    assert changed_unwired(["tests/test_new_guard.py\n", "README.md", ""], unwired) == ["tests/test_new_guard.py"]
+    assert changed_unwired(["tests/test_wired.py"], unwired) == []
+
+
+def test_pull_requests_run_the_changed_check() -> None:
+    text = CHANGED_WORKFLOW.read_text(encoding="utf-8")
+    assert CHANGED_COMMAND in text, f"{CHANGED_WORKFLOW.relative_to(ROOT)} must run: {CHANGED_COMMAND}"
+
+
+def check_changed(paths_file: str) -> int:
+    changed = Path(paths_file).read_text(encoding="utf-8").splitlines()
+    own = changed_unwired(changed, unwired_guards())
+    if own:
+        print("this change adds or edits tests that read .github/workflows/ but no workflow runs them:\n  "
+              + "\n  ".join(own)
+              + "\n\nAdd it to ci-guards.yml's \"Validate the workflow guards no step ran\" step (or ci/steps.toml), "
+              "or register it in tests/test-execution.d/ with lane = \"manual\" and a reason naming why.",
+              file=sys.stderr)
+        return 1
+    print("no test this change touches is an unwired workflow guard")
+    return 0
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--changed"] and len(sys.argv) == 3:
+    raise SystemExit(check_changed(sys.argv[2]))
+
 if __name__ == "__main__":
+    test_changed_names_only_the_changes_own_guards()
+    test_pull_requests_run_the_changed_check()
     test_background_manifest_discovery_keeps_registry_lanes()
     test_generated_manual_reasons_are_not_exemptions()
     test_every_workflow_guard_is_run_by_a_workflow()

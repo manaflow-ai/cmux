@@ -53,8 +53,12 @@ import Testing
         let h = try await make("{}")
         let (view, rows) = popover(h.settings)
         #expect(!view.appearanceRows.isHidden, "the Appearance section shows once it has the rows")
+        // Each row is its label's cell, then the control (HomeChiefSettingsView.row); the label is a ThemedLabel.
+        func label(in view: NSView) -> String? {
+            (view as? ChromeLabel)?.stringValue ?? view.subviews.lazy.compactMap(label(in:)).first
+        }
         let titles = view.appearanceRows.arrangedSubviews.compactMap { row in
-            (row as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.first
+            (row as? NSStackView)?.arrangedSubviews.first.flatMap(label(in:))
         }
         #expect(titles.contains(SettingsSchema.descriptor(for: HomeChiefBubbleStyleSetting.configPath)?.title ?? "-"))
         #expect(rows.style.itemTitles == ["iMessage", "Theme"])

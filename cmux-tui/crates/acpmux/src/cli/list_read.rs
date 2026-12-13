@@ -199,6 +199,17 @@ pub(crate) fn pending(summary: &Summary) -> bool {
     extra(summary, "pendingPermissions").and_then(|n| n.as_u64()).is_none_or(|n| n > 0)
 }
 
+/// Whether the summary's chat may hold other sessions' messages (`heldMessages`): its
+/// `heldCount` is above 0, or this daemon's summary holds no extra at all (bounded away), so
+/// only the fetched row may judge it. A peer's summary without the count (an older peer) is
+/// judged none held: `pending` would otherwise fetch every peer row on every call.
+pub(crate) fn held(summary: &Summary) -> bool {
+    match extra(summary, crate::hub::list_tee::summary::HELD_COUNT) {
+        Some(n) => n.as_u64().is_some_and(|n| n > 0),
+        None => summary.origin == "local" && summary.extra.get().trim() == "{}",
+    }
+}
+
 /// Whether the summary's chat is closed: the one thing its `state` decides.
 pub(crate) fn closed(summary: &Summary) -> bool {
     summary.state == "closed"

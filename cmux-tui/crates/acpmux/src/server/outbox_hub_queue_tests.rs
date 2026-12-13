@@ -65,7 +65,9 @@ impl MeshHub for StubHub {
         &'a self,
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
-        Box::pin(async { Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 }) })
+        Box::pin(async {
+            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
+        })
     }
 
     fn send<'a>(&'a self, message: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
@@ -160,7 +162,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 
@@ -819,6 +823,7 @@ async fn an_unknown_recipient_refusal_names_the_fields_the_hub_was_asked_by() {
 
 /// A send relay in `dir` (`sendRelay`): its listing names `listed` on `far-host`, and its send
 /// keeps each message in `sent-N.txt` (its target first) and exits `exit`.
+#[cfg(unix)]
 fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::SendRelay {
     use std::os::unix::fs::PermissionsExt as _;
     let rows: Vec<Value> = listed
@@ -830,7 +835,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
     let script = dir.join("broker");
     let body = format!(
         "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
-         n=$(ls \"$d\" | grep -c '^sent-')\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n         printf \"%s\\n\" \"${{ACPMUX_SEND_CLASS-}}\" > \"$d/class-$n.txt\"\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
          echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
         dir = dir.display()
     );
@@ -844,6 +849,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
 }
 
 /// The messages the broker in `dir` was handed, in order.
+#[cfg(unix)]
 fn broker_sent(dir: &std::path::Path) -> Vec<String> {
     let mut sent: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -856,6 +862,7 @@ fn broker_sent(dir: &std::path::Path) -> Vec<String> {
 
 /// Three kept sends whose target the hub answers 404 for on every attempt: the hub is
 /// reachable but has forgotten the target. How many fail, with `relay` as the send relay.
+#[cfg(unix)]
 async fn three_sends_the_hub_forgot(
     relay: Option<crate::config::SendRelay>,
     home: &std::path::Path,
@@ -889,6 +896,7 @@ async fn three_sends_the_hub_forgot(
 /// on every attempt and bounced, while `lane-gh send` through the broker delivered. The outbox
 /// now hands such a delivery to the relay: 3 of 3 bounced before, 0 of 3 after, each delivered
 /// once with its whole text.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
     let before = tempfile::tempdir().unwrap();
@@ -902,8 +910,30 @@ async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
     assert!(sent.iter().all(|s| s == "far-host/coord\nfrom a lane VM"), "{sent:?}");
 }
 
+/// A question that the hub does not know still reaches the target daemon through the broker
+/// with its class, so the target can wake locally instead of holding it as an FYI.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_question_class_is_preserved_when_the_broker_hands_over() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 0);
+    let mut script = vec![Answer::Fail(503, "mesh.unavailable")];
+    script.extend(vec![Answer::Fail(404, "mesh.unknown_recipient"); 4]);
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    hub.config.write().await.send_relay = Some(relay);
+    let mut params = request("far-host/coord", "prompt-question");
+    params["request"]["_meta"]["acpmux"]["class"] = json!("question");
+    let (answer, _, _) = timed_send(&hub, params).await;
+    let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+    let d = settled(&hub, &id, Duration::from_secs(1200)).await;
+    assert_eq!(d.state, State::Delivered, "{d:?}");
+    assert!(stub.held.lock().unwrap().is_empty(), "the hub did not take it");
+    assert_eq!(std::fs::read_to_string(home.path().join("class-0.txt")).unwrap(), "question\n");
+}
+
 /// A name the relay does not list either (a typo) waits out its attempts and fails as before:
 /// the relay is never handed a message for a session nobody lists.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
     let home = tempfile::tempdir().unwrap();
@@ -914,6 +944,7 @@ async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
 
 /// A relay that refuses it sent nothing: the hub's path goes on (and here fails), the mark is
 /// cleared, and the reason says the relay refused it too.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_relay_that_refuses_leaves_the_hubs_path() {
     let home = tempfile::tempdir().unwrap();

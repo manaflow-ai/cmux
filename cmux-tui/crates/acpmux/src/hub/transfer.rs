@@ -9,6 +9,10 @@ use std::sync::Mutex;
 #[path = "transfer_uploads.rs"]
 pub(crate) mod transfer_uploads;
 
+// The bundles folder's cap: old bundles go after each export and import.
+#[path = "bundle_cap.rs"]
+pub(crate) mod bundle_cap;
+
 static HARNESS_STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Durable markers are made, rolled back and swept under one lock (`HARNESS_STATE_LOCK`), so a
@@ -56,7 +60,9 @@ impl Hub {
     // ------------------------------------------------------------- export
 
     pub fn export(&self, session: &Arc<Session>, dest: &Path) -> Result<PathBuf> {
-        self.export_after(session, dest, None)
+        let dir = self.export_after(session, dest, None)?;
+        bundle_cap::sweep_home();
+        Ok(dir)
     }
 
     /// `export`; `after` a staged prefix's last seq, its log holds only the records past it
@@ -169,7 +175,9 @@ impl Hub {
         bundle: &Path,
         name: Option<String>,
     ) -> Result<Arc<Session>, RpcError> {
-        self.import_into(bundle, name, Live::No, None, false, false, None).await
+        let s = self.import_into(bundle, name, Live::No, None, false, false, None).await?;
+        bundle_cap::sweep_home();
+        Ok(s)
     }
 
     /// `import`; a `live` one (a chat moved here, `transfer_in.rs`) has its queue back before
@@ -251,14 +259,19 @@ impl Hub {
         meta.fork_parent_verified = Some(false);
         // A store comes from this machine's chat index, never from a bundle.
         meta.chat_store = None;
-        // Nor the VM boundary: only a caller's peer link asks for it (`vm_boundary.rs`).
-        meta.vm_boundary = false;
+        // Nor the VM boundary from a bundle: only this receive's own guard sets it
+        // (`vm_boundary.rs`), which `guard_session` wrote into the `session.json` read here.
+        meta.vm_boundary = kept_vm_boundary(meta.vm_boundary, guarded.map(|g| g.guard));
         // Nor a wait on its harness at every start (`SessionMeta::wait_start`): only a local
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
         meta.wait_start = false;
         // Nor is a mode cmux set here, which only this daemon records (`SessionMeta::mode_set_by_cmux`).
         meta.mode_set_by_cmux = None;
+        // A mode it holds for its next agent stays, but not as cmux's (`hub/held_mode.rs`).
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
         // Nor what an agent of another daemon said at `initialize`, or the launch it started from:
         // an `asksBeforeTools` claim is believed only from an agent this daemon started
         // (`policy_mode.rs` `claim_distrust`). Its next start here records both again.
@@ -501,6 +514,7 @@ impl Hub {
             // the turn it continues starts signed in. Held in memory only, as `session/new`'s.
             if let Some(credential) = credential {
                 *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = Some(credential);
+                self.keep_held_credential(&session);
             }
             self.restore_queue(&session);
             // A bundle from a daemon that wrote none moves the chat without them.
@@ -547,6 +561,15 @@ impl Hub {
             return Err(RpcError::internal("import: could not durably record imported"));
         }
         steps.step("imported_receipt");
+        // The background processes its copied log shows running ran under the source's harness,
+        // and ended with it there (`move_interrupts.rs`): none runs here. Logged lost before its
+        // queue runs, so a start here reads no port as its own (RFD 0181 B7 step 18: the port a
+        // moved dev server held is checked, `session_manifest::check_ports`) and no row shows a
+        // process this machine never ran.
+        if moved_in {
+            self.processes_lost(&session, super::processes::HARNESS_EXIT);
+            steps.step("processes_lost");
+        }
         // Its queued prompts run now (`end_move` follows its policy, then wakes the queue).
         if !hold {
             self.end_move(&session);
@@ -1106,13 +1129,26 @@ pub(super) enum Live {
     Moved(Option<crate::agent_credentials::AgentCredential>),
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_reference_export_tests.rs"]
 mod fork_reference_export_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "import_publish_tests.rs"]
 mod import_publish_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_tests.rs"]
 mod tests;
+
+/// Whether an imported chat stays at the VM boundary: only when its receive's own guard asked for
+/// it (`Guard::vm_boundary`, a `peer` guard that is not the person's hub move), which
+/// `guard_session` then set in the bundle's `session.json` where this machine takes the boundary.
+/// A bundle's own flag, or one an unguarded import brings, never counts. Clearing it on every
+/// import undid #73972: the moved chat landed in bwrap, which refuses the projected folder
+/// (`fuse.cmux`), and its first turn on Cloud failed (move probe, 2026-12-04 09:23Z).
+pub(super) fn kept_vm_boundary(
+    written: bool,
+    guard: Option<&super::transfer_guard::Guard>,
+) -> bool {
+    written && guard.is_some_and(|g| g.vm_boundary && !g.owner)
+}

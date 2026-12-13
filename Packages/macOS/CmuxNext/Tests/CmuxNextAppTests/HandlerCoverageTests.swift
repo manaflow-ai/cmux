@@ -50,4 +50,17 @@ struct HandlerCoverageTests {
             #expect(services.registry.action(for: id)?.targetHidden?(ActionInvocation()) == true, "\(id.rawValue) is not hidden")
         }
     }
+
+    @Test func anUnboundCloudActionNamesItsAction() {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let id: ActionID = "cloudStartSession"
+        services.registry.seed([ActionDescriptor(id: id, title: id.rawValue, category: .cloud)])
+
+        AppActions.bind(services)
+
+        let reason = services.registry.unavailableReason(for: id)
+        #expect(reason?.contains(id.rawValue) == true)
+        #expect(reason?.contains("Update cmux") != true)
+    }
 }

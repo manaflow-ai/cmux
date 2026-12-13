@@ -2,7 +2,7 @@
 """Tab drags and pane-header drags through the real mouse path, at 2, 8 and 30 panes of mixed kinds (RFD 0022
 work item 1, cmuxterm-hq docs/rfd/0022-panes-windows-resize.md).
 
-Leo, 2026-11-21: "we need to be able to do our shit at least as good as them on speed and reliability" and "i meant
+Leo, 2026-11-21: "we need to be able to do our stuff at least as good as them on speed and reliability" and "i meant
 the windows andresizing anddragging panes around".
 
 Launches a tagged Debug (or bench) app with ``bench_launch.BenchApp``. For each count in --counts it makes a workspace,

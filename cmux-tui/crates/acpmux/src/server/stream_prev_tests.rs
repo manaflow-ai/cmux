@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `Conn::stream_prev` on the wire: each event-stream record names the one this stream sent
 //! before it (`prev`), so a client that lost records on the way sees the hole at the next one
 //! and reads it from its cursor, instead of drawing it until a reload (cmuxterm-hq#27887).
@@ -12,7 +13,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 fn hub(home: &Path) -> Arc<crate::hub::Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;

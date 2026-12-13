@@ -57,7 +57,7 @@ cli=""
 : >"$out/daemon.txt"
 if [[ -n "$cli" ]]; then
   t0=$(python3 -c 'import time; print(time.time())')
-  ls_json=$(perl -e 'alarm 15; exec @ARGV' "$cli" agent ls --json 2>"$out/ls.err")
+  ls_json=$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 15 "$cli" agent ls --json 2>"$out/ls.err")
   ls_rc=$?
   t1=$(python3 -c 'import time; print(time.time())')
   echo "ls rc=$ls_rc ms=$(python3 -c "print(int(($t1-$t0)*1000))") err=$(head -c 200 "$out/ls.err" | tr '\n' ' ')" >>"$out/daemon.txt"
@@ -74,7 +74,7 @@ for r in rows:
 ' | head -"$sessions_max" >"$out/sessions.txt"
   while read -r sid; do
     t0=$(python3 -c 'import time; print(time.time())')
-    perl -e 'alarm 10; exec @ARGV' "$cli" agent history "$sid" -n 1 >/dev/null 2>&1
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$cli" agent history "$sid" -n 1 >/dev/null 2>&1
     rc=$?
     t1=$(python3 -c 'import time; print(time.time())')
     echo "history session=$sid rc=$rc ms=$(python3 -c "print(int(($t1-$t0)*1000))")" >>"$out/daemon.txt"
@@ -93,14 +93,20 @@ kinds = collections.Counter()
 giveup_kept, giveup_shown = collections.Counter(), collections.Counter()
 unreach, putsess = collections.Counter(), collections.Counter()
 other = collections.Counter()
+# His opens: a chat (session=...) on screen (seen=true). Spares and New Tab pages log session=none;
+# lines from before seen= existed count by session alone.
+mine_painted, mine_notloaded, mine_late = [], 0, 0
+his = lambda l: "session=none" not in l and "seen=false" not in l
 for l in lines:
     if "chat-open painted ms=" in l:
         m = re.search(r"ms=(\d+) kind=(\w+)", l)
         if m:
             painted.append(int(m.group(1))); kinds[m.group(2)] += 1
+            if his(l): mine_painted.append(int(m.group(1))); mine_late += "late=true" in l
         late += "late=true" in l
     elif "chat-open not loaded in 10s" in l:
         notloaded += 1
+        mine_notloaded += his(l)
         m = re.search(r"last_step=(\w+)", l)
         steps[m.group(1) if m else "?"] += 1
     elif "did not report its first paint in sight" in l:
@@ -114,6 +120,7 @@ for l in lines:
 def pct(xs, p):
     xs = sorted(xs); return xs[min(len(xs) - 1, int(len(xs) * p))] if xs else None
 opens = len(painted) + notloaded - late  # a late paint already counted its open as not loaded
+mine_opens = len(mine_painted) + mine_notloaded - mine_late
 daemon = []
 for l in open(f"{out}/daemon.txt"):
     m = re.match(r"history session=(\S+) rc=(\d+) ms=(\d+)", l)
@@ -125,7 +132,11 @@ res = {
                   "not_loaded_share": round(notloaded / opens, 3) if opens else None,
                   "p50_ms": pct(painted, .5), "p90_ms": pct(painted, .9), "max_ms": max(painted) if painted else None,
                   "kinds": kinds, "not_loaded_last_step": steps,
-                  "present": bool(painted or notloaded)},
+                  "present": bool(painted or notloaded),
+                  "his": {"opens": mine_opens, "not_loaded_10s": mine_notloaded,
+                          "not_loaded_share": round(mine_notloaded / mine_opens, 3) if mine_opens else None,
+                          "p50_ms": pct(mine_painted, .5), "p90_ms": pct(mine_painted, .9),
+                          "max_ms": max(mine_painted) if mine_painted else None}},
     "giveup": {"kept_loading": sum(giveup_kept.values()), "shown": sum(giveup_shown.values()),
                "kept_by_hour": dict(sorted(giveup_kept.items())), "shown_by_hour": dict(sorted(giveup_shown.items()))},
     "cannot_reach_acpmux": {"total": sum(unreach.values()), "by_hour": dict(sorted(unreach.items()))},

@@ -86,9 +86,7 @@ fn tokenize(command: &str) -> Option<Vec<Tok>> {
                     continue;
                 }
                 flush(&mut word, &mut quoted, &mut toks);
-                if chars.next_if_eq(&'&').is_none() {
-                    return None;
-                }
+                chars.next_if_eq(&'&')?;
                 toks.push(Tok::Sep("&&"));
             }
             '|' => {
@@ -271,7 +269,6 @@ pub(super) fn plan(command: &str, elapsed_ms: u64) -> Option<String> {
     } else if out.last().is_some_and(|s| s != ";") {
         return None;
     }
-    drop(finish);
     (waits == 1).then(|| out.join(" ").trim_end_matches(" ;").to_string())
 }
 
@@ -330,6 +327,7 @@ impl Hub {
                     None,
                     None,
                     crate::session_budget::TaskClass::Task,
+                    None,
                 )
                 .await
             {
@@ -346,6 +344,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "wait_handoff_tests.rs"]
 mod tests;

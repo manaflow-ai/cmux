@@ -11,7 +11,7 @@
 import { devHostParams, installDevHost } from "../dev-host/host";
 import { installBrowserHost } from "../agent-session/acpmux/browser/host";
 import { mountAcpmux } from "../agent-session/acpmux/mountModel";
-import { webHostStart } from "./start";
+import { NO_MACHINE_REASON, webHostStart } from "./start";
 
 function showNothing(reason: string): void {
   const root = document.getElementById("root");
@@ -27,7 +27,7 @@ if (typeof window !== "undefined" && document.getElementById("root")) {
   const start = webHostStart(location.pathname + location.search, location.hash);
   const connection = devHostParams(location.hash);
   if (start.open === "nothing" || !connection) {
-    showNothing(start.open === "nothing" ? start.reason : "No connection to a machine was given.");
+    showNothing(start.open === "nothing" ? start.reason : NO_MACHINE_REASON);
   } else {
     const machine = start.route.machine;
     installDevHost({

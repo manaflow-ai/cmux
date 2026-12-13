@@ -297,7 +297,7 @@ export function changeArea(subject: string): string | undefined {
 
 // What a change means for the person, for the Updated popover beside the sidebar (Leo 2026-11-14,
 // on "Redesign Cloud connection gates with human targets" and "The plan's Loading... waits 1 s, as
-// the page's first read does": "theese are kinda crappy looking icons and stuff"). A reviewed title
+// the page's first read does": "theese are kinda poor looking icons and stuff"). A reviewed title
 // or a pull request's changelog line can still say how the app is built rather than what changed;
 // here it reads as a plain sentence about what changed ("Cloud connects with clearer status",
 // "Plans no longer flash a loading state"), or, when nothing a person sees changed, it folds into

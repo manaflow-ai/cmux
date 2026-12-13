@@ -185,6 +185,7 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-daemon-launch-core/",
     "cmux-tui/crates/cmux-update-prewarm-core/",
     "cmux-tui/crates/cmux-health-core/",
+    "cmux-tui/crates/cmux-launch-draft/",
     "cmux-tui/crates/cmux-sign-clone-sweep/",
     "cmux-tui/crates/cmux-launch-image/",
     "cmux-tui/crates/cmux-pane-pictures/",
@@ -209,6 +210,8 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
     # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
     "cmux-tui/crates/cmux-window-rules/src/",
+    # CmuxNextHomeEngine's rule wire types likewise (HomeRulesWireTypesPlugin, home_rules.json).
+    "cmux-tui/crates/cmux-home-rules/src/",
     "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
@@ -371,6 +374,10 @@ BUNDLE_INPUTS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
     # The peek pin the composer status imports (src/agent-session/acpmux/peekPin.ts).
     "schemas/composer-status/peek-pin.json",
+    # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
+    "web/services/upstreamError.ts",
+    # The theme sides the Settings theme page imports (src/pages/settings/themeSides.ts).
+    "schemas/theme/theme-sides.json",
 )
 BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
 BUNDLE_SWIFT_TEST_REASON = "(no swift test suite reads a built bundle; only the tests that read this file run)"
@@ -439,17 +446,19 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     "scripts/cmux-next/cef-license/LICENSE.txt",
-    "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
+    "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
+    # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
+    # package fetches xcodebuild resolves before it builds.
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
-    # The acpmux build reload.sh runs for the dev app's bundled acpmux: its shipping feature list and the
-    # Go toolchain it sources.
-    "scripts/ci/acpmux-build-features.sh", "scripts/ci/tailnet-go.sh",
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
@@ -708,11 +717,26 @@ class DaemonGraph:
         if self.placement.unknown(path):
             return f"{path} is under cmux-tui/ in no Cargo package and no job's input: the daemon tier runs"
         # An entry is a file, or a directory with or without its "/" (a gitlink: the submodule's path itself).
-        hit = next((entry for entry in self.inputs
-                    if path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/")), None)
-        if hit is None:
+        # The path and each folder above it are looked up in an index of the inputs (the first listed entry
+        # wins, as a scan of the list did): a scan of every input per path cost changed files x inputs and
+        # made a diff of a few hundred files take minutes (tests/test_cmux_next_route.py exit 124, 2026-12-13).
+        index = self._input_index()
+        parts = path.split("/")
+        hits = [index[a] for a in ("/".join(parts[:i]) for i in range(1, len(parts) + 1)) if a in index]
+        if not hits:
             return None
+        hit = self.inputs[min(hits)]
         return f"{path} reaches the daemon ({hit} is an input of {AFFECTED_JOBS_MAP} {DAEMON_JOB})"
+
+    def _input_index(self) -> dict[str, int]:
+        """Each input without its trailing "/", to its first position in self.inputs; built once."""
+        index = self.__dict__.get("_index")
+        if index is None:
+            index = {}
+            for i, entry in enumerate(self.inputs):
+                index.setdefault(entry.rstrip("/"), i)
+            self.__dict__["_index"] = index
+        return index
 
 
 def daemon_graph(root: Path) -> DaemonGraph | None:

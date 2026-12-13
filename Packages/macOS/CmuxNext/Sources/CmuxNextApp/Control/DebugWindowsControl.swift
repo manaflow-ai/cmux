@@ -34,6 +34,8 @@ enum DebugWindowsControl {
                     })
                 }
                 report["displays"] = .number(Double(NSScreen.screens.count))
+                // The launch record's saves of this launch: a refused one leaves the file of an earlier save (`LaunchRecordSaves`).
+                report["launch_record"] = .object(services.windows.recordSaver.launchRecord.saves.report.mapValues { .number(Double($0)) })
                 // Every workspace the app closed or kept after it lost its
                 // last pane, with the cause (EmptyWorkspaceRepair).
                 report["emptied_workspaces"] = .array(services.emptyWorkspaces.decisions.map {

@@ -552,6 +552,14 @@ impl Desktop for MacDesktop {
         crate::locked::session_screen_locked()
     }
 
+    fn raise_window(&self, window_id: &str) -> DResult<u32> {
+        let t = self.target(window_id)?;
+        let (_, win) = self.ax_window(&t)?;
+        win.perform("AXRaise").map_err(|e| ax::ax_error(e, "raising the window"))?;
+        u32::try_from(t.window.pid)
+            .map_err(|_| DesktopError::TargetNotFound(format!("window {window_id}")))
+    }
+
     fn permissions(&self) -> Permissions {
         Permissions {
             accessibility: grant(ax::trusted()),
@@ -696,11 +704,7 @@ impl Desktop for MacDesktop {
     }
 
     fn pointer(&self) -> Option<Point> {
-        // SAFETY: a null source makes a plain event at the pointer; released by Cf.
-        let event = sys::Cf::created(unsafe { sys::CGEventCreate(std::ptr::null()) })?;
-        // SAFETY: event is a live CGEvent.
-        let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
-        Some(Point { x: at.x, y: at.y })
+        idle::pointer_location()
     }
 
     /// The window server's on-screen windows front to back at the pointer:

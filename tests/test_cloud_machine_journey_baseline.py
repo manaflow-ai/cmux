@@ -22,7 +22,9 @@ class BaselineTest(unittest.TestCase):
         self.steps = {s.get("id") or s.get("name") or s.get("uses"): s for s in self.job["steps"]}
 
     def test_a_started_baseline_is_not_cancelled_by_the_next_push(self) -> None:
-        self.assertFalse(self.job["concurrency"]["cancel-in-progress"])
+        # No group at all: a pending job in a group per ref is cancelled by the next push and takes its caller's
+        # run with it (tests/test_cmux_machine_channel_no_run_cancel.py).
+        self.assertNotIn("concurrency", self.job)
 
     def test_keyed_on_the_channel_build_and_hour(self) -> None:
         run = self.steps["channel"]["run"]
@@ -39,7 +41,8 @@ class BaselineTest(unittest.TestCase):
 
     def test_only_a_green_baseline_is_saved(self) -> None:
         save = next(s for s in self.job["steps"] if str(s.get("uses", "")).startswith("actions/cache/save@"))
-        self.assertEqual(save["if"], "steps.green.outputs.keep == 'true'")
+        # Only a feat-cmux-next push's baseline is read again by that hour's later pushes, so only it is saved.
+        self.assertEqual(save["if"], "steps.green.outputs.keep == 'true' && github.ref == 'refs/heads/feat-cmux-next'")
         self.assertIn('!= "fail"', self.steps["green"]["run"])
         self.assertEqual(save["with"]["path"], self.steps["reuse"]["with"]["path"])
 

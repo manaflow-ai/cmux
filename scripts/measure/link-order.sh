@@ -53,9 +53,10 @@ trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; pack' EX
 exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 framework="$(find "$app/Contents/Frameworks" -path '*CmuxNextApp.framework*' -type f -name CmuxNextApp | head -n 1)"
 [[ -n "$framework" ]] || { echo "LINK-ORDER the app has no CmuxNextApp framework (a live code build links it in)" >&2; exit 3; }
-# reload.sh runs xcodebuild into its own log (/tmp/cmux-reload-TAG.log); the artifact keeps it so a failed probe
-# shows which compile or link missed the probe flags.
-cp -f /tmp/cmux-reload-linkorder.log "$out/xcodebuild.log" 2>/dev/null || true
+# reload.sh runs xcodebuild into its own log, the `==> log:` line of its output; the artifact keeps it so a failed
+# probe shows which compile or link missed the probe flags.
+reload_log="$(sed -n 's/^==> log: //p' "$out/reload.log" | tail -n 1)"
+[[ -n "$reload_log" ]] && cp -f "$reload_log" "$out/xcodebuild.log" 2>/dev/null || true
 # The symbol table goes to a file first: `nm | grep -q` under pipefail fails when grep quits at its first match and
 # nm dies of SIGPIPE on a framework this size, which read as "no guards" on a probe build that had them.
 nm -m "$framework" >"$out/framework.nm" 2>/dev/null
@@ -71,22 +72,31 @@ if ! grep -q '___sanitizer_cov_trace_pc_guard$' "$out/framework.nm"; then
       "probe banner: $(grep -c 'link order probe build' "$out/xcodebuild.log")" >&2
     grep -m 3 'link_order_probe.c' "$out/xcodebuild.log" | cut -c1-600 >&2
   else
-    echo "LINK-ORDER no /tmp/cmux-reload-linkorder.log to keep" >&2
+    echo "LINK-ORDER no $reload_log to keep" >&2
   fi
   exit 3
 fi
 calls="$out/first-calls.tsv"
 rm -f -- "$calls"
+# The app may run as another account than this step (console-session.sh hops into the console user's session),
+# which cannot write into this step's checkout: the probe writes into a sticky world-writable directory of its own
+# and the file is copied back. On 0e46d879 the probe wrote no first calls into "$out" this way.
+drop="$(mktemp -d /tmp/cmux-link-order.XXXXXX)" && chmod 1777 "$drop" || exit 3
 # console-session.sh passes only its own variables into the GUI session, so the probe's go in the command.
-scripts/ci/frame-pacing/console-session.sh /usr/bin/env CMUX_LINK_ORDER_OUT="$calls" CMUX_LINK_ORDER_DUMP_MS="$dump_ms" \
-  "$app/Contents/MacOS/$exe" >"$out/app.log" 2>&1 &
+scripts/ci/frame-pacing/console-session.sh /usr/bin/env CMUX_LINK_ORDER_OUT="$drop/first-calls.tsv" \
+  CMUX_LINK_ORDER_DUMP_MS="$dump_ms" "$app/Contents/MacOS/$exe" >"$out/app.log" 2>&1 &
 launcher=$!
 deadline=$((SECONDS + dump_ms / 1000 + 90))
-until [[ -s "$calls" ]] || (( SECONDS > deadline )); do sleep 1; done
+until [[ -s "$drop/first-calls.tsv" ]] || (( SECONDS > deadline )); do sleep 1; done
 sleep 2
 python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1
 wait "$launcher" 2>/dev/null
-[[ -s "$calls" ]] || { echo "LINK-ORDER the probe wrote no first calls" >&2; tail -n 40 "$out/app.log" >&2; exit 4; }
+cp -f "$drop/first-calls.tsv" "$calls" 2>/dev/null
+if [[ ! -s "$calls" ]]; then
+  echo "LINK-ORDER the probe wrote no first calls (step user $(id -un); $drop holds: $(ls -la "$drop" | tail -n +2 | tr '\n' ' '))" >&2
+  tail -n 40 "$out/app.log" >&2
+  exit 4
+fi
 echo "LINK-ORDER first calls $(wc -l <"$calls" | tr -d ' ')"
 python3 -I scripts/cmux-next/link-order.py --calls "$calls" --binary "$framework" --out "$out/CmuxNextApp.order" || exit 4
 echo "LINK-ORDER symbols $(grep -vc '^#' "$out/CmuxNextApp.order")"

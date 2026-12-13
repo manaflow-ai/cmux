@@ -42,6 +42,40 @@ pub fn target(event: &CursorEvent) -> Option<Point> {
     }
 }
 
+/// The point the agent's pointer really acts at: a move, a click, a scroll,
+/// a drag's end. A look, typing, keys, a pause or a refusal names its
+/// window's center only as a place for a caption, not a place the agent
+/// points at: the cursor stays where it is for those, and never first
+/// appears there (#74466: every task's cursor popped up in the middle of
+/// the screen before its first real action).
+pub fn pointer_point(event: &CursorEvent) -> Option<Point> {
+    match event {
+        CursorEvent::Move { at, .. }
+        | CursorEvent::Click { at, .. }
+        | CursorEvent::Scroll { at, .. } => Some(*at),
+        CursorEvent::Drag { to, .. } => Some(*to),
+        CursorEvent::Typing { .. }
+        | CursorEvent::Keys { .. }
+        | CursorEvent::Look { .. }
+        | CursorEvent::Paused { .. }
+        | CursorEvent::Refused { .. }
+        | CursorEvent::Hide { .. } => None,
+    }
+}
+
+/// Where a cursor that is not on screen yet starts for an action at `at`:
+/// at the person's real pointer, from where it glides to `at` (as Codex's
+/// does), so it shows where a pointer really is and in the layer of the
+/// window it acts on, never at a made-up point. With no pointer to read, or
+/// the pointer already there, it appears at `at`. The first tip, and the
+/// glide's end when it glides.
+pub fn first_show(at: Point, pointer: Option<Point>) -> (Point, Option<Point>) {
+    match pointer {
+        Some(from) if from != at => (from, Some(at)),
+        _ => (at, None),
+    }
+}
+
 /// How long the cursor stays up with no event from any session, classic
 /// cmux's cursor feed freshness (`ComputerUseCursorFeed`): long enough to
 /// glide one cursor across the model's thinking between actions, short
@@ -81,7 +115,7 @@ impl Track {
             return Draw::Nothing;
         }
         self.active.insert(event.session().to_string());
-        match target(event) {
+        match pointer_point(event) {
             Some(at) => {
                 self.shown = true;
                 Draw::Glide(at)
@@ -98,6 +132,32 @@ pub fn glide(from: Point, to: Point, t: f64) -> Point {
     Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e }
 }
 
+/// Codex Computer Use motion (matching `CmuxAgentCursor` `GlideMotion.codexPlan`,
+/// measured frame-by-frame from Codex videos): a straight line with no overshoot
+/// and a critically damped approach `u(t) = 1 - (1 + ωt)e^(-ωt)` (`ω = 22 rad/s`),
+/// settling once remaining distance is under `CODEX_SETTLE_PT` (~0.15 s for short
+/// hops, ~0.3 s for long ones).
+pub const CODEX_OMEGA: f64 = 22.0;
+pub const CODEX_SETTLE_PT: f64 = 0.3;
+
+/// Evaluates the critically damped Codex glide at `elapsed` from `from` to `to`.
+/// Returns `(position, settled)`.
+pub fn codex_glide(from: Point, to: Point, elapsed: Duration) -> (Point, bool) {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let dist = dx.hypot(dy);
+    if dist < CODEX_SETTLE_PT {
+        return (to, true);
+    }
+    let wt = CODEX_OMEGA * elapsed.as_secs_f64().max(0.0);
+    let u = 1.0 - (1.0 + wt) * (-wt).exp();
+    if (1.0 - u) * dist < CODEX_SETTLE_PT {
+        (to, true)
+    } else {
+        (Point { x: from.x + dx * u, y: from.y + dy * u }, false)
+    }
+}
+
 /// `computerUse.showCursor` in front of the overlay: while off, no event
 /// draws; turning it off hides every cursor up now. Hides always pass.
 pub struct ShowCursor {
@@ -109,6 +169,11 @@ pub struct ShowCursor {
 impl ShowCursor {
     pub fn new(inner: Arc<dyn CursorSink>, on: bool) -> Self {
         Self { inner, on: AtomicBool::new(on), up: Mutex::new(BTreeSet::new()) }
+    }
+
+    /// Whether the person's setting lets the cursor draw now.
+    pub fn on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
     }
 
     pub fn set(&self, on: bool) {
@@ -137,6 +202,10 @@ impl CursorSink for ShowCursor {
         }
         drop(up);
         self.inner.show(event);
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        self.inner.set_target_window(session, window_id);
     }
 }
 

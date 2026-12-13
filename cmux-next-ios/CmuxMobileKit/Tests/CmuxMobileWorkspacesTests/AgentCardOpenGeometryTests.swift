@@ -115,8 +115,8 @@ import UIKit
         /// TabsKit's accessory padding: the toolbar capsule's top (`ToolbarLayout.make`: the
         /// bottom less max(safe bottom, 20) less the 48 pt control) plus 8.
         var accessoryBottom: CGFloat { max(insets.bottom, 20) + 48 + 8 }
-        /// The card shows the page's top this tall (`AgentTabCard.cardAspect`).
-        var cardHeight: CGFloat { min(size.height, size.width * AgentTabCard.cardAspect) }
+        /// The card shows the page's top this tall (TabsKit's iPhone card, `tabsKitCardAspect`).
+        var cardHeight: CGFloat { min(size.height, size.width * 249.3 / 177) }
 
         func show(_ view: some View) { host.rootView = AnyView(view) }
 
@@ -182,7 +182,15 @@ import UIKit
 
     /// The tab was shown before: its surface measured its composer stack. The card drawn now and
     /// the page it opens to put every message the card shows at the same point.
-    @Test(arguments: [(1, 1), (3, 4), (8, 0)])
+    ///
+    /// Each side settles for a count of display frames, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of
+    /// CmuxMobileWorkspacesTests the live page had not taken its composer's inset by its 40th frame in four of
+    /// five whole-kit runs (the one-turn case: "session-start card 523.3 live 237.3 (-286.0)"); alone every case
+    /// matches (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4), (8, 0)])
     func aMeasuredTabsCardMatchesItsPage(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }
@@ -206,7 +214,13 @@ import UIKit
     /// The tab was never shown in this launch (a workspace opened on another tab): its surface
     /// has not measured a composer. Its card, and the page's first frames as the zoom opens it
     /// (no accessory yet) and after (the stack lands), put every message at the same point.
-    @Test(arguments: [(1, 1), (3, 4), (8, 0)])
+    ///
+    /// It settles each side for a count of display frames too, so it runs alone as the measured case does
+    /// (`CMUX_KIT_MEASURED_ALONE=1`). Beside the other `@MainActor` suites of CmuxMobileWorkspacesTests it failed in
+    /// each of three whole-kit runs, and it passed alone at the same base (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4), (8, 0)])
     func anUnmeasuredTabsCardMatchesItsPageAsItOpens(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }
@@ -247,7 +261,14 @@ import UIKit
     /// frame, scaled or not. Before cmux#45442's fix the page converted the composer's window
     /// point into the scaled page and drew the newest turn 146 pt low until the zoom landed
     /// (the fleet UI capture: "Both test suites pass" at 449 pt, then 299).
-    @Test(arguments: [(1, 1), (3, 4)])
+    ///
+    /// It settles each side for a count of display frames too, so it runs alone as the two cases above do
+    /// (`CMUX_KIT_MEASURED_ALONE=1`). With those two in the measured pass, it failed in the main pass of a whole kit
+    /// with their signature, the live page short of its composer's inset ("session-start card 523.3 live 237.3
+    /// (-286.0)"), and passed alone at the tip (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4)])
     func aShownTabsPageKeepsTheCardsPlaceWhileTheZoomScalesIt(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }

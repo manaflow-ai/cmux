@@ -19,7 +19,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "race_start",
-            "description": "Best-of-N: one task as several attempts, each a sub-session of this chat in its own git worktree, then an independent reviewer picks one. One model with attempts (4 of codex) or several models. Returns the race id at once; race_show reads its state and pick. Losing worktrees stay.",
+            "description": "Best-of-N: one task as several attempts, each a sub-session in its own git worktree; an independent reviewer picks one. Returns the race id at once; race_show reads its state and pick. Losing worktrees stay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -112,6 +112,6 @@ pub(super) async fn call(daemon: &Arc<Client>, name: &str, args: &Value) -> Valu
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_race_tests.rs"]
 mod tests;

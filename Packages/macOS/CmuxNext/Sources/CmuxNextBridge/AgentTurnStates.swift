@@ -582,13 +582,8 @@ public final class AgentTurnStateStore {
     /// a walk of every record, and a reader of it hears only a change of the count. A peer's row never counts
     /// (``AgentPeerRow``).
     public internal(set) var workingSessions = 0
-    /// `install:<id>` of this Mac; a chat tab of another host has no state
-    /// here (its acpmux runs elsewhere).
-    public var localHost: String?
-    /// The hosts of other acpmux daemons on this Mac whose watch also feeds this store (the
-    /// Chief home's `chief:<id>`, where the Chief runs its subagents): their chat tabs read
-    /// their titles and states here as this Mac's do.
-    public var mirroredHosts: Set<String> = []
+    /// ``localHost`` and ``mirroredHosts``, with one observed cell per host (a chat reads its own host's).
+    @ObservationIgnored let hosts = AgentTurnHosts()
     /// The watch is up and the states are acpmux's: false before its first page and after it
     /// closes, when a chat with no state may still be working.
     public var watching = false
@@ -627,7 +622,7 @@ public final class AgentTurnStateStore {
     /// A push of acpmux peer `peerName`'s row (`peer`: that row, nil when the peer purged it) writes that row,
     /// never this Mac's state or timeline of the session id: session ids are each daemon's own, and another
     /// machine's turn is not this Mac's (design audit 2026-11-18 finding 7). Its chat facts (title, last message)
-    /// stay as before: the Chief pet reads a peer's chat's last message by session id.
+    /// stay as before, by session id.
     public func apply(session: String, sessionName: String? = nil, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                       generatedTitle: String? = nil, identity: AgentSessionIdentity? = nil, detail: AgentChatDetail?, recordsTimeline: Bool = true,
                       source: String = AgentTurnStateStore.localSource, peer: AgentPeerRow? = nil, peerName: String? = nil) {
@@ -684,14 +679,31 @@ public final class AgentTurnStateStore {
                         titles: [String: String], generatedTitles: [String: String] = [:], sessionNames: [String: String] = [:],
                         identities: [String: AgentSessionIdentity] = [:], details: [String: AgentChatDetail],
                         source: String = AgentTurnStateStore.localSource, peers: [String: [String: AgentPeerRow]] = [:], keeping: Set<String> = [],
-                        keepingPeers: [String: Set<String>] = [:]) {
-        let own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
-        let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
-            .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
-        let ids = listed.union(own)
+                        keepingPeers: [String: Set<String>] = [:], only: Set<String>? = nil) {
+        let own: [String]
+        let ids: Set<String>
+        let isListed: (String) -> Bool
+        if let only {
+            // A follow on an open watch: only the rows it changed are laid over the store, which
+            // already holds every other row as the list has it. Re-laying all of them cost a pass
+            // over every session (11k on a busy Mac, 80 to 190 ms on the main thread) per follow.
+            own = only.filter { sessions[$0]?.source == source }
+            ids = only
+            isListed = { id in
+                states[id] != nil || lastMessages[id] != nil || muted.contains(id) || titles[id] != nil
+                    || generatedTitles[id] != nil || sessionNames[id] != nil || identities[id] != nil
+                    || details[id] != nil || peers[id] != nil
+            }
+        } else {
+            own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
+            let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
+                .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
+            ids = listed.union(own)
+            isListed = listed.contains
+        }
         defer {
             // A session of this watch that its whole list no longer has: acpmux dropped it.
-            for id in own where !listed.contains(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
+            for id in own where !isListed(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
         }
         for id in ids.union(keepingPeers.keys) {
             if !keeping.contains(id), keepingPeers[id] == nil {

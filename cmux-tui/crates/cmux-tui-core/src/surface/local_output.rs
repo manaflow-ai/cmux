@@ -110,6 +110,16 @@ impl LocalOutput {
             let cursor_activity =
                 term.cursor_activity().expect("valid local terminals expose cursor activity");
             // One walk of the chunk reads its metadata and rewrites its titles.
+            #[cfg(unix)]
+            if let Some(handed) =
+                self.parsed_sink.as_ref().and_then(|sink| sink.take_handed_shell_state())
+            {
+                // Before this chunk: a mark in it is the shell's own, newer state.
+                pty.terminal_metadata
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .restore_handed_shell_state(handed);
+            }
             let (rewritten, notifications) =
                 pty.observe_terminal_output_rewriting_titles(self.shell_marks.titles_mut(), output);
             terminal_notifications = notifications;
@@ -271,6 +281,7 @@ impl OutputPublisher {
         for ParsedOutput { generation, title_update, terminal_notifications, finished_commands } in
             events
         {
+            surface.apply_program_resume_reports();
             // Durable publications commit on the mux's terminal publisher: the
             // next output must not wait for the registry (#35413).
             surface.queue_pending_publications();

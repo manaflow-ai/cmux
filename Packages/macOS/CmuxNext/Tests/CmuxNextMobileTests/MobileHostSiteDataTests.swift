@@ -43,6 +43,52 @@ struct MobileHostSiteDataTests {
         #expect(wire["request"] as? Int == 73)
     }
 
+    /// hostd lists `site-data-switch-v1` once it hears `site_data_handoff`, on or off: a build that
+    /// cannot export never sends the line, neither at launch nor when the person flips the switch.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func handoffLineOnlyComesFromAnAppThatCanExport(hasExporter: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("site-data-switch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("host")
+        let heard = directory.appendingPathComponent("heard")
+        try """
+        #!/bin/sh
+        while IFS= read -r line; do
+          printf '%s\\n' "$line" >> "\(heard.path)"
+          case "$line" in
+            *'"type":"token"'*)
+              echo '{"type":"online","device_id":"d","team_id":"t"}' ;;
+            *'"type":"network_changed"'*)
+              echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}' ;;
+          esac
+        done
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        // `@Sendable` on the literal: through the ternary the closure is not typed from the declaration, and the
+        // package compile refused it as "converting non-Sendable function value" (merged compile of cmux#75015).
+        let exporter: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = hasExporter ? { @Sendable _ in
+            MobileHostSiteData(profileID: "personal", agentsProfile: false, incognito: false, cookies: [], localStorage: [])
+        } : nil
+        let supervisor = MobileHostSupervisor()
+        var states = supervisor.states.makeAsyncIterator()
+        await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "test" },
+            acpmux: { nil }, log: nil, siteData: exporter))
+        while let state = await states.next(), state.phase != .online {}
+        await supervisor.setSiteDataHandoff(enabled: true)
+        // hostd reads its stdin in order: once it answers this line, it has read the switch's line, if any.
+        await supervisor.networkChanged()
+        while let state = await states.next(), state.phones.isEmpty {}
+        await supervisor.stop()
+        let switches = try String(contentsOf: heard, encoding: .utf8).split(separator: "\n").compactMap { line -> Bool? in
+            guard let wire = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  wire["type"] as? String == "site_data_handoff" else { return nil }
+            return wire["enabled"] as? Bool
+        }
+        // With an exporter: the launch's line (still off), then the person's change.
+        #expect(switches == (hasExporter ? [false, true] : []))
+    }
+
     @Test func requestRequiresCompleteCorrelationAndTabIdentity() throws {
         let request = MobileHostSiteDataRequest(request: 17, surface: 42, site: "example.com", url: "https://example.com/a")
         #expect(MobileHostEvent(line: #"{"type":"need_site_data","request":17,"surface":42,"site":"example.com","url":"https://example.com/a"}"#)

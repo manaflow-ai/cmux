@@ -72,11 +72,45 @@ fn parse_token(stdout: &str) -> Result<Token, String> {
     Ok((token, expires))
 }
 
+/// A hub client whose pooled keep-alive connections close for a VM pause (`pause_quiet.rs`):
+/// the hub closing an idle pooled connection, or answering one, from the far end mid-pause woke
+/// the paused VM (cmuxterm-hq run 46233666118). The next call after the resume opens a new one.
+pub(crate) struct QuietClient {
+    make: Box<dyn Fn() -> Result<reqwest::Client, String> + Send + Sync>,
+    now: std::sync::RwLock<reqwest::Client>,
+}
+
+impl QuietClient {
+    fn new(
+        make: impl Fn() -> Result<reqwest::Client, String> + Send + Sync + 'static,
+    ) -> Result<Arc<Self>, String> {
+        let client = Arc::new(Self { now: std::sync::RwLock::new(make()?), make: Box::new(make) });
+        let weak: std::sync::Weak<dyn crate::pause_quiet::Quiets> = Arc::downgrade(&client) as _;
+        crate::pause_quiet::register(weak);
+        Ok(client)
+    }
+
+    fn now(&self) -> reqwest::Client {
+        self.now.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+impl crate::pause_quiet::Quiets for QuietClient {
+    /// A fresh pool in place of the old one: the old pool's idle connections close once the
+    /// calls still holding it end (the quiet loops drop theirs at once).
+    fn quiet(&self) {
+        if let Ok(fresh) = (self.make)() {
+            *self.now.write().unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
+        }
+    }
+}
+
 pub struct HttpHub {
     origin: String,
     command: Vec<String>,
     credential: Option<String>,
-    http: reqwest::Client,
+    /// The hub's connections: closed for a VM pause (`pause_quiet.rs`), opened again on the next call.
+    http: Arc<QuietClient>,
     token: tokio::sync::Mutex<Option<Token>>,
     /// A browser's own enrolled device credential (`server/web_device.rs`): the one token this
     /// client ever sends. It is never refreshed, and no command runs.
@@ -106,11 +140,13 @@ impl HttpHub {
     /// nothing more ([`HttpHub::refused`]).
     pub fn with_credential(origin: String, credential: Zeroizing<String>) -> Result<Self, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let http = QuietClient::new(|| {
+            crate::happy_dial::http_client()
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|e| e.to_string())
+        })?;
         Ok(Self {
             origin,
             command: Vec::new(),
@@ -202,12 +238,14 @@ impl HttpHub {
     pub fn new(config: &MeshRelayConfig) -> Result<Self, String> {
         let origin = config.origin()?;
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let http = QuietClient::new(|| {
+            crate::happy_dial::http_client()
+                .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|e| e.to_string())
+        })?;
         Ok(Self {
             origin,
             command: config.token_command.clone(),
@@ -276,7 +314,7 @@ impl HttpHub {
             };
         }
         if self.credential.as_deref() == Some("join") {
-            let value = crate::cli::cloud_join::read_join_credential(&self.origin)
+            let value = crate::cloud_join::read_join_credential(&self.origin)
                 .map_err(|_| HubError::refused("machine credential is unavailable"))?;
             let token = Arc::new(Zeroizing::new(value));
             *held = Some((Arc::clone(&token), 0));
@@ -351,6 +389,7 @@ impl HttpHub {
             let token = self.token(retry).await?;
             let mut request = self
                 .http
+                .now()
                 .request(method.clone(), format!("{}{path}", self.origin))
                 .bearer_auth(token.as_str())
                 .timeout(wait);
@@ -373,15 +412,15 @@ impl HttpHub {
                     // A rotation since this request left: the retired credential's 401 says
                     // nothing about the one on disk now, which is tried once before the relay
                     // ends. Only a 401 on the current credential is a revoke.
-                    let now = crate::cli::cloud_join::read_join_credential(&self.origin).ok();
+                    let now = crate::cloud_join::read_join_credential(&self.origin).ok();
                     if !retry && rotated_since(token.as_str(), now.as_deref()) {
                         continue;
                     }
-                    let _ = crate::cli::cloud_join::record_auth_result(token.as_str(), true, false);
+                    let _ = crate::cloud_join::record_auth_result(token.as_str(), true, false);
                     return Err(HubError::refused("revoked: run machine add again").from_hub());
                 }
                 if (200..300).contains(&status) && path == "/v1/mesh/heartbeat" {
-                    let _ = crate::cli::cloud_join::record_auth_result(token.as_str(), false, true);
+                    let _ = crate::cloud_join::record_auth_result(token.as_str(), false, true);
                 }
             }
 
@@ -675,6 +714,7 @@ impl MeshHub for HttpHub {
             let token = self.token(false).await?;
             let mut response = self
                 .http
+                .now()
                 .post(format!("{}/v1/machines/joined/heartbeat", self.origin))
                 .bearer_auth(token.as_str())
                 .timeout(CALL_WAIT)
@@ -702,10 +742,10 @@ fn query_component(value: &str) -> String {
     encoded
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mesh_http_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mesh_http_team_tests.rs"]
 mod team_tests;

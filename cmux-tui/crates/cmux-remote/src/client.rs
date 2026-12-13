@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_remote_protocol::{
-    Lane, OperationId, ProcessEvent, ProcessId, ProcessTerminalSnapshot, RequestId, RpcError,
-    RpcEvent, RpcRequest, RpcResponse, Service, ServiceControl, WorkspaceRequest,
-    WorkspaceResponse,
+    Lane, OperationId, ProcessEvent, ProcessId, ProcessTerminalSnapshot, RemoteCapability,
+    RequestId, RpcError, RpcEvent, RpcRequest, RpcResponse, Service, ServiceControl,
+    WorkspaceRequest, WorkspaceResponse,
 };
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -22,15 +22,21 @@ use crate::services::{MessageStream, ServicesError};
 /// `transport`.
 pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
 
-/// RFD 0164 A6 (no dead view), off by default: set to `1` to send terminal
-/// snapshots on the control lane, so a snapshot taken when the link returns
-/// is not queued behind the bulk lane's replay of the output missed during
-/// the drop. [`WorkspaceClient::set_snapshot_resume`] overrides it per client.
+/// RFD 0164 A6 (no dead view), on by default: sends terminal snapshots on the
+/// control lane so a snapshot taken when the link returns is not queued behind
+/// the bulk lane's replay of the output missed during the drop. Set to `0`,
+/// `off`, or `false` to opt out. [`WorkspaceClient::set_snapshot_resume`]
+/// overrides it per client.
 pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
 
-fn snapshot_resume_from_env() -> bool {
-    std::env::var(SNAPSHOT_RESUME_ENV)
-        .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
+pub(crate) fn snapshot_resume_enabled(value: Option<&str>) -> bool {
+    !value.is_some_and(|raw| {
+        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
+    })
+}
+
+pub(crate) fn snapshot_resume_from_env() -> bool {
+    snapshot_resume_enabled(std::env::var(SNAPSHOT_RESUME_ENV).ok().as_deref())
 }
 
 type PendingResponse = Result<RpcResponse, RpcError>;
@@ -66,6 +72,11 @@ pub struct WorkspaceClient {
     bulk: WorkspaceRpcChannel,
     dropped_cancellations: mpsc::Sender<DroppedWorkspaceRequest>,
     snapshot_resume: AtomicBool,
+    /// The daemon's last `capabilities` answer, once this client has read one.
+    /// While it is `None` every request is sent, as before; once known, a
+    /// request whose capability the daemon did not list fails locally with
+    /// `unsupported` instead of reaching a peer that cannot parse it.
+    advertised: Mutex<Option<Vec<RemoteCapability>>>,
 }
 
 struct WorkspaceRpcChannel {
@@ -262,6 +273,7 @@ impl WorkspaceClient {
             bulk,
             dropped_cancellations,
             snapshot_resume: AtomicBool::new(snapshot_resume_from_env()),
+            advertised: Mutex::new(None),
         }))
     }
 
@@ -298,7 +310,41 @@ impl WorkspaceClient {
     }
 
     pub async fn request(&self, request: WorkspaceRequest) -> Result<WorkspaceResponse, RpcError> {
-        self.begin_request(request).await?.receive().await
+        let response = self.begin_request(request).await?.receive().await;
+        self.remember_capabilities(&response);
+        response
+    }
+
+    /// The capabilities the daemon last advertised to this client, if any.
+    pub fn advertised_capabilities(&self) -> Option<Vec<RemoteCapability>> {
+        self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn remember_capabilities(&self, response: &Result<WorkspaceResponse, RpcError>) {
+        if let Ok(WorkspaceResponse::Capabilities { capabilities }) = response {
+            *self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(capabilities.clone());
+        }
+    }
+
+    fn refuse_unadvertised(&self, request: &WorkspaceRequest) -> Result<(), RpcError> {
+        let Some(required) = required_capability(request) else {
+            return Ok(());
+        };
+        let advertised = self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match advertised.as_ref() {
+            Some(capabilities) if !capabilities.contains(&required) => Err(RpcError::new(
+                "unsupported",
+                format!(
+                    "the daemon did not advertise {}",
+                    serde_json::to_value(&required)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_else(|| format!("{required:?}"))
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Start an RPC without waiting for it. Concurrent requests may execute in
@@ -331,7 +377,9 @@ impl WorkspaceClient {
         request: WorkspaceRequest,
         timeout: Duration,
     ) -> Result<WorkspaceResponse, RpcError> {
-        self.begin_request_with_timeout(request, timeout).await?.receive().await
+        let response = self.begin_request_with_timeout(request, timeout).await?.receive().await;
+        self.remember_capabilities(&response);
+        response
     }
 
     /// Cancel an in-flight request. The daemon records the cancellation if
@@ -351,6 +399,7 @@ impl WorkspaceClient {
         request: WorkspaceRequest,
         timeout: Option<(u64, Duration)>,
     ) -> Result<PendingWorkspaceRequest, RpcError> {
+        self.refuse_unadvertised(&request)?;
         let channel = self.channel(rpc_traffic_class(&request, self.snapshot_resume()));
         let timeout_ms = timeout.map(|(milliseconds, _)| milliseconds);
         let deadline = timeout.map(|(_, duration)| tokio::time::Instant::now() + duration);
@@ -556,9 +605,15 @@ impl ProcessEventStream {
             };
             let event: RpcEvent = serde_json::from_slice(&encoded)
                 .map_err(|error| RpcError::new("protocol", error.to_string()))?;
-            if !covered_by_snapshot(&event, self.skip_through.load(Ordering::Relaxed)) {
-                return Ok(Some(event));
+            // A newer daemon can send an event this client does not know yet.
+            // Keep the stream cursor moving and wait for the next event. An
+            // unknown event carries no state this client can apply, so
+            // treating it as a protocol failure would force an unnecessary
+            // snapshot reload on every older client.
+            if should_skip_process_event(&event, self.skip_through.load(Ordering::Relaxed)) {
+                continue;
             }
+            return Ok(Some(event));
         }
     }
 
@@ -621,6 +676,39 @@ async fn connect_rpc_channel(
         }
     });
     Ok(channel)
+}
+
+/// The capability a daemon must advertise before this client sends `request`,
+/// from the `methods` lists in `cmux-tui/spec/wire/cmux-remote.json`.
+///
+/// `computer-use-v1` is left out on purpose: the manifest lists its methods,
+/// but the daemon negotiates computer use through `computer-use-capabilities`
+/// and never advertises `computer-use-v1`, so gating it would refuse a
+/// working daemon.
+pub(crate) fn required_capability(request: &WorkspaceRequest) -> Option<RemoteCapability> {
+    Some(match request {
+        WorkspaceRequest::ListProcesses => RemoteCapability::ProcessCatalogV1,
+        WorkspaceRequest::SpawnProcessWithHandle { .. } => RemoteCapability::ProcessHandlesV2,
+        WorkspaceRequest::CloseWorkspace { .. } | WorkspaceRequest::FinishOperation { .. } => {
+            RemoteCapability::ProcessLifecycleV2
+        }
+        WorkspaceRequest::ResizeProcess { .. } => RemoteCapability::ProcessPtyV1,
+        WorkspaceRequest::SnapshotProcessTerminal { .. } => {
+            RemoteCapability::ProcessTerminalSnapshotV1
+        }
+        WorkspaceRequest::CancelRequest { .. } => RemoteCapability::RequestControlV1,
+        WorkspaceRequest::ReplaceMachineSecrets { .. } => RemoteCapability::SecretsV1,
+        WorkspaceRequest::CreateRoute { .. } | WorkspaceRequest::CloseRoute { .. } => {
+            RemoteCapability::TcpRoutesV1
+        }
+        WorkspaceRequest::Diff { .. } | WorkspaceRequest::GitStatus { .. } => {
+            RemoteCapability::WorkspaceDiffV1
+        }
+        WorkspaceRequest::ApplyPatch { .. } => RemoteCapability::WorkspacePatchV1,
+        WorkspaceRequest::Search { .. } => RemoteCapability::WorkspaceSearchV1,
+        WorkspaceRequest::ComputerUseCapabilities => RemoteCapability::ComputerUseNegotiationV1,
+        _ => return None,
+    })
 }
 
 fn request_registry(
@@ -711,6 +799,10 @@ fn covered_by_snapshot(event: &RpcEvent, skip_through: u64) -> bool {
         && event.sequence <= skip_through
 }
 
+fn should_skip_process_event(event: &RpcEvent, skip_through: u64) -> bool {
+    matches!(event.event, ProcessEvent::Unknown) || covered_by_snapshot(event, skip_through)
+}
+
 fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTrafficClass {
     match request {
         WorkspaceRequest::SnapshotProcessTerminal { .. } if snapshot_resume => {
@@ -731,6 +823,9 @@ fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTr
         | WorkspaceRequest::ListProcesses
         | WorkspaceRequest::SnapshotProcessTerminal { .. } => RpcTrafficClass::Bulk,
         WorkspaceRequest::Capabilities
+        | WorkspaceRequest::ApiList {}
+        | WorkspaceRequest::ApiDescribe { .. }
+        | WorkspaceRequest::ApiLlms {}
         | WorkspaceRequest::OpenWorkspace { .. }
         | WorkspaceRequest::ListWorkspaces
         | WorkspaceRequest::Stat { .. }
@@ -845,5 +940,28 @@ fn attach_process_handle(
             "invalid-argument",
             "process handle can be attached only to a spawn-process request",
         )),
+    }
+}
+
+#[cfg(test)]
+mod snapshot_resume_flag_tests {
+    use super::{should_skip_process_event, snapshot_resume_enabled};
+    use cmux_remote_protocol::{ProcessEvent, RpcEvent};
+
+    #[test]
+    fn snapshot_resume_is_on_by_default_and_off_values_disable_it() {
+        assert!(snapshot_resume_enabled(None));
+        assert!(snapshot_resume_enabled(Some("1")));
+        assert!(snapshot_resume_enabled(Some("on")));
+        assert!(snapshot_resume_enabled(Some("true")));
+        for off in ["0", "off", "false", "FALSE", " 0 "] {
+            assert!(!snapshot_resume_enabled(Some(off)), "{off}");
+        }
+    }
+
+    #[test]
+    fn unknown_process_events_are_skipped_without_snapshot_replay() {
+        let event = RpcEvent { sequence: 12, event: ProcessEvent::Unknown };
+        assert!(should_skip_process_event(&event, 0));
     }
 }

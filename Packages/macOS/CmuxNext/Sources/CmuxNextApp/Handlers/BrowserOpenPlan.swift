@@ -25,7 +25,7 @@ nonisolated struct BrowserOpenPlan: Equatable, Sendable {
 
     @MainActor
     static func make(url text: String?, engine requested: String?, origin: ActionOrigin) -> Outcome {
-        let typed = text.flatMap { ChromiumInternalURL(typed: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } != nil
+        let typed = text.map(BrowserURLResolver.isChromiumOnlyTyped) == true
         let facts = WindowRules.BrowserOpenFacts(
             hasText: text != nil, engine: requested, agent: origin != .user, chromiumInternal: typed,
             cmuxOwned: text.flatMap { ChromiumPageRoute(typed: $0) }?.isCmuxOwned == true,

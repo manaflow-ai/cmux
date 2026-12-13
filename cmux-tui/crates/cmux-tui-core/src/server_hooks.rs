@@ -39,6 +39,7 @@ use crate::mux::agent_message_pump::Handover;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn};
 
 /// The connection layer's half of the mux. Each field is the `server` function of the same name.
+#[allow(clippy::type_complexity, reason = "each hook's signature is the server function's")]
 pub(crate) struct ServerHooks {
     /// The mux's connection table (`server::ClientRegistry::new`), built once per mux. Takes the
     /// mux's stage S1 switch and its apps and scripts slots.
@@ -78,8 +79,10 @@ pub(crate) struct ServerHooks {
     /// mux's own stub, which hands nothing over).
     pub(crate) acp_prompt_message: fn(&Mux, &Value, &str) -> Handover,
     /// Hands a diff-comments review to a session this daemon owns
-    /// (`Mux::acp_prompt_diff_comments`; off unix the mux's stub).
-    pub(crate) acp_prompt_diff_comments: fn(&Mux, &str, &str, String, Value) -> Handover,
+    /// (`Mux::acp_prompt_diff_comments`; off unix the mux's stub). The first argument names the
+    /// paired phone whose daemon lane sent the review, if one did.
+    pub(crate) acp_prompt_diff_comments:
+        fn(&Mux, Option<&str>, &str, &str, String, Value) -> Handover,
     /// Withdraws a handed-over message (`Mux::acp_withdraw_message`; off unix the mux's stub).
     pub(crate) acp_withdraw_message: fn(&Mux, &str, &str) -> Result<Withdrawn, WithdrawError>,
     /// The workspace key each acpmux session runs in (`Mux::acp_session_workspace_keys`; off

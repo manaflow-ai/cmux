@@ -203,6 +203,6 @@ fn has_item(keychains: Option<&[SecKeychain]>, account: &str, label: Option<&str
         .is_ok_and(|items| !items.is_empty())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "macos_tests.rs"]
 mod tests;

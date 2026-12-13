@@ -1573,8 +1573,11 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// `acpmux machine grantors list|rm ID`: the account's pins, read or narrowed in place. No command
 /// adds a pin: only the person in the cmux app here does.
-pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool) -> Result<()> {
-    use super::command_host::GrantorsCmd;
+pub(crate) fn run_grantors(
+    cmd: crate::cli::command_host::GrantorsCmd,
+    json_out: bool,
+) -> Result<()> {
+    use crate::cli::command_host::GrantorsCmd;
     let authority = super::cloud_join::authority()?;
     let value = match cmd {
         GrantorsCmd::List => list(&authority),
@@ -1610,6 +1613,6 @@ pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "consent_grant_tests.rs"]
 mod tests;

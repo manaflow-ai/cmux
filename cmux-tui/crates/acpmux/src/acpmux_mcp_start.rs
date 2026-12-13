@@ -18,8 +18,8 @@
 //! agent, not an outside app.
 
 use super::guest::{
-    CliError, late_outcome_path, machine_rows, machines_text, new_result, run_bounded,
-    run_bounded_noting, session_name,
+    CliError, OnLateEnd, late_outcome_path, machine_rows, machines_text, new_result, run_bounded,
+    run_bounded_telling, session_name,
 };
 use super::*;
 use cmux_json::JsonSet as _;
@@ -29,7 +29,7 @@ pub(super) const NEW: &str = "new";
 pub(super) const FORK: &str = "fork";
 pub(super) const MACHINE_START: &str = "machine_start";
 pub(super) const TOOLS: &[&str] = &[MACHINES, NEW, FORK, MACHINE_START];
-/// How long a start may take before the tool answers that it is still starting: under Codex's
+/// How long a start may take before the tool refuses it as giving no session id: under Codex's
 /// 60 s MCP tool timeout. The command goes on.
 const CLI_WAIT: Duration = Duration::from_secs(50);
 // timeout: a read-only `machines` listing for the agent's tool call; past it the tool says so and nothing is lost
@@ -137,14 +137,55 @@ async fn new(args: &Value) -> Value {
         Err(e) => return error_result(e),
     };
     let outcome = late_outcome_path(&name);
-    match run_acpmux(&argv, Some(&prompt), CLI_WAIT, Some(outcome.clone())).await {
+    let told = tell_starter(name.clone());
+    match run_acpmux(&argv, Some(&prompt), CLI_WAIT, Some((outcome.clone(), told))).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => super::guest::still_starting(&name, &outcome, CLI_WAIT),
+        Err(CliError::Late) => super::guest::no_session_id(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
+}
+
+/// The starter's one message when a start `new` stopped waiting on ends: its session id, or why
+/// it did not start. Before it, the end went only to a file the starter had to think to read: a
+/// start held 28 s at a lane cap answered with no id, and its starter heard nothing more.
+pub(super) fn late_start_message(name: &str, outcome: &Value) -> String {
+    let why = outcome.get("why").and_then(Value::as_str).unwrap_or("its start ended");
+    match outcome.get("sessionId").and_then(Value::as_str) {
+        Some(id) if outcome["state"] == "started" => {
+            format!("{name} started late: its id is {id}.")
+        }
+        _ => format!("{name} did not start: {why}"),
+    }
+}
+
+/// What a late start's end does besides its file: one message into the starter's own chat (its
+/// `ACPMUX_SESSION_ID`), on a task this MCP server's process owns. `None` with no chat to tell.
+fn tell_starter(name: String) -> Option<OnLateEnd> {
+    let me = std::env::var(crate::acpmux_mcp_names::SESSION_ENV).ok();
+    let me = me.filter(|s| !s.trim().is_empty())?;
+    // The caller token the send needs is the request's scope, gone by the time the start ends.
+    let env: std::collections::HashMap<_, _> = crate::tool_env::scoped().into_iter().collect();
+    Some(Box::new(move |outcome: &Value| {
+        let text = late_start_message(&name, outcome);
+        static LATE: std::sync::OnceLock<cmux_scope::Scope> = std::sync::OnceLock::new();
+        let late = LATE.get_or_init(|| cmux_scope::Scope::new("late new starts"));
+        let send = ["send", "--no-wait", me.as_str(), "-"].map(str::to_owned);
+        let _task = late.spawn_named("late new told", async move {
+            let sent = run_acpmux(&send, Some(&text), MACHINES_WAIT, None);
+            match crate::tool_env::scope(env, sent).await {
+                Ok(_) => {}
+                Err(CliError::Failed(why)) => {
+                    tracing::warn!(name, "a late start's outcome was not sent ({why}): {text}");
+                }
+                Err(CliError::Late) => {
+                    tracing::warn!(name, "a late start's outcome send did not answer: {text}");
+                }
+            }
+        });
+    }))
 }
 
 async fn machines() -> Value {
@@ -262,7 +303,7 @@ async fn run_acpmux(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
-    late: Option<std::path::PathBuf>,
+    late: Option<(std::path::PathBuf, Option<OnLateEnd>)>,
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
@@ -275,15 +316,21 @@ async fn run_cli(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
-    late: Option<std::path::PathBuf>,
+    late: Option<(std::path::PathBuf, Option<OnLateEnd>)>,
 ) -> Result<String, CliError> {
     // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
     command.envs(crate::tool_env::scoped());
-    run_bounded_noting(command, "acpmux", argv, stdin, wait, late).await
+    // In the chat's folder, as its own shell's `acpmux` runs: in the daemon's gateway the
+    // process folder is the daemon's state directory, which a `new` with no folder took as its
+    // own (sessions in `~/.acpmux`, a trust card for it).
+    if let Some(dir) = crate::tool_env::caller_cwd() {
+        command.current_dir(dir);
+    }
+    run_bounded_telling(command, "acpmux", argv, stdin, wait, late).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_start_tests.rs"]
 mod tests;

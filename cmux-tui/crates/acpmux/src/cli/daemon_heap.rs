@@ -14,7 +14,7 @@ pub async fn run(start: Option<usize>, stop: bool, top: usize, json_out: bool) -
     let client = crate::daemon::connect(false).await?;
     let v = client.request(method::MUX_HEAP_PROFILE, params(start, stop, top)).await?;
     if json_out {
-        crate::cli::output::print_json(&v);
+        crate::output::print_json(&v);
     } else {
         print!("{}", render(&v));
     }
@@ -107,6 +107,6 @@ fn render(v: &Value) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "daemon_heap_tests.rs"]
 mod tests;
