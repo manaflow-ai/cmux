@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Each landed feat-cmux-next push can publish its own tree to completion."""
+"""Each landed feat-cmux-next push can publish its own tree to completion.
+
+A feat-cmux-next tree build runs to completion and next-feat-build then builds the head current at that point
+(Leo, 2026-12-06). Change tree-preflight's group, the coalesce calls, base-coalesce.yml's queue_dispatch or
+next-feat-build only with this test green.
+"""
 
 from __future__ import annotations
 
