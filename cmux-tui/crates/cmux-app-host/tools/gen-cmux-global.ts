@@ -274,10 +274,9 @@ export function loadEvents(scopes: Record<string, { scope: string; class: string
 
 export function generate(): Record<string, string> {
   const { ops, types, generics } = loadCatalog()
-  const names = Object.keys(ops).sort()
   const scopes: Record<string, { scope: string; class: string }> = {}
   const never: string[] = []
-  for (const name of names) {
+  for (const name of Object.keys(ops).sort()) {
     const s = scopeFor(name, ops[name]!)
     if (s) scopes[name] = { scope: s, class: ops[name]!.class }
     else never.push(name)
@@ -334,6 +333,7 @@ export function generate(): Record<string, string> {
     ops[name] = op
     scopes[name] = { scope: op.scope, class: op.class }
   }
+  const names = Object.keys(ops).sort()
   const signals = loadSignals(scopes, types)
 
   // d.ts: nested namespaces by family.
@@ -350,8 +350,11 @@ export function generate(): Record<string, string> {
     const op = ops[name]!
     const owner = op.source === "app" && op.owner ? `, owner \`${op.owner}\`` : ""
     const doc = `/** \`${name}\` (${op.class}, scope \`${scopes[name]!.scope}\`${owner})${op.docs ? `: ${op.docs}` : ""} */`
-    const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : tsType(op.result)
-    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: CmuxOp<${paramsType(op)}, ${result}>`])
+    const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : op.source === "host" ? (op.hostResult ?? "unknown") : tsType(op.result)
+    const signature = op.class === "stream_open" && op.source !== "app"
+      ? `CmuxStreamOp<${streamParamsType(op)}, ${streamItemType(op.stream?.item, types)}>`
+      : `CmuxOp<${paramsType(op)}, ${result}>`
+    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: ${signature}`])
   }
   // `cmux.<name>` answers the runtime's own member first (js/src/cmux.ts createCmux), so a catalog
   // family with a member's name (`theme.scheme.*`, `integrations.*`) is unreachable as
@@ -386,6 +389,12 @@ ${typeDecls.join("\n")}
 interface CmuxAbortSignal { readonly aborted: boolean; readonly reason: unknown; onabort: ((ev: { type: "abort" }) => void) | null; addEventListener(type: "abort", fn: () => void): void; removeEventListener(type: "abort", fn: () => void): void; throwIfAborted(): void }
 interface CmuxCallOptions { idempotencyKey?: string; expectedRevision?: string; gesture?: string; /** Rejects the call with \`aborted\` when the signal fires. */ signal?: CmuxAbortSignal }
 type CmuxOp<P, R> = ((params?: P, options?: CmuxCallOptions) => Promise<R>) & { readonly opName: string }
+/** How a stream ended (\`StreamEnd\`): \`canceled\` after \`close()\`; \`error\` carries the error. */
+interface CmuxStreamEnd { reason: "completed" | "canceled" | "closed" | "gap" | "error" | (string & {}); error?: { code: string; message: string; details?: unknown; retryable?: boolean } }
+/** An open stream: the open's answer, its end (settles once), and close (also when the mount or effect that opened it ends). */
+interface CmuxStream<T = { stream_id: string }> { readonly value: T; readonly ended: Promise<CmuxStreamEnd>; close(): void }
+/** A stream op (\`stream_open\`): resolves once open, then \`onItem\` gets each item in order, at the pace the app handles them (a render stream skips to its newest frame). */
+type CmuxStreamOp<P, I> = ((params: P, onItem: (item: I) => void, options?: CmuxCallOptions) => Promise<CmuxStream>) & { readonly opName: string }
 type CmuxSignal<T> = () => T
 interface CmuxLive<T> { (): T | undefined; error(): CmuxError | null; loading(): boolean; refresh(): void }
 declare class CmuxError extends Error { readonly code: string; readonly details?: unknown; readonly retryable: boolean }
@@ -393,11 +402,38 @@ interface CmuxFetchResponse { status: number; ok: boolean; headers: Record<strin
 // App action ids are not enumerated here: the registry changes daily. List them at runtime with cmux.actions.list().
 type CmuxActionId = string
 
-interface CmuxAppContext { readonly [key: string]: unknown }
+/** A view's mount context (a section, a pane, a widget). \`keep(name, initial)\` is a signal ([read, write]) whose value cmux keeps with the mount: a hot reload (\`cmux ext dev\`), a host restart or a Reload renders it again; closing the view forgets it. \`state\` is every kept value this mount got back (at most 64 KiB as JSON; values must be JSON). */
+interface CmuxAppContext { readonly [key: string]: unknown; readonly state: Readonly<Record<string, unknown>>; keep<T>(name: string, initial: T): [() => T, (next: T | ((prev: T) => T)) => void] }
+/** What \`cmux.app.openPane\` resolves with: the pane's \`ctx.close(result)\` value, or \`dismissed\` when the person closed the pane first or a newer open replaced this one. */
+interface CmuxPaneResult<T = unknown> { result: T | null; dismissed: boolean }
+/** A \`cmux.pane/1\` mount's context: \`args\` are the open's arguments (\`cmux.app.openPane\`), null when the person opened the pane themselves. \`close(result)\` answers the opener (the tab stays open: closing it is the person's); \`onOpen(fn)\` runs after the render with the arguments of an open; \`onClose(fn)\` runs when this mount ends (the tab closed, a newer open, a reload). */
+interface CmuxPaneContext extends CmuxAppContext { readonly args: Record<string, unknown> | null; close(result?: unknown): Promise<{ closed: boolean }>; onOpen(fn: (args: Record<string, unknown>) => void): void; onClose(fn: () => void): void }
+
+/** One block of a page's main text (\`page.read\`): a heading has \`level\` (1-6), an image \`src\` and its alt text. */
+interface CmuxPageBlock { kind: "heading" | "paragraph" | "list_item" | "quote" | "code" | "image"; text: string; level?: number; src?: string }
+/** \`page.read\`'s answer: the page's address and title, its main text as reader-mode blocks, and its links. */
+interface CmuxPageRead {
+  tab: string; url: string; title: string
+  article: { title: string; byline: string | null; site: string | null; blocks: CmuxPageBlock[] }
+  links: Array<{ text: string; href: string }>
+}
+/** A link-hint label \`page.hints\` drew: type it to \`page.follow\` it. \`href\` is null for a button, field or other non-link. */
+interface CmuxPageHint { label: string; text: string; href: string | null }
+
+/** Whether cmux may read the person's calendar: the system's answer, or \`unavailable\` where there is no system calendar (not macOS). */
+type CmuxCalendarAccess = "granted" | "denied" | "restricted" | "notDetermined" | "unavailable"
+/** One event of the person's calendar (\`system_calendar.events\`). Times are epoch ms; \`calendar\` is the calendar's title, \`color\` its color as \`#rrggbb\` when it has one. */
+interface CmuxCalendarEvent { id: string; title: string; start: number; end: number; allDay: boolean; calendar: string; location?: string; url?: string; color?: string }
+/** \`system_calendar.events\`' answer: the access status, and the events (empty unless \`access\` is \`granted\`). */
+interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarEvent[] }
+/** An \`effect.*\` answer: whether it played, and why not (\`reduce_motion\`: Reduce Motion, calm mode or the animation settings off; \`rate_limited\`; \`not_visible\`: no window shows the terminal; \`inactive\`: cmux is not the active app). */
+interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
 
 interface CmuxGlobal {
 ${render(root, "  ")}
   call<T = unknown>(name: string, params?: unknown, options?: CmuxCallOptions): Promise<T>
+  /** Opens a stream op by name: \`cmux.stream("terminal.attach", {terminal}, onItem)\` is \`cmux.terminal.attach({terminal}, onItem)\`. */
+  stream<I = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CmuxCallOptions): Promise<CmuxStream>
   live<T = unknown>(op: string | { opName: string }, params?: unknown, options?: { events?: string[]; select?: (v: unknown) => T }): CmuxLive<T>
   /** A live, cached read of a signal source (schema/v2/signals.json): one upstream read per (name, params) however many sections watch it, pushed re-reads, polling only at the source's floor, stale-while-revalidate. See CmuxSignalMap for the sources. */
   watch: CmuxWatchFn
@@ -409,7 +445,9 @@ ${render(root, "  ")}
   timer: { after(ms: number, fn: () => void): number; every(ms: number, fn: () => void): number; clear(id: number): void }
   /** Time zones. The sandbox has no Intl and \`toLocaleString\` ignores \`timeZone\`: \`zone(name, at?)\` gives an IANA zone's offset (minutes east of UTC) and short name at \`at\` (epoch ms, default now). An unknown name throws CmuxError \`zone.unknown\`. Local time is \`new Date(utcMs + offsetMinutes * 60000)\` read with the getUTC* methods. */
   time: { zone(name: string, at?: number): { zone: string; offsetMinutes: number; abbreviation: string } }
-  app: { readonly id: string; readonly version: string; readonly apiVersion: string; readonly locale: string; settings: { (): Record<string, unknown>; set(values: Record<string, unknown>): Promise<unknown> }; context(): CmuxAppContext }
+  /** Scene state that survives a hot reload: a signal (same key, same signal) whose value cmux keeps while the app's host restarts for \`cmux ext dev\`, a local reload or a regrant, so scroll offsets, the focused field, expanded rows and small values come back. Starts at the kept value, else \`initial\`. Values must be JSON; at most 256 keys and 64 KiB in all (over that, a warn log and the last kept values stay). Memory only: a crash, an uninstall, an idle stop or a daemon restart drops it. Use \`cmux.storage\` for what must outlive those. */
+  state<T>(key: string, initial: T): [CmuxSignal<T>, (next: T | ((prev: T) => T)) => void]
+  app: { readonly id: string; readonly version: string; readonly apiVersion: string; readonly locale: string; settings: { (): Record<string, unknown>; set(values: Record<string, unknown>): Promise<unknown> }; context(): CmuxAppContext; openPane<T = unknown>(args?: Record<string, unknown>, options?: CmuxCallOptions): Promise<CmuxPaneResult<T>> }
   /** The current user-gesture token, else null. On a command's ctx.cmux: the invocation's token while the command runs. On the global: the event token, only inside a user event handler before its first await; pass it as options.gesture later. */
   gesture(): string | null
   /** The app's string for key in the user's locale, else fallback; {name} placeholders. */
@@ -418,6 +456,36 @@ ${render(root, "  ")}
   readonly theme: CmuxTheme
   /** A short notice from the app's own toast presenter; one slot per app (a new toast replaces the last). A string is the title. */
   toast(options: { title: string; message?: string; tone?: "success" | "warning" | "danger" } | string): Promise<null>
+  /** A browser tab's page, drawn by the cmux app (WebKit or CEF). \`tab\` is a \`tab_…\` id; without it, the focused browser tab of the front window. */
+  page: {
+    /** \`page.read\` (read, scope \`page:read\`): the page's main text as reader-mode blocks, and its links. Text is capped (400 blocks, 500 links). */
+    read: CmuxOp<{ tab?: string }, CmuxPageRead>
+    /** \`page.hints\` (mutation, scope \`page:write\`, needs a gesture): \`show\` draws link-hint labels over the clickable elements in view (the built-in \`f\` labels) and lists them; \`clear\` removes them. A scroll removes them too. */
+    hints: CmuxOp<{ tab?: string; action: "show" | "clear" }, { tab: string; hints: CmuxPageHint[] }>
+    /** \`page.follow\` (mutation, scope \`page:write\`, needs a gesture): clicks the element of a shown hint, or with \`new_split\` opens its link in a new browser split (the built-in \`F\`), then clears the hints. \`followed\` is false when the label is not shown (any more), or \`new_split\` names a hint with no link. */
+    follow: CmuxOp<{ tab?: string; label: string; new_split?: boolean }, { tab: string; followed: boolean; href: string | null }>
+  }
+  /** What plays in cmux, answered by the cmux app: the track the Now Playing card shows. To follow it live, \`cmux.watch("media.now_playing")\`. */
+  media: {
+    /** \`media.get\` (read, scope \`media:read\`): what plays now, or \`{track: null}\` while nothing does. */
+    get: CmuxOp<Record<string, never>, CmuxSignalMap["media.now_playing"]["value"]>
+    /** \`media.control\` (mutation, scope \`media:control\`, needs a gesture): play or pause, skip, or seek to \`seconds\` in. Throws CmuxError \`media.nothing_playing\` while nothing plays. */
+    control: CmuxOp<{ command: "play_pause" | "previous" | "next" } | { command: "seek"; seconds: number }, null>
+  }
+  /** The person's system calendar, read by the cmux app on the Mac (EventKit). Not the Cloud's Google \`calendar.*\` ops. */
+  system_calendar: {
+    /** \`system_calendar.events\` (read, scope \`system_calendar:read\`): events from now (ones in progress too) through \`days\` (1-31, default 7), sorted by start, at most \`limit\` (1-50, default 20), from every calendar. Never prompts: without full access it answers the status and no events. */
+    events: CmuxOp<{ days?: number; limit?: number }, CmuxCalendarEvents>
+    /** \`system_calendar.request_access\` (mutation, scope \`system_calendar:read\`, needs a gesture): shows the system calendar prompt when the person has not answered it yet, and answers the access status. */
+    request_access: CmuxOp<{}, { access: CmuxCalendarAccess }>
+  }
+  /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
+  effect: {
+    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
+  }
   palette: CmuxPalette
   act: typeof act
   log(...parts: unknown[]): void
