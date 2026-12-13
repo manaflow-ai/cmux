@@ -3377,6 +3377,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         lastLiveAt = ContinuousClock.now
+        // History that arrived after a move rewrote the log under the pages kept (acpmux
+        // `adopt_history`): none of them is shown from here. Older pages are read from the Mac
+        // until the next attach says the log's new stamp, which deletes the old ones.
+        if record["kind"]?.stringValue == "host_notice", record["msg"]?["source"]?.stringValue == "move" {
+            pagesAhead?.forget()
+        }
         apply(record: record)
         // A turn's start and end are where the kept transcript is saved (not every streamed chunk).
         if let kind = record["kind"]?.stringValue, kind == "user_message" || kind == "turn_result" { saveKept() }
