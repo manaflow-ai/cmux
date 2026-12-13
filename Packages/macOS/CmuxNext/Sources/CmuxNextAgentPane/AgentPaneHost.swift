@@ -475,7 +475,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             Self.markLookup("lookup_end", owned: owned)
             // A pane whose handshake loop stopped asks again now that acpmux answers (AgentPaneView
             // `observeAcpmuxAnswers`): the event that ends its terminal state, never a tick.
-            daemons.noteAnswered()
+            daemons.noteAnswered(socket: environment.socketPath)
             return endpoint
         }
         inFlight[startsDaemon] = task
@@ -875,6 +875,9 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         } catch is AgentPaneDeadlineExceeded {
             logger.error("acpmux launcher timed out log=\(environment.logPath, privacy: .public)")
             throw AgentPaneHostError.timedOut
+        } catch let error as AgentPaneHostError {
+            // A held launch is already classified by the gate; preserve its retryable state.
+            throw error
         } catch {
             logger.error("acpmux launcher failed error=\(String(describing: error), privacy: .public) log=\(environment.logPath, privacy: .public)")
             throw failure(environment, .other, detail: String(describing: error))
