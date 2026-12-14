@@ -12,6 +12,12 @@ import unittest
                      and os.uname().sysname == "Linux", "requires Linux ELF tools")
 class AppFFISizeLinux(unittest.TestCase):
     def test_declared_exports_and_dead_stripping(self):
+        self.check_measurement(["z"], False)
+
+    def test_attribution_uses_the_checked_linked_abi_in_each_mode(self):
+        self.check_measurement(["--crates", "3", "z"], True)
+
+    def check_measurement(self, args, attribution):
         measure = Path(__file__).resolve().parents[1] / "app-ffi-size-linux.sh"
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -19,12 +25,16 @@ class AppFFISizeLinux(unittest.TestCase):
                               "cmux-tui/crates/cmux-app-ffi", "bin"):
                 (repo / directory).mkdir(parents=True)
             shutil.copyfile(measure, repo / "scripts/measure" / measure.name)
+            if attribution:
+                shutil.copyfile(measure.with_name("ffi_crates.py"), repo / "scripts/measure/ffi_crates.py")
             (repo / "scripts/cmux-next/build-app-ffi.sh").write_text(
                 'set -eu\ntest "$1" = --list-exports\n'
                 'printf "%s\\n" _acpmux_client_open _acpmux_page_driver_poll _cmux_kept _cmux_platform_only\n'
             )
             (repo / "bin/cargo").write_text(
-                '#!/bin/sh\nset -eu\nmkdir -p "$CARGO_TARGET_DIR/release"\n'
+                '#!/bin/sh\nset -eu\n'
+                'if [ "$1" = tree ]; then printf "%s\\n" serde\\ v1.0.0; exit 0; fi\n'
+                'mkdir -p "$CARGO_TARGET_DIR/release"\n'
                 'cd "$CARGO_TARGET_DIR/release"\n'
                 'cat > abi.c <<\'C\'\n'
                 'int cmux_kept(void) { return 1; }\n'
@@ -45,7 +55,7 @@ class AppFFISizeLinux(unittest.TestCase):
             )
             (repo / "bin/strip").chmod(0o755)
             result = subprocess.run(
-                ["bash", "scripts/measure/app-ffi-size-linux.sh", "z"],
+                ["bash", "scripts/measure/app-ffi-size-linux.sh", *args],
                 cwd=repo, env=dict(os.environ, PATH=f"{repo / 'bin'}:{os.environ['PATH']}"),
                 text=True, capture_output=True,
             )
@@ -54,6 +64,15 @@ class AppFFISizeLinux(unittest.TestCase):
             self.assertEqual(names, {"cmux_kept", "acpmux_client_open", "acpmux_page_driver_poll"})
             self.assertRegex(result.stdout, r"exports=3\b")
             self.assertIn("cmux_platform_only", result.stderr)
+            if attribution:
+                for mode in ("3", "z"):
+                    self.assertIn(f"{mode} ffi-crate-total", result.stdout)
+                    self.assertIn(f"app-ffi-size-linux {mode} ", result.stdout)
+                    for name in names:
+                        self.assertRegex(result.stdout, rf"(?m)^{mode} ffi-symbol .* {name}$")
+                self.assertNotIn("cmux_internal_unused", result.stdout)
+                self.assertIn("ffi-duplicate-crates", result.stdout)
+                self.assertIn("serde v1.0.0", result.stdout)
 
 
 if __name__ == "__main__":
