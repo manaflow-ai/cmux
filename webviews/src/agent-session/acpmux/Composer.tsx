@@ -24,6 +24,7 @@ import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
 import "../../theme/askCards.css";
+import "../../theme/annotationEditor.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
@@ -219,6 +220,8 @@ import {
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
+  trackSentAnnotations,
+  untrackSentAnnotations,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
@@ -2365,7 +2368,7 @@ function ComposerFrame({
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
-    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2378,13 +2381,18 @@ function ComposerFrame({
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
+      withAnnotations(
+        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
+        sentAnnotations,
+        sessionId,
+      ),
       sent,
       steer,
       kept,
     );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
+    trackSentAnnotations(sessionId, sentAnnotations);
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       if (tuck) tuckSent(composerBox.current, tuck);
@@ -2411,6 +2419,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        untrackSentAnnotations(sessionId, sentAnnotations);
         if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
@@ -2428,6 +2437,7 @@ function ComposerFrame({
       },
       () => {
         markSending(false);
+        untrackSentAnnotations(sessionId, sentAnnotations);
         const note = t("composer.stillSending");
         setAttachError((current) => (current === note ? undefined : current));
       },
@@ -2626,13 +2636,14 @@ function ComposerFrame({
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
       const taken = onSend(
-        withAnnotations("", annotations),
-        annotationShots(annotations),
+        withAnnotations("", annotations, sessionId),
+        annotationShots(annotations, sessionId),
         followUpSteers("return", followUpMode, followUp),
       );
       if (taken === false) return false;
+      trackSentAnnotations(sessionId, annotations);
       // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      if (taken instanceof Promise) taken.then(onTaken, () => untrackSentAnnotations(sessionId, annotations));
       else onTaken();
       return true;
     };
@@ -2642,8 +2653,9 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImages,
       }),
-    [sessionId],
+    [sessionId, allowImages],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
