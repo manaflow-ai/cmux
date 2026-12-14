@@ -238,7 +238,7 @@ fn settings_base_url(argv: &[String]) -> Option<String> {
 }
 
 /// The host (and port) of `url`, without its scheme, sign-in, path or query.
-fn url_host(url: &str) -> Option<String> {
+pub(super) fn url_host(url: &str) -> Option<String> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next()?;
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
