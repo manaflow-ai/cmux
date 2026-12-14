@@ -3,5 +3,5 @@
   "job": "nightly-next-pkg",
   "step": "Download published variant",
   "plumbing": true,
-  "note": "a ranged, digest-checked download (download-run-artifact.py, tests/test_download_run_artifact_modes.py) of the published variant"
+  "note": "the published variant through actions/download-artifact (run-id: the published build's run), the hand-off that needs no App mint or rate-limit wrapper on the signer"
 }
