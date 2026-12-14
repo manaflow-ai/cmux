@@ -92,6 +92,7 @@ await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
 
       for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Enter");
       for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
+      // fixed-wait: the composer's growth settles over its own transition; frames keep being sampled while it runs, and nothing else signals its end.
       await page.waitForTimeout(700);
       const frames = await page.evaluate(() => {
         const state = window as unknown as {
