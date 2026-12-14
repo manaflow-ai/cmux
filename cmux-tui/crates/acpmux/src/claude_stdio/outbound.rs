@@ -172,6 +172,8 @@ impl Translator {
                         self.prompt_queued.store(false, Ordering::SeqCst);
                         self.cancelled.store(false, Ordering::SeqCst);
                         self.step_stopped.store(false, Ordering::SeqCst);
+                        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            None;
                         let mut pending = self.pending.lock().await;
                         *self.abandoned.lock().await = pending
                             .iter()
@@ -381,6 +383,28 @@ impl Translator {
                             json!({"type": "control_request", "request_id": format!("mcp-{}", id), "request": {"subtype": "mcp_reconnect", "serverName": server}}),
                         ])
                     }
+                    MCP_STATUS => Outbound::Lines(vec![
+                        json!({"type": "control_request", "request_id": format!("mst-{}", id), "request": {"subtype": "mcp_status"}}),
+                    ]),
+                    MCP_SET_SERVERS => {
+                        let Some(servers) = p.get("servers").filter(|s| s.is_object()) else {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::invalid_params("servers (an object) is required"),
+                            ));
+                        };
+                        if self.in_turn.load(Ordering::SeqCst) {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::new(-32000, "a turn is running")
+                                    .with_data(json!({"reason": MCP_SWAP_BUSY})),
+                            ));
+                        }
+                        // As `MCP_RECONNECT`: the answer carries the ACP id (`mset-<id>`).
+                        Outbound::Lines(vec![
+                            json!({"type": "control_request", "request_id": format!("mset-{}", id), "request": {"subtype": "mcp_set_servers", "servers": servers}}),
+                        ])
+                    }
                     SIDE_QUESTION => {
                         // Check at the writer as well as the hub: the main turn
                         // may have ended after the hub selected the native path.
@@ -459,7 +483,16 @@ impl Translator {
                     // Send now on a steer Claude Code has not read: its step stops, so it
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
+                    //
+                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`; the urgent-steer watcher,
+                    // removed by #75529) stops only a step waiting on the model: Claude Code answers
+                    // an interrupt during a tool call with "The user doesn't want to proceed ...
+                    // STOP", the person's refusal, for a stop no person made (2026-12-01 06:20Z: a Bash
+                    // call cut 2 minutes in, then "You stopped after 4m 39s"). That steer waits for
+                    // the call's result, where Claude Code reads it anyway.
                     method::MUX_STEP_NOW => {
+                        let by = (p.get("by").and_then(Value::as_str) == Some(STEP_BY_WATCHDOG))
+                            .then_some(STEP_BY_WATCHDOG);
                         if !self.in_turn.load(Ordering::SeqCst)
                             || self.steers.lock().await.is_empty()
                             || self.interrupt_ends_work().await
@@ -469,7 +502,30 @@ impl Translator {
                                 json!({"interrupted": false}),
                             ));
                         }
-                        Outbound::Lines(vec![self.step_interrupt(Some(id))])
+                        if by.is_some() && self.open_call().await {
+                            return Outbound::Reply(Message::ok(
+                                id.clone(),
+                                json!({"interrupted": false, "held": "tool_running"}),
+                            ));
+                        }
+                        // An agent's or acpmux's steer (a blocker's notice unread past
+                        // the urgent-steer watcher #75529 removed, or Send now on another session's
+                        // message): Claude Code answers the stopped step as a person's "STOP ...
+                        // wait for the user", so a line after it says no one asked for the stop.
+                        // Only the person's own words go without it (`PERSON_STEER_NOW`). Leo,
+                        // 2026-12-01: "this is false stop attribution".
+                        let persons = p
+                            .pointer(&format!("/_meta/{}", super::PERSON_STEER_NOW))
+                            .and_then(Value::as_bool)
+                            == Some(true);
+                        let mut lines = Vec::new();
+                        if !persons {
+                            lines.push(super::steer_batch::step_stopped_line());
+                        }
+                        lines.push(self.step_interrupt(Some(id)));
+                        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            by;
+                        Outbound::Lines(lines)
                     }
                     method::SESSION_FORK => {
                         // Forking needs a new process (--fork-session); the hub does that.
@@ -591,6 +647,8 @@ impl Translator {
     /// (`MUX_STEP_NOW`), when one waits for it.
     pub(super) fn step_interrupt(&self, answer: Option<&Id>) -> Value {
         self.step_stopped.store(true, Ordering::SeqCst);
+        // A person's stop unless the caller names acpmux after this (`MUX_STEP_NOW`'s `by`).
+        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let request_id = match answer {
             Some(id) => format!("now-{id}"),
             None => format!("int-{}", self.next_control.fetch_add(1, Ordering::SeqCst)),

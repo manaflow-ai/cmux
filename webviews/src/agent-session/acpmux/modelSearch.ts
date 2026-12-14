@@ -63,6 +63,9 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   readonly rows: readonly SearchRow<M, E>[];
   private readonly text: SearchIndex<SearchRow<M, E>>;
   private readonly own: (entry: E) => boolean;
+  /** Generation marks for rows whose words hold the current query. */
+  private readonly heldMarks: Uint32Array;
+  private heldGeneration = 0;
   /** Whether a query's words name a harness, by harness name and words (one answer per query). */
   private named = { words: "", byHarness: new Map<string, boolean>() };
   /** Recent answers by query, oldest first. */
@@ -85,6 +88,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       }
     }
     this.rows = rows;
+    this.heldMarks = new Uint32Array(rows.length);
     const config = MODEL_SEARCH as unknown as SearchConfig<SearchRow<M, E>>;
     this.text = SearchIndex.build(rows, config, lastText as SearchIndex<SearchRow<M, E>> | undefined);
     lastText = this.text as unknown as SearchIndex<SearchRow<QueryModel, unknown>>;
@@ -165,9 +169,28 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // Read from the rows that hold the typed words; a harness matched only by letters in order or a
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
     const text = words.join(" ");
+    const exact = new WeakMap<SearchRow<M, E>, boolean>();
+    const holds = (row: SearchRow<M, E>) => {
+      let value = exact.get(row);
+      if (value === undefined) {
+        value = this.text.holdsWords(row.at, text);
+        exact.set(row, value);
+      }
+      return value;
+    };
     const tierOf = new Map<E, number>();
+    // `holdsWords` scans the prepared fields. Keep its answer for ranking as well as tiering so a
+    // broad first key does not read every matched row twice.
+    this.heldGeneration = (this.heldGeneration + 1) >>> 0;
+    if (this.heldGeneration === 0) {
+      this.heldMarks.fill(0);
+      this.heldGeneration = 1;
+    }
+    const heldGeneration = this.heldGeneration;
     for (const row of matched) {
-      const tier = this.tier(row.at, query) + (this.text.holdsWords(row.at, text) ? 0 : FUZZY_TIER);
+      const held = holds(row);
+      if (held) this.heldMarks[row.at] = heldGeneration;
+      const tier = this.tier(row.at, query) + (held ? 0 : FUZZY_TIER);
       const was = tierOf.get(row.entry);
       if (was === undefined || tier < was) tierOf.set(row.entry, tier);
     }
@@ -176,7 +199,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
     const strength = (row: SearchRow<M, E>) =>
-      this.text.holdsWords(row.at, text) ? matchStrength(row.model.name, words) : 4;
+      this.heldMarks[row.at] === heldGeneration ? matchStrength(row.model.name, words) : 4;
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,

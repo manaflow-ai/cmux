@@ -1296,7 +1296,10 @@ async fn hub_carrier_machines_with_no_private_route_punch_a_direct_path() {
     assert_eq!(first["via"], "hub", "the first dial never waits on a punch: {first}");
     let mut ready = false;
     for _ in 0..100 {
-        if fixture.carrier_a.punch_ready(&b, acpmux::hub_carrier::CircuitLane::Bulk) {
+        // The pipe is bulk; only the calls lane punches, and bulk rides its connection. The
+        // punched connection is handshaken as soon as it connects, so it may already be kept.
+        let cheap = acpmux::hub_carrier::CircuitLane::Cheap;
+        if fixture.carrier_a.punch_ready(&b, cheap) || fixture.carrier_a.kept_direct_on(&b, cheap) {
             ready = true;
             break;
         }
@@ -1312,6 +1315,68 @@ async fn hub_carrier_machines_with_no_private_route_punch_a_direct_path() {
     let (tried, punched, failed, _) = fixture.carrier_a.punch_counts();
     assert_eq!((tried, punched, failed), (1, 1, 0));
     assert_eq!(fixture.carrier_b.punch_counts().3, 1, "B answered the one offer");
+}
+
+/// The punch's counts once every punch asked for ended: at least `tried` tried, each connected
+/// or failed, and a connected one kept as a direct circuit.
+async fn punches_settled(a: &HubCarrier, b: &str, tried: u64) {
+    for _ in 0..200 {
+        let (t, punched, failed, _) = a.punch_counts();
+        if t >= tried && punched + failed == t && (failed > 0 || a.kept_direct_circuits(b) > 0) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Both machines punch from their one listening port toward the other's, so a pair has one
+/// punched connection. Before, each lane punched its own: the bulk lane's pipe (a broker or
+/// cmux-tui attach) punched first and held the pair, the calls lane's punch could never connect
+/// ("no candidate ... connected"), the machine was held off, and every new call rode the relay,
+/// about a second slower. The calls lane must end up direct, with one punch for the pair.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hub_carrier_bulk_punching_first_still_leaves_the_calls_lane_direct() {
+    let _ = HERMETIC;
+    let fixture = pipe_fixture().await;
+    fixture.gate.granted.store(true, Ordering::SeqCst);
+    let mut serving = Vec::new();
+    for carrier in [&fixture.carrier_a, &fixture.carrier_b] {
+        let listener = acpmux::hub_carrier::punch::punch_listener(0).unwrap();
+        carrier.set_punch_port(listener.local_addr().unwrap().port());
+        carrier.set_punch_addresses(vec!["127.0.0.1".parse().unwrap()]);
+        serving.push(carrier.serve_direct(listener));
+    }
+    let a = &fixture.carrier_a;
+    let b_key = fixture.carrier_b.public_key();
+    let b = b_key.as_str();
+    let service = CircuitService::CmuxTui { port: fixture.daemon.port() };
+    let dial = |lane| async move {
+        tokio::time::timeout(Duration::from_secs(20), a.dial_service_on(b, service, lane))
+            .await
+            .expect("the dial answered")
+            .expect("the dial opened")
+    };
+    // Bulk dials first and its punch runs; the calls lane dials while it does and after.
+    let (_bulk, _call) = tokio::join!(dial(CircuitLane::Bulk), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        dial(CircuitLane::Cheap).await
+    });
+    punches_settled(a, b, 1).await;
+    let _call = dial(CircuitLane::Cheap).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    punches_settled(a, b, 1).await;
+    let _call = dial(CircuitLane::Cheap).await;
+    assert!(
+        a.kept_direct_on(b, CircuitLane::Cheap),
+        "the calls lane rides the relay: punches (tried, connected, failed, answered) {:?}",
+        a.punch_counts()
+    );
+    let (tried, punched, failed, _) = a.punch_counts();
+    assert_eq!((tried, punched, failed), (1, 1, 0), "one punch for the pair, none missed");
+    // Bulk rides the same punched connection: one direct circuit for the pair.
+    let _bulk = dial(CircuitLane::Bulk).await;
+    assert_eq!(a.kept_direct_circuits(b), 1);
+    drop(serving);
 }
 
 /// A machine from before punches refuses the offer `service.unknown`: the dial stays on the
@@ -3487,7 +3552,7 @@ async fn hub_carrier_later_dials_to_a_machine_ride_its_kept_circuit_as_streams()
 
     // A refusal comes back over the kept circuit too, and the circuit stays.
     fixture.gate.granted.store(false, Ordering::SeqCst);
-    let refused = fixture.dial().await.err().expect("no consent, no stream");
+    let refused = fixture.dial().await.expect_err("no consent, no stream");
     assert!(refused.contains("consent_required"), "{refused}");
     fixture.gate.granted.store(true, Ordering::SeqCst);
     let _again = fixture.dial_to_banner().await;
@@ -3624,7 +3689,7 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
     assert_eq!(keys, vec![key_a.clone(), key_b, key_c]);
     assert_eq!(unlisted, vec!["gone-host".to_owned()]);
     // A key the book does not list is still held: the book can lag a machine that just joined.
-    let (keys, unlisted) = resolve_held(&[key_a.clone()], &[]);
+    let (keys, unlisted) = resolve_held(std::slice::from_ref(&key_a), &[]);
     assert_eq!((keys, unlisted), (vec![key_a], Vec::<String>::new()));
 }
 
@@ -4806,10 +4871,10 @@ async fn hub_carrier_sends_to_a_chat_moving_around_a_ring_arrive_exactly_once() 
     mesh.put(1, original);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
-        let s = mesh.state.lock().unwrap();
-        let settled =
-            s.acks.len() > again && s.waiting.iter().all(|w| w.is_empty()) && s.leased.is_empty();
-        drop(s);
+        let settled = {
+            let s = mesh.state.lock().unwrap();
+            s.acks.len() > again && s.waiting.iter().all(|w| w.is_empty()) && s.leased.is_empty()
+        };
         if settled {
             break;
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run CMUX's fast CI static checks locally, before a native build or push."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
@@ -449,11 +449,22 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 print(f"RUN {item[0]}: {item[2]}", file=stream, flush=True)
             pool = None
             submitted = []
+            results = {}
+
+            def collect(index, item, value):
+                execution, output = value
+                results[index] = execution
+                report(item, execution, output)
+                stream.flush()
+
             try:
                 pool = ThreadPoolExecutor(max_workers=min(jobs, len(items)))
                 for item in items:
                     submitted.append((item, pool.submit(run_item, item)))
-                results = [future.result() for _, future in submitted]
+                futures = {future: index for index, (_, future) in enumerate(submitted)}
+                for future in as_completed(futures):
+                    index = futures[future]
+                    collect(index, items[index], future.result())
             except KeyboardInterrupt:
                 _CANCEL_REQUESTED.set()
                 stop_active_processes()
@@ -468,28 +479,41 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 interrupted = ({"status": "interrupted", "executed": False,
                                 "exit_code": None, "output_sha256": None, "tests": None,
                                 "cancelled": True, "elapsed_seconds": 0})
-                results = []
-                for item, future in submitted:
-                    results.append(
+                for index, (item, future) in enumerate(submitted):
+                    if index in results:
+                        continue
+                    collect(
+                        index, item,
                         (interrupted | {"id": item[0], "phase": item[1], "argv": item[3]},
                          "Interrupted before this check completed.")
                         if future.cancelled() else future.result()
                     )
                 # Submission itself can be interrupted. Keep an explicit
                 # receipt for every item that never reached the executor.
-                for item in items[len(submitted):]:
-                    results.append(
+                for index in range(len(submitted), len(items)):
+                    item = items[index]
+                    collect(
+                        index, item,
                         (interrupted | {"id": item[0], "phase": item[1], "argv": item[3]},
                          "Interrupted before this check was submitted.")
                     )
                 cancelled = True
+            except BaseException:
+                # Reporting now happens while other checks may be running.
+                # A closed diagnostic stream or unexpected worker error must
+                # not leave those child processes running.
+                _CANCEL_REQUESTED.set()
+                stop_active_processes()
+                if pool is not None:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                raise
             else:
                 pool.shutdown(wait=True)
             finally:
                 _CANCEL_REQUESTED.clear()
-            for item, (execution, output) in zip(items, results):
-                executions.append(execution)
-                report(item, execution, output)
+            # Human feedback follows completion order; receipts retain recipe
+            # order for deterministic consumers and timing comparisons.
+            executions.extend(results[index] for index in range(len(items)))
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
     if affected_selection is not None:

@@ -135,11 +135,85 @@ class DerivedDataSnapshots(unittest.TestCase):
                 Path(argv[-1]).mkdir()
                 return subprocess.CompletedProcess(argv, 1)
 
-            with patch.object(loop, "run", side_effect=failed_copy):
+            with patch.object(loop, "tree_bytes", return_value=1), patch.object(loop, "free_gb", return_value=100), \
+                    patch.object(loop, "run", side_effect=failed_copy):
                 self.assertFalse(loop.clone_derived_data(source, target))
 
             self.assertFalse(staged.exists())
             self.assertFalse(target.exists())
+
+    def test_clone_refuses_when_copy_would_break_the_disk_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            target = Path(tmp) / "snapshots/base"
+            with patch.object(loop, "tree_bytes", return_value=8 * loop.GIB), \
+                    patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB + 7.5), \
+                    patch.object(loop, "run") as run:
+                self.assertFalse(loop.clone_derived_data(source, target))
+            run.assert_not_called()
+
+    def test_failed_replacement_keeps_the_previous_base_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            seat = cache / "dd-debug"
+            seat.mkdir()
+            old = cache / "snapshots/base-dd-debug-old"
+            old.mkdir(parents=True)
+            state = {"build": "debug", "built_sha": "new"}
+            with patch.object(loop, "git", return_value="new"), \
+                    patch.object(loop, "tree_bytes", return_value=1), \
+                    patch.object(loop, "clone_derived_data", return_value=False):
+                loop.snapshot_base({"cache": cache, "dd_debug": seat}, state)
+            self.assertTrue(old.is_dir())
+            self.assertNotIn("base_snapshot", state)
+
+
+class DiskAdmission(unittest.TestCase):
+    def test_admission_trims_then_allows_with_room(self):
+        calls = []
+        phases = {}
+        state = {}
+        with patch.object(loop, "trim_slot", side_effect=lambda p, report: calls.append("slot")), \
+                patch.object(loop, "trim_shared", side_effect=lambda slots, report: calls.append("shared")), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB + 1):
+            result = loop.require_disk_room({"slot": "a"}, state, phases, owner="test")
+        self.assertEqual(calls, ["slot", "shared"])
+        self.assertFalse(result["low"])
+        self.assertEqual(state["disk"], result)
+        self.assertIn("disk", phases)
+
+    def test_admission_refuses_after_trimming_below_floor(self):
+        alarm = []
+        phases = {}
+        state = {}
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB - 1), \
+                patch.object(loop, "disk_alarm", side_effect=lambda free, report: alarm.append(free)):
+            with self.assertRaises(loop.DiskAdmissionRefused):
+                loop.require_disk_room({"slot": "a"}, state, phases, owner="test")
+        self.assertEqual(alarm, [loop.DISK_FLOOR_GB - 1])
+        self.assertTrue(state["disk"]["low"])
+
+
+    def test_keep_warm_admits_between_stop_bound_and_floor_and_refuses_below_stop_bound(self):
+        # A lean 228 GiB Mac mini at 37-39.3 GiB free logged "building anyway" above DISK_STOP_GB (30),
+        # then require_disk_room refused it under DISK_FLOOR_GB (40), leaving the slot permanently unhealthy.
+        alarm = []
+        phases = {}
+        state = {}
+        between = loop.DISK_STOP_GB + 1
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=between), \
+                patch.object(loop, "disk_alarm", side_effect=lambda free, report: alarm.append(free)):
+            result = loop.require_disk_room({"slot": "a"}, state, phases, owner=loop.KEEP_WARM_OWNER)
+        self.assertTrue(result["low"])
+        self.assertEqual(alarm, [between])
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_STOP_GB - 1), \
+                patch.object(loop, "disk_alarm"):
+            with self.assertRaises(loop.DiskAdmissionRefused):
+                loop.require_disk_room({"slot": "a"}, state, phases, owner=loop.KEEP_WARM_OWNER)
 
 
 if __name__ == "__main__":

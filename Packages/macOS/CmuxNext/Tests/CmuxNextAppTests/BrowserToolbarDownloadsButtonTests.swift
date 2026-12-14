@@ -7,10 +7,12 @@ import Testing
 /// run, or while any download runs (Lawrence 2026-10-18: it showed on a Chrome Web Store page that
 /// downloaded nothing, "showing up in the wrong place, kind of arbitrarily"). Before, any row in
 /// the app-wide list, kept ones from an earlier run included, showed it on every tab.
+/// That is the button showing by itself, unpinned; a person who switches Downloads on keeps it there
+/// (BrowserToolbarToggleTests).
 @MainActor @Suite struct BrowserToolbarDownloadsButtonTests {
     private func shows(_ downloads: BrowserToolbarDownloads) -> Bool {
         BrowserToolbarButton.downloads.isShown(at: 0, BrowserToolbarFacts(engine: .cef, hostsDevTools: true, downloads: downloads),
-                                               pinned: [.downloads])
+                                               pinned: [])
     }
 
     @Test func aDownloadKeptFromAnEarlierRunShowsNoButton() async throws {
