@@ -85,15 +85,15 @@ fn builds_go_to_build_hosts_and_a_fallback_host_only_when_none_has_room() {
 }
 
 #[test]
-fn a_full_swap_or_an_over_budget_verdict_passes_a_host_over_but_never_refuses_the_work() {
-    let mut swapped = health(30.0, 15, 1.0, 300.0, 0);
-    swapped["swap"] = json!({"usedBytes": (29.0 * GB) as u64, "totalBytes": (30.0 * GB) as u64});
+fn an_over_budget_verdict_passes_a_host_over_but_never_refuses_the_work() {
+    let mut busy = health(30.0, 15, 1.0, 300.0, 0);
+    busy["pressure"] = json!({"ok": false, "over": ["cpu"], "cores": 15});
     let mut over = health(30.0, 15, 1.0, 300.0, 0);
     over["pressure"] = json!({"ok": false, "over": ["memory pressure warn"], "cores": 15});
-    let v = place(&[c("desk", swapped), c("small", over)], Some(&registry()), Work::Agent);
+    let v = place(&[c("desk", busy), c("small", over)], Some(&registry()), Work::Agent);
     assert!(["desk", "small"].contains(&v["pick"].as_str().unwrap_or_default()), "{v:#}");
     assert_eq!(v["overloaded"], true, "{v:#}");
-    assert!(host(&v, "desk")["refused"].as_str().unwrap().starts_with("swap 29/30 GB"), "{v:#}");
+    assert!(host(&v, "desk")["refused"].as_str().unwrap().contains("cpu"), "{v:#}");
     assert!(host(&v, "small")["refused"].as_str().unwrap().contains("memory pressure"), "{v:#}");
     assert!(v["why"].as_str().unwrap().contains("load and lane caps only warn"), "{v:#}");
 
@@ -102,6 +102,29 @@ fn a_full_swap_or_an_over_budget_verdict_passes_a_host_over_but_never_refuses_th
     full["swap"] = json!({"usedBytes": (8.0 * GB) as u64, "totalBytes": (8.0 * GB) as u64});
     let v = place(&[c("big", full)], Some(&registry()), Work::Agent);
     assert_eq!(v["pick"], "big", "{v:#}");
+}
+
+#[test]
+fn swap_left_full_after_load_drops_never_refuses_a_host_with_free_ram_and_no_pressure() {
+    // A Mac with 17 GB RAM free, 6.4/15 cores busy, memory pressure ok and room for 8 was
+    // refused "swap 12/13 GB used, at or over 50%": macOS keeps swap it paged out under an
+    // earlier load, so swap used is no reading of pressure now. Admission reads the pressure
+    // verdict and free RAM; swap used is information only.
+    let mut idle = health(30.0, 15, 1.0, 300.0, 0);
+    idle["swap"] = json!({"usedBytes": (12.0 * GB) as u64, "totalBytes": (13.0 * GB) as u64});
+    let v = place(&[c("desk", idle)], Some(&registry()), Work::Agent);
+    assert_eq!(v["pick"], "desk", "{v:#}");
+    assert_eq!(v["overloaded"], false, "{v:#}");
+    assert_eq!(host(&v, "desk")["ok"], true, "{v:#}");
+    assert!(host(&v, "desk")["refused"].is_null(), "{v:#}");
+    assert!(host(&v, "desk")["room"].as_f64().unwrap() >= 1.0, "{v:#}");
+
+    // The same full swap under memory pressure is still refused, by the pressure verdict.
+    let mut pressed = health(30.0, 15, 1.0, 300.0, 0);
+    pressed["swap"] = json!({"usedBytes": (12.0 * GB) as u64, "totalBytes": (13.0 * GB) as u64});
+    pressed["pressure"] = json!({"ok": false, "over": ["memory pressure warn"], "cores": 15});
+    let v = place(&[c("desk", pressed)], Some(&registry()), Work::Agent);
+    assert!(host(&v, "desk")["refused"].as_str().unwrap().contains("memory pressure"), "{v:#}");
 }
 
 #[test]
@@ -242,8 +265,8 @@ fn bad_readings_and_bad_registry_values_are_unknown_not_room() {
     let mut full = neg.clone();
     full["swap"] = json!({"usedBytes": (8.0 * GB) as u64, "totalBytes": (8.0 * GB) as u64});
     let v = place(&[c("big", full)], Some(&reg), Work::Agent);
-    // The fraction is held to 1: a swap 100% full is refused, not ignored.
-    assert!(host(&v, "big")["refused"].as_str().unwrap().starts_with("swap 8/8 GB"), "{v:#}");
+    // Swap 100% full is information only, whatever the fraction: free RAM decides.
+    assert!(host(&v, "big")["refused"].is_null(), "{v:#}");
     let v = place(&[c("big", neg)], Some(&reg), Work::Agent);
     // No CPU term (load unknown) and no lane cap (max_lanes invalid): RAM (60 - 8) / 4 = 13.
     assert_eq!(host(&v, "big")["room"], 13.0, "{v:#}");

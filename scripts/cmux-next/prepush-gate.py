@@ -2615,77 +2615,6 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     return problems
 
 
-# scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
-# refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
-INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its sync brings it here)"
-INFRA_MANIFEST = ".github/ci-infra.manifest"
-
-
-def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
-    """head's copy of path as .github/ci-infra.manifest writes it (sha256, or link:TARGET for a symlink)."""
-    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", head, "--", path], capture_output=True)
-    if tree.returncode != 0 or not tree.stdout:
-        return None
-    mode = tree.stdout.split(b" ", 1)[0]
-    blob = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True)
-    if blob.returncode != 0:
-        return None
-    if mode == b"120000":
-        return "link:" + blob.stdout.decode(errors="replace")
-    return hashlib.sha256(blob.stdout).hexdigest()
-
-
-def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
-    """head holds the same bytes at path as other does (False when either lacks it or other is None)."""
-    if not other:
-        return False
-    ids = [subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{rev}:{path}"],
-                          capture_output=True, text=True).stdout.strip() for rev in (head, other)]
-    return bool(ids[0]) and ids[0] == ids[1]
-
-
-def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
-    """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
-    scripts/ci/, when base..head does not also rewrite the manifest (cmux-infra's sync itself does; RFD 0284 dropped the
-    pin file)."""
-    changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
-                  INFRA_MANIFEST, check=False).decode(errors="replace").split("\0")
-    changed = [c for c in changed if c]
-    if not changed or INFRA_MANIFEST in changed:
-        return []
-    done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
-    if done.returncode != 0:
-        return []
-    listed = {}
-    for line in done.stdout.decode(errors="replace").splitlines():
-        if line and not line.startswith("#"):
-            digest, _, listed_path = line.partition("  ")
-            listed[listed_path] = digest
-    upstream = None
-    for ref in DEFAULT_BASE_REFS:
-        mb = subprocess.run(["git", "-C", str(repo), "merge-base", head, ref], capture_output=True, text=True)
-        if mb.returncode == 0 and mb.stdout.strip():
-            upstream = mb.stdout.strip()
-            break
-    problems = []
-    for path in changed:
-        if path in listed and (_infra_copy_digest(repo, head, path) == listed[path]
-                               or _same_blob(repo, head, upstream, path)):
-            # Back to the manifest's bytes, or to feat-cmux-next's own copy (a revert of an earlier hand edit on this
-            # branch): test_listed_files_match_their_digest judges only what the pull request changes against its
-            # base, so neither is this push's edit. cmux#77506 restored two edited guard tests and was refused.
-            continue
-        if path in listed:
-            problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
-                            "cmux-infra's sync (cmux/sync_to_cmux.py) brings it here")
-        elif path.startswith("scripts/ci/") and "__pycache__" not in path:
-            exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
-                                    capture_output=True).returncode == 0
-            if exists:
-                problems.append(f"{path}: a new file under scripts/ci/; add cmux/{path} in manaflow-ai/cmux-infra")
-    return problems
-
-
 # A job with no timeout-minutes runs for GitHub's 6 h default when it hangs; a job-level always() with no !cancelled()
 # still queues on a cancelled run and holds its group on a label with no free runner (boneheaded-designs section 11).
 # Local only, like the twin check (the 2026-10-23 no-new-CI rule, since lifted); tests/test_ci_workflow_job_bounds.py is the
@@ -3984,7 +3913,7 @@ def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
 # checkpoint of lane/cold-activation-865-next-wip from 02:00Z to 14:17Z, so 3 commits were only on that VM's disk 12 h.
 BACKUP_PUSH_PREFIX = "refs/heads/backup/"
 WIP_BACKUP_PREFIX, WIP_BACKUP_SUFFIX = "refs/heads/lane/backup/", "-wip"
-BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms", "infra-copy"})
+BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms"})
 
 
 def backup_only_push(pushed_lines: list[str]) -> bool:
@@ -4101,11 +4030,6 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         unbounded = job_bounds_drift(repo, base, head)
         if unbounded:
             reserved.append((JOB_BOUNDS_CHECK, unbounded))
-    # Local only, like the job-bounds check.
-    if (highlights_layer if only is None else "infra-copy" in only) and restrict is None and want(INFRA_COPY_CHECK):
-        copied = infra_copy_drift(repo, base, head)
-        if copied:
-            reserved.append((INFRA_COPY_CHECK, copied))
     # Local only, like the job-bounds check.
     if (highlights_layer if only is None else "reusable-perms" in only) and restrict is None and want(REUSABLE_PERMS_CHECK):
         rejected = reusable_perms_drift(repo, base, head)
@@ -4919,13 +4843,20 @@ def advisory_port_drift(repo: Path, ranges: list) -> tuple[list[AdvisoryFinding]
     return _record_findings(ADVISORY_PORT_DRIFT, repo, found), []
 
 
-def _summary(summary: str | None, rows: list[tuple[str, str]]) -> None:
+def _advisory_report(summary: str | None, ranges: list, rows: list[tuple[str, str, str]]) -> None:
+    """One receipt in the job log, even without a step-summary file; advisory results never authorize a merge."""
+    receipt = {
+        "schema": 1,
+        "ranges": [{"base": own.base, "head": own.head, "excluded": own.before} for own in ranges],
+        "checks": [{"check": name, "state": state, "detail": detail} for name, state, detail in rows],
+    }
+    safe_print("prepush-advisory-receipt: " + json.dumps(receipt, separators=(",", ":")), flush=True)
     if not summary:
         return
     lines = ["### prepush advisory (hook-only checks, never a gate)", "",
              "Run on CI only to show what a push that skipped the pre-push hook adds; the step's result is "
              "unchanged by them.", "", "| check | result |", "| --- | --- |"]
-    lines += [f"| {name} | {result.replace('|', '/')} |" for name, result in rows]
+    lines += [f"| {name} | {result.replace('|', '/')} |" for name, _, result in rows]
     try:
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n\n")
@@ -4939,7 +4870,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
 
     A layer whose checker reports it did not judge everything (a rule that raised, a ratchet note that says "not
     judged") or that raised itself is "incomplete", never "clean"."""
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     findings: list[AdvisoryFinding] = []
     diagnostics: list[tuple[str, str]] = []
     layers = ((ADVISORY_ARCH, advisory_arch), (ADVISORY_GUARDRAILS, advisory_guardrails),
@@ -4952,21 +4883,21 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         except (Exception, SystemExit) as error:  # noqa: BLE001 - advisory: report it, never fail the gate
             text = f"did not run ({type(error).__name__}: {str(error)[:300]})"
             diagnostics.append((name, text))
-            rows.append((name, f"incomplete: {text}"))
+            rows.append((name, "incomplete", f"incomplete: {text}"))
             continue
         found, notes, skipped = (got + (None,))[:3]
         if skipped:
-            rows.append((name, f"skipped: {skipped}"))
+            rows.append((name, "skipped", f"skipped: {skipped}"))
             continue
         findings.extend(found)
         diagnostics += [(name, note) for note in notes]
         took = f" ({time.monotonic() - t0:.1f}s)"
         if notes:
-            rows.append((name, f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
+            rows.append((name, "incomplete", f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
         else:
-            rows.append((name, (f"{len(found)} finding(s)" if found else "clean") + took))
+            rows.append((name, "findings" if found else "clean", (f"{len(found)} finding(s)" if found else "clean") + took))
     print("prepush-gate: advisory, hook-only checks on this range (they never fail this step): "
-          + "; ".join(f"{name}: {result}" for name, result in rows), flush=True)
+          + "; ".join(f"{name}: {result}" for name, _, result in rows), flush=True)
     for name, text in diagnostics:
         print(f"::warning title={_workflow_property(f'prepush advisory ({name}) incomplete')}::{_workflow_data(text)}",
               flush=True)
@@ -4974,7 +4905,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         print(advisory_annotation(finding), flush=True)
     if len(findings) > ADVISORY_ANNOTATIONS:
         print(f"prepush-gate: advisory: {len(findings) - ADVISORY_ANNOTATIONS} more finding(s) not annotated", flush=True)
-    _summary(summary, rows)
+    _advisory_report(summary, ranges, rows)
 
 
 def advisory_seconds() -> float:
@@ -5000,11 +4931,16 @@ def advisory_start(repo: Path, base: str | None, head: str):
         return None
 
 
-def advisory_finish(started, summary: str | None, seconds: float) -> None:
+def advisory_incomplete(summary: str | None, ranges: list, reason: str) -> None:
+    _advisory_report(summary, ranges, [(name, "incomplete", f"incomplete: {reason}") for name in ADVISORY_LAYERS])
+
+
+def advisory_finish(started, summary: str | None, seconds: float, ranges: list) -> None:
     """Wait for the advisory child until SECONDS after it started. Past that: SIGTERM then SIGKILL to its whole
     process group, reap it, and print one "timed out" warning. Returns nothing: the gate's exit code never depends
     on the child (Codex review of #40811: a stalled child joined at interpreter exit ran into the gate's watchdog)."""
     if started is None:
+        advisory_incomplete(summary, ranges, "advisory child did not start")
         return
     process, t0 = started
     try:
@@ -5028,13 +4964,14 @@ def advisory_finish(started, summary: str | None, seconds: float) -> None:
         except subprocess.TimeoutExpired:
             pass
         safe_print(f"::warning title=prepush advisory timed out::the hook-only checks gave no result in {seconds:g}s and "
-                   "were stopped; this step's result is unchanged. Run the pre-push hook (or prepush-gate.py) locally.",
+                   "were stopped; this step's result is unchanged. Rerun the applicable CI check or the local hook.",
                    flush=True)
-        _summary(summary, [(name, f"incomplete: timed out after {seconds:g}s") for name in ADVISORY_LAYERS])
+        advisory_incomplete(summary, ranges, f"timed out after {seconds:g}s")
         return
     if code != 0:
         safe_print(f"::warning title=prepush advisory incomplete::the advisory pass exited {code}; this step's result is "
                    "unchanged.", flush=True)
+        advisory_incomplete(summary, ranges, f"advisory child exited {code}")
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -5053,7 +4990,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,infra-copy,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
@@ -5167,8 +5104,8 @@ def _main(argv: list[str] | None = None) -> int:
     for own in ranges:
         log(f"prepush-gate: judging {own.describe()}")
     # Next to the gate, in its own process group; joined (or killed at its deadline) after the gate's own checks.
-    advised = (advisory_start(repo, args.base, args.head) if args.advisory and only is None and not args.pre_push
-               else None)
+    advisory_requested = args.advisory and only is None and not args.pre_push
+    advised = advisory_start(repo, args.base, args.head) if advisory_requested else None
     # Local only: CI runs this script too (--commits, and --base/--head on pull requests), and must gain no gate.
     local_only = (not args.no_guardrails and not backup_push and not os.environ.get("GITHUB_ACTIONS")
                   and only is None)
@@ -5181,7 +5118,8 @@ def _main(argv: list[str] | None = None) -> int:
         # The highlights run where SwiftFormat runs: the hook and a plain local run, never CI or a merge-time gate.
         found_any += gate_own(repo, own, only, args.timings, trusted_scripts, swiftformat_layer,
                               highlights_layer=swiftformat_layer)
-    advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds())
+    if advisory_requested:
+        advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds(), ranges)
     if args.pre_push and trusted_scripts:
         stale_hook_warning(repo, trusted_scripts)
     guarded = False

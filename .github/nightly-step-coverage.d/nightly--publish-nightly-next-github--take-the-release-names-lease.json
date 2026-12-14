@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Take the release names lease",
+  "nightly_only": "takes the R2 lease that keeps one release-names writer at a time (publish-lease.sh, r2_cas.py tested by tests/test_r2_cas.py)"
+}

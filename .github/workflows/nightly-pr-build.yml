@@ -41,8 +41,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   coalesce:
@@ -160,6 +160,7 @@ jobs:
       # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -326,6 +327,7 @@ jobs:
           key: ${{ env.KEY }}
           lookup-only: true
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         with:
           persist-credentials: false
@@ -336,6 +338,10 @@ jobs:
           # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
           # The helper crates also compile in files outside their trees (include_str!, build.rs reads):
           # tests/test_nightly_pr_build.py lists them and fails when one is not in this set.
+          # `.gitignore` (no leading slash) checks out every .gitignore: Cargo's package walk reads the ones above
+          # a crate when it meets the untracked target/. Left out, they are skip-worktree with no blob, and Cargo
+          # fails "Failed to update the excludes stack" (run 49069400446, a runner image with git 2.43, which has no
+          # GIT_NO_LAZY_FETCH, so sparse-gitignore-blobs.sh read them as present). Checked out, any git fetches them.
           sparse-checkout: |
             /.cargo/
             /.github/actions/runner-cargo-home/
@@ -353,7 +359,18 @@ jobs:
             /schemas/transcript-look/
             /scripts/
             /.gitmodules
+            .gitignore
           submodules: false
+      # apt-ensure.sh is cmux-infra's: this job ran cmux's stale copy, whose 80 s bound covered the whole install and
+      # killed dpkg mid-unpack, breaking the runner for every later apt job (job 151484925016, 2026-12-14). ci-stable's
+      # copy goes through apt-retry.sh, which finishes an interrupted dpkg before every try. Laid before the driver
+      # step so the merge ref's nightly_pr_build.py still wins. tests/test_ci_jobs_lay_before_ci_copy.py.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:

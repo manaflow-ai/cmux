@@ -101,6 +101,9 @@ sha2 = "0.10"
 # src/updater/web_updates.rs).
 cmux-rollout = { path = "../cmux-rollout" }
 libc = "0.2"
+# The DEV build mark's build time in the app's time zone (src/dev_build_mark.rs).
+chrono = "0.4"
+chrono-tz = "0.10"
 # Text caps count grapheme clusters, as Swift does (src/system_calendar.rs).
 unicode-segmentation = "1"
 # The background ready copy's decisions (app.backgroundReady): the quit, the hidden plan, the login item, the

@@ -69,7 +69,7 @@ class SkipUnchangedApp(unittest.TestCase):
             text,
         )
         self.assertIn(
-            "should_publish: ${{ steps.app-input-digest.outputs.skip_unchanged == 'true' && 'false' || steps.decide.outputs.should_publish }}",
+            "steps.app-input-digest.outputs.skip_unchanged == 'true') && 'false' || steps.decide.outputs.should_publish }}",
             text,
         )
 

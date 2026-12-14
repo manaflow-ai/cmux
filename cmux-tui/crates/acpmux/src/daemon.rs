@@ -1364,13 +1364,25 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let _exe_watch = hub.scope.spawn_until_cancelled("exe-swap-watch", {
         let hub = Arc::downgrade(&hub);
         async move {
-            exe_watch.await;
+            let ended = exe_watch.await;
             if let Some(hub) = hub.upgrade() {
-                tracing::info!("update: exiting for launchd to start the verified replacement");
-                supervision::stopping(cmux_supervise_core::StopCause::Update(
-                    "launchd executable swap".into(),
-                ));
-                hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                match ended {
+                    exe_swap::Ended::ForLaunchd => {
+                        tracing::info!(
+                            "update: exiting for launchd to start the verified replacement"
+                        );
+                        supervision::stopping(cmux_supervise_core::StopCause::Update(
+                            "launchd executable swap".into(),
+                        ));
+                        hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    // Its app was deleted under it: a plain stop, never a restart from a path
+                    // nothing runs at any more.
+                    exe_swap::Ended::InstallGone(why) => {
+                        tracing::warn!("stopping: {why}");
+                        supervision::stopping(cmux_supervise_core::StopCause::Intentional(why));
+                    }
+                }
                 hub.shutdown.notify_waiters();
                 hub.shutdown.notify_one();
             }
@@ -1863,7 +1875,9 @@ mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::{account_home, home_is_accounts};
+#[cfg(unix)]
+pub(crate) use account_home::foreign_home_replacement;
+pub(crate) use account_home::{account_home, home_is_accounts, pin_account_home};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;

@@ -122,7 +122,7 @@ fn a_fitted_whole_listing_still_holds_the_head() {
     assert!(full_manifest.resolve(left_note::NAME).is_some());
     // Also verify streaming fit produces the exact same left-on-Mac note as in-memory `fit`.
     let (mut set, _) = local::listed(&folder, Rules::Copy, None).unwrap();
-    let mut dirs = head.dirs.clone();
+    let mut dirs = head.dirs;
     let in_mem = fit(&folder, &mut set, &mut dirs, budget).unwrap().unwrap();
     let note_idx = full_manifest.resolve(left_note::NAME).unwrap();
     let streamed_note = cmux_projection::link::Source::whole(&full.catalog, note_idx);
@@ -159,7 +159,7 @@ fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
     assert!(second_manifest.resolve("deep/one/file-0.txt").is_some());
     let note_idx = second_manifest.resolve(left_note::NAME).unwrap();
     let note = cmux_projection::link::Source::whole(&second.catalog, note_idx);
-    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    let text = String::from_utf8(note.bytes).unwrap();
     assert!(text.contains("- `big/`: 40 files and links"), "{text}");
     assert_eq!(second.entries, first.entries);
     // The hint stays for the listing after.
@@ -171,7 +171,7 @@ fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
     let manifest = Manifest::decode(&unhinted.snapshot.read_all().unwrap()).unwrap();
     let note_idx = manifest.resolve(left_note::NAME).unwrap();
     let note = cmux_projection::link::Source::whole(&unhinted.catalog, note_idx);
-    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    let text = String::from_utf8(note.bytes).unwrap();
     assert!(text.contains("- `big/`: 41 files and links"), "{text}");
 }
 
@@ -199,7 +199,7 @@ fn a_listing_past_the_budget_with_its_hint_leaves_more_and_remembers_both() {
     assert!(manifest.resolve("deep/keep.txt").is_some());
     let note_idx = manifest.resolve(left_note::NAME).unwrap();
     let note = cmux_projection::link::Source::whole(&built.catalog, note_idx);
-    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    let text = String::from_utf8(note.bytes).unwrap();
     assert!(text.contains("- `big/`: 40 files and links"), "{text}");
     assert!(text.contains("- `deep/one/`: 6 files and links"), "{text}");
     let mut left: Vec<String> =

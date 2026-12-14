@@ -371,16 +371,16 @@ fn watch_list_shows_each_running_watchs_latest_output() {
 
 /// Leo, 2026-11-02: a watch on `gh pr view N --json state` with until MERGED
 /// ran the gh call every 15 s for up to a day (w3: 13 h, about 3,000 GitHub
-/// calls on the shared quota). With glaeda on the host, such a watch becomes
-/// one `glaeda-gh wait pr` (the daemon is the only poller) that prints the
+/// calls on the shared quota). With cmux on the host, such a watch becomes
+/// one `cmux-gh wait pr` (the daemon is the only poller) that prints the
 /// same word.
 #[test]
-fn a_pr_merge_watch_waits_through_glaeda_instead_of_polling_gh() {
+fn a_pr_merge_watch_waits_through_cmux_instead_of_polling_gh() {
     use optchat_chief::watch::quota_safe;
     let cmd = "timeout 60 gh pr view 30082 -R manaflow-ai/cmux --json state -q .state";
     let safe = quota_safe(cmd, Some("MERGED"), 86_400).expect("rewritten");
     assert!(
-        safe.contains("glaeda-gh wait pr manaflow-ai/cmux#30082 --until merged --timeout 86400"),
+        safe.contains("cmux-gh wait pr manaflow-ai/cmux#30082 --until merged --timeout 86400"),
         "{safe}"
     );
     assert!(safe.contains("echo MERGED"), "{safe}");

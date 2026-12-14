@@ -154,17 +154,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cloud-chat-proof
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   signin:
     if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey != '' && inputs.signin_backend != 'production'
     # Holds the stack pair: an ephemeral Blacksmith Linux runner, never an owned pool (cloud-newlink-e2e.yml).
@@ -325,22 +318,21 @@ jobs:
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 60
-    needs: ci-infra-overlay
     steps:
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts/cmux-next
             scripts/gallery-matrix
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -444,7 +436,7 @@ jobs:
     environment:
       name: ${{ inputs.flow == 'github-pr-app' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
-    needs: [ci-infra-overlay, resolve, github-config]
+    needs: [resolve, github-config]
     # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
     # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
     # pool. The Stack pair is no reason to keep it off our Macs: this
@@ -492,6 +484,7 @@ jobs:
 
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           submodules: recursive
@@ -503,10 +496,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_PROOF_BUILD != 'published'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
@@ -1033,13 +1024,13 @@ jobs:
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
   proof-prod:
-    if: ${{ !cancelled() && needs.ci-infra-overlay.result == 'success' && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'production-chat') }}
+    if: "${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'production-chat') }}"
     # Production half. cmux-next-cloud-journey is limited to feat-cmux-next by GitHub's branch policy and holds the
     # production agent account. In the two-backend mode it runs after proof-staging even when that failed.
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    needs: [ci-infra-overlay, resolve, proof-staging]
+    needs: [resolve, proof-staging]
     # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
     # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
     # pool. The Stack pair is no reason to keep it off our Macs: this
@@ -1068,6 +1059,7 @@ jobs:
 
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
@@ -1075,6 +1067,7 @@ jobs:
           sparse-checkout: |
             scripts
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
 
 
       - name: Select Xcode
@@ -1102,10 +1095,8 @@ jobs:
           echo "CMUX_PROOF_CREDENTIALS=$out/active.env" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Production refuses every dev build space (backend/apps/api/src/build-space.ts, #55002: 403
       # build_space.not_allowed before auth), and both the tagged build and the published NEXT DEV app are dev
@@ -1140,10 +1131,13 @@ jobs:
           if not url.startswith(("https://github.com/manaflow-ai/cmux/releases/download/nightly-next/",
                                  "https://files-next.cmux.com/nightly-next/")):
               sys.exit(f"{url} is not a nightly-next download")
-          print(f"BUILD={build}\nURL={url}\nLENGTH={length}\nSIGNATURE={signature}")
+          # One value per line, read as data: the feed is remote text, so nothing of it is sourced as shell.
+          for value in (build, url, length, signature):
+              if "\n" in str(value) or "\r" in str(value):
+                  sys.exit("the nightly-next feed item holds a line break")
+          print(f"{build}\n{url}\n{length}\n{signature}")
           PY
-          # shellcheck disable=SC1091
-          . "$dir/pick.env"
+          { IFS= read -r BUILD; IFS= read -r URL; IFS= read -r LENGTH; IFS= read -r SIGNATURE || true; } < "$dir/pick.env"
           curl -fsSL --retry 3 -A "cmux-cloud-chat-proof/1" -o "$dir/nightly.dmg" "$URL"
           python3 -I scripts/ci/nightly_next_artifact_check.py dmg --dmg "$dir/nightly.dmg" \
             --length "$LENGTH" --ed-signature "$SIGNATURE"
@@ -1173,10 +1167,13 @@ jobs:
       # with its own floor (6 h, paused or idle only, the account's own machines), runs as the first thing the proof
       # does there, as the start matrix runs its sweep before its first row (cmuxterm-hq probe-leaks-what-it-creates).
       # A delete it could not do is a warning here and a red in the sweep's own workflow, never the proof's verdict.
+      # TOOLCHAIN_R2_ALL: proof-prod runs on the self-hosted Macs, which the restore skips by default (as proof-staging).
       - name: Restore pinned Bun 1.4.4 for the probe account sweep
         if: inputs.cleanup_machine == ''
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
       - name: Set up Bun for the probe account sweep
         if: inputs.cleanup_machine == ''

@@ -22,11 +22,15 @@ Read these before working in their scope; nested files may not load automaticall
 - `cmux-next-ios/`: [cmux-next-ios/CLAUDE.md](../cmux-next-ios/CLAUDE.md) and
   [cmux-next-ios/SECURITY.md](../cmux-next-ios/SECURITY.md). Iterating on iOS (edit to a running simulator in
   seconds, proof runs with no fleet queue): [ios-iterate.md](ios-iterate.md).
+- `cmux-next-android/`: [cmux-next-android/README.md](../cmux-next-android/README.md) (Android build and local development).
 
 ## Where the rest lives
 
 | Touching | Read before editing |
 | --- | --- |
+| Choosing the first useful check for a change, and what evidence to report | [verification ladder](contributor-verification.md), [verification receipts](verification-receipts.md) |
+| A NEXT feature, action, setting, pane, or agent capability | [cmux-next-feature](../skills/cmux-next-feature/SKILL.md) (shared behavior, entrypoints, customization and ownership) |
+| Trying a web, daemon or Swift change in a separate running app | [cmux-hot-loop](../skills/cmux-hot-loop/SKILL.md) |
 | Setup, tagged builds, scoped verification | [CONTRIBUTING.md](../CONTRIBUTING.md#getting-started), [verification rules](../skills/cmux-dev-workflow/references/verification-rules.md), [tagged builds](../skills/cmux-dev-workflow/references/tagged-builds.md) |
 | Hooks, lints, pushing | [hooks and lints](../skills/cmux-dev-workflow/references/hooks-and-lints.md), [pushing](../skills/cmux-dev-workflow/references/pushing.md) |
 | Code rules, hot paths, crash classes, Swift namespaces | [code rules](../docs/cmux-next/code-rules.md), [PATTERNS.md](../plans/cmux-next/PATTERNS.md), [design-lessons.md](../docs/cmux-next/design-lessons.md) |

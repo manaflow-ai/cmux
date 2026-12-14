@@ -217,6 +217,7 @@ import { transcriptRangeText } from "./conversation/transcriptCopy";
 import { chatColumnOf, useChatSizing } from "./chatWidth";
 import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsToTop } from "./chatDisplay";
 import { useComposerSettings } from "./composerSettings";
+import { OLDER_WINDOW_TURNS } from "./direct/turnWindow";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
 import { sinceDone } from "./conversation/unreadState";
@@ -239,6 +240,7 @@ import {
 } from "./jumpUp";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { experimentArm } from "../../experiments/experiment";
+import { useExperimentArm } from "../../experiments/useExperimentArm";
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../motion/scale.generated";
 import { motionToken, warmMotionTokens } from "../../ui/motion/motionTokens";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../scrollers";
@@ -811,6 +813,7 @@ function TranscriptView({
   rehearsal = false,
   canLoadOlder = false,
   noOlderTurns = false,
+  turnWindowHistory = false,
   historyFrom,
   canLoadNewer = false,
   historyThrough,
@@ -876,6 +879,9 @@ function TranscriptView({
   loadThrough?: (seq: number) => Promise<boolean>;
   /// Asks for the chat's prompt index (hover or click on a pending tick): true once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Holds the record a kept place (`openAt.seq`) was made by, read before a reopened chat draws so
+  /// it opens at the place (direct.ts `openAround`); true once held.
+  openAround?: (seq: number) => Promise<boolean>;
   /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
   loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
@@ -947,6 +953,9 @@ function TranscriptView({
   canLoadOlder?: boolean;
   /// True when `canLoadOlder` reflects only pre-turn metadata with zero older user turns left.
   noOlderTurns?: boolean;
+  /// Older history pages in as whole-turn windows (AcpmuxSnapshot.turnWindowHistory): the room above the rows
+  /// covers the next window only, so the scrollbar is sized to the loaded window, not the whole chat.
+  turnWindowHistory?: boolean;
   /// Oldest event seq held (AcpmuxSnapshot.historyFrom): a read that drew no row still moves it.
   historyFrom?: number;
   /// Pages older history in (canLoadOlder): asked once per loaded page near the top.
@@ -1236,8 +1245,6 @@ function TranscriptView({
   const [idle] = useState(() => new IdleTracker());
   /// The same tracker for scroll handlers (a ref keeps them free of render values).
   const idleKept = useRef(idle);
-  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
-  idle.open(sessionId, jumpButton);
 
   const jumpBack = useRef<JumpBack | undefined>(undefined);
   const [jumpBackHeld, setJumpBackHeld] = useState(false);
@@ -1275,9 +1282,12 @@ function TranscriptView({
   /// (`experiments.chat_render_pipeline`): `off` (default) changes no row.
   const [pipelineArm] = useState(() => experimentArm(chatRenderPipeline));
   const skipSettledRows = useChatRenderPipeline() || pipelineArm === "on";
-  /// Jump up's arm (jumpUp.experiment.ts), read once: `off` (default) draws no Jump up and keeps no
-  /// place on scroll.
-  const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on");
+  /// Jump up's arm (jumpUp.experiment.ts), following its Settings switch so an open chat updates
+  /// without a remount. `off` (default) draws no Jump up and keeps no place on scroll.
+  const jumpUpOn = useExperimentArm(jumpUpButton) === "on";
+  const jumpUpEnabled = jumpButton && jumpUpOn;
+  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
+  idle.open(sessionId, jumpUpEnabled);
   const chasing = followArm !== "eased";
   /// The `send` arm (the product's): only a send's rise chases; a streaming reply, arriving row and
   /// turn end move rows at once, as Claude Code's transcript only appends (Leo, 2026-11-09: "these
@@ -1292,6 +1302,11 @@ function TranscriptView({
   if (followChase.current == null) followChase.current = createFollowChase(slimFollow ? "blocks" : followArm);
   /// Freezes the composer growth's row rise where painted (the dock's effect sets it).
   const freezeGrowthRise = useRef<() => void>(() => {});
+  /// Whether a dock/composer growth animation or deferred growth room is currently active.
+  const hasDockMotion = useRef<() => boolean>(() => false);
+  /// True during a `take()` flushSync driven by an interactive `fieldGrowth` edit (not a send clear),
+  /// so `anchorPass` never lets `cardCleared` hijack the shrink onto `followChase`.
+  const fieldGrowthInteractive = useRef(false);
   // `scroll` events also fire for layout-driven scrollTop writes. Keep the user's intent in a ref so
   // they cannot turn a pinned transcript into a one-frame jump when the composer height changes.
   const followingRef = useRef(true);
@@ -1885,11 +1900,15 @@ function TranscriptView({
     // The composer card's height, while the stack reaches over the view.
     const card = (space: number) =>
       space > 0 ? (dock.querySelector(".acpmux-composer-box")?.getBoundingClientRect().height ?? 0) : 0;
-    // The tray at its drawn height while what it opens plays (useFold animates it); not a leaving tray's copy (trayMotion.tsx), which fades over the stack and takes no room.
-    const tray = (space: number) =>
-      space > 0
-        ? (dock.querySelector(`:scope > .acpmux-running-tray:not(.${TRAY_GHOST})`)?.getBoundingClientRect().height ?? 0)
-        : 0;
+    // The tray's share of the stack's height while what it opens plays (useFold animates it), less any negative vertical margin overlapping its neighbors (crownHat.css `acpmux-crown-settle-in`); not a leaving tray's copy (trayMotion.tsx), which fades over the stack and takes no room.
+    const tray = (space: number) => {
+      if (space <= 0) return 0;
+      const el = dock.querySelector<HTMLElement>(`:scope > .acpmux-running-tray:not(.${TRAY_GHOST})`);
+      if (!el) return 0;
+      const style = getComputedStyle(el);
+      const over = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(style.marginBottom) || 0);
+      return Math.max(0, el.getBoundingClientRect().height + over);
+    };
     // The stack's notices (host line, app notice, Retrying…: noticeSlotModel.ts DOCK_NOTICE) while it reaches over the view: each box plus vertical margins.
     const notice = (space: number) => {
       if (space <= 0) return 0;
@@ -1924,23 +1943,27 @@ function TranscriptView({
     };
     dock.addEventListener("click", toggled, { capture: true });
     // The prompt field's growth motion (composer/fieldGrowth.ts), while it runs: the field, its end height, and the rows' move on its curve. The stack is measured as it will be once the field lands (drawn height plus what the field has yet to grow), so the motion's frames render nothing here: the room takes the end height once, at the start, and the rows go home on the compositor with the field.
-    let growth: { field: HTMLElement; to: number } | undefined;
+    let growth: { field: HTMLElement; to: number; interactive: boolean } | undefined;
     let rowsMove: Animation | undefined;
     // perf-hot: no render in the key's frame composer-field-growth. A view that follows its latest row and overflows by the growth takes no room in the key's frame (chat-render-pipeline.md stage 7): the rows ride the field's curve up by the growth on `translate` (the compositor, R6), and the room takes the end height once, in the idle lane after the field lands (R11), or at once when anything else moves (`takeRoom`). The render in the key's frame cost the growth its frames under load (Leo, 2026-12-08: "the composer growing animation loses frames under load"). As list/listDockMotion.ts plays it for the anchored and TanStack lists.
     let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
     const roomKey = `transcript:growth-room:${++growthRoomKeys}`;
     // The reader's input wins over the rise: the rows freeze where painted (the rise's part handed to the follow chase) and the card grows on over them, as `cardHold` does. Played on, the rise moved rows while the reader scrolled up. Two style reads, only while a rise plays. The stack's own moves (below) freeze the same way.
     const stackMoves = new Set<Animation>();
+    const playingMove = (one: Animation | undefined) => one && one.playState !== "finished" && one.playState !== "idle";
+    hasDockMotion.current = () => Boolean(deferred || playingMove(rowsMove) || stackMoves.size > 0);
     freezeGrowthRise.current = () => {
       // The room first: a rise whose room waits holds nothing the chase can carry.
       takeRoom();
       const rows = thread.current;
       const move = rowsMove;
-      const playing = (one: Animation | undefined) => one && one.playState !== "finished" && one.playState !== "idle";
       // The thread's one motion (motionTransaction.ts) stops where drawn too, handed to the chase.
       const held = rows ? threadTransaction(rows) : undefined;
-      if (held?.active()) followChase.current?.carry(rows!, held.freeze());
-      if (!rows || (!playing(move) && stackMoves.size === 0)) return;
+      if (held?.active()) {
+        const offset = held.freeze();
+        followChase.current?.carry(rows!, offset);
+      }
+      if (!rows || (!playingMove(move) && stackMoves.size === 0)) return;
       const drawnY = () => {
         const value = getComputedStyle(rows).translate;
         return value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") || 0 : 0;
@@ -1963,7 +1986,7 @@ function TranscriptView({
       rowsMove = undefined;
       return 0;
     };
-    const take = () => {
+    const take = (interactiveGrowth = Boolean(growth?.interactive)) => {
       noteQueue();
       const rest = toGrow();
       const drawn = over();
@@ -1981,15 +2004,23 @@ function TranscriptView({
         Math.abs(next - dockSpaceRef.current) >= 0.5 ||
         Math.abs(nextHeight - dockHeightRef.current) >= 0.5 ||
         Math.abs(nextCard - dockCardRef.current) >= 0.5 ||
+        Math.abs(nextTray - dockTrayRef.current) >= 0.5 ||
         noticeChanged
-      )
-        flushSync(() => {
-          setDockSpace(next);
-          setDockHeight(nextHeight);
-          setDockCard(nextCard);
-          setDockTray(nextTray);
-          setDockNotice(nextNotice);
-        });
+      ) {
+        const prevInteractive = fieldGrowthInteractive.current;
+        fieldGrowthInteractive.current = interactiveGrowth;
+        try {
+          flushSync(() => {
+            setDockSpace(next);
+            setDockHeight(nextHeight);
+            setDockCard(nextCard);
+            setDockTray(nextTray);
+            setDockNotice(nextNotice);
+          });
+        } finally {
+          fieldGrowthInteractive.current = prevInteractive;
+        }
+      }
     };
     // The stack changed height on its own (an ask came or left, the trust question answered over the permission card): the room takes the new height at once, and the rows it moved start where drawn and glide home on the fold's clock, one move for all rows (as the field's growth does). A move the room did not make (tray, notice, card holds) has no delta and plays nothing. A second change mid-glide adds its own move (composite add), so rows never jump.
     // An ask folding or resizing on the fold's clock (trust question folding out, a permission card's full command: `clipFold` marks the box) moves the stack frame by frame: the room takes each frame's height and the rows ride with it. A glide on top would trail the stack's edge by a fold.
@@ -1997,10 +2028,18 @@ function TranscriptView({
     // The running tray also moves the stack on its own clock: it grows in from 0 per frame (subagents.css `--acpmux-tray-enter`), its fold uses useFold, and on chat load it arrives whole in its first frame. The rows rest REST_GAP over it on every frame (agent-pane-composer-rest-gap); a glide on top trailed the tray's top edge (gap 22px for two frames on load, down to 38px while entering). So a tray height change takes the room at once, with no glide.
     // The queue above the composer is the same: its fold uses the structural motion (ComposerQueue) and a leaving row shrinks it at once. The latest row rests on the stack every frame (agent-pane-queue-scroll-bottom: a glide floated the last row a card's height over the stack, then slid it down).
     const queue = () => dock.querySelector(".acpmux-composer-queue")?.getBoundingClientRect().height ?? 0;
-    let ownClockDrawn = [tray(over()), queue()];
+    // A leaving tray's ghost (trayMotionModel.ts `TRAY_GHOST`) shrinks its height frame-by-frame on its own CSS clock;
+    // include it here so frames 2..N (and its final removal frame) never pile 180 ms glides on top of its shrink.
+    const trayGhost = () => dock.querySelector(`.${TRAY_GHOST}`);
+    let trayGhostPresent = trayGhost() !== null;
+    let ownClockDrawn = [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
     const ownClockMoved = () => {
-      const now = [tray(over()), queue()];
-      const moved = now.some((height, part) => Math.abs(height - ownClockDrawn[part]!) >= 0.5);
+      const ghost = trayGhost();
+      const ghostNow = ghost !== null;
+      const now = [tray(over()), ghost?.getBoundingClientRect().height ?? 0, queue()];
+      const moved =
+        ghostNow || trayGhostPresent || now.some((height, part) => Math.abs(height - ownClockDrawn[part]!) >= 0.5);
+      trayGhostPresent = ghostNow;
       ownClockDrawn = now;
       return moved;
     };
@@ -2110,12 +2149,12 @@ function TranscriptView({
       if (!growing) return;
       deferred = undefined;
       const rows = thread.current;
-      if (!rows) return take();
+      if (!rows) return take(true);
       const before = rows.getBoundingClientRect().top;
       const riding = rowsMove;
       const keys = riseKeys;
       // The room is taken under the rise as drawn, so what the render moved is the room's alone.
-      take();
+      take(true);
       if (riding && rowsMove === riding && keys && riding.playState === "running" && growth) {
         // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws the rows where they were in this frame and goes on with the field.
         const delta = before - rows.getBoundingClientRect().top;
@@ -2179,7 +2218,7 @@ function TranscriptView({
         detail.outside.claim();
       }
       growths++;
-      growth = { field: target, to: detail.to };
+      growth = { field: target, to: detail.to, interactive: !detail.outside };
       // After the edit's own task (ProseMirror update, composer render), before the frame.
       queueMicrotask(() => {
         const rows = thread.current;
@@ -2238,6 +2277,7 @@ function TranscriptView({
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};
+      hasDockMotion.current = () => false;
     };
   }, [dock, noteQueue]);
   // And on each queue change, in the commit that draws it. A change that leaves the stack's size as it was (a prompt the fold hides, or an opened list's cap cuts off, run by another client) runs neither observer: still noted as queued, the next resize took it for a card that left, and kept room for FLOOR_HOLD_MS that then glided away (#24182).
@@ -3672,6 +3712,9 @@ function TranscriptView({
       if (!row) return false;
       stopFollowMotion();
       stopJump();
+      // Handing off to bottomStackFold (thread slide): cancel any active rowFlip so the two never fight.
+      endRowFlip(rowFlip.current);
+      rowFlip.current = undefined;
       // The body supplies the height: room kept by an older collapse goes, so no second gap opens or
       // stays after the close.
       dropFoldRoom();
@@ -4162,10 +4205,13 @@ function TranscriptView({
           promptCount,
           rose: roomRose,
           dragging: draggedHeight !== undefined,
-          // Exact where this chat was held whole before at this width (transcriptHeights.ts).
-          knownAbove: hasPromptTops(sessionId, rowWidth)
-            ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
-            : undefined,
+          // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
+          // window holds room for its next window only, never the whole chat's.
+          knownAbove:
+            !turnWindowHistory && hasPromptTops(sessionId, rowWidth)
+              ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
+              : undefined,
+          ...(turnWindowHistory ? { windowPrompts: OLDER_WINDOW_TURNS } : {}),
         });
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
@@ -4218,6 +4264,7 @@ function TranscriptView({
     roomRose,
     canLoadNewer,
     draggedHeight,
+    turnWindowHistory,
   ]);
   // Decide whether a short cut chat waits out of sight for its fill read before painting (transcript/openHold.ts).
   const nextOpenHold = openHoldNext(restHold, {
@@ -4475,6 +4522,7 @@ function TranscriptView({
     },
     running: working === true,
     tailBase: tailBase.current,
+    folding: Boolean(bottomStackFold.current || foldHolding(foldAnchor.current)),
   });
   const { room, lifted, lifting, lift: unheldLift, rowsHeight, rowsEnd, kept: readerKept } = under;
   // A send clears the composer's card in a pass of its own, before or after the pass that brings its
@@ -5356,7 +5404,10 @@ function TranscriptView({
         const sendWindow = sends !== seenSends.current || performance.now() < sendRiseUntil.current;
         // Read only in a send's window: one style read per pass for at most SEND_RISE_MS.
         const sendLands = sendWindow && !(sendRiseMs(node) > 0);
-        const cardCleared = dockCard < box.dockCard && box.dockSpace - dockSpace <= box.dockCard - dockCard + 0.5;
+        const cardCleared =
+          !fieldGrowthInteractive.current &&
+          dockCard < box.dockCard &&
+          box.dockSpace - dockSpace <= box.dockCard - dockCard + 0.5;
         const dockMoved = box.dockSpace !== dockSpace && !((sendWindow || cardCleared) && dockSpace < box.dockSpace);
         const now = performance.now();
         if (unmeasured || box.height !== height || box.width !== width || (!chasing && box.dockSpace !== dockSpace)) {
@@ -5894,7 +5945,7 @@ function TranscriptView({
     const node = ref.current;
     const rows = thread.current;
     if (!node || !rows || !followingRef.current || jumpTarget.current !== undefined) return;
-    if (userScrollIntent(node).isHeld()) {
+    if (userScrollIntent(node).isHeld() || foldHolding(foldAnchor.current) || bottomStackFold.current) {
       heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
       return;
     }
@@ -5989,7 +6040,8 @@ function TranscriptView({
   useLayoutEffect(() => {
     const flip = rowFlip.current;
     if (!flip) return;
-    if (!turnFold.current && !turnEnd.current && playRowFlip(flip, performance.now())) return;
+    if (!turnFold.current && !turnEnd.current && !bottomStackFold.current && playRowFlip(flip, performance.now()))
+      return;
     endRowFlip(flip);
     if (rowFlip.current === flip) rowFlip.current = undefined;
   });
@@ -6464,8 +6516,8 @@ function TranscriptView({
     renderRate.sent(performance.now());
     // The reader acted: the pinned Jump up mark goes, an idle stretch starts at the prompt's row once it
     // comes, and a Jump up way back goes with the ride to the latest (jumpUp.ts).
-    if (jumpButton) dropJumpBack();
-    if (jumpButton) idle.sent(promptScan.current.found);
+    if (jumpUpEnabled) dropJumpBack();
+    if (jumpUpEnabled) idle.sent(promptScan.current.found);
     const node = ref.current;
     if (!node) return;
     if (!didOpenAtLatest.current) {
@@ -7007,10 +7059,10 @@ function TranscriptView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpBackHeld]);
-  // Another chat: its own places (idle stretch loads with it); nothing held from this one.
+  // Another chat or a disabled setting: its own places load, and nothing stays held from this one.
   useLayoutEffect(() => {
     if (jumpBack.current || jumpBackHeldRef.current) dropJumpBack();
-  }, [sessionId, dropJumpBack]);
+  }, [sessionId, jumpUpEnabled, dropJumpBack]);
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -7324,10 +7376,14 @@ function TranscriptView({
     const settleFold = (line: HTMLElement) => {
       const playing = bottomStackFold.current;
       const stack = playing?.animation && playing.toggle !== line ? playing : undefined;
+      const rows = thread.current;
+      const dockMoving =
+        hasDockMotion.current() || Boolean(rows && transactionOn(rows) && threadTransaction(rows).active());
       const chasing = Math.abs(followChase.current?.outstanding() ?? 0) >= 0.5 || tailGlide.current?.moving() === true;
-      if (!turnFold.current && !stack && !chasing) return;
+      if (!turnFold.current && !stack && !chasing && !dockMoving) return;
       const before = line.getBoundingClientRect().top;
-      if (chasing) stopFollowMotion();
+      if (dockMoving) freezeGrowthRise.current();
+      if (chasing || dockMoving) stopFollowMotion();
       if (turnFold.current) settleTurnFold(thread.current, turnFold.current, foldGhosts.current);
       turnFold.current = undefined;
       if (stack) {
@@ -7840,7 +7896,7 @@ function TranscriptView({
     noteUnreadNews(sinceKey, sinceHasNews);
     noteUnreadCount(sinceKey, sinceMessages);
   }, [sinceKey, sinceRow, sinceHasNews, sinceMessages]);
-  const jumpUp = jumpButton && jumpUpOn;
+  const jumpUp = jumpUpEnabled;
   const ownPrompt = jumpUp ? lastOwnPrompt(rows, promptScan, promptAuthor) : undefined;
   // The stretch's place row is read each render: its hint keeps the lookup O(1) while rows append.
   const idleNow = idle.settle({

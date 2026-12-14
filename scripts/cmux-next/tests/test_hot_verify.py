@@ -1219,7 +1219,7 @@ class PlanTest(unittest.TestCase):
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None, prefetch=None):
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1537,10 +1537,12 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.shutil, "which", side_effect=AssertionError("asked for bun")), \
                 unittest.mock.patch.object(hv, "git", side_effect=AssertionError("checked the branches")), \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                unittest.mock.patch.object(hv, "fetch_bundles", side_effect=lambda key: ran.append("fetch") or Path("/b")), \
                 unittest.mock.patch.object(hv.time, "sleep"):
             done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+        self.assertEqual(set(done.pop("steps_ms")), {"key", "fetch", "install"})
         self.assertEqual(done, {"how": "published bundles", "key": self.KEY})
-        self.assertEqual(ran, ["fetch-web-bundles.sh", "web-overlay.sh"])
+        self.assertEqual(ran, ["fetch", "web-overlay.sh"])
 
     def test_a_squash_merged_head_with_no_published_layer_is_landed_code_not_a_fork(self):
         # cmux#62289 (2026-11-27): head 19e26fb9 is an ancestor of nothing once squashed and its branch is deleted,
@@ -2012,6 +2014,127 @@ class KeptWebTest(unittest.TestCase):
                 hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
 
 
+class WebPrefetchTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, team-dev-build-swap row of probe run 49038764636 (2026-12-12): apply 3.4 s of a
+    # 7.3 s swap, the key and the 22 MB bundle fetch read in turn after a 0.7 s plan.
+    HEAD = "59518be6c8a5142d5ae42f49f1ef09175bf40340"
+    KEY = "8c95ee2270c26fe36d1c127cdc1061570026b045223f1d160c23b4a7f9b316ff"
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
+
+    def side(self):
+        return unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: None)
+
+    def test_the_apply_takes_the_prefetched_key_and_bundles(self):
+        tree = self.dir / "tree"
+        tree.mkdir()
+        with unittest.mock.patch.object(hv, "published_tree_key", return_value=self.KEY), \
+                unittest.mock.patch.object(hv, "fetch_bundles", return_value=Path("/b")) as fetched:
+            prefetch = hv.WebPrefetch(tree)
+            prefetch.thread.join(10)
+        self.assertEqual(fetched.call_count, 1)
+        ran = []
+
+        def run(argv, **_kw):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text("")
+        with unittest.mock.patch.object(hv, "git", return_value="0" * 40), \
+                unittest.mock.patch.object(hv, "published_tree_key", side_effect=AssertionError("read the key again")), \
+                unittest.mock.patch.object(hv, "fetch_bundles", side_effect=AssertionError("fetched again")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                unittest.mock.patch.object(hv, "start_dev_server_behind", return_value=None):
+            done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, tree, self.side(), Path("/s"), settle=False,
+                                prefetch=prefetch)
+        self.assertEqual(done["key"], self.KEY)
+        self.assertEqual(ran[0][:3], [str(hv.HERE / "web-overlay.sh"), "install", "/b"])
+        self.assertTrue({"key", "fetch", "waited", "install"} <= set(done["steps_ms"]), done["steps_ms"])
+
+    def test_no_published_pointer_hashes_without_reading_the_pointers_again(self):
+        tree = self.dir / "tree"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text("")
+        with unittest.mock.patch.object(hv, "published_tree_key", return_value=None):
+            prefetch = hv.WebPrefetch(tree)
+            prefetch.thread.join(10)
+        with unittest.mock.patch.object(hv, "published_tree_key", side_effect=AssertionError("read again")), \
+                unittest.mock.patch.object(hv, "tree_source_key", return_value=None) as hashed:
+            self.assertIsNone(hv.tree_web_key(tree, cheap=prefetch.key))
+        hashed.assert_called_once()
+
+    def test_a_failed_prefetch_or_another_tree_is_not_taken(self):
+        tree = self.dir / "tree"
+        tree.mkdir()
+        with unittest.mock.patch.object(hv, "published_tree_key", side_effect=OSError("offline")):
+            prefetch = hv.WebPrefetch(tree)
+            prefetch.thread.join(10)
+        self.assertIsInstance(prefetch.error, OSError)
+        self.assertIsNone(prefetch.take(self.dir))
+        self.assertIsNone(hv.WebPrefetch(None).take(tree))
+        self.assertIs(prefetch.take(tree), prefetch)
+
+    def serve(self, files: dict[str, bytes]):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = files.get(self.path)
+                self.send_response(200 if body is not None else 404)
+                self.end_headers()
+                if body is not None:
+                    self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def published(self, key: str, sha: str | None = None) -> dict[str, bytes]:
+        import hashlib
+        out = self.dir / "out"
+        (out / "webviews/dist").mkdir(parents=True)
+        (out / "webviews/dist/index.html").write_text("<html>")
+        archive = self.dir / "a.tar.gz"
+        hv.bundle_archive_module().pack(str(out), str(archive))
+        data = archive.read_bytes()
+        real = hashlib.sha256(data).hexdigest()
+        name = f"web-bundles-{real}.tar.gz"
+        manifest = json.dumps({"schema": 1, "key": key, "archive": name, "sha256": sha or real}).encode()
+        return {f"/{key}/manifest.json": manifest, f"/{key}/{name}": data}
+
+    def test_fetch_bundles_unpacks_a_checked_archive_in_process(self):
+        base = self.serve(self.published(self.KEY))
+        cache = self.dir / "cache"
+        with unittest.mock.patch.object(hv, "WEB_BASE", base), \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=AssertionError("spawned")):
+            got = hv.fetch_bundles(self.KEY)
+            self.assertEqual(got, cache / "web-bundles" / self.KEY)
+            self.assertEqual((got / "webviews/dist/index.html").read_text(), "<html>")
+            self.assertEqual(json.loads((got / ".manifest.json").read_text())["key"], self.KEY)
+            self.assertEqual(hv.fetch_bundles(self.KEY), got)
+        self.assertEqual(sorted(p.name for p in got.parent.iterdir()), [self.KEY], "no stage or archive left")
+
+    def test_fetch_bundles_refuses_a_bad_sha_and_says_unpublished(self):
+        base = self.serve(self.published(self.KEY, sha="0" * 64))
+        cache = self.dir / "cache"
+        with unittest.mock.patch.object(hv, "WEB_BASE", base), \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}):
+            with self.assertRaisesRegex(hv.LookError, "sha256"):
+                hv.fetch_bundles(self.KEY)
+            with self.assertRaisesRegex(hv.LookError, "no bundle published"):
+                hv.fetch_bundles("e" * 64)
+            with self.assertRaisesRegex(hv.LookError, "bad key"):
+                hv.fetch_bundles("../x")
+        self.assertEqual(list((cache / "web-bundles").iterdir()), [], "a failed fetch leaves nothing")
+
+
 class KeptDevServerTest(unittest.TestCase):
     # goal team-dev-build-is-swap, probe run 46229652160 (2026-11-29, first run after a Nightly update): no published
     # bundles for the head, so both tries applied a dev server; the repeat try started it again (apply 9.3 s).
@@ -2184,6 +2307,7 @@ class GoldenCopyTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.time, "sleep", side_effect=slept.append):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
+        self.assertEqual(set(done.pop("steps_ms")), {"key", "fetch", "install"})
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
         # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
         # tree id the apply records for a repeat try. Not added by the kept dev server change.
@@ -3068,15 +3192,20 @@ class LookBeforeCopyTest(unittest.TestCase):
             def stop(self):
                 return []
 
+        current_theme = "light"
+
         def shooter(kit):
             def shoot(pid, dest):
                 Path(dest).parent.mkdir(parents=True, exist_ok=True)
-                Path(dest).write_bytes(b"png")
+                # Model the successfully applied theme, as the pixel guard expects.
+                Path(dest).write_bytes(current_theme.encode())
             return shoot
 
         def theme(sock, mode, side=None, pid=None):
+            nonlocal current_theme
             if pid == 101:
                 raise hv.LookError("settings.set appearance.theme: unavailable (after 56 tries, 60.6 s)")
+            current_theme = mode
 
         args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x",
                                  "prebuilt_fleet_app": "/nonexistent/head.app", "head_app": None})()
