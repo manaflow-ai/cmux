@@ -154,6 +154,14 @@ class PublishMidRunTests(unittest.TestCase):
             ok, row = self.check(self.RECORDED, self.RECORDED, self.feed(self.RECORDED))
         self.assertTrue(ok, row)
 
+    def test_explicit_empty_exact_target_is_invalid(self):
+        stderr = io.StringIO()
+        with patch.object(sys, "argv", [str(SCRIPT), "--exact-to", ""]), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as failed:
+                spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        self.assertEqual(failed.exception.code, 2)
+        self.assertIn("--exact-to requires a numeric build", stderr.getvalue())
+
     def test_exact_receipt_stops_before_install_if_the_feed_already_advanced(self):
         with patch.object(replay.opts, "exact_to_build", self.RECORDED, create=True), \
                 patch.object(replay, "preflight"), \
