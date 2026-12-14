@@ -20,8 +20,13 @@ RECORD = os.environ["FAKE_AGY_RECORD"]
 LOCK = threading.Lock()
 MAIN_ONLY_CALLS = 0
 REFUSE_SECOND_MAIN_ONLY = os.environ.get("FAKE_AGY_REFUSE_SECOND_MAIN_ONLY") == "1"
+FAIL_SECOND_MAIN_ONLY = os.environ.get("FAKE_AGY_FAIL_SECOND_MAIN_ONLY") == "1"
+REFUSE_FIRST_THEN_ALREADY_CANCELING = (
+    os.environ.get("FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING") == "1"
+)
 ALREADY_CANCELING = os.environ.get("FAKE_AGY_ALREADY_CANCELING") == "1"
 REFUSE_MAIN_ONLY = os.environ.get("FAKE_AGY_REFUSE_MAIN_ONLY") == "1"
+IGNORE_SESSION_CANCEL = os.environ.get("FAKE_AGY_IGNORE_SESSION_CANCEL") == "1"
 MAIN_ONLY_DELAY_MS = int(os.environ.get("FAKE_AGY_MAIN_ONLY_DELAY_MS", "0"))
 SESSION_CANCEL_DELAY_MS = int(os.environ.get("FAKE_AGY_SESSION_CANCEL_DELAY_MS", "0"))
 
@@ -48,10 +53,16 @@ class LanguageServer(BaseHTTPRequestHandler):
                 MAIN_ONLY_CALLS += 1
                 call_num = MAIN_ONLY_CALLS
             record("main_only " + body)
-            if REFUSE_MAIN_ONLY:
+            if REFUSE_MAIN_ONLY or (FAIL_SECOND_MAIN_ONLY and call_num >= 2) or (
+                REFUSE_FIRST_THEN_ALREADY_CANCELING and call_num == 1
+            ):
                 code = 500
                 out = b'{"code":"internal","message":"language server unavailable"}'
-            elif ALREADY_CANCELING or (REFUSE_SECOND_MAIN_ONLY and call_num >= 2):
+            elif (
+                ALREADY_CANCELING
+                or (REFUSE_SECOND_MAIN_ONLY and call_num >= 2)
+                or (REFUSE_FIRST_THEN_ALREADY_CANCELING and call_num >= 2)
+            ):
                 code = 412
                 out = b'{"code":"failed_precondition","message":"executor is already canceling"}'
             else:
@@ -97,6 +108,8 @@ for line in sys.stdin:
               "params": {"sessionId": "agy-1", "update": update}})
     elif method == "session/cancel":
         record("session/cancel")
+        if IGNORE_SESSION_CANCEL:
+            continue
         to_cancel = list(pending)
         pending.clear()
         def finish_cancel(ids):

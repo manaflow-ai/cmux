@@ -199,62 +199,72 @@ async fn post(port: u16, body: &str) -> std::io::Result<CancelReply> {
     Ok(parse_reply(&raw))
 }
 
-/// Whether `raw` holds a complete HTTP header section and at least its declared `Content-Length`
-/// body bytes.
+/// Splits an HTTP message into `(headers, body)` at the first `\r\n\r\n` or `\n\n`.
+fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
+    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((raw.get(..pos)?, raw.get(pos.saturating_add(4)..)?));
+    }
+    if let Some(pos) = raw.windows(2).position(|w| w == b"\n\n") {
+        return Some((raw.get(..pos)?, raw.get(pos.saturating_add(2)..)?));
+    }
+    None
+}
+
+/// Whether `raw` holds a complete HTTP header section and either its declared `Content-Length`
+/// body bytes or a terminating chunk (`0\r\n\r\n` / `0\n\n`) for `Transfer-Encoding: chunked`.
 fn response_complete(raw: &[u8]) -> bool {
-    let Some(header_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+    let Some((headers, body)) = split_headers_body(raw) else {
         return false;
     };
-    let Some(headers) = raw.get(..header_end) else {
-        return false;
-    };
-    let body_len = raw.len().saturating_sub(header_end.saturating_add(4));
     let text = String::from_utf8_lossy(headers);
+    let mut chunked = false;
     for line in text.lines().skip(1) {
-        if let Some((name, val)) = line.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-            && let Ok(declared) = val.trim().parse::<usize>()
-        {
-            return body_len >= declared;
+        if let Some((name, val)) = line.split_once(':') {
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("content-length")
+                && let Ok(declared) = val.trim().parse::<usize>()
+            {
+                return body.len() >= declared;
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding")
+                && val.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
         }
     }
-    false
+    chunked && (body.ends_with(b"0\r\n\r\n") || body.ends_with(b"0\n\n"))
+}
+
+/// Extracts the HTTP status code from the first line when it begins with `HTTP/`.
+fn status_code(head: &[u8]) -> Option<String> {
+    let line = head.split(|&b| b == b'\n').next()?;
+    let mut words = line.split(|&b| b == b' ');
+    if words.next().is_some_and(|v| v.starts_with(b"HTTP/")) {
+        words.next().map(|code| String::from_utf8_lossy(code).trim().to_owned())
+    } else {
+        None
+    }
 }
 
 /// Whether an HTTP answer's status line says 200.
 fn answered_ok(head: &[u8]) -> bool {
-    let line = head.split(|&b| b == b'\n').next().unwrap_or_default();
-    let mut words = line.split(|&b| b == b' ');
-    words.next().is_some_and(|v| v.starts_with(b"HTTP/")) && words.next() == Some(b"200".as_slice())
+    status_code(head).as_deref() == Some("200")
 }
 
 fn parse_reply(raw: &[u8]) -> CancelReply {
-    if answered_ok(raw) {
+    let status = status_code(raw);
+    if status.as_deref() == Some("200") {
         return CancelReply::Accepted;
     }
-    let body = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .and_then(|pos| raw.get(pos.saturating_add(4)..))
-        .or_else(|| {
-            raw.windows(2)
-                .position(|w| w == b"\n\n")
-                .and_then(|pos| raw.get(pos.saturating_add(2)..))
-        })
-        .unwrap_or_default();
+    let body = split_headers_body(raw).map(|(_, b)| b).unwrap_or_default();
     let body_text = String::from_utf8_lossy(body);
     let lower = body_text.to_ascii_lowercase();
-    if lower.contains("already canceling") || lower.contains("already cancelling") {
+    if matches!(status.as_deref(), Some("400" | "409" | "412"))
+        && (lower.contains("already canceling") || lower.contains("already cancelling"))
+    {
         return CancelReply::AlreadyCanceling;
     }
-    let status = raw.split(|&b| b == b'\n').next().and_then(|line| {
-        let mut words = line.split(|&b| b == b' ');
-        if words.next().is_some_and(|v| v.starts_with(b"HTTP/")) {
-            words.next().map(|code| String::from_utf8_lossy(code).trim().to_owned())
-        } else {
-            None
-        }
-    });
     let snippet: String = body_text
         .trim()
         .chars()

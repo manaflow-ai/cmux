@@ -229,3 +229,55 @@ async fn escalated_fallback_to_session_cancel_gets_full_grace_without_killing_pr
     assert!(!steps.iter().any(|st| st[0] == "restart"), "killed during unwind: {steps:?}");
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }
+
+/// A genuinely hung Antigravity agent whose first main-only stop failed (so Stop #1 fell back to
+/// `session/cancel`) and that never answers `session/cancel`: escalation must NOT re-probe
+/// `cancel_main_only` (which could answer "executor is already canceling" and spare a wedged
+/// process forever), must send a second `session/cancel`, and must restart the process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hung_agy_after_session_cancel_is_still_restarted_without_reprobing_main_only() {
+    let (hub, s, dir) = chat_with_env(
+        true,
+        &[
+            ("FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING", "1"),
+            ("FAKE_AGY_IGNORE_SESSION_CANCEL", "1"),
+        ],
+    )
+    .await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    let main_only_count = got.iter().filter(|c| c.starts_with("main_only ")).count();
+    let session_cancel_count = got.iter().filter(|c| c.as_str() == "session/cancel").count();
+    assert_eq!(
+        main_only_count, 1,
+        "escalation must not re-probe main-only after session/cancel: {got:?}"
+    );
+    assert_eq!(session_cancel_count, 2, "must send first + second session/cancel: {got:?}");
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.iter().any(|st| st[0] == "restart"), "hung agy must be restarted: {steps:?}");
+    assert_ne!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "must restart hung pid");
+}
+
+/// A duplicate `hub.cancel()` arriving after the first Stop already succeeded main-only must
+/// short-circuit without re-probing `cancel_main_only` or falling back to `session/cancel`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_stop_after_main_only_never_falls_back_to_session_cancel() {
+    let (hub, s, dir) = chat_with_env(true, &[("FAKE_AGY_FAIL_SECOND_MAIN_ONLY", "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert_eq!(got.len(), 1, "duplicate Stop must not re-probe or send session/cancel: {got:?}");
+    main_only_of_its_conversation(&got[0]);
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.contains(&json!(["spared", "main_only"])), "{steps:?}");
+    assert!(!steps.iter().any(|st| st[0] == "restart"), "{steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}

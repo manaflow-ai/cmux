@@ -112,18 +112,28 @@ pub(super) enum CancelKind {
 /// while waiting (or the wakeup overshot `target` by at least `runtime_stall::STALL`), so a
 /// stalled runtime that could not read the agent's cancel reply does not kill a healthy agent
 /// the instant tasks resume.
+async fn sleep_grace_until_with(
+    started: tokio::time::Instant,
+    target: tokio::time::Instant,
+    grace: std::time::Duration,
+    stalled_since: impl Fn(std::time::Instant) -> bool,
+) {
+    tokio::time::sleep_until(target).await;
+    let now = tokio::time::Instant::now();
+    let stalled = stalled_since(started.into_std())
+        || now.saturating_duration_since(target) >= crate::daemon::runtime_stall::STALL;
+    if stalled {
+        tokio::time::sleep(grace).await;
+    }
+}
+
 async fn sleep_grace_until(
     started: tokio::time::Instant,
     target: tokio::time::Instant,
     grace: std::time::Duration,
 ) {
-    tokio::time::sleep_until(target).await;
-    let now = tokio::time::Instant::now();
-    let stalled = crate::daemon::runtime_stall::recovered_since(started.into_std())
-        || now.saturating_duration_since(target) >= crate::daemon::runtime_stall::STALL;
-    if stalled {
-        tokio::time::sleep(grace).await;
-    }
+    sleep_grace_until_with(started, target, grace, crate::daemon::runtime_stall::stalled_since)
+        .await;
 }
 
 async fn sleep_grace(grace: std::time::Duration) {
@@ -268,29 +278,35 @@ impl Hub {
         }
     }
 
-    fn record_cancel_delivered(session: &Session, turn_id: &str, kind: CancelKind) {
+    fn record_cancel_delivered(session: &Session, turn: &TurnInfo, kind: CancelKind) {
+        let turn_id = Self::carried_on(session, turn)
+            .map(|current| current.turn_id)
+            .unwrap_or_else(|| turn.turn_id.clone());
+        let prior = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let prior_matches = prior
+            .as_ref()
+            .is_some_and(|e| e.turn_id == turn_id || Self::succeeds(session, &e.turn_id, &turn_id));
         let mut slot = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = slot.as_ref()
-            && existing.turn_id == turn_id
+            && (existing.turn_id == turn_id
+                || (prior_matches && prior.as_ref().is_some_and(|e| e.turn_id == existing.turn_id)))
             && (existing.kind == CancelKind::MainOnly || existing.kind == kind)
         {
             return;
         }
-        *slot = Some(CancelDelivered {
-            turn_id: turn_id.to_owned(),
-            kind,
-            at: tokio::time::Instant::now(),
-        });
+        *slot = Some(CancelDelivered { turn_id, kind, at: tokio::time::Instant::now() });
     }
 
-    fn cancel_delivered_for(session: &Session, turn_id: &str) -> Option<CancelDelivered> {
-        session
-            .cancel_delivered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|d| d.turn_id == turn_id)
-            .cloned()
+    fn cancel_delivered_for(session: &Session, turn: &TurnInfo) -> Option<CancelDelivered> {
+        let current_id = Self::carried_on(session, turn)
+            .map(|current| current.turn_id)
+            .unwrap_or_else(|| turn.turn_id.clone());
+        let delivered =
+            session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        (delivered.turn_id == current_id
+            || delivered.turn_id == turn.turn_id
+            || Self::succeeds(session, &delivered.turn_id, &current_id))
+        .then_some(delivered)
     }
 
     fn spare_stopped_agent(
@@ -344,7 +360,7 @@ impl Hub {
         // Antigravity main-only probe took up to MAIN_ONLY_BUDGET before falling back to
         // `session/cancel`, or waited on `input_handoff`), honor the full `CANCEL_GRACE` from
         // when it was actually delivered.
-        if let Some(delivered) = Self::cancel_delivered_for(&session, &current.turn_id) {
+        if let Some(delivered) = Self::cancel_delivered_for(&session, &current) {
             let until = delivered.at + CANCEL_GRACE;
             let now = tokio::time::Instant::now();
             if until > now {
@@ -352,7 +368,7 @@ impl Hub {
             }
         }
         let Some(current) = open() else { return };
-        let delivered = Self::cancel_delivered_for(&session, &current.turn_id);
+        let delivered = Self::cancel_delivered_for(&session, &current);
         // A writer still preparing the turn has nothing in the harness to interrupt.
         // Fence it before settling, so it cannot deliver that prompt after this Stop.
         let unwritten = {
@@ -397,13 +413,17 @@ impl Hub {
             json!({"turnId": turn.turn_id, "step": "interrupt"}),
         );
         // Antigravity takes a cancel of its main agent only (`antigravity_stop.rs`), bounded by
-        // its own MAIN_ONLY_BUDGET: run it BEFORE starting the `session/cancel` grace timer so a
-        // slow or refused main-only probe never steals time from `session/cancel`.
+        // its own MAIN_ONLY_BUDGET: only probe it when no cancel was delivered yet for this turn.
+        // Once `session/cancel` was already delivered, never re-probe `cancel_main_only` (an agent
+        // hung in canceling state would answer "executor is already canceling" and be spared
+        // forever). Run before starting the `session/cancel` timer so the probe never steals
+        // time from `session/cancel`.
         let sid = session.read_meta(|m| m.agent_session_id.clone());
-        if let Some(sid) = sid.as_deref()
+        if delivered.is_none()
+            && let Some(sid) = sid.as_deref()
             && Self::cancel_main_only(&session, &child, sid).await
         {
-            Self::record_cancel_delivered(&session, &current.turn_id, CancelKind::MainOnly);
+            Self::record_cancel_delivered(&session, &current, CancelKind::MainOnly);
             self.spare_stopped_agent(&session, &turn, &current, "main_only");
             return;
         }
@@ -423,11 +443,7 @@ impl Hub {
             )
             .await
             {
-                Self::record_cancel_delivered(
-                    &session,
-                    &current.turn_id,
-                    CancelKind::SessionCancel,
-                );
+                Self::record_cancel_delivered(&session, &current, CancelKind::SessionCancel);
             }
             let Some(current) = open() else { return };
             let child = match slot_agent(&session).await {
@@ -828,12 +844,19 @@ impl Hub {
                 _ => false,
             }
         });
-        let sent = if unwritten {
+        // A duplicate Stop on a turn whose Antigravity main-only stop already succeeded must not
+        // re-probe `cancel_main_only` or risk falling back to `session/cancel` (`ForceStopCascadeTree`).
+        let already_main_only = !compacting
+            && turn.as_ref().is_some_and(|turn| {
+                Self::cancel_delivered_for(session, turn)
+                    .is_some_and(|d| d.kind == CancelKind::MainOnly)
+            });
+        let sent = if unwritten || already_main_only {
             Ok(())
         } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
             // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             if let Some(turn) = turn.as_ref() {
-                Self::record_cancel_delivered(session, &turn.turn_id, CancelKind::MainOnly);
+                Self::record_cancel_delivered(session, turn, CancelKind::MainOnly);
             }
             Ok(())
         } else {
@@ -854,7 +877,7 @@ impl Hub {
             if matches!(written, Ok(true))
                 && let Some(turn) = turn.as_ref()
             {
-                Self::record_cancel_delivered(session, &turn.turn_id, CancelKind::SessionCancel);
+                Self::record_cancel_delivered(session, turn, CancelKind::SessionCancel);
             }
             written.map(|_| ())
         };

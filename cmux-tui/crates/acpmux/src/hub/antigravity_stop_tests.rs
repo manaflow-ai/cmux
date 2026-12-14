@@ -125,3 +125,76 @@ async fn already_canceling_response_over_keepalive_counts_as_main_only() {
     let _ = done_tx.send(());
     served.await.unwrap();
 }
+
+#[test]
+fn parse_reply_rejects_already_canceling_on_non_precondition_statuses() {
+    for raw in [
+        b"HTTP/1.1 500 Internal Server Error\r\n\r\nexecutor is already canceling".as_slice(),
+        b"HTTP/1.1 404 Not Found\r\n\r\nexecutor is already canceling".as_slice(),
+        b"HTTP/1.1 401 Unauthorized\r\n\r\nexecutor is already canceling".as_slice(),
+        b"HTTP/1.1 403 Forbidden\r\n\r\nexecutor is already canceling".as_slice(),
+        b"NOT-HTTP\r\n\r\nexecutor is already canceling".as_slice(),
+    ] {
+        assert!(
+            matches!(parse_reply(raw), CancelReply::Refused(_)),
+            "must refuse non-precondition reply: {:?}",
+            String::from_utf8_lossy(raw)
+        );
+    }
+    assert!(response_complete(
+        b"HTTP/1.1 412 Precondition Failed\r\nTransfer-Encoding: chunked\r\n\r\n1c\r\nexecutor is already canceling\r\n0\r\n\r\n"
+    ));
+    assert!(!response_complete(
+        b"HTTP/1.1 412 Precondition Failed\r\nTransfer-Encoding: chunked\r\n\r\n1c\r\nexecutor is already canceling\r\n"
+    ));
+}
+
+#[tokio::test]
+async fn chunked_already_canceling_response_completes_over_keepalive() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !String::from_utf8_lossy(&got).contains("killBackgroundTasks") {
+            let n = socket.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        let body = r#"{"code":"failed_precondition","message":"executor is already canceling"}"#;
+        let reply = format!(
+            "HTTP/1.1 412 Precondition Failed\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(reply.as_bytes()).await.unwrap();
+        let _ = done_rx.await;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let log = format!("x] Language server listening on random port at {port} for HTTP\n");
+    std::fs::write(dir.path().join("acp-server-20261213_000000-4244.log"), log).unwrap();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        cancel_one(dir.path().to_path_buf(), 4244, "c-1"),
+    )
+    .await
+    .expect("must not wait for EOF once chunked body terminated");
+    assert_eq!(outcome, Ok(MainOnlyOutcome::AlreadyCanceling(port)));
+    let _ = done_tx.send(());
+    served.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn sleep_grace_until_extends_once_when_stall_event_occurred() {
+    let grace = Duration::from_secs(5);
+    let started = tokio::time::Instant::now();
+    super::super::sleep_grace_until_with(started, started + grace, grace, |_| false).await;
+    assert_eq!(started.elapsed(), grace);
+
+    let started = tokio::time::Instant::now();
+    super::super::sleep_grace_until_with(started, started + grace, grace, |_| true).await;
+    assert_eq!(started.elapsed(), grace * 2);
+}
