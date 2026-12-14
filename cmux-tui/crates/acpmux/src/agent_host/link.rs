@@ -315,6 +315,7 @@ type Queries = Arc<std::sync::Mutex<std::collections::HashMap<u64, oneshot::Send
 /// receipt: its lines wait here for its end, or for their request's answer (review 83).
 type Receipts = std::sync::Mutex<std::collections::HashMap<u64, (String, crate::agent::Fence)>>;
 
+// test-hook-allow: holds no hook; the daemon's runtime fences of sent lines, keyed by receipt, which no test replaces
 static RECEIPTS: std::sync::LazyLock<Receipts> = std::sync::LazyLock::new(Default::default);
 
 /// This daemon's next receipt: random high bits, so a receipt a previous daemon left in a

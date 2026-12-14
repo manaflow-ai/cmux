@@ -220,11 +220,12 @@ struct DividerDrag {
         case .left?, .right?: screen.bounds.width
         }
         let gap = screen.context.style.stripGap
-        var fraction = ColumnStripGeometry.fraction(forPixelWidth: extent, viewportWidth: viewport, gap: gap)
+        let outerGap = screen.context.style.stripOuterGap
+        var fraction = ColumnStripGeometry.fraction(forPixelWidth: extent, viewportWidth: viewport, gap: gap, outerGap: outerGap)
         if drag.landsOnSnap {
             // Shift: the release lands on the nearest preset the column fits at (thirds, half, full); the drag follows the pointer.
             let fits = ColumnWidthPreset.allCases.filter {
-                ColumnStripGeometry.pixelWidth(fraction: $0.rawValue, viewportWidth: viewport, gap: gap) >= drag.minimumA
+                ColumnStripGeometry.pixelWidth(fraction: $0.rawValue, viewportWidth: viewport, gap: gap, outerGap: outerGap) >= drag.minimumA
             }
             let nearest = fits.min(by: { abs($0.rawValue - fraction) < abs($1.rawValue - fraction) })
             if let landing = drag.land(on: nearest?.rawValue, phase: phase) { fraction = landing }

@@ -27,12 +27,12 @@ extension SidebarMapping {
         }
     }
 
-    /// A band item's one mark, as a list row's badge picks it (`WorkspaceRowBadges.simple`, never two dots): an error
-    /// or a wait for the person, else the blue unread dot, else the work or the done mark.
+    /// A band item's mark: error/wait overrides unread; spinning with unread keeps both for `SidebarBusyUnreadMark`.
     static func bandMark(unread: Bool, activity: StatusIndicatorState) -> (dot: Bool, activity: StatusIndicatorState) {
         switch activity {
         case .error, .waiting: (false, activity)
-        case .idle, .busy, .paused, .working, .success: unread ? (true, .idle) : (false, activity)
+        case .busy, .working: (unread, activity)
+        case .idle, .paused, .success: unread ? (true, .idle) : (false, activity)
         }
     }
 }

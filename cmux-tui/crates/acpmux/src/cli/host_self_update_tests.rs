@@ -1,18 +1,18 @@
-//! `host self-update` on a fake host ([`FakePeer`]) with a fake file server:
-//! the channel file, the download and its sha256, the lock (shared with
-//! `host update`, `host setup` and `host enroll --fix`) and the opt-out, a
-//! rollback that is not tried again, a daemon home a drop-in moved, and the
-//! timer units' install.
+//! `host self-update` on a fake host ([`FakePeer`]) with a fake file server: the channel
+//! file, the download and its sha256, the lock (shared with `host update`, `host setup` and
+//! `host enroll --fix`) and the opt-out, a rollback that is not tried again, a daemon home a
+//! drop-in moved, and the timer units' install.
 
 use super::super::host_self_update::{
     Channel, Controller, Fetch, LocalRemote, Paths, Plan, Prepared, ROLLED_BACK, Source, Step,
-    apply, channel_url, ensure_timer, prepare, refresh_tui, tui::TuiOutcome, unpack,
+    apply, channel_url, ensure_timer, prepare, refresh_tui,
+    signed::signed_channel_url as signed_url, tui::TuiOutcome, unpack,
 };
 use super::*;
-use crate::cli::hosts::host_auto_update::{
+use crate::hosts::host_auto_update::{
     AUTO_UPDATE_OFF, NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script,
 };
-use crate::cli::hosts::{Remote, lock_to_install, lock_updates};
+use crate::hosts::{Remote, lock_to_install, lock_updates};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::Path;
@@ -180,7 +180,7 @@ async fn a_host_that_has_the_channels_binary_is_left_alone() {
     let up = apply(&peer, &plan, TARGET, true);
     assert_eq!(up.outcome, Outcome::Current, "{up:?}");
     assert_eq!(up.build.as_deref(), Some(OLD));
-    assert_eq!(files.asked(), [channel_url(CHANNEL).unwrap()], "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     peer.assert_untouched(&installed, OLD);
 }
 
@@ -210,7 +210,7 @@ async fn a_newer_build_is_downloaded_checked_and_installed() {
     let files = serving(&new);
     let plan = ready(&peer, &files).await;
     assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
-    assert_eq!(files.asked().len(), 1);
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
 }
 
 /// Review of #24232: an update stopped after the install but before the
@@ -228,7 +228,7 @@ async fn an_install_that_never_restarted_is_finished_by_the_next_run() {
     let files = serving(&new);
     let plan = ready(&peer, &files).await;
     assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
-    assert_eq!(files.asked().len(), 1, "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     let up = apply(&peer, &plan, TARGET, true);
     assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
     assert_eq!(peer.daemon(), NEW);
@@ -386,7 +386,7 @@ async fn a_channel_without_this_hosts_target_is_refused() {
     files.bodies.insert(channel_url(CHANNEL).unwrap(), other);
     let why = refused(&peer, &files).await;
     assert!(why.contains(&format!("no acpmux build for {TARGET}")), "{why}");
-    assert_eq!(files.asked().len(), 1, "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
 }
 
@@ -764,7 +764,7 @@ async fn a_host_outside_the_staged_rollout_keeps_its_build_until_pct_covers_it()
     assert!(matches!(&plan.step, Step::Current(_)), "held back: nothing to install");
     let why = plan.picked.kept_installed.as_deref().unwrap_or_default();
     assert!(why.contains("staged rollout"), "{why}");
-    assert_eq!(files.asked().len(), 1, "only the channel file was read: {:?}", files.asked());
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     let up = apply(&peer, &plan, TARGET, true);
     assert!(!up.outcome.failed(), "{up:?}");
     assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
@@ -849,7 +849,7 @@ async fn a_build_whose_daemon_does_not_come_back_is_rolled_back_and_not_tried_ag
     let again = prepared(&peer, &files).await;
     assert!(matches!(&again, Prepared::RolledBackBefore(commit, _, _) if commit == COMMIT));
     assert!(peer.take_calls().is_empty(), "the daemon is not restarted again");
-    assert_eq!(files.asked().len(), 1);
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
 
     // A newer build is tried, and the rejected download goes; its
     // rejection stays.
@@ -869,7 +869,7 @@ async fn a_build_whose_daemon_does_not_come_back_is_rolled_back_and_not_tried_ag
     let again = prepared(&peer, &files).await;
     assert!(matches!(&again, Prepared::RolledBackBefore(commit, _, _) if commit == COMMIT));
     assert!(peer.take_calls().is_empty(), "the healthy daemon is not restarted");
-    assert_eq!(files.asked().len(), 1, "the bad build is not downloaded again");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     assert_eq!(peer.daemon(), newer);
 }
 
@@ -1624,12 +1624,12 @@ impl Remote for SetupPeer {
 #[test]
 fn a_setup_says_when_the_host_does_not_update_itself() {
     let peer = SetupPeer(FakePeer::new("setup-auto-off"));
-    let (_, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (_, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     assert_eq!(off, None);
 
     let peer = SetupPeer(FakePeer::new("setup-auto-off-theirs"));
     peer.0.write(&format!("{UNITS}/acpmux-update.service"), "[Service]\nExecStart=/bin/true\n");
-    let (status, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (status, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     let why = off.unwrap_or_default();
     assert!(why.contains("acpmux-update.service is a unit acpmux did not write"), "{why}");
     assert!(!status.contains(AUTO_UPDATE_OFF), "{status}");

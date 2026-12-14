@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 LOOPS = ("web_swap", "daemon_restart", "swift_inject", "startup_loop")
+DEBUG_LINK = "debug_link"
 DRAWS = 10_000
 SEED = 20261121  # fixed: the same samples give the same bound
 UNATTRIBUTED = "unattributed"
@@ -111,7 +112,25 @@ def judge(loop: dict) -> dict:
         **({"first_exec": loop["first_exec"]} if loop.get("first_exec") else {}),
         **({"reload_uncovered_p50_ms": unc} if (unc := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_by_process"))
            else {}),
+        **({"reload_uncovered_cpu_p50_ms": busy, "reload_uncovered_wall_p50_ms": (loop.get("summary_p50_ms") or {}).get("reload_uncovered"),
+            "reload_uncovered_idle_p50_ms": (loop.get("summary_p50_ms") or {}).get("reload_uncovered_idle")}
+           if (busy := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_cpu")) else {}),
     }
+
+
+def judge_debug_link(loop: dict) -> dict:
+    """Judge the Debug-build Swift edit loop, whose report has per-arm p50s instead of stage floors."""
+    if loop.get("error"):
+        return {"measured": False, "why": str(loop["error"])}
+    arms = {}
+    for name, arm in (loop.get("arms") or {}).items():
+        p50_s = arm.get("edit_wall_p50_s") if isinstance(arm, dict) else None
+        if isinstance(p50_s, (int, float)):
+            arms[name] = {"edit_wall_p50_s": float(p50_s),
+                          "edit_categories_p50_s": arm.get("edit_categories_p50_s", {})}
+    if not arms:
+        return {"measured": False, "why": "no successful debug-link arms"}
+    return {"measured": True, "arms": arms, "rounds_per_arm": loop.get("rounds_per_arm")}
 
 
 def swap_part_p50s(loop: dict) -> dict:
@@ -155,12 +174,14 @@ def main(argv: list[str]) -> int:
         path = a.out / f"{name}.json"
         try:
             loop = json.loads(path.read_text())
-            rows[name] = judge(loop)
+            rows[name] = judge_debug_link(loop) if name == DEBUG_LINK else judge(loop)
             meta = meta or {k: loop.get(k) for k in ("commit", "host")}
         except (OSError, ValueError, KeyError, TypeError) as e:
             rows[name] = {"measured": False, "why": f"{path.name}: {e}"}
-    complete = all(r["measured"] for r in rows.values()) and set(names) == set(LOOPS)
-    ratios = {n: r["ratio"] for n, r in rows.items() if r["measured"] and r["ratio"] is not None}
+    requested = set(names)
+    complete_shape = requested in (set(LOOPS), {DEBUG_LINK}, set(LOOPS) | {DEBUG_LINK})
+    complete = all(r["measured"] for r in rows.values()) and complete_shape
+    ratios = {n: r["ratio"] for n, r in rows.items() if r["measured"] and r.get("ratio") is not None}
     worst = max(ratios, key=ratios.get) if ratios else None
     report = {
         "schema": "dev-loop-ceiling/report/v1",
@@ -173,7 +194,9 @@ def main(argv: list[str]) -> int:
     }
     (a.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     for n, r in rows.items():
-        if r["measured"]:
+        if n == DEBUG_LINK and r["measured"]:
+            print(f"DLC-DEBUG-LINK: " + json.dumps(r["arms"], separators=(",", ":")))
+        elif r["measured"]:
             print(f"DLC {n}: p50 {r['end_to_end_p50_ms']:.0f} ms, bound {r['simulated_bound_p50_ms']:.0f} ms, "
                   f"ratio {r['ratio']}x, biggest gap {r['biggest_gap']}")
             # Each stage's p50 over its floor p50, in the log: a step that keeps no artifact still shows which stage
@@ -189,6 +212,11 @@ def main(argv: list[str]) -> int:
             if r.get("reload_uncovered_p50_ms"):
                 print(f"DLC-UNCOVERED {n}: " + json.dumps(dict(list(r["reload_uncovered_p50_ms"].items())[:16]),
                                                           separators=(",", ":")))
+            # The same time by who used CPU in it, and how much of it nothing under reload.sh worked (idle): the
+            # newest-live names above credit a lingering helper or a wrapper's heartbeat subshell with every quiet moment.
+            if r.get("reload_uncovered_cpu_p50_ms"):
+                print(f"DLC-UNCOVERED-CPU {n}: wall {r.get('reload_uncovered_wall_p50_ms')} idle {r.get('reload_uncovered_idle_p50_ms')} "
+                      + json.dumps(dict(list(r["reload_uncovered_cpu_p50_ms"].items())[:16]), separators=(",", ":")))
             if r.get("first_exec"):
                 fe = {k: v for k, v in r["first_exec"].items() if k != "segments"}
                 print(f"DLC-FIRST-EXEC {n}: " + json.dumps(fe, separators=(",", ":")))

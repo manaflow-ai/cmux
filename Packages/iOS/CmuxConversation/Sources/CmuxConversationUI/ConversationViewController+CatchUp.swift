@@ -64,7 +64,7 @@ extension ConversationViewController {
     /// Hides the arrow once the first unread message is at or below the top
     /// of the visible transcript; shows it while that message is above.
     func updateCatchUp() {
-        guard store.catchUpMarker != nil, hasPositionedInitially else {
+        guard store.catchUpMarker != nil, hasPositionedInitially, !store.catchUpIsBelowWindow else {
             setCatchUpVisible(false)
             return
         }

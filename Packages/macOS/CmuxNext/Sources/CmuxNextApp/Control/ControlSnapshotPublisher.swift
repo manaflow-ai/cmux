@@ -3,7 +3,6 @@ import CmuxNextControl
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFocusUI
-import Observation
 import os
 
 /// Publishes the control snapshot (architecture.md 5a) after the model
@@ -141,12 +140,13 @@ final class ControlSnapshotPublisher {
     /// topology publish or moves only the published sequences.
     private func observeSequences() {
         guard !isStopped else { return }
-        withObservationTracking { // one value per store (`sequenceFacts`), not its sequence, load and identity
+        sequenceTracking = CancellableTracking.track { // one value per store (`sequenceFacts`), not its sequence, load and identity
             for daemon in services.machines.daemons { _ = daemon.store.sequenceFacts }
         } onChange: { [weak self] in
             Task { @MainActor in self?.sequencesChanged() }
-        }
+        }.registration.held
     }
+    private var sequenceTracking: CancellableTracking.Held? // the armed tracking above: one at a time, ends with the publisher
 
     private func sequencesChanged() {
         guard !isStopped else { return }

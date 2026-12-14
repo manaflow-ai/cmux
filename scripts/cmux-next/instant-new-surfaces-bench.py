@@ -62,7 +62,7 @@ Usage: instant-new-surfaces-bench.py --tag TAG --app PATH [--runs 12] [--command
 Fleet: cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/instant-new-surfaces.sh
        --ref SHA --artifact artifacts/instant-new-surfaces.json [--arg=--runs=12]
 """
-import argparse, glob, json, os, re, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, json, os, re, signal, subprocess, sys, tempfile, time
 
 # `--bench=new-pane-start-state` (scripts/measure/instant-new-surfaces.sh passes it through): the fleet entry
 # runs scripts/cmux-next/new-pane-start-state-bench.py on the same tagged app instead, with the same arguments.
@@ -119,6 +119,7 @@ if "--bench=settings-open" in sys.argv:
     os.execv(sys.executable, [sys.executable, other, *kept])
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_launch import BenchApp, bundle_id, close_all_workspaces, wait_for_count  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 import bench_arms  # noqa: E402
@@ -233,22 +234,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def wait(check, seconds, step=0.25):
@@ -581,6 +567,9 @@ def workspace_ids():
     return [w.get("id") for w in topology.get("workspaces") or [] if isinstance(w, dict)]
 
 
+UNREACHED = []  # the --workspaces counts the app could not be grown to
+
+
 def workspace_count():
     """The workspaces of the measured topology: every listed one but those reset_workspaces could not close."""
     return len([ws for ws in workspace_ids() if ws not in KEPT_WORKSPACES])
@@ -801,13 +790,24 @@ def main():
     rows = []
     switched = switch_keys(opts.switch_keys) if opts.switch_keys else []
     counts = [int(c) for c in opts.workspaces.split(",") if c] or [None]
-    for count in counts:
+    for index, count in enumerate(counts):
         suffix = ""
         if count is not None:
-            if opts.exact_workspaces:
+            # The first count starts from a cleared list; a later, larger one grows the same list (each new_workspace
+            # run closes its workspace), so 1,1000,5000 seeds 5,000 rows once instead of 6,001.
+            if opts.exact_workspaces and (index == 0 or workspace_count() > count):
                 reset_workspaces()
             ensure_terminal()
-            suffix = f"@{grow_workspaces(count)}ws"
+            try:
+                suffix = f"@{grow_workspaces(count)}ws"
+            except SystemExit as error:
+                if index == 0:
+                    raise
+                # A later count the app cannot hold: the counts measured so far still go into the report, which
+                # names the one it could not reach, and the bench exits 1.
+                UNREACHED.append({"workspaces": count, "reason": str(error)})
+                print(f"unreached: {error}", flush=True)
+                break
             if opts.exact_workspaces and workspace_count() != count:
                 sys.exit(f"exact workspace count failed: requested {count}, have {workspace_count()}")
         for phase in opts.phases.split(","):
@@ -832,6 +832,7 @@ def main():
             except SystemExit as error:
                 print(f"cold: no app after the cold arm ({error}); the report is written from the rows", flush=True)
     result = {"tag": TAG, "host": os.uname().nodename, "cpus": os.cpu_count(), "summary": summary(rows), "runs": rows,
+              "unreached": UNREACHED,
               "chromium": CHROMIUM[0] if CHROMIUM else None, "page_engine_asked": opts.page_engine,
               "page_engines": bench_page_engine.counts(rows)}
     if opts.switch_keys:
@@ -864,8 +865,8 @@ def main():
         bad = [k for k, v in result["summary"].items()
                if v["missed"] or (v["frames_p95"] or 99) > opts.budget_frames or (v["key_max"] or 0) > opts.budget_key_ms]
         print("BUDGET", "FAIL " + ", ".join(bad) if bad else "PASS", flush=True)
-        return not bad
-    return True
+        return not bad and not UNREACHED
+    return not UNREACHED
 
 
 ok = False

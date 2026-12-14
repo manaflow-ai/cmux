@@ -209,9 +209,38 @@ fn origin() -> Instant {
 /// The newest beat, in ms since [`origin`].
 static BEAT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Monotonic ms since [`origin`] when the last runtime stall/pause event was observed, plus one
+/// (0: never). Updated on `Step::Stalled` (before stack capture), `Step::ProcessLate`, and
+/// `Step::Recovered` so cancel grace waits see stalls even while a capture is still running.
+static STALL_EVENT_MS: AtomicU64 = AtomicU64::new(0);
+
 fn stamp() {
     let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX);
     BEAT_MS.store(ms, Ordering::Relaxed);
+}
+
+fn mark_stall_event() {
+    let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+    STALL_EVENT_MS.store(ms.saturating_add(1), Ordering::Release);
+}
+
+fn should_mark_stall_event(step: &Step) -> bool {
+    matches!(step, Step::Stalled { .. } | Step::ProcessLate { .. } | Step::Recovered { .. })
+}
+
+fn stalled_since_ms(event_plus_one: u64, since_ms: u64) -> bool {
+    event_plus_one > 0 && event_plus_one.saturating_sub(1) >= since_ms
+}
+
+/// Whether the daemon's runtime saw a stall, process pause, or stall recovery at or after `since`.
+pub(crate) fn stalled_since(since: Instant) -> bool {
+    let event = STALL_EVENT_MS.load(Ordering::Acquire);
+    if event == 0 {
+        return false;
+    }
+    let since_ms =
+        u64::try_from(since.saturating_duration_since(origin()).as_millis()).unwrap_or(u64::MAX);
+    stalled_since_ms(event, since_ms)
 }
 
 /// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
@@ -368,12 +397,19 @@ pub(crate) fn drive(
 
 /// Pages this process read back from disk since it started (`ru_majflt`: on macOS the faults
 /// that waited on a page-in, swap included). None where it cannot be read.
+#[cfg(unix)]
 pub(crate) fn page_ins() -> Option<u64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage fills the struct it is given; RUSAGE_SELF is always valid.
     let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
     // SAFETY: zeroed is a valid rusage, and getrusage filled it on success.
     ok.then(|| u64::try_from(unsafe { usage.assume_init() }.ru_majflt).unwrap_or(0))
+}
+
+/// Windows has no getrusage: page-ins are unknown there.
+#[cfg(not(unix))]
+pub(crate) fn page_ins() -> Option<u64> {
+    None
 }
 
 /// The page-ins at the last check that found the runtime running: a stall's page-ins are the
@@ -417,6 +453,9 @@ fn name_the_stall(silent: Duration) {
 }
 
 fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
+    if should_mark_stall_event(&step) {
+        mark_stall_event();
+    }
     if matches!(step, Step::Fine | Step::Recovered { .. } | Step::ProcessLate { .. })
         && let Some(now) = page_ins()
     {

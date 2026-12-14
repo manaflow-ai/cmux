@@ -9,6 +9,7 @@ breaks and like things not publishing in time". This proves:
   - the router starts the shim compile for a CEFShim-only change, the shim header, build-cef-shim.sh and the step;
   - it does not start it for an unrelated Swift change;
   - pr-router.yml calls the workflow, whose fleet job runs the step with bounded waits and fails on a red exit;
+  - a base push touching the same inputs compiles the pushed commit;
   - the step propagates build-cef-shim.sh's compile failure, and answers 69 (not judged) with no engine.
 """
 from __future__ import annotations
@@ -76,6 +77,15 @@ class RouteTest(unittest.TestCase):
         jobs = pr_router.caller_jobs((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(jobs.get(CALLEE), "cmux-next-cef-shim-compile")
 
+    def test_base_push_compiles_the_pushed_commit(self) -> None:
+        workflow = pr_router.filters.load_yaml(WORKFLOW)
+        push = pr_router.filters.triggers(workflow)["push"]
+        self.assertEqual(push["branches"], ["feat-cmux-next"])
+        self.assertCountEqual(push["paths"], CONFIG["paths"])
+        job = workflow["jobs"]["shim-compile-fleet"]
+        self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.event_name == 'push' && github.sha", job["env"]["SHA"])
+
     def test_workflow_runs_the_step_bounded_and_fails_red(self) -> None:
         text = WORKFLOW.read_text()
         self.assertIn("--class isolated --script scripts/cmux-next/cef-shim-compile-step.sh", text)
@@ -83,6 +93,34 @@ class RouteTest(unittest.TestCase):
         self.assertIn("--report-check", text)
         self.assertRegex(text, r'\*\) echo "::error[^\n]*exit "\$status"')
         self.assertIn("workflow_call:", text)
+
+
+class GateProducerRankTest(unittest.TestCase):
+    """A check land-judge waits on is submitted as a PR gate, never at the fleet's default agent rank.
+
+    cmux#82247 (00d2abb0aa76, scripts/cmux-next/build-cef-shim.sh) was pinned for landing and refused compile_missing
+    for 35+ min: its producer had run and submitted fleet step 1915d68175ce, which sat queued at priority agent -10
+    behind older agent steps until an operator promote. Every pr_router.json callee marked gate_producer feeds a
+    land-judge refusal, so each fleet submit it makes must carry --priority pr (or base-verdict) and a --deadline.
+    """
+
+    def test_every_gate_producer_submits_as_a_pr_gate(self) -> None:
+        callees = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]
+        producers = [name for name, cfg in callees.items() if cfg.get("gate_producer")]
+        self.assertIn(CALLEE, producers)
+        for name in producers:
+            text = (ROOT / ".github/workflows" / name).read_text()
+            with self.subTest(callee=name):
+                self.assertRegex(text, r"--priority (pr|base-verdict)\b")
+                self.assertRegex(text, r"--deadline \S+")
+
+    def test_the_rank_reaches_the_submit(self) -> None:
+        # The rank is passed to the submit itself, and an old runner client without --priority still submits (and
+        # so still posts the check) instead of exiting 2 on an unknown flag.
+        text = WORKFLOW.read_text()
+        self.assertIn("grep -q -- '--priority {'", text)
+        self.assertIn('rank="--priority pr --deadline 1200s"', text)
+        self.assertIn("cef-shim-compile-step.sh $rank \\\n", text)
 
 
 class StepTest(unittest.TestCase):

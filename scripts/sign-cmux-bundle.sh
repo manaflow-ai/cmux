@@ -37,6 +37,9 @@
 #                              CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, pinned to
 #                              CMUX_NEXT_TOOL_PACKS_BASE_URL (default
 #                              https://files-next.cmux.com/tool-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS_TOOLS  space-separated tool names to split (default: tool-packs.py's
+#                              DEFAULT_TOOLS); NIGHTLY passes cmux-cloud-v2-bridge so the iPhone
+#                              host stays inside the app
 #   CMUX_SIGN_MODE             "all" (default) or "main-only" (re-seal only the
 #                              main bundle, keeping every nested signature).
 #
@@ -243,7 +246,8 @@ if [[ "$SIGN_MODE" == "all" ]]; then
       echo "==> moving tools few people use into tool packs"
       python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
         "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
-        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}"
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
     fi
   fi
 fi
@@ -333,6 +337,11 @@ trap 'rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUM
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
+
+# Every keychain access group the channel requests must reach the signature.
+# cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
+# a signature without it cannot read the shared item, and each update signs the person out.
+python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
 for entitlement in \
   com.apple.security.personal-information.addressbook \

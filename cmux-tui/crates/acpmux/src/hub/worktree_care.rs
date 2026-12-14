@@ -277,6 +277,15 @@ impl Hub {
             if now.saturating_sub(floor) < look.plan.spacing_ms {
                 return None;
             }
+            // An automatic pass yields to a host past its cores (`budget::waits_for_load`); the
+            // next look tries again. Clean up now (`care_pass`) is never held back.
+            if cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                look.plan.used_fraction,
+            ) {
+                tracing::debug!(why, "worktree cleanup waits: host load at or over its cores");
+                return None;
+            }
             match care::due(&store, &look) {
                 Ok(claim) => Some((claim, look)),
                 Err(Refused::Unavailable(error)) => {

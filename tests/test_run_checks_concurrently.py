@@ -9,6 +9,7 @@ whole and in order, and any failure fails the step by name.
 
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -41,6 +42,63 @@ class RunChecksConcurrently(unittest.TestCase):
         result = run("sleep 1\nsleep 1\nsleep 1\nsleep 1\n", "--jobs", "4")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertLess(time.monotonic() - start, 3.5)
+
+    def test_command_files_are_read_without_spawning_cat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            marker = tmp_path / "cat-command-files"
+            wrapper = fake_bin / "cat"
+            wrapper.write_text(
+                """#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    *.cmd) printf '%s\\n' "$arg" >> "$CAT_MARKER"; exit 99 ;;
+  esac
+done
+exec "$REAL_CAT" "$@"
+""",
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            env = os.environ.copy()
+            env["CAT_MARKER"] = str(marker)
+            env["REAL_CAT"] = shutil.which("cat") or "/bin/cat"
+            env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
+            result = subprocess.run(
+                ["bash", str(RUNNER), "--jobs", "1"],
+                input="printf ok\\n",
+                text=True,
+                capture_output=True,
+                env=env,
+                check=False,
+                cwd=ROOT,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("printf ok", result.stdout)
+        self.assertFalse(marker.exists(), marker.read_text(encoding="utf-8") if marker.exists() else "")
+
+    def test_pool_does_not_depend_on_xargs_for_worker_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            wrapper = fake_bin / "xargs"
+            wrapper.write_text("#!/bin/sh\\nexit 99\\n", encoding="utf-8")
+            wrapper.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
+            result = subprocess.run(
+                ["bash", str(RUNNER), "--jobs", "1"],
+                input="printf ok\\n",
+                text=True,
+                capture_output=True,
+                env=env,
+                check=False,
+                cwd=ROOT,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("printf ok", result.stdout)
 
     def test_prints_each_output_whole_in_input_order(self):
         result = run("sleep 1; echo first\necho second\n", "--jobs", "2")
@@ -159,7 +217,7 @@ class RunChecksConcurrently(unittest.TestCase):
             self.assertIn('fake_clock_install "$TMP/clock"', source)
 
 class APoolDeadlineEndsInAVerdict(unittest.TestCase):
-    """cmux#42669's checks job (job 132210422131, cmuxs-mac-mini-6-glaeda-3) was cancelled at its 35 min cap inside
+    """cmux#42669's checks job (job 132210422131, a fleet mini's runner 3) was cancelled at its 35 min cap inside
     "Tier routing": that step waited 8 min for its 7 background commands, which had run since 22:38:10, and the cap
     cancelled it at 23:05:55 with no line naming the command still running. A command past the pool's deadline
     stops, fails by name and says why, so the job reaches its verdict step before the cap."""

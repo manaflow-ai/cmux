@@ -63,7 +63,8 @@ class SplitTests(unittest.TestCase):
                               check=False)
 
     def test_split_links_the_tool_to_cmux_and_pins_its_pack(self) -> None:
-        done = self.run_script("split", str(self.app), str(self.out), "--base-url", BASE + "/")
+        done = self.run_script("split", str(self.app), str(self.out), "--base-url", BASE + "/",
+                               "--tool", "cmux-mobile-host")
         self.assertEqual(done.returncode, 0, done.stderr)
         host = self.bin / "cmux-mobile-host"
         self.assertTrue(host.is_symlink())
@@ -91,15 +92,19 @@ class SplitTests(unittest.TestCase):
     def test_split_is_deterministic(self) -> None:
         copy = self.tmp / "copy.app"
         shutil.copytree(self.app, copy, symlinks=True)
-        first = self.run_script("split", str(self.app), str(self.out), "--base-url", BASE)
-        second = self.run_script("split", str(copy), str(self.tmp / "out2"), "--base-url", BASE)
+        first = self.run_script("split", str(self.app), str(self.out), "--base-url", BASE,
+                                "--tool", "cmux-mobile-host")
+        second = self.run_script("split", str(copy), str(self.tmp / "out2"), "--base-url", BASE,
+                                 "--tool", "cmux-mobile-host")
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual((self.out / "tool-packs.json").read_text(), (self.tmp / "out2" / "tool-packs.json").read_text())
 
     def test_split_refuses_a_split_app_an_unknown_tool_and_plain_http(self) -> None:
-        self.assertEqual(self.run_script("split", str(self.app), str(self.out), "--base-url", BASE).returncode, 0)
-        again = self.run_script("split", str(self.app), str(self.tmp / "again"), "--base-url", BASE)
+        self.assertEqual(self.run_script("split", str(self.app), str(self.out), "--base-url", BASE,
+                                         "--tool", "cmux-mobile-host").returncode, 0)
+        again = self.run_script("split", str(self.app), str(self.tmp / "again"), "--base-url", BASE,
+                                "--tool", "cmux-mobile-host")
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("split already", again.stderr)
 

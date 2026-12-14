@@ -40,6 +40,9 @@ public final class TabStripView: NSView {
 
     /// Empty strip space in the window's top row acts as a titlebar (`actsAsTitlebar`).
     public var dragsWindowFromEmptySpace = true
+    /// The pane touches the window's trailing edge (`PaneContentChrome.setPaneTouchesWindowTrailingEdge`): only then does
+    /// a top-row strip keep the window its drag room past + (`titlebarTrailingRoom`). True until the layout says.
+    public var touchesWindowTrailingEdge = true { didSet { if touchesWindowTrailingEdge != oldValue { needsLayout = true; superview?.needsLayout = true } } }
     /// The + button's tooltip ("New Tab"); nil: none.
     public var newTabToolTip: String? {
         get { newTabButton.themedToolTip }
@@ -86,6 +89,7 @@ public final class TabStripView: NSView {
         }
     }
     var windowControlsInset: CGFloat = 0
+    var appliedEdgeLineCover: PaneEdgeLineCover.Insets = .zero
     /// ``naturalWidth`` as the last layout told the strip's superview (``noteNaturalWidth()``).
     var reportedNaturalWidth: CGFloat = -1
     /// The tabs' top the last layout applied (``computeTabTop()``); a move in the window that changes it lays out again.
@@ -206,8 +210,8 @@ public final class TabStripView: NSView {
     var laidOutOneTab: Bool?
     /// `result` indexed by tab (`slotIndex`), built on first use after each layout.
     var slotIndexCache: TabSlotIndex?
-    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`).
-    var movesInFlight: Set<Int> = []
+    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`); the clock that begins them at their commit.
+    var movesInFlight: Set<Int> = [], moveClock = TabMoveClock()
     /// Work waiting for every strip move to end (``whenStill(_:)``).
     var stillWaiters: [@MainActor () -> Void] = []
     /// Passes over every cell, by kind (`occlusion`, `separators`, `frames`): what a change cost, for
@@ -611,15 +615,13 @@ public final class TabStripView: NSView {
         super.layout()
         glassView?.frame = bounds
         if glassView == nil { contentView.frame = bounds }
-        // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
-        // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
-        let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        // Both Shell and Connected Tab Sheet start the first tab flush with the card's leading edge.
-        let leading = (isPaneTabRow && CornerFlush.isShellActive) ? 0 : padding
+        let scale = window?.backingScaleFactor ?? 2
+        let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
+        appliedEdgeLineCover = edges.cover
         windowControlsInset = computeWindowControlsInset()
         let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
-        let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
-        tabsClip.frame = CGRect(x: leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
+        let viewport = max(0, bounds.width - edges.leading - edges.trailing - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
+        tabsClip.frame = CGRect(x: edges.leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
         if viewport != lastViewportWidth {
             // FRAME OWNER S1: the width is the pane's of this frame tick (a window resize, a split, a pane spring), so the tabs
             // take it at once, with no move of their own; a close in flight keeps its own move and its closing tab (cx-y2uf5).

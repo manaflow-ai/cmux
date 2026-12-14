@@ -50,6 +50,11 @@ pub struct Interrupt {
     /// (`steer.rs`): the session outlives the turn until that work reports
     /// (`brain/background.rs`), so the runner hands it back, kept or not.
     moved_work: AtomicBool,
+    /// A move to the background the brain asked and acpmux has not answered
+    /// yet (`steer.rs`). The runner waits for the answer before it decides
+    /// the session: decided at once, a move answered after the turn ended
+    /// was missed and the session ended, killing the moved work.
+    move_pending: (Mutex<bool>, std::sync::Condvar),
     /// The turn carries another person's text: the native engine refuses
     /// its local effects (README "Remote-origin messages").
     gate: AtomicBool,
@@ -158,6 +163,33 @@ impl Interrupt {
 
     pub fn moved_work(&self) -> bool {
         self.moved_work.load(Ordering::SeqCst)
+    }
+
+    /// The brain asks acpmux to move the turn's work to the background;
+    /// [`Interrupt::answer_move`] follows, whatever the answer.
+    pub fn ask_move(&self) {
+        *self.move_pending.0.lock().unwrap() = true;
+    }
+
+    /// acpmux answered the move: `moved` holds before anyone waiting in
+    /// [`Interrupt::settled_moved_work`] wakes.
+    pub fn answer_move(&self, moved: bool) {
+        if moved {
+            self.set_moved_work();
+        }
+        *self.move_pending.0.lock().unwrap() = false;
+        self.move_pending.1.notify_all();
+    }
+
+    /// Whether the turn's work moved, once an asked move has its answer
+    /// (bounded by `within`; past it, what is known now).
+    pub fn settled_moved_work(&self, within: Duration) -> bool {
+        let (lock, cvar) = &self.move_pending;
+        let pending = lock.lock().unwrap();
+        let _ = cvar
+            .wait_timeout_while(pending, within, |pending| *pending)
+            .unwrap();
+        self.moved_work()
     }
 
     /// A stop that ends the session came (the owner's Stop, a denial, an
@@ -1258,7 +1290,11 @@ pub fn run_with_drafts(
     // The owner's Stop (or a denial, an engine change) ends the session even
     // when the harness answered it `end_turn` (a turn that finished as the
     // stop came): acpmux reads such a turn as stopped too.
-    let kept = ((start.keep || interrupt.moved_work())
+    // A move asked late in the turn may be answered after it ended: its
+    // answer decides whether the session outlives the turn (acpmux bounds
+    // the request at 5 s).
+    let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
+    let kept = ((start.keep || moved_work)
         && !interrupt.ends_session()
         && !fold.expects_carry()
         && orphan.is_none()
@@ -1309,8 +1345,16 @@ pub fn run_with_drafts(
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
+    // Keep the cancellation for session retirement and supersession. A
+    // restricted Codex turn can end at a denial without a final answer.
+    // Its earlier progress text is not a reply and must not be replayed.
+    let (reply, error) = if !refused && orphan.is_none() {
+        turn_reply(&fold, admitted.family, interrupt, error)
+    } else {
+        (fold.final_text(), error)
+    };
     TurnOutcome {
-        reply: fold.final_text(),
+        reply,
         budget_stopped: over_budget.get(),
         done_draft,
         cancelled,
@@ -1332,6 +1376,25 @@ pub fn run_with_drafts(
             headers_ms: requests.first().and_then(|r| r.headers_ms),
         },
     }
+}
+
+fn turn_reply(
+    fold: &TurnFold,
+    family: crate::acpmux::Family,
+    interrupt: &Interrupt,
+    error: Option<String>,
+) -> (Option<String>, Option<String>) {
+    if family == crate::acpmux::Family::Codex
+        && interrupt.gated()
+        && !interrupt.is_set()
+        && fold.ended_on_denial()
+    {
+        return (
+            Some("I couldn’t finish that request. This turn doesn’t have permission to run that action.".into()),
+            None,
+        );
+    }
+    (fold.final_text(), error)
 }
 
 /// What a prompt's answer says it cost (Claude Code's `_meta.claude.cost_usd`).
@@ -1656,4 +1719,88 @@ pub fn idle_error(limit: Duration) -> String {
 /// Whether `error` is the idle watchdog's.
 pub fn is_idle_error(error: &str) -> bool {
     error.contains("the turn made no progress for")
+}
+
+#[cfg(test)]
+mod restricted_reply_tests {
+    use super::{Interrupt, TurnFold, turn_reply};
+    use crate::acpmux::Family;
+    use serde_json::json;
+
+    fn cancelled_after_command(option: &str, continued: bool) -> TurnFold {
+        let mut fold = TurnFold::new();
+        let mut seq = 0;
+        let mut push = |kind: &str, msg: serde_json::Value| {
+            seq += 1;
+            fold.apply(
+                &serde_json::from_value(json!({
+                    "seq": seq, "at": 1000 + seq, "dir": "mux", "kind": kind, "msg": msg
+                }))
+                .unwrap(),
+            );
+        };
+        push(
+            "agent_message_chunk",
+            json!({"params":{"update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking."}
+            }}}),
+        );
+        push(
+            "tool_call",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call","toolCallId":"cmd","title":"Command"
+            }}}),
+        );
+        push(
+            "permission_request",
+            json!({"permissionId":"p","request":{
+                "toolCall":{"toolCallId":"cmd"},"options":[{"kind":"reject_once","optionId":"no"}]
+            }}),
+        );
+        push(
+            "permission_decision",
+            json!({"permissionId":"p","outcome":{
+                "outcome":"selected","optionId":option
+            }}),
+        );
+        push(
+            "tool_call_update",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"failed"
+            }}}),
+        );
+        if continued {
+            push(
+                "agent_message_chunk",
+                json!({"params":{"update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Continuing."}
+                }}}),
+            );
+        }
+        push("turn_end", json!({"stopReason":"cancelled"}));
+        fold
+    }
+
+    #[test]
+    fn a_failed_command_or_an_earlier_denial_does_not_explain_a_later_cancel() {
+        assert!(!cancelled_after_command("yes", false).ended_on_denial());
+        assert!(!cancelled_after_command("no", true).ended_on_denial());
+    }
+
+    #[test]
+    fn codex_cancellation_after_denial_replaces_progress_only_on_restricted_turns() {
+        let fold = cancelled_after_command("no", false);
+        let interrupt = Interrupt::new();
+        let error = fold.ended().unwrap().error.clone();
+        let original = (Some("Checking.".to_owned()), error.clone());
+        let reply = |family| turn_reply(&fold, family, &interrupt, error.clone());
+        assert_eq!(reply(Family::Codex), original);
+        interrupt.set_gate(true);
+        let (text, failure) = reply(Family::Codex);
+        assert_eq!(failure, None);
+        assert!(text.unwrap().contains("permission"));
+        assert_eq!(reply(Family::Claude), original);
+        interrupt.request_hard();
+        assert_eq!(reply(Family::Codex), original);
+    }
 }

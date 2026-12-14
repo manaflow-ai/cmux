@@ -34,6 +34,7 @@ pub const DOCS_URL_HOSTS: &[&str] = &[
     "docs.anthropic.com",
     "docs.claude.com",
     "github.com",
+    "kiro.dev",
     "opencode.ai",
     "vercel.com",
 ];

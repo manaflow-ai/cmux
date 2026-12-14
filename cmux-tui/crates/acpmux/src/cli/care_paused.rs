@@ -15,7 +15,7 @@ use cmux_worktree_care::never_delete::NeverDelete;
 use cmux_worktree_care::paused_clean::Options;
 use cmux_worktree_care::paused_clean_apply::{Applied, ApplyOptions, apply};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 /// The paused-clean run for `root`: the plan, or (with `apply_on`) the plan applied.
 pub fn run_at(

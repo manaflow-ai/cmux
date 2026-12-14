@@ -6,7 +6,7 @@
 # home and every write under it fails. On 2026-11-27 that broke cmux-vm's production deploy path for hours:
 #   run 46014738408 deploy-production (runner8): EACCES: permission denied, mkdir '/home/runner/.bun/bin' (setup-bun)
 #   run 46058588655 check (runner7): moving "@jridgewell/trace-mapping" to cache dir failed: EACCES (bun install)
-#   run 46020853039 deploy-staging (hetzner-2-3): EACCES accessing temporary directory. set $BUN_TMPDIR
+#   run 46020853039 deploy-staging (a Linux host): EACCES accessing temporary directory. set $BUN_TMPDIR
 # and production kept cmux-vm version 41d7b553cee2, without cmux#61044, while Cloud machines failed to start
 # (probe cloud-chat-replies-production, "start-chat: cloud.machine_stuck").
 #

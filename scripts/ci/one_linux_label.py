@@ -42,10 +42,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 LABEL = "cmux-linux"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
 OWNER_GUARD = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
-FORK_PR = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
-           " && 'ubuntu-24.04'")
-CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || '{LABEL}' }}}}"
+FORK_PR_TEST = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                "github.repository")
+# RFD 0272 (Leo, 2026-12-04: "we can also do blacksmith. since they sponsor us. oh, and namespace too"): a fork's
+# pull_request run takes a sponsored throwaway runner, never an owned host. One repo variable picks the pool:
+# unset or `blacksmith` is Blacksmith, `namespace` is Namespace, `github` is GitHub-hosted.
+FORK_POOL_PICK = ("(vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && "
+                  "'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404')")
+FORK_PR = f"{FORK_PR_TEST} && {FORK_POOL_PICK}"
+
+
+def sans_fork_pick(expr: str) -> str:
+    """EXPR with the fork pool pick taken out: its Blacksmith default is the fork's runner, not a size to move."""
+    return expr.replace(FORK_POOL_PICK, "''")
+# A same-repository job reads the overflow switch before the one label (cmux#75392, cmux#76204: no job waits on one
+# label; the switch is empty unless an overflow pool is on).
+OVERFLOW = "vars.CI_OVERFLOW_LINUX"
+CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || {OVERFLOW} || '{LABEL}' }}}}"
 
 # A term naming or choosing a Linux x64 size.
 PICKER = re.compile(
@@ -93,7 +110,7 @@ FRESH_VM_JOBS = {
     ("device-hub-logs.yml", "read"): "holds the Cloudflare API token; keeps the ephemeral_only linux_4 pool",
     ("cmux-next-web-pieces.yml", "switch"): "holds the R2 keys and the web OTA signing key; keeps the ephemeral_only linux_4 pool",
     ("nightly-sign.yml", "admit"): "nightly shadow job: reads no repository variable (tests/test_nightly_sign_shadow_workflow.py)",
-    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py needs an ephemeral Linux VM, never a reused host",
+    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py keeps it on our own Linux hosts, never Freestyle",
     **{("cmux-next.yml", job): _SUBMODULES for job in (
         "app-compile-placement", "dev-daily-place", "dev-daily-tree-wait", "dev-landing-place",
         "macos-placement", "release-compile-fast-admission", "same-tree-cmux-tui",
@@ -119,10 +136,31 @@ VALUE_KEYS = {
     "runs-on", "runner", "os", "runs_on", "pool", "linux_runner", "FLEET_LINUX", "DAEMON_POOL", "RUNNER_LABEL",
     "LINUX_RUNNER", "LINUX_BUILD_RUNNER", "LINUX_DARWIN_RUNNER", "CMUX_NEXT_RUNNER",
 }
-LINE = re.compile(
-    r"^(?P<lead>\s*(?:-\s+)?)(?P<key>[\w-]+):(?P<sp>\s+)(?P<anchor>&\S+\s+)?"
-    r"(?P<expr>\$\{\{.*\}\})(?P<tail>\s*(?:#.*)?)$"
-)
+LINE_HEAD = re.compile(r"^(?P<lead>\s*(?:-\s+)?)(?P<key>[\w-]+):(?P<sp>\s+)(?P<anchor>&\S+\s+)?(?=\$\{\{)")
+LINE_TAIL = re.compile(r"\s*(?:#.*)?")
+
+
+class _Line:
+    """`KEY: ${{ ... }}  # comment`, split into lead, key, sp, anchor, expr and tail; see LINE.match."""
+
+    @staticmethod
+    def match(line: str) -> dict | None:
+        """LINE's parts when LINE is one key whose value is one whole expression (gh_expressions finds where it
+        ends: a `}}` in a string literal does not end it), optionally followed by a comment; else None."""
+        head = LINE_HEAD.match(line)
+        if not head:
+            return None
+        rest = line[head.end():]
+        try:
+            expr = gh_expressions.EXPRESSION.search(rest)
+        except gh_expressions.Unterminated:
+            return None
+        if expr is None or expr.start() != 0 or not LINE_TAIL.fullmatch(rest[expr.end():]):
+            return None
+        return dict(head.groupdict(), expr=expr.group(0), tail=rest[expr.end():])
+
+
+LINE = _Line()
 JOB = re.compile(r"^  (?P<id>[\w-]+):\s*(?:#.*)?$")
 # The Linux arm of a mixed expression: `(fork && '<size>' || pool)`.
 MIXED_GROUP = re.compile(
@@ -218,7 +256,7 @@ def rewrite_expr(expr: str) -> str | None:
     # that came before it (a push-only nightly arm) still comes first and one after it still comes after.
     kept, picked, fork_at, fork_literal = [], False, None, False
     for term in terms:
-        if FORK_TEST in term and "vars." not in term and "fromJSON" not in term and fork_at is None:
+        if FORK_TEST in term and (term == FORK_PR or ("vars." not in term and "fromJSON" not in term)) and fork_at is None:
             # A fork arm that is already a literal (a Blacksmith size the fork keeps) is not a picker: it stays.
             fork_at, fork_literal = len(kept), True
             kept.append(term)
@@ -381,10 +419,16 @@ def _or(expr: str):
     return [" || ".join(out)]
 
 
-def freeze_expr(expr: str) -> str:
-    """EXPR (`${{ ... }}`) with every variable it reads replaced by today's answer and the dead arms dropped."""
+def freeze_body(expr: str) -> str:
+    """The contents of EXPR (`${{ ... }}`) with every variable it reads replaced by today's answer and the dead arms
+    dropped."""
     v = _or(expr[3:-2].strip())
-    return "${{ " + (v[0] if isinstance(v, list) else _lit(v)) + " }}"
+    return v[0] if isinstance(v, list) else _lit(v)
+
+
+def freeze_expr(expr: str) -> str:
+    """EXPR (`${{ ... }}`) frozen (freeze_body), still one whole expression."""
+    return "${{ " + freeze_body(expr) + " }}"
 
 
 SIZE_LEFT = re.compile(r"blacksmith-\d+vcpu-ubuntu-2404(?!-)|RUNNER_POOLS\)\.linux(?!_arm)|vars\.LINUX_RUNNER(?![A-Z_])")
@@ -404,19 +448,23 @@ def freeze_line(expr: str) -> str | None:
     """EXPR frozen to today's answer when it is a Linux line in FREEZE_SCOPE and no variable is left after; else None."""
     if not FREEZE_SCOPE.search(expr) or re.search(r"github\.repository_owner != 'manaflow-ai' && '(?:macos|windows)", expr):
         return None
-    frozen = freeze_expr(expr)
+    # Rewritten as the expression's contents (freeze_body), never as `${{ }}` text, then wrapped once.
+    body = freeze_body(expr)
     # `owner guard && 'ubuntu-latest' || 'ubuntu-latest'` (a provenance job) is the plain label.
-    frozen = re.sub(r"^\$\{\{ github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1' \}\}$", r"\1", frozen)
-    # A fork pull request arm that now names the same label as the route after it says it once.
-    fork = re.escape(FORK_PR.removesuffix(" && 'ubuntu-24.04'"))
-    frozen = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", frozen)
-    frozen = re.sub(rf"{fork} && ('[^']*') \|\| \1 \}}\}}$", r"\1 }}", frozen)
-    # A route with no owner guard failed in a fork while its variable was unset there; frozen to an owned or
-    # vendor label it would queue forever instead, so it takes the guard every other Linux route leads with.
-    if not frozen.startswith("${{ github.repository_owner") and re.search(r"'(?!ubuntu-)[^']+' \}\}$", frozen):
-        frozen = frozen.replace("${{ ", f"${{{{ {OWNER_GUARD} || ", 1)
-    # An expression left with one quoted label and nothing else is that label.
-    frozen = re.sub(r"^\$\{\{ '([^']*)' \}\}$", r"\1", frozen)
+    if same := re.fullmatch(r"github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1'", body):
+        frozen = same[1]
+    else:
+        # A fork pull request arm that now names the same label as the route after it says it once.
+        fork = re.escape(FORK_PR_TEST)
+        body = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", body)
+        body = re.sub(rf"{fork} && ('[^']*') \|\| \1$", r"\1", body)
+        # A route with no owner guard failed in a fork while its variable was unset there; frozen to an owned or
+        # vendor label it would queue forever instead, so it takes the guard every other Linux route leads with.
+        if not body.startswith("github.repository_owner") and re.search(r"'(?!ubuntu-)[^']+'$", body):
+            body = f"{OWNER_GUARD} || {body}"
+        # An expression left with one quoted label and nothing else is that label.
+        label = re.fullmatch(r"'([^']*)'", body)
+        frozen = label[1] if label else "${{ " + body + " }}"
     return frozen if frozen != expr and not re.search(r"vars\.|fromjson\(vars", frozen, re.I) else None
 
 
@@ -455,7 +503,7 @@ def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None 
             report.exceptions.append((name, n, f"{job}: leads with a JIT label behind its switch; keeps the switch"))
             continue
         frozen = freeze_line(m["expr"]) if (name, job) not in PROBE_JOBS else None
-        if not TRIGGER.search(m["expr"]):
+        if not TRIGGER.search(sans_fork_pick(m["expr"])):
             # Not a Linux x64 size (a provenance publish job's GitHub-hosted runner): only its variable goes.
             freeze_into(lines, n, m, frozen, report, where)
             continue
@@ -485,7 +533,7 @@ def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None 
         new = rewrite_expr(m["expr"])
         if new is None:
             mixed = rewrite_mixed(m["expr"])
-            if mixed != m["expr"] and not SIZE_LEFT.search(mixed):
+            if mixed != m["expr"] and not SIZE_LEFT.search(sans_fork_pick(mixed)):
                 new = mixed
         if new is None:
             if not freeze_into(lines, n, m, frozen, report, where):

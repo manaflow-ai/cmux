@@ -9,12 +9,25 @@ cmux-tui-build-package.yml's `build` job looks up its key right after checkout. 
 green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
 
 The key is a hash of everything the leg's output depends on:
-- the checked-out commit (BUILD_RESULT_COMMIT): the binaries stamp it as their build identity
-  (CMUX_TUI_BUILD_COMMIT), so two commits never share a key even when their trees match;
-- the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA): the steps that build are part of the definition;
-- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts;
+- the checked-out commit (BUILD_RESULT_COMMIT), except on a test or check leg (input reuse_by_tree) that ships
+  nothing: there the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`, the hash of
+  every tree and blob a cmux-tui build reads, the key cmux-tui-artifacts.yml publishes under) takes its place, so a
+  feat-cmux-next push that touched nothing the build reads reuses the last result. A leg that packages or attests
+  npm or PyPI packages keeps the commit even then, and so does a leg with no tree key;
+- the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA) only when it is not the checked-out commit: the build
+  workflow and every script it runs are tree inputs, so they are keyed already unless another commit's workflow
+  builds this checkout;
+- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts, with the
+  checked-out commit written as "<commit>" (version is "0.0.0-r2.sha-<commit>" on every caller);
 - the matrix leg (BUILD_RESULT_MATRIX, toJSON(matrix)) and the runner's OS, architecture, environment and image;
 - the repository variables compiled into the binaries (BUILD_RESULT_VARS).
+
+A reused binary carries the build identity of the commit that built it, one with this same tree: the manifest
+records that commit, `unpack` writes it as the step output `commit` beside `reused_at` (the commit that reused it),
+and the identity check after the restore compares the binary against the build commit. Every leg that ships (npm,
+PyPI, attestations, the nightly, release and machine channel builds) keeps reuse_by_tree off, so its binaries
+always report their own commit. Re-stamping restored bytes is not done: the identity is compiled in (option_env!) and the darwin
+binaries are signed, so a patched binary would be bytes no green leg ever built and checked.
 
 Never a false green: a result is stored only by a leg whose every step passed, and unpack places nothing unless the
 manifest names this key and every file's sha256 and mode match it, with no file missing or extra. Any mismatch is a
@@ -28,6 +41,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -36,24 +50,40 @@ from pathlib import Path, PurePosixPath
 
 MANIFEST = "manifest.json"
 FILES = "files"
-VERSION = 1
+VERSION = 2
 # Inputs that name or keep the uploaded artifacts but never change their bytes.
 NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
-KEY_ENV = (
-    "BUILD_RESULT_COMMIT", "BUILD_RESULT_WORKFLOW_SHA", "BUILD_RESULT_INPUTS", "BUILD_RESULT_MATRIX",
-    "BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion",
-)
+# Inputs whose legs publish the commit itself (package names, attestations): their key keeps the commit.
+COMMIT_BOUND = ("package_npm", "package_pypi", "attest_packages")
+TREE_KEY = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+KEY_ENV = ("BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion")
+
+
+def _is_commit(value: str) -> bool:
+    return len(value) == 40 and all(c in "0123456789abcdef" for c in value)
 
 
 def key(env: dict[str, str]) -> str:
     commit = env.get("BUILD_RESULT_COMMIT", "")
-    if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+    if not _is_commit(commit):
         raise ValueError(f"BUILD_RESULT_COMMIT is not a commit id: {commit!r}")
     inputs = json.loads(env.get("BUILD_RESULT_INPUTS") or "{}")
+    tree = env.get("BUILD_RESULT_TREE_KEY", "").strip()
+    if not TREE_KEY.fullmatch(tree):
+        tree = ""
+    workflow = env.get("BUILD_RESULT_WORKFLOW_SHA", "")
+    if inputs.get("reuse_by_tree") is not True or any(inputs.get(name) is True for name in COMMIT_BOUND):
+        tree = ""
+    source = {
+        "tree": tree,
+        "commit": "" if tree else commit,
+        "workflow": "" if workflow == commit else workflow,
+    }
+    kept = {k: v for k, v in sorted(inputs.items()) if k not in NOT_IN_KEY}
     parts = {name: env.get(name, "") for name in KEY_ENV}
-    parts["BUILD_RESULT_INPUTS"] = {k: v for k, v in sorted(inputs.items()) if k not in NOT_IN_KEY}
+    parts["BUILD_RESULT_INPUTS"] = json.loads(json.dumps(kept).replace(commit, "<commit>"))
     parts["BUILD_RESULT_MATRIX"] = json.loads(env.get("BUILD_RESULT_MATRIX") or "{}")
-    blob = json.dumps({"version": VERSION, **parts}, sort_keys=True, separators=(",", ":"))
+    blob = json.dumps({"version": VERSION, "source": source, **parts}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -106,7 +136,7 @@ def pack(directory: Path, result_key: str, paths: list[str], root: Path, env: di
         raise ValueError("nothing to store")
     manifest = {
         "version": VERSION, "key": result_key, "files": files,
-        "commit": env.get("BUILD_RESULT_COMMIT", ""),
+        "commit": env.get("BUILD_RESULT_COMMIT", ""), "tree": env.get("BUILD_RESULT_TREE_KEY", ""),
         "run": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}"
                f"/actions/runs/{env.get('GITHUB_RUN_ID', '')}/attempts/{env.get('GITHUB_RUN_ATTEMPT', '1')}",
     }
@@ -142,10 +172,14 @@ def check(directory: Path, result_key: str) -> tuple[dict | None, str]:
                       f"(commit {str(manifest.get('commit', ''))[:12]}): {len(files)} files, every sha256 matched.")
 
 
-def unpack(directory: Path, result_key: str, root: Path) -> tuple[bool, str]:
+def unpack(directory: Path, result_key: str, root: Path) -> tuple[bool, str, str]:
+    """(hit, the line that says why, the commit that built the restored bytes)."""
     manifest, line = check(directory, result_key)
     if manifest is None:
-        return False, line
+        return False, line, ""
+    commit = str(manifest.get("commit") or "")
+    if not _is_commit(commit):
+        return False, "the stored result names no build commit: the leg builds", ""
     for rel, entry in sorted(manifest["files"].items()):
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -157,7 +191,7 @@ def unpack(directory: Path, result_key: str, root: Path) -> tuple[bool, str]:
             os.unlink(tmp.name)
             raise SystemExit(f"{rel} changed while it was put back")
         os.replace(tmp.name, dest)
-    return True, line
+    return True, line, commit
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,7 +201,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key")
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("paths", nargs="*")
-    args = parser.parse_args(argv)
+    # Intermixed: `pack --dir D --key K dist` puts the paths after the options. Plain parse_args on Python before 3.12
+    # (the Linux runners' python3) gives "command" and the empty "paths" the word "pack" together and then refuses
+    # "dist" as unrecognized, so no Linux leg ever stored a result (job 148474318217, 2026-12-09).
+    args = parser.parse_intermixed_args(argv)
     env = dict(os.environ)
     if args.command == "key":
         print(f"key={key(env)}")
@@ -178,12 +215,17 @@ def main(argv: list[str] | None = None) -> int:
         manifest = pack(args.dir, args.key, args.paths, args.root, env)
         print(f"stored {len(manifest['files'])} files for key {args.key[:16]}")
         return 0
-    hit, line = unpack(args.dir, args.key, args.root)
+    hit, line, commit = unpack(args.dir, args.key, args.root)
+    reused_at = env.get("BUILD_RESULT_COMMIT", "")
+    if hit and reused_at and reused_at != commit:
+        line += f" Built at {commit}, reused at {reused_at} (same source tree)."
     print(line)
     output = env.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as out:
             out.write(f"hit={'true' if hit else 'false'}\n")
+            if hit:
+                out.write(f"commit={commit}\nreused_at={env.get('BUILD_RESULT_COMMIT', '')}\n")
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and hit:
         with open(summary, "a", encoding="utf-8") as out:

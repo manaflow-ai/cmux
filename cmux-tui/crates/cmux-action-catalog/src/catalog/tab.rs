@@ -174,7 +174,9 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.openBrowser", "New Browser Tab"),
         keywords: &["tab", "web", "create"],
-        default_shortcut: Some(Shortcut { key: "l", modifiers: SHIFT | CMD }),
+        // Shift-Cmd-L is New Tab's second key (bindings::SCOPED_DEFAULTS): both open the New Tab
+        // page with its omnibar (Lawrence 2026-11-23).
+        default_shortcut: None,
         category: "tab",
         symbol: "globe.badge.chevron.backward",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
@@ -270,7 +272,8 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "globe",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "create", 2).folder("new"), Placement::at("newTab", "create", 1)], ..SurfacePlan::DEFAULT },
+        // The tab menu lost its New ▸ folder in the Menu Redesign (#76346, `more: []`); the + menu keeps it.
+        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 1)], ..SurfacePlan::DEFAULT },
         arguments: &[args::URL.optional()],
         targets: &["tab"],
         cli_name: "tab new-chromium",

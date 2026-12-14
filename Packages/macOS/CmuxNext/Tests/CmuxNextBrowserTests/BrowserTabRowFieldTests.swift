@@ -34,18 +34,12 @@ import Testing
         return (chrome, window)
     }
 
-    /// A page that can be bookmarked shows the star (the mock tab's page shows none).
-    static func showStar(_ chrome: BrowserChromeView) {
-        chrome.addressBar.starButton.isHidden = false
-        chrome.addressBar.updateBadgeSpace()
-    }
-
     @Test func theButtonsStartWhereTheFirstTabDidAndTheFieldAfterThem() throws {
         Self.placement(.compact)
         defer { Self.placement(nil) }
         let (chrome, window) = Self.chrome(navigation: true)
         defer { window.close() }
-        Self.showStar(chrome)
+        chrome.addressBar.setBookmarkStar(.off)
         let (rest, restWindow) = Self.chrome(navigation: true)
         defer { restWindow.close() }
         let field = chrome.hosted.rowField
@@ -60,6 +54,7 @@ import Testing
         #expect(chrome.backButton.frame.width == rest.backButton.frame.width && chrome.reloadButton.frame.height == rest.reloadButton.frame.height, "the toolbar's own button size")
         #expect(abs(take.lead - (start + Self.block + 6 - 5)) < 0.5, "the strip starts so its first tab is one gap after the field")
         #expect(bar.pill.tabFillShare == 1, "the selected tab's fill")
+        try #require(bar.bookmarkStarAnchor != nil, "the star is visible")
         #expect(abs(bar.badges.frame.maxX - (bar.bounds.maxX - OmnibarStyle.badgesTrailingInset)) < 0.5, "the star keeps the field's end")
         #expect(abs(bar.field.alignmentRect(forFrame: bar.field.frame).maxX - (bar.badges.frame.minX - OmnibarStyle.fieldTrailingGap)) < 0.5, "the address ends before the star")
         let trail = try #require(field.takeTabRowField(Self.offer(), from: Self.pane)?.trail)
@@ -349,7 +344,8 @@ import Testing
         #expect(abs(page.chrome.backButton.alphaValue - 0.32) < 0.01 && abs(page.chrome.reloadButton.alphaValue - 0.40) < 0.01)
 
         let pageWindow = ToolbarButtonsStateTests.window(page)
-        defer { pageWindow.close() }
+        defer { PointerHover.setDebugPointer(nil, in: pageWindow); pageWindow.close() }
+        PointerHover.setDebugPointer(NSPoint(x: -1, y: -1), in: pageWindow)
         page.layoutSubtreeIfNeeded()
         #expect(page.chrome.showsNavigation && !page.chrome.navigationGroup.isHidden)
         #expect(!page.chrome.backButton.isEnabled && !page.chrome.forwardButton.isEnabled && !page.chrome.reloadButton.isEnabled)
@@ -365,7 +361,7 @@ import Testing
         #expect(browser.reloadButton.isEnabled, "a browser tab keeps reload enabled")
         #expect(OmnibarRowMorph(from: browser, to: page.chrome) == nil, "both rows show navigation, so switching does not shift")
 
-        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _ in }, focusPage: {})
+        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _, _ in }, focusPage: {})
         #expect(!own.chrome.showsNavigation && own.chrome.navigationGroup.isHidden)
         #expect((own.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0) > 0, "compact pane field keeps its pill fill")
     }

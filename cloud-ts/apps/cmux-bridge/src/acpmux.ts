@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
 import { HARNESS_ID } from "./config.ts";
 
@@ -42,11 +42,49 @@ export interface LocalChats {
 /** Harness families a Cloud v2 machine runs under another name. */
 const FAMILY_AGENT: Record<string, AgentKind> = { claude: "claude", codex: "codex", gemini: "gemini", opencode: "opencode", pi: "pi", cursor: "cursor" };
 
-export function socketPath(env: Record<string, string | undefined> = process.env): string {
-  return env.ACPMUX_SOCKET || join(env.ACPMUX_HOME || join(homedir(), ".acpmux"), "acpmux.sock");
+/** The longest Unix socket path every OS binds and connects (macOS sun_path is 104 bytes with its NUL):
+ * cmux-unix-socket `PORTABLE_MAX_PATH_BYTES`. */
+export const PORTABLE_MAX_PATH_BYTES = 103;
+
+/** acpmux's socket for this env, by the rule acpmux binds it (cmux-agent-pane-policy
+ * `environment::socket_path`): `ACPMUX_SOCKET`, else `<ACPMUX_HOME or ~/.acpmux>/acpmux.sock`. A path
+ * the OS cannot bind (an absolute `ACPMUX_SOCKET` past 103 bytes, a home whose socket is 96 or more)
+ * is acpmux's short alias `/tmp/acpmux-<uid>/<fnv1a64>.sock`, or connect fails EINVAL. */
+export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
+  const configured = env.ACPMUX_SOCKET;
+  // As `environment::socket_path` reads it: only an absolute path past the limit is aliased; any other is used as given.
+  if (configured) {
+    if (process.platform === "win32" || !configured.startsWith("/") || Buffer.byteLength(configured) <= PORTABLE_MAX_PATH_BYTES) return configured;
+    return shortAlias(configured, uid);
+  }
+  const home = resolve(env.ACPMUX_HOME || join(homedir(), ".acpmux"));
+  const preferred = join(home, "acpmux.sock");
+  if (process.platform === "win32" || Buffer.byteLength(preferred) < 96) return preferred;
+  return shortAlias(home, uid);
 }
 
-type Summary = {
+/** A named socket (`ACPMUX_SOCKET`, `--socket`) as acpmux binds it: absolute, its short alias when too long. */
+export function socketFor(configured: string, uid: number = process.getuid?.() ?? 0): string {
+  const path = resolve(configured);
+  if (process.platform === "win32" || Buffer.byteLength(path) <= PORTABLE_MAX_PATH_BYTES) return path;
+  return shortAlias(path, uid);
+}
+
+function shortAlias(key: string, uid: number): string {
+  return `/tmp/acpmux-${uid}/${fnv1a64(key).toString(16).padStart(16, "0")}.sock`;
+}
+
+/** cmux-agent-pane-policy `environment::fnv1a64` over the UTF-8 bytes. */
+export function fnv1a64(text: string): bigint {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(text, "utf8")) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash;
+}
+
+export type Summary = {
   sessionId: string;
   harness?: string;
   family?: string;
@@ -58,6 +96,37 @@ type Summary = {
   queued?: number;
   lane?: { state?: string; title?: string };
 };
+
+/**
+ * Whether a chat has a turn running or a prompt waiting: its lane is `working` or `input` (acpmux hub/views.rs
+ * `lane`: working, input, failed, lost or idle), or a prompt is queued. A lane that is `failed` or `lost` has no
+ * turn running: its last turn ended. Reading every state but `idle` as running refused every move of a chat whose
+ * last turn failed ("busy: a turn is running in this chat") for good; the move-to-Cloud probe failed that way on
+ * every run from 2026-12-09.
+ */
+export function laneWorking(s: Pick<Summary, "lane" | "queued">): boolean {
+  const state = s.lane?.state;
+  return state === "working" || state === "input" || (s.queued ?? 0) > 0;
+}
+
+/** Every row of `_acpmux/sessions`: a list too large for one acpmux message comes in pages, each with the
+ * `nextCursor` of the rest, read from that cursor (optchat-chief acpmux.rs `whole_list`, acpmux
+ * `Client::whole_list`). Only the first page was read, so a chat past it was "no chat ... on this
+ * computer" to a move. A cursor that comes again is
+ * refused, never read in a loop. */
+export async function wholeSessionList(ask: (params: Record<string, unknown>) => Promise<{ sessions?: Summary[]; nextCursor?: unknown }>): Promise<Summary[]> {
+  let reply = await ask({});
+  const all = [...(reply.sessions ?? [])];
+  const read = new Set<string>();
+  while (typeof reply.nextCursor === "string") {
+    const cursor = reply.nextCursor;
+    if (read.has(cursor)) throw new Error(`the session list answered cursor ${JSON.stringify(cursor)} again; it would never end`);
+    read.add(cursor);
+    reply = await ask({ cursor });
+    all.push(...(reply.sessions ?? []));
+  }
+  return all;
+}
 
 /** One connection to the daemon's socket, speaking its JSON-RPC as a script does. */
 export class AcpmuxSocket implements LocalChats {
@@ -121,8 +190,12 @@ export class AcpmuxSocket implements LocalChats {
     return this.send<T>(method, params);
   }
 
+  private sessions(): Promise<Summary[]> {
+    return wholeSessionList((params) => this.request("_acpmux/sessions", params));
+  }
+
   async get(sessionId: string): Promise<LocalChat> {
-    const { sessions } = await this.request<{ sessions: Summary[] }>("_acpmux/sessions", {});
+    const sessions = await this.sessions();
     const s = sessions.find((x) => x.sessionId === sessionId);
     if (!s) throw new Error(`no chat ${sessionId} on this computer`);
     const harness = s.harness ?? "";
@@ -139,7 +212,7 @@ export class AcpmuxSocket implements LocalChats {
       cwd: s.cwd,
       title: s.nameGiven ? s.name : s.lane?.title,
       ...(s.model ? { model: s.model } : {}),
-      working: (s.lane?.state !== undefined && s.lane.state !== "idle") || (s.queued ?? 0) > 0,
+      working: laneWorking(s),
     };
   }
 
@@ -164,7 +237,7 @@ export class AcpmuxSocket implements LocalChats {
   }
 
   async native(sessionId: string): Promise<string | undefined> {
-    const { sessions } = await this.request<{ sessions: Summary[] }>("_acpmux/sessions", {});
+    const sessions = await this.sessions();
     return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
   }
 

@@ -1100,9 +1100,9 @@ fn json_rpc_lifecycle_and_errors() {
 #[test]
 fn stdio_message_size_limit_matches_in_both_modes() {
     let ping = b"{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}\n";
-    let mut input = vec![b' '; super::MAX_MESSAGE_BYTES - ping.len()];
+    let mut input = vec![b' '; MAX_MESSAGE_BYTES - ping.len()];
     input.extend_from_slice(ping);
-    input.extend(std::iter::repeat_n(b' ', super::MAX_MESSAGE_BYTES));
+    input.extend(std::iter::repeat_n(b' ', MAX_MESSAGE_BYTES));
     input.push(b'\n');
     input.extend_from_slice(ping);
 
@@ -1768,7 +1768,7 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
     let mut server = Server::new(Fake::default(), None);
     let tools = server.list();
     let tool = tools.iter().find(|tool| tool["name"] == "render").expect("render is listed");
-    assert_eq!(tool["inputSchema"]["required"], json!(["html"]));
+    assert!(tool["inputSchema"]["properties"].get("path").is_some());
     let sent = server.backend.sent.borrow().len();
 
     let page = "<title>Desk clamp</title><canvas></canvas>";

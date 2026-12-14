@@ -4,6 +4,7 @@ import CmuxNextDesign
 @testable import CmuxNextPopups
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Popup windows follow Chrome's `TYPE_POPUP` window on macOS (user,
@@ -11,7 +12,7 @@ import Testing
 /// window with all three traffic lights and the page title, the browser
 /// tab's omnibar as its location bar, the requested page size, and no close on Escape or with
 /// the opener.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BrowserPopupWindowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct BrowserPopupWindowTests {
     // MARK: Geometry (Blink `create_window.cc`, `WindowSizer`, `AdjustToFit`)
 
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)

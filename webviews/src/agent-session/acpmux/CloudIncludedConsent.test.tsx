@@ -12,6 +12,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { cloudLimitAppHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { CloudStartView } from "./CloudStartView";
+import { resetCloudLimitSheetsForTest } from "./cloudLimitSeen";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { CloudInferenceStore, cloudInference, type InferenceBridge } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
@@ -60,6 +61,7 @@ afterEach(async () => {
   saved.clear();
   setCloudPlanForTest();
   cloudInference.resetForTests();
+  resetCloudLimitSheetsForTest();
 });
 
 const shared = (active = false): InferenceTiers => ({
@@ -126,6 +128,12 @@ async function draw(
     actions: () =>
       [...doc.querySelectorAll("[data-cloud-limit-actions] [data-action]")].map((b) => b.getAttribute("data-action")),
     button: (action: string) => doc.querySelector<HTMLButtonElement>(`[data-action="${action}"]`),
+    /** The chat's line under the sheet: "See options" puts the sheet in front again. */
+    reopen: async () => {
+      await act(async () =>
+        doc.querySelector<HTMLButtonElement>('[data-cloud-limit-line] [data-action="options"]')!.click(),
+      );
+    },
     sheet: (id: string) => doc.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`),
   };
 }
@@ -182,97 +190,21 @@ test("a mode this account is not offered asks nothing and tells the start so", a
   expect(store.consent()).toBeUndefined();
 });
 
-test("the limit card's shared-data switch opens the sheet, never Settings; agreed, Retry leads", async () => {
-  const store = new CloudInferenceStore();
-  const { bridge, asked } = fakeBridge();
-  store.connect(bridge);
-  const opened: string[] = [];
-  const handlers = cloudLimitAppHandlers(
-    store,
-    (url) => opened.push(url),
-    (action) => opened.push(`settings:${action}`),
-  );
-  let retried = 0;
-  const limit = { ...zdrUsed, switch_to: "retained", retained_multiplier: 5 };
-  const { actions, button, sheet, settle, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
-    limitHandlers: handlers,
-    onRetry: () => retried++,
-  });
-  expect(actions()).toEqual(["switch-retained", "own-login", "retry"]);
-  await act(async () => button("switch-retained")!.click());
-  await settle();
-  expect(opened).toEqual([]);
-  expect(sheet("inference-consent-agree")).not.toBeNull();
-  await act(async () => sheet("inference-consent-agree")!.click());
-  await settle();
-  expect(asked.map((ask) => ask.value)).toEqual(["status", "agree"]);
-  expect(actions()[0]).toBe("retry");
-  expect(button("retry")?.getAttribute("data-role")).toBe("default");
-  expect(doc.querySelector("[data-limit-changed]")).not.toBeNull();
-  await act(async () => button("retry")!.click());
-  expect(retried).toBe(1);
-});
-
-test("Not now on the limit card's sheet leaves the card as it was", async () => {
-  const store = new CloudInferenceStore();
-  store.connect(fakeBridge().bridge);
-  const limit = { ...zdrUsed, switch_to: "retained" };
-  const { actions, button, sheet, settle, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
-    limitHandlers: cloudLimitAppHandlers(
-      store,
-      () => undefined,
-      () => undefined,
-    ),
-    onRetry: () => undefined,
-  });
-  await act(async () => button("switch-retained")!.click());
-  await settle();
-  await act(async () => sheet("inference-consent-not-now")!.click());
-  await settle();
-  expect(actions()[0]).toBe("switch-retained");
-  expect(doc.querySelector("[data-limit-changed]")).toBeNull();
-  expect(button("switch-retained")?.disabled).toBe(false);
-});
-
-test("the shared-data quota used: the zero-data-retention switch turns shared-data off at once", async () => {
-  const store = new CloudInferenceStore();
-  const { bridge, asked } = fakeBridge(() => answer(shared(false)));
-  store.connect(bridge);
-  const limit = { kind: "inference_retained", plan: "next_max", unit: "usd", used: 40, limit: 40, switch_to: "zdr" };
-  const { actions, button, settle, sheet } = await draw(
-    refused("cloud_inference_limit", { limit, tier: "retained" }),
-    store,
-    {
-      limitHandlers: cloudLimitAppHandlers(
-        store,
-        () => undefined,
-        () => undefined,
-      ),
-      onRetry: () => undefined,
-    },
-  );
-  expect(actions()[0]).toBe("switch-zdr");
-  await act(async () => button("switch-zdr")!.click());
-  await settle();
-  expect(asked).toEqual([{ value: "revoke", pressed: "t:revoke" }]);
-  expect(sheet("inference-consent-agree")).toBeNull();
-  expect(actions()[0]).toBe("retry");
-});
-
-test("Buy credits opens the checkout the backend names; with none it says so instead of doing nothing", async () => {
+test("Buy usage credits opens the checkout the backend names; where none is sold it opens billing, never nothing", async () => {
   const limit = { ...zdrUsed, credits: { kind: "inference", balance: 0, can_buy: true } };
   const sells = new CloudInferenceStore();
   const sold = fakeBridge(() => ({ _meta: { "cmux.cloud": { checkout: { url: "https://pay.example/c/1" } } } }));
   sells.connect(sold.bridge);
   const opened: string[] = [];
-  const first = await draw(refused("cloud_inference_limit", { limit }), sells, {
-    limitHandlers: cloudLimitAppHandlers(
-      sells,
+  const handlersOf = (store: CloudInferenceStore) =>
+    cloudLimitAppHandlers(
+      store,
       (url) => opened.push(url),
       () => opened.push("settings"),
-    ),
-    onRetry: () => undefined,
-  });
+    );
+  const first = await draw(refused("cloud_inference_limit", { limit }), sells, { limitHandlers: handlersOf(sells) });
+  // The shared-data switch and the person's own account are not on the limit's card: the ways to pay are.
+  expect(first.actions()).toEqual(["buy-credits"]);
   await act(async () => first.button("buy-credits")!.click());
   await first.settle();
   expect(sold.asked).toEqual([{ value: "checkout:inference" }]);
@@ -280,36 +212,42 @@ test("Buy credits opens the checkout the backend names; with none it says so ins
   await sells.checkout();
   expect(sold.asked[1]).toEqual({ value: "checkout" });
   expect(opened).toEqual(["https://pay.example/c/1"]);
-  expect(first.actions()[0]).toBe("retry");
+  expect(first.doc.querySelector("[data-limit-changed]")).not.toBeNull();
   await act(async () => root!.unmount());
   root = undefined;
   dom?.window.close();
+  resetCloudLimitSheetsForTest();
 
+  // The backend says it sells credits and then names no page: the billing page, with the packs and the plan.
   const none = new CloudInferenceStore();
   none.connect(fakeBridge(() => new Error("cloud_inference takes status, agree, revoke")).bridge);
-  const second = await draw(refused("cloud_inference_limit", { limit }), none, {
+  const second = await draw(refused("cloud_inference_limit", { limit }), none, { limitHandlers: handlersOf(none) });
+  await act(async () => second.button("buy-credits")!.click());
+  await second.settle();
+  expect(opened).toEqual(["https://pay.example/c/1", "settings"]);
+  expect(second.doc.querySelector("[data-limit-error]")).toBeNull();
+  expect(second.doc.querySelector("[data-limit-changed]")).toBeNull();
+});
+
+test("credits that cannot be bought here: the button opens billing without asking for a checkout", async () => {
+  const store = new CloudInferenceStore();
+  const asked = fakeBridge();
+  store.connect(asked.bridge);
+  const opened: string[] = [];
+  const limit = { ...zdrUsed, credits: { kind: "inference", balance: 0, can_buy: false } };
+  const { actions, button, settle, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
     limitHandlers: cloudLimitAppHandlers(
-      none,
+      store,
       (url) => opened.push(url),
       () => opened.push("settings"),
     ),
-    onRetry: () => undefined,
   });
-  await act(async () => second.button("buy-credits")!.click());
-  await second.settle();
-  expect(opened).toEqual(["https://pay.example/c/1"]);
-  expect(second.doc.querySelector("[data-limit-error]")?.textContent).toBe("Purchases are not available here.");
-  expect(second.actions()[0]).not.toBe("retry");
-});
-
-test("credits that cannot be bought here: no Buy button, and the card says so", async () => {
-  const store = new CloudInferenceStore();
-  const limit = { ...zdrUsed, credits: { kind: "inference", balance: 0, can_buy: false } };
-  const { actions, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
-    onRetry: () => undefined,
-  });
-  expect(actions()).not.toContain("buy-credits");
-  expect(doc.querySelector("[data-limit-no-purchase]")?.textContent).toBe("Purchases are not available here.");
+  expect(actions()).toEqual(["buy-credits"]);
+  await act(async () => button("buy-credits")!.click());
+  await settle();
+  expect(opened).toEqual(["settings"]);
+  expect(asked.asked.filter((ask) => ask.value.startsWith("checkout"))).toEqual([]);
+  expect(doc.body.textContent).not.toContain("credits left");
 });
 
 test("the team plan as the way on: Move to cmux NEXT Team, or Add a seat for a team already on it; both open billing", async () => {

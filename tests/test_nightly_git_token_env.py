@@ -131,7 +131,7 @@ class HeaderTest(unittest.TestCase):
         github_env.write_text("")
         result = subprocess.run(["bash", "-e", "-c", the_step()["run"]], cwd=self.temp, capture_output=True, text=True,
                                 env={**self.env, "FETCH_TOKEN": TOKEN, "GITHUB_ENV": str(github_env),
-                                     "GITHUB_SERVER_URL": self.url})
+                                     "GITHUB_SERVER_URL": self.url}, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         header = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
         self.assertIn(f"::add-mask::{header}", result.stdout)

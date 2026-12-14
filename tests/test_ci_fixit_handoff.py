@@ -411,7 +411,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--patch", json.dumps(wf["jobs"]["land"]["steps"]))
 
     def test_callers_dispatch_from_a_job_of_their_own(self) -> None:
-        for name, check_jobs in (("nightly.yml", ("check-nightly-webviews", "nightly-next-one")),):
+        for name, check_jobs in (("nightly.yml", ("check-nightly-webviews", "nightly-next-one-presign")),):
             jobs = self.load(name)["jobs"]
             dispatch = jobs["fixit-handoff"]
             self.assertEqual(dispatch["permissions"], {"actions": "write"})

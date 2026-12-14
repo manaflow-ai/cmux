@@ -1268,8 +1268,7 @@ impl Hub {
     ) {
         let key = super::permission_groups::AgentRequestKey::new(host_incarnation, agent_request);
         let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        state.active_requests.remove(&key);
-        state.cancelled_requests.remove(&key);
+        state.finish_request(key);
     }
 
     /// Withdraw the pending prompt raised by one agent request. Cancellation
@@ -1293,9 +1292,7 @@ impl Hub {
                 })
                 .map(|(id, _)| id.clone());
             let Some(id) = id else {
-                if state.active_requests.contains(&key) {
-                    state.cancelled_requests.insert(key);
-                }
+                state.withdraw_unasked(key);
                 return;
             };
             state.settled.remember(&id, None, &json!({"outcome": "cancelled"}));

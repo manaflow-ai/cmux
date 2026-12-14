@@ -3,6 +3,11 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Stdio};
 
+/// A carry with no lane-data roots left out: what a move without registered lane data reads.
+fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
+    snapshot_excluding(exec, top, local, &[])
+}
+
 /// Runs a fixed script on this machine, as `run/session_move.rs`'s `run_here` does.
 fn here(script: &str, input: &[u8]) -> Result<RemoteOut> {
     let mut child = Command::new("/bin/sh")

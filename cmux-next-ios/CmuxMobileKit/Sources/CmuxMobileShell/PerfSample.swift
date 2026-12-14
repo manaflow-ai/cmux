@@ -1,5 +1,5 @@
 // DEBUG and Demo builds only: the performance monitor's readings (Settings > Developer > Performance).
-#if DEBUG
+#if os(iOS) && DEBUG
 import Darwin
 import Foundation
 import os
@@ -213,7 +213,11 @@ struct PerfReader {
 
     /// What the process may still allocate before iOS ends it, in MB (0 on a simulator).
     static func availableMB() -> Double {
+        #if os(iOS)
         Double(os_proc_available_memory()) / 1_048_576
+        #else
+        0 // the kit's macOS `swift test`: no per-process limit to read (iOS-only API)
+        #endif
     }
 
     static func thermal() -> Int {

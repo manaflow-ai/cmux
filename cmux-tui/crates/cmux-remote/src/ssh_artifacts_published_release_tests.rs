@@ -97,7 +97,7 @@ fn an_unsigned_foreign_or_incomplete_release_pins_nothing() {
             .is_none()
     );
     // The production keys do not trust a test key.
-    let production = cmux_signed_envelope::linux_release::trusted_keys();
+    let production = linux_release::trusted_keys();
     assert!(!production.is_empty());
     assert!(
         release_pin(&good, ReleasePlace::Commit(COMMIT), "linux", "x86_64", cache, &production)
@@ -231,4 +231,18 @@ fn mirror_urls_map_published_objects_onto_each_https_mirror() {
         Vec::<String>::new()
     );
     assert_eq!(mirror_urls(&url, Some(PUBLISHED_BASE_URL)), Vec::<String>::new());
+}
+
+#[test]
+fn corrupt_ratchet_in_cache_refuses_published_release() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("pq-ratchet.json"), b"corrupt ratchet").unwrap();
+    let pair = key_pair();
+    let keys = trust(&pair);
+    let body = release(&pair, COMMIT, &commit_prefix(COMMIT), &"c".repeat(64));
+    assert!(
+        release_pin(&body, ReleasePlace::Commit(COMMIT), "linux", "x86_64", dir.path(), &keys)
+            .is_err(),
+        "a corrupt <cache>/pq-ratchet.json must fail closed"
+    );
 }

@@ -99,7 +99,7 @@ ROOM_SNAPSHOT_MINUTES = 15
 
 
 def host_of(runner_name: str) -> str:
-    """The mini a runner instance runs on: `cmux14-glaeda-2` -> `cmux14` (bash: ${RUNNER_NAME%-glaeda*})."""
+    """The mini a runner instance runs on: `HOST-glaeda-2` -> `HOST` (bash: ${RUNNER_NAME%-glaeda*})."""
     name = runner_name.lower()
     cut = name.rfind("-glaeda")
     return name[:cut] if cut > 0 else name

@@ -445,6 +445,10 @@ pub(crate) struct TerminalNotification {
     /// `Info` for OSC 9, 777 and 99 and an OSC 7501 record that finished; one
     /// that waits on the user is a `Warning`, one that failed an `Error`.
     pub level: crate::NotificationLevel,
+    /// An OSC 7501 record that finished (`... is done`): an agent CLI's own
+    /// report of its turn's end, which its hooks report too
+    /// (`Mux::post_terminal_notifications` posts one of the two).
+    pub program_done: bool,
 }
 
 impl TerminalNotification {
@@ -458,7 +462,7 @@ impl TerminalNotification {
             title = body.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect();
             body = String::new();
         }
-        Some(Self { title, body, level: crate::NotificationLevel::Info })
+        Some(Self { title, body, level: crate::NotificationLevel::Info, program_done: false })
     }
 
     /// The notification an OSC 7501 record asks for.
@@ -472,6 +476,7 @@ impl TerminalNotification {
             title: alert.title.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect(),
             body: alert.body.chars().take(MAX_NOTIFICATION_BODY_CHARS).collect(),
             level,
+            program_done: alert.state == ghostty_vt::ProgramStatusState::Done,
         }
     }
 }
@@ -870,6 +875,11 @@ impl TerminalMetadata {
     /// The OSC 7501 `alerts` that pass this terminal's rate limit (the same
     /// one as OSC 9, 777 and 99: the specification asks terminals to
     /// rate-limit anything a record causes outside the terminal).
+    ///
+    /// A finish is not counted here: the mux drops it while the terminal's
+    /// agent reports that turn through hooks, and a dropped finish must not
+    /// take the slot of the alert after it (a sign-in it asks for in the same
+    /// second). The mux counts a finish it posts (`admit_program_finish`).
     pub(crate) fn admit_program_status_alerts(
         &mut self,
         alerts: Vec<crate::program_status::ProgramStatusAlert>,
@@ -878,8 +888,24 @@ impl TerminalMetadata {
         alerts
             .into_iter()
             .map(TerminalNotification::from_program_status)
-            .filter(|notification| self.gate.admit(notification, now))
+            .filter(|notification| notification.program_done || self.gate.admit(notification, now))
             .collect()
+    }
+
+    /// Clears this terminal's rate limit, as a second without a notification would.
+    #[cfg(test)]
+    pub(crate) fn forget_rate_limit_for_test(&mut self) {
+        self.gate = NotificationGate::default();
+    }
+
+    /// Whether an OSC 7501 finish the mux will post passes this terminal's
+    /// rate limit; records it when it does.
+    pub(crate) fn admit_program_finish(
+        &mut self,
+        notification: &TerminalNotification,
+        now: Instant,
+    ) -> bool {
+        self.gate.admit(notification, now)
     }
 
     pub(crate) fn osc_progress(&self) -> &str {

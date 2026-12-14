@@ -6,7 +6,7 @@ hold for good: manual dispatch only; feat-cmux-next only; top-level
 `permissions: contents: read` and nothing else (no job-level grants); the stack
 secrets (the account and the share's guest account) reach exactly one step,
 through `env`; no `set -x`; the platform origin
-is development's; the runner is the provider-agnostic one-job secret label
+is development's; the runner is a one-job VM with root
 (never a runner variable that can name a persistent host); the evidence check, the upload and
 the disposable user's removal run under `always()`, the upload only when the
 check found the evidence clean; nothing but the evidence and, with share, the
@@ -32,8 +32,12 @@ WORKFLOW = ROOT / ".github/workflows/machine-vault-e2e.yml"
 JOB = "machine_join"
 SCRIPT = ROOT / "scripts/cmux-next/machine-join-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
-# The provider-agnostic one-job secret route is mapped by the owned runner pool.
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
+# A one-job VM with root: the owned secret label's runner has no sudo (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
+# And with systemd as PID 1: the joined user's services run under its user manager (loginctl enable-linger,
+# systemctl start user@UID). A Namespace label runs the job in a container whose PID 1 is bash (run 49048554909:
+# "pid 1: bash; system: offline ... System has not been booted with systemd as init system"); a GitHub-hosted
+# ubuntu-24.04 runner is a fresh VM booted by systemd (run 48975042185: "pid 1: systemd; system: running").
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'ubuntu-24.04' }}"
 
 
 def load() -> dict:
@@ -131,6 +135,8 @@ class MachineJoinE2EWorkflow(unittest.TestCase):
         cells = workflow_jobs.runs_on_cells(job)
         self.assertEqual(cells, [RUNS_ON])
         self.assertNotIn("LINUX_RUNNER", "\n".join(cells))
+        # No vendor container label: the job needs systemd as PID 1 (see RUNS_ON).
+        self.assertNotRegex("\n".join(cells), r"nscloud-|namespace-profile-|blacksmith-")
         self.assertIn("timeout-minutes", job)
 
     def test_cleanup_and_evidence_run_always(self) -> None:

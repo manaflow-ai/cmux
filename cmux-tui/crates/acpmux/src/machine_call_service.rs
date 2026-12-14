@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{CircuitService, HubStream, MachineCallGate, ServiceRefusal};
 use crate::rpc::RpcError;
@@ -59,9 +59,12 @@ pub const PORTS_LIST: &str = "ports_list";
 /// One send for a session here, carried directly while the team hub is down
 /// (`server/mesh_direct.rs`): answered only with `meshRelay.directSend` on here.
 pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
+/// One read of a session here (`server/mesh_read.rs` `run_from`): a hub read's page, info or
+/// history on the person's own circuit, granted as a hub read is, never a change.
+pub const MESH_READ: &str = crate::server::mesh_relay::read::MESH_READ;
 /// Every method the service answers.
 pub const METHODS: &[&str] =
-    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_SEND, PORTS_LIST];
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_READ, MESH_SEND, PORTS_LIST];
 
 /// The longest request line: a tool's name and arguments, or one file's new text.
 const MAX_REQUEST_BYTES: usize = 16 << 20;
@@ -224,8 +227,8 @@ pub async fn request(
 /// Whether the person here grants calls from their other machines now, recording no ask.
 async fn control_granted() -> Result<(), ServiceRefusal> {
     tokio::task::spawn_blocking(|| {
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, _)| refusal)
     })
     .await
@@ -236,12 +239,12 @@ async fn control_granted() -> Result<(), ServiceRefusal> {
 /// consent record; a first refusal records the machine's one ask, naming `asking`.
 async fn granted(asking: String) -> Result<(), ServiceRefusal> {
     tokio::task::spawn_blocking(move || {
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, ask)| {
             if ask {
                 // The app on this machine shows its one ask (`lastRefusal`).
-                let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                let _ = crate::cloud_join::record_consent_refusal_from(
                     SIGNED_IN_MACHINES,
                     Some(asking.as_str()),
                 );
@@ -270,7 +273,7 @@ impl MachineCallGate for ConfiguredGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Defense in depth beside the carrier's handshake, as for a workspace circuit.
-        let Some(host) = hub.mesh_book_machine_fresh(from).await else {
+        let Some(host) = hub.mesh_book_machine_settled(from).await else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \
@@ -296,6 +299,11 @@ impl MachineCallGate for ConfiguredGate {
                 if method == MESH_SEND {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
                     return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                }
+                // A read is granted as a hub read is (`controlFrom`), never by the control grant.
+                if method == MESH_READ {
+                    let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
+                    return crate::server::mesh_relay::read::run_from(&hub, &from, &params).await;
                 }
                 let asker = crate::machine_files::Asker {
                     machine: from.clone(),

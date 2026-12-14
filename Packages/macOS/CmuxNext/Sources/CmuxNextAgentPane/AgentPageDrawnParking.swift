@@ -161,7 +161,9 @@ public final class AgentPageDrawnParking: NSView {
         view.autoresizingMask = fills ? [.width, .height] : []
         if view.frame != frame { view.frame = frame }
         if case .hidden(let picture?) = back {
-            cover.showLaunchImage(picture, limit: .seconds(3))
+            // A picture of a page under the view's own bar goes where the page is, not at the area's top.
+            let top = host.isFlipped ? frame.minY - host.bounds.minY : host.bounds.maxY - frame.maxY
+            cover.showLaunchImage(picture, at: view.drawnPictureArea?.offsetBy(dx: frame.minX - host.bounds.minX, dy: top), limit: .seconds(3))
             view.standOverDrawnPicture()
             cover.onLaunchImageCleared = { [weak view] in view?.drawnPictureWent() }
             view.afterDrawnFrame { [weak cover] in
@@ -222,7 +224,7 @@ extension AgentPaneView: DrawnParkable {
     public func parkedBack() { cameBackDrawn() }
     public func placeAfterDrawnPark() { placeMovedChromiumPage() }
     public func shownAfterDrawnPark() {}
-    public func drawnPicture() async -> NSImage? { await pageImage() }
+    public func drawnPicture() async -> NSImage? { await pageImage(for: .parked) }
     public func standOverDrawnPicture() {
         standOverPicture()
         guard pageDrawsOverCovers, page?.showsChromium == true else { return }
@@ -239,7 +241,7 @@ extension AgentPaneView: DrawnParkable {
     func wentAwayDrawn() {
         chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; movedPageWaiters = []
         if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway { pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false }
-        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
+        dictation.handle(.stop); popupHostStorage?.dismiss(); model.modalHost.dismissActiveConfirmation(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
         page?.chromiumWindowMoved()
     }

@@ -249,6 +249,40 @@ fn a_transaction_that_reads_then_writes_never_gets_busy_while_the_syncer_checkpo
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Commits that never pause (a run of tab opens and closes) outrun every
+/// ungated PASSIVE checkpoint: each ends a few commits behind, so the WAL
+/// never restarts and its file grows past the limit with no reader pinning
+/// it. With the writer gate held for a checkpoint of a WAL past
+/// [`GATED_CHECKPOINT_BYTES`], the file stays at the limit.
+#[test]
+fn commits_that_never_pause_cannot_grow_the_wal_past_its_limit() {
+    let (dir, connection) = database("never-pause");
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    let connection = Arc::new(parking_lot::Mutex::new(connection));
+    let gate = Arc::downgrade(&connection);
+    durability.set_writer_gate(move |wait| {
+        let connection = gate.upgrade()?;
+        let held = connection.try_lock_arc_for(wait)?;
+        Some(Box::new(held) as Box<dyn std::any::Any>)
+    });
+    let wal = dir.join("r.sqlite-wal");
+    let blob = vec![7u8; 16 * 1024];
+    let commits = (WAL_SIZE_LIMIT_BYTES * 3) / blob.len() as u64;
+    let mut largest = 0;
+    for _ in 0..commits {
+        connection.lock().execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
+        durability.request_flush();
+        largest = largest.max(std::fs::metadata(&wal).map_or(0, |meta| meta.len()));
+    }
+    assert!(durability.gated_checkpoints() > 0, "no checkpoint held the writer gate");
+    assert!(
+        largest <= WAL_SIZE_LIMIT_BYTES + GATED_CHECKPOINT_BYTES,
+        "the WAL grew to {largest} bytes while commits never paused"
+    );
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A database of the registry's shape for the journal: a journal row with a
 /// payload and eight subject rows for each commit, the subject rows in a
 /// table and an index keyed by a random id, over `rows` commits written

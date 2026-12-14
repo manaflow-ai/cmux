@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextAppCore
 @testable import CmuxNextDaemon
 import CmuxNextFocus
 import Foundation
@@ -159,7 +160,7 @@ struct NewTerminalStartInheritanceTests {
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
             WorkspaceSnapshot(id: 1, key: nil, name: "page-only", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page])])]),
             WorkspaceSnapshot(id: 2, key: nil, name: "with-terminal", screens: [
-                ScreenSnapshot(id: 2, layout: .split(axis: .horizontal, ratio: 0.5, first: .leaf(2), second: .leaf(3)),
+                ScreenSnapshot(id: 2, layout: .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3)),
                                panes: [PaneSnapshot(id: 2, tabs: [terminal]), PaneSnapshot(id: 3, tabs: [browser])]),
             ]),
         ]))
@@ -226,5 +227,108 @@ struct NewTerminalStartInheritanceTests {
         #expect(services.agentTabs.pickedAgentHome(of: tab1.id))
         #expect(services.agentTabs.terminalFolder(of: tab1.id) == nil)
         #expect(NewTerminalStart.inherited(besides: tab1, in: pane1, services: services) == nil)
+    }
+
+    /// cmux#82720: Cmd-D or Cmd-Shift-D on a New Tab page opens a New Tab page that names the source page's project.
+    /// The new page takes the source page's folder, never the trail: for a page with no project folder (its chip shows
+    /// the person's default project) the trail named the last focused terminal's folder, so the split's chip named that
+    /// project instead. Since #76938 a workspace holding only New Tab pages holds no work and the trail reaches the
+    /// window's other workspaces; here the terminal shares the page's workspace, which needs no window to reproduce.
+    @Test func aPageSplitFromANewTabPageStartsInThatPagesFolderNotTheTrails() throws {
+        let services = Self.services()
+        let project = try Self.tempDir("split-source-project")
+        let elsewhere = try Self.tempDir("last-focused-terminal")
+        defer {
+            try? FileManager.default.removeItem(atPath: project)
+            try? FileManager.default.removeItem(atPath: elsewhere)
+        }
+        let projectPage = Self.conversationTab(surface: 1)
+        let homePage = Self.conversationTab(surface: 2)
+        let focusedTerminal = TabSnapshot(surface: 3, kind: .pty, title: "zsh", cwd: elsewhere)
+        let terminal = TabSnapshot(surface: 4, kind: .pty, title: "zsh", cwd: project)
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "page-project", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [projectPage])])]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "page-and-terminal", screens: [
+                ScreenSnapshot(id: 2, layout: .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3)),
+                               panes: [PaneSnapshot(id: 2, tabs: [homePage]), PaneSnapshot(id: 3, tabs: [focusedTerminal])]),
+            ]),
+            WorkspaceSnapshot(id: 3, key: nil, name: "terminal", screens: [ScreenSnapshot(id: 4, layout: .leaf(4), panes: [PaneSnapshot(id: 4, tabs: [terminal])])]),
+        ]))
+        let projectTab = try #require(services.daemon.store.tab(surface: 1))
+        let homeTab = try #require(services.daemon.store.tab(surface: 2))
+        let focusedTab = try #require(services.daemon.store.tab(surface: 3))
+        let terminalTab = try #require(services.daemon.store.tab(surface: 4))
+        // The person last worked in the terminal beside the page: the trail names its folder.
+        services.workContext.record(WorkContextTrail.Entry(tab: focusedTab.id, workspace: services.daemon.store.workspaces[1].id, window: "win1", kind: .terminal))
+        let handler = NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in })
+        var inProject = AgentPaneNewTab(kind: .agent)
+        inProject.cwd = project
+        var folderless = AgentPaneNewTab(kind: .agent)
+        folderless.cwd = NSHomeDirectory()
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(projectTab.id)] = (inProject, handler)
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(homeTab.id)] = (folderless, handler)
+        services.agentTabs.track(projectTab.id, in: services.daemon.store, machine: services.daemon.machineID)
+        services.agentTabs.track(homeTab.id, in: services.daemon.store, machine: services.daemon.machineID)
+        let homePane = try #require(services.daemon.store.workspaces[1].screens.first?.panes.first)
+        try #require(NewTerminalStart.inherited(besides: homeTab, in: homePane, services: services) == elsewhere,
+                     "setup: the trail names the last focused terminal's folder beside a folderless page")
+
+        // The page in a project: the split's page names that project.
+        #expect(NewTabPageMachine(services, selected: projectTab).cwd == project)
+        // A page with no project folder: the split's page has none either, so it shows the same default as its
+        // source, never the last focused terminal's project.
+        let split = NewTabPageMachine(services, selected: homeTab).cwd
+        #expect(split == nil, "a split of a folderless New Tab page named \(split ?? "nil"), not the source page's (none)")
+        // A terminal's split page keeps the terminal's folder.
+        #expect(NewTabPageMachine(services, selected: terminalTab).cwd == project)
+    }
+}
+
+struct NewTerminalFolderPolicyTests {
+    @Test func liveViewFolderWinsOverPageFolder() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: false,
+            viewFolder: "/Users/dev/Projects/cmuxterm-hq",
+            pageCwd: "/Users/dev/Projects/cmux"
+        )
+        #expect(folder == "/Users/dev/Projects/cmuxterm-hq")
+    }
+
+    @Test func fallsBackToPageFolderWhenLiveViewHasNoFolderYet() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: false,
+            viewFolder: nil,
+            pageCwd: "/Users/dev/Projects/cmuxterm-hq"
+        )
+        #expect(folder == "/Users/dev/Projects/cmuxterm-hq")
+    }
+
+    @Test func explicitAgentHomePickStopsFallbackToPageFolder() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: true,
+            viewFolder: nil,
+            pageCwd: "/Users/dev/Projects/cmuxterm-hq"
+        )
+        #expect(folder == nil)
+    }
+
+    @Test func homeAndAgentHomePageFoldersAreDropped() {
+        let agentHome = AgentHome(base: "/Users/dev/Library/Application Support/cmux-next/agent-home")
+        #expect(
+            NewTerminalFolderPolicy.resolvedAgentTabFolder(
+                pickedAgentHome: false,
+                viewFolder: nil,
+                pageCwd: NSHomeDirectory(),
+                agentHomes: agentHome
+            ) == nil
+        )
+        #expect(
+            NewTerminalFolderPolicy.resolvedAgentTabFolder(
+                pickedAgentHome: false,
+                viewFolder: nil,
+                pageCwd: "/Users/dev/Library/Application Support/cmux-next/agent-home/ws-1",
+                agentHomes: agentHome
+            ) == nil
+        )
     }
 }

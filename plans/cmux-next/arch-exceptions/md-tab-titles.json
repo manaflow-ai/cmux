@@ -6,5 +6,6 @@
   "author": "claude opus 5.5 (Chief subagent a1500, Markdown tab titles)",
   "owner": "lawrencecchen",
   "receipt": "Review (code-review skill, independent forked reviewer, 4 passes): SHIP at 139abd7c10588027243037f745716fa84d48e582",
-  "expiry": "2027-01-05"
+  "expiry": "2027-01-05",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
 }

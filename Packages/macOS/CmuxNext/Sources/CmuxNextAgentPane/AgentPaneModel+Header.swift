@@ -250,6 +250,12 @@ extension AgentPaneModel {
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action preview")
             }
+            if let url {
+                guard !chatIsElsewhere, URL(string: url)?.isAgentPanePreview == true else {
+                    return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+                }
+                guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            }
             header.preview(url, toggle)
             return AgentPaneReply.success()
         case .setQuickActions(let list):
@@ -343,6 +349,9 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
             }
             return AgentPaneReply.success()
+        case .tabRowToolsPopupClosed(let id, let reason):
+            tabRowPopups.closed?(id, reason)
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
@@ -379,7 +388,14 @@ extension AgentPaneModel {
             guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
-            header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)
+            // Preserve the parent chat's collision-avoided tone when recorded, so a fresh subagent page
+            // cannot recolor the tab to an uncoordinated hash tone.
+            let resolvedTone: Int? = agent.flatMap { id in
+                tone.flatMap { received in
+                    sessionId.flatMap { SubagentTabTitles.shared.tone(of: id, of: $0) } ?? received
+                }
+            }
+            header.showsSubagent(agent == nil ? nil : title, resolvedTone, agent != nil && title == nil, agent == nil ? nil : mark)
             // Its hover card and spinner say the subagent's own state, not its chat's.
             header.showsSubagentFacts(agent == nil ? nil : facts)
             return AgentPaneReply.success()

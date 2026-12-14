@@ -657,8 +657,8 @@ test("Cloud lists this Mac's folders with the repositories and a typed Mac path;
     await openSources();
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
-      "Folder on a Cloud machine",
       "Folder on this Mac",
+      "Folder on a Cloud machine",
       "Git URL",
       "Empty project",
     ]);
@@ -686,11 +686,13 @@ test("Cloud folders group by peer and picking one passes its exact peer and fold
         { id: "2", peer: "peer-south", host: "South", hostKind: "cloud", cwd: "/home/cmux/work/api" },
         { id: "3", peer: "peer-north", hostKind: "cloud", cwd: "/home/cmux/chats/private-scratch" },
         { id: "4", peer: "peer-ssh", hostKind: "ssh", cwd: "/home/me/private-ssh" },
+        // A hub-discovered personal Mac (`where: "device"`) is never a Cloud machine folder even if an older relay stripped `peer.where`.
+        { id: "6", peer: "macbook-pro-189", where: "device", cwd: "/Users/me/work/mac-repo" },
         { id: "5", hostKind: "local", cwd: FOLDER },
       ],
-      peers: ["peer-north", "peer-south", "peer-ssh"],
-      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", "peer-ssh": "ssh" },
-      peerConnected: { "peer-north": true, "peer-south": true },
+      peers: ["peer-north", "peer-south", "peer-ssh", "macbook-pro-189"],
+      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", "peer-ssh": "ssh", "macbook-pro-189": "cloud" },
+      peerConnected: { "peer-north": true, "peer-south": true, "macbook-pro-189": true },
     },
     gh.store,
   );

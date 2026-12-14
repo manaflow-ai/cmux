@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fast deterministic checks for the perf gate's incomplete-data contract."""
+import os
 import importlib.util
 import json
 import re
@@ -14,10 +15,20 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name, never by path: one module object per file, whichever test loads it first
+    # (tests/test_script_module_loads.py).
+    script = os.fspath(path)
+    sys.path.insert(0, os.path.dirname(script))
+    name = os.path.basename(script)[:-3]
+    if "-" not in name:
+        return importlib.import_module(name)
+    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
+    if canon not in sys.modules:
+        spec = importlib.util.spec_from_file_location(canon, script)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[canon] = module
+        spec.loader.exec_module(module)
+    return sys.modules[canon]
 
 
 pb = load("perf_budgets", ROOT / "scripts/cmux-next/perf-budgets.py")

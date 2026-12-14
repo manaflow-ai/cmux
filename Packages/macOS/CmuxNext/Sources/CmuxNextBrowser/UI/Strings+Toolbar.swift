@@ -53,6 +53,10 @@ nonisolated extension Strings {
     static var toolbarMenuZoom: String {
         String(localized: "browser.toolbar.menu.zoom", defaultValue: "Zoom", bundle: .localizedModule)
     }
+    // The Zoom popover's row that forgets every site's zoom (`resetAllSitesZoomItem`).
+    static var toolbarZoomResetAllSites: String {
+        String(localized: "browser.toolbar.zoom.resetAllSites", defaultValue: "Reset Zoom for All Sites", bundle: .localizedModule)
+    }
     static var toolbarPinZoom: String {
         String(localized: "browser.toolbar.pin.zoom", defaultValue: "Zoom Level", bundle: .localizedModule)
     }

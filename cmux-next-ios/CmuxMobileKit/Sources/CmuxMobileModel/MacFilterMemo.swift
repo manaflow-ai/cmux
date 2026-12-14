@@ -64,9 +64,16 @@ public final class MacFilterMemo {
     private var cachedRoster = MacRoster([])
 
     /// ``MacRoster`` of `team`'s Macs, its picked build listed for its computer (``Team/pickedMacID``),
-    /// as the coordinator focuses it; recomputed only when a Mac or the pick changed.
-    public func roster(_ team: Team?) -> MacRoster {
-        let macs = team?.macs ?? [], pick = team?.pickedMacID
+    /// as the coordinator focuses it; recomputed only when a Mac, its link or the pick changed.
+    /// `connection` (``AppStore/macConnection``): a Mac this phone holds a live link to is listed
+    /// online (``MacDevice/following(link:)``).
+    public func roster(_ team: Team?, connection: [String: MacConnection] = [:]) -> MacRoster {
+        var macs = team?.macs ?? []
+        let pick = team?.pickedMacID
+        // Most passes change nothing: only a Mac presence calls offline while its link is up is rewritten.
+        for index in macs.indices where !macs[index].isOnline && connection[macs[index].id] == .connected {
+            macs[index] = macs[index].following(link: .connected)
+        }
         if rosterKey == macs, rosterPick == pick { return cachedRoster }
         rosterKey = macs
         rosterPick = pick

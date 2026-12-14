@@ -10,7 +10,7 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
+import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
@@ -150,6 +150,7 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef,
   intrinsicHeight,
   top,
+  compositedTop,
   rowWidth,
   expanded,
   observer,
@@ -227,6 +228,10 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef: React.MutableRefObject<string>;
   intrinsicHeight: number | undefined;
   top: number;
+  /// Position this row with `top: 0; transform: translateY(...)` instead of `top` so downward travel
+  /// beneath growing streaming lines produces zero Chromium layout-shift (CLS) while keeping the row
+  /// attached directly beneath the row above it.
+  compositedTop?: boolean;
   rowWidth: number;
   expanded: boolean;
   observer: ResizeObserver | undefined;
@@ -373,6 +378,8 @@ export const RowFrame = React.memo(function RowFrame({
   // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
   const holdEntranceOnMount = useEffectEvent(() => {
     if (!entering || !ref.current) return undefined;
+    // An entrance WebKit never plays is finished, never left at opacity 0 (entranceClock.ts).
+    watchStalledEntrances(ref.current.ownerDocument);
     if (messageEntering)
       return row.kind === "user" && sendPopEnabled()
         ? holdEntranceForFirstFrame(ref.current, undefined, true)
@@ -494,7 +501,9 @@ export const RowFrame = React.memo(function RowFrame({
             } as React.CSSProperties)
           : shelved > 0
             ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
-            : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
+            : compositedTop
+              ? { top: 0, transform: `translateY(${placedTop}px)` }
+              : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
       }
       onFocus={() => onFocus(row.id)}
     >

@@ -39,10 +39,10 @@ struct MenuIconColumnTests {
         #expect(MenuIconColumn.rowsWithoutIcon(in: plain).isEmpty)
     }
 
-    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it: Atlas-style text-only
-    /// rows with no icon column (and no mixed icon/iconless rows).
+    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it: Helium-style
+    /// icon column with an icon on every top-level row and every submenu row (zero mixed icon/iconless rows).
     @Test(arguments: [false, true])
-    func browserMoreMenuHasNoIconColumn(chromium: Bool) {
+    func browserMoreMenuGivesEveryRowAnIcon(chromium: Bool) {
         let registry = Self.registry()
         let buttons = BrowserToolbarButtonsView()
         let entries: [ContextMenuEntry] = [
@@ -50,10 +50,20 @@ struct MenuIconColumnTests {
             .action("browser.profile.choose"), .choices("browserTheme"), .action("browser.media.show"),
         ]
         let show = buttons.showInToolbarItem(enabled: true) { _ in }
-        let more = registry.makeBrowserMoreMenu(tabKey: "t1", buttons: entries, chromium: chromium, toolsFooter: [show]) { buttons.zoomRow($0) }
-        #expect(show.menu != nil, "Show in Toolbar is in the menu")
-        #expect(show.image == nil, "Browser More drops icons to stay text-only")
-        #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image == nil })
+        let recent = NSMenuItem(title: "Gmail", action: nil, keyEquivalent: "t")
+        recent.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let bookmark = NSMenuItem(title: "g0", action: nil, keyEquivalent: "")
+        bookmark.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let more = registry.makeBrowserMoreMenu(
+            tabKey: "t1",
+            buttons: entries,
+            chromium: chromium,
+            toolsFooter: [show],
+            extras: BrowserMoreMenuExtras(historyRecentItems: [recent], bookmarkBarItems: [bookmark])
+        ) { buttons.zoomRow($0) }
+        #expect(show.menu != nil, "Show in Toolbar is in More Tools")
+        #expect(show.image != nil, "Show in Toolbar keeps its pin icon")
+        #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image != nil })
         #expect(MenuIconColumn.rowsWithoutIcon(in: more).isEmpty, "rows with an empty icon slot")
     }
 
