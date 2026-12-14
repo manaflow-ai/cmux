@@ -215,7 +215,7 @@ proptest! {
         after in proptest::collection::vec(0u16..80, 0..40),
     ) {
         let unique = |keys: Vec<u16>| {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             keys.into_iter().filter(|key| seen.insert(*key)).map(|key| format!("w{key}")).collect::<Vec<_>>()
         };
         let (before, after) = (unique(before), unique(after));
