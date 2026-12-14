@@ -2,11 +2,17 @@
 """Synthetic response streams for the eval client's readiness probes."""
 import io
 import queue
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from . import mcp
+if __package__:
+    from . import mcp
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import mcp
 
 
 class BrokenStream:
