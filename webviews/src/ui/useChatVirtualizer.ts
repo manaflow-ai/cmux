@@ -26,6 +26,10 @@ export type ChatVirtualizerOptions = {
   initialRect?: Rect;
   /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
   itemKeyVersion?: string | number;
+  /** Trailing inter-row gap (px) added to each item's body height; tracked separately so cached sizes stay accurate when zero-height dividers (DATE, SINCE_DIVIDER) are inserted, moved, or removed. */
+  getItemGap?: (index: number) => number;
+  /** Token whose identity changes whenever `getItemGap` may return different values. */
+  itemGapToken?: unknown;
   onProgrammaticWrite?: (landed: number) => void;
 };
 
@@ -261,10 +265,21 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   });
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
   const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
+  const estimateSize = options.getItemGap
+    ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
+    : options.estimateSize;
+  const measureElement = options.getItemGap
+    ? (element: Element, _entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
+        const body = options.measureElement(element);
+        const index = instance.indexFromElement(element);
+        const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
+        return body + gap;
+      }
+    : options.measureElement;
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
-    estimateSize: options.estimateSize,
+    estimateSize,
     getItemKey,
     // A size change above the offset is corrected by writing `scrollOffset + delta`, and `scrollOffset` is what the last
     // scroll event said. A wheel step moves `scrollTop` at once but its scroll event comes in the next frame, after
@@ -278,7 +293,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         queueMicrotask(() => (offsetReadRef.current = false));
         readOffsetIn(instance, readOffsetRef.current);
       }
-      return options.measureElement(element);
+      return measureElement(element, _entry, instance);
     },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
