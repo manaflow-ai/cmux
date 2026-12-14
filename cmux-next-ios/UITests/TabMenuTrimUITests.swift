@@ -100,8 +100,15 @@ final class TabMenuTrimUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Copy Link"].firstMatch.waitForExistence(timeout: 5), "\(a): the ≡ menu opened\n\(app.debugDescription)")
             pause(0.8)
             shot(app, "\(a)-1-browser-page-menu")
-            XCTAssertTrue(menuItem(app, Self.chiefRow).exists, "\(a) ≡ menu: no \(Self.chiefRow)")
             checkGone(app, "\(a) ≡ menu")
+            // The web page's ≡ is a short system menu: the tab's own rows are under More.
+            let more = menuItem(app, "More")
+            XCTAssertTrue(more.waitForExistence(timeout: 3), "\(a) ≡ menu: no More\n\(app.debugDescription)")
+            more.tap()
+            XCTAssertTrue(menuItem(app, Self.chiefRow).waitForExistence(timeout: 3), "\(a) ≡ menu's More: no \(Self.chiefRow)")
+            pause(0.6)
+            shot(app, "\(a)-1-browser-page-menu-more")
+            checkGone(app, "\(a) ≡ menu's More")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)).tap()
             pause(0.8)
         } else {
