@@ -18,6 +18,7 @@ impl Hub {
         turn: super::TurnInfo,
     ) -> Result<(), RpcError> {
         self.resume_before_turn();
+        self.warm_prompt_stops(session);
         let mut pending = session.auto_resume.lock();
         // Transfer replacement seals the old instance before staging its store. Reject before
         // installing a TurnInfo so a fired retry cannot start against the incoming journal.
