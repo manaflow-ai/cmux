@@ -571,8 +571,10 @@ async fn carry_dial(
 /// A new circuit stream for `dial`, from whichever daemon serves its socket now: the
 /// `_acpmux/remote.circuit` request, its one-line answer, then the stream's bytes.
 pub async fn circuit(dial: &Dial) -> Result<BufReader<UnixStream>, String> {
-    let conn =
-        UnixStream::connect(&dial.daemon).await.map_err(|e| format!("the daemon socket: {e}"))?;
+    let conn = tokio::time::timeout(CIRCUIT_WAIT, UnixStream::connect(&dial.daemon))
+        .await
+        .map_err(|_| "the daemon socket: no answer".to_string())?
+        .map_err(|e| format!("the daemon socket: {e}"))?;
     let mut conn = BufReader::new(conn);
     let request = serde_json::json!({
         "jsonrpc": "2.0",
