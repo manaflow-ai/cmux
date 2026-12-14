@@ -213,7 +213,6 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
   const holdMs = snapshotLoadHoldMs(doc);
-  const view = doc.defaultView;
   if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
     host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
     view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
