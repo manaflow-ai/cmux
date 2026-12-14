@@ -82,11 +82,21 @@ async function render(
   onChange: (id: string, edit: QueueEdit) => Promise<boolean>,
   onRemove: (id: string) => Promise<boolean>,
   entries: Parameters<typeof ComposerQueue>[0]["queue"] = queue,
+  options: { transcript?: boolean } = {},
 ) {
   const container = installDom();
   await act(async () => {
     root = createRoot(container);
-    root.render(<ComposerQueue queue={entries} chat="c" t={t} onChange={onChange} onRemove={onRemove} />);
+    root.render(
+      <ComposerQueue
+        queue={entries}
+        chat="c"
+        t={t}
+        onChange={onChange}
+        onRemove={onRemove}
+        transcriptTarget={options.transcript ? container : undefined}
+      />,
+    );
   });
   return container;
 }
@@ -245,6 +255,7 @@ test("a Steer whose answer was lost is not sent again as send_now", async () => 
   await act(async () => steer!.click());
   await settle();
   expect(edits).toEqual([{ op: "steer" }]);
+  expect(container.querySelector('[data-prompt-id="p-2"] .acpmux-queued-steer')?.dataset.pendingState).toBe("queued");
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
@@ -269,6 +280,62 @@ test("a successful Steer hides its action before the next queue snapshot", async
     await Promise.resolve();
   });
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual(["delete"]);
+});
+
+test("Stop & send keeps the queued prompt's normal UserBubble visible while the bridge is pending", async () => {
+  const calls: Array<[string, QueueEdit]> = [];
+  let resolve: ((ok: boolean) => void) | undefined;
+  const container = await render(
+    async (id, edit) => {
+      calls.push([id, edit]);
+      return new Promise<boolean>((done) => (resolve = done));
+    },
+    async () => true,
+    queue,
+    { transcript: true },
+  );
+  expect(container.querySelector('[data-queued-prompt-id="p-2"]')).not.toBeNull();
+  const send = container.querySelector<HTMLButtonElement>('[data-queued-prompt-id="p-2"] .cv-user__send-now')!;
+
+  await act(async () => send.click());
+
+  // The transcript row is published at click time, before the deferred queue_edit answer arrives.
+  expect(container.querySelector('[data-queued-prompt-id="p-2"]')).not.toBeNull();
+  // Stop & send is removed from the bubble immediately; a refusal below puts it back.
+  expect(container.querySelector('[data-queued-prompt-id="p-2"] .cv-user__send-now')).toBeNull();
+  expect(calls).toEqual([["p-2", { op: "steer" }]]);
+  resolve!(true);
+  await settle();
+});
+
+test("a definitive refusal rolls back the immediate presentation and releases the duplicate-click lock", async () => {
+  const edits: QueueEdit[] = [];
+  let resolve: ((ok: boolean) => void) | undefined;
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      return new Promise<boolean>((done) => (resolve = done));
+    },
+    async () => true,
+    queue,
+    { transcript: true },
+  );
+  const send = () => container.querySelector<HTMLButtonElement>('[data-queued-prompt-id="p-2"] .cv-user__send-now')!;
+
+  await act(async () => send().click());
+  expect(container.querySelector('[data-queued-prompt-id="p-2"] .cv-user__send-now')).toBeNull();
+
+  await act(async () => {
+    resolve!(false);
+    await Promise.resolve();
+  });
+  await settle();
+  expect(send().dataset.pendingState).toBe("queued");
+  expect(send().disabled).toBe(false);
+
+  // The definitive refusal makes this a new attempt; a second click is accepted once the first lock is released.
+  await act(async () => send().click());
+  expect(edits).toEqual([{ op: "steer" }, { op: "steer" }]);
 });
 
 test("the right-click menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
@@ -1799,14 +1866,12 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
 
   await act(async () => stopBtn()!.click());
   expect(calls).toBe(1);
-  expect(stopBtn()!.disabled).toBe(true);
-  expect(stopBtn()!.dataset.pendingState).toBe("sending");
-  expect(stopBtn()!.getAttribute("aria-busy")).toBe("true");
+  expect(stopBtn()).toBeNull();
   expect(editBtn()!.disabled).toBe(true);
   expect(delBtn()!.disabled).toBe(true);
 
-  // Clicking again while in flight does not double-send.
-  await act(async () => stopBtn()!.click());
+  // The action is gone while in flight, so a second click cannot double-send.
+  expect(stopBtn()).toBeNull();
   expect(calls).toBe(1);
 
   // Refusal re-enables immediately so the user can retry.
@@ -1814,6 +1879,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
     resolveEdit!(false);
     await Promise.resolve();
   });
+  expect(stopBtn()).not.toBeNull();
   expect(stopBtn()!.disabled).toBe(false);
   expect(stopBtn()!.dataset.pendingState).toBe("queued");
   expect(editBtn()!.disabled).toBe(false);
@@ -1821,6 +1887,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
   // Acceptance hides Stop & send immediately.
   await act(async () => stopBtn()!.click());
   expect(calls).toBe(2);
+  expect(stopBtn()).toBeNull();
   await act(async () => {
     resolveEdit!(true);
     await Promise.resolve();

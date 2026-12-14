@@ -971,18 +971,30 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
+      // Mark the prompt as accepted for presentation before the bridge answers. The bubble is already
+      // the normal transcript UserBubble (including its attachments); this state prevents a second
+      // gesture while Stop & send interrupts and lets a refusal put the action back without a flicker.
       if (entry.next || isSentNow(entry.id) || sendingNowRef.current.has(entry.id)) return;
       const nextSending = new Set(sendingNowRef.current);
       nextSending.add(entry.id);
       sendingNowRef.current = nextSending;
       setSendingNow(nextSending);
+      setSentNow((current) => new Set(current).add(entry.id));
+      const rollbackPresentation = () => {
+        if (!mounted.current) return;
+        setSentNow((current) => {
+          if (!current.has(entry.id)) return current;
+          const next = new Set(current);
+          next.delete(entry.id);
+          return next;
+        });
+      };
       void onChange(entry.id, { op: "steer" })
         .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
         .then((ok) => {
-          if (!ok || !mounted.current) return;
-          setSentNow((current) => new Set(current).add(entry.id));
+          if (!ok) rollbackPresentation();
         })
-        .catch(() => undefined)
+        .catch(() => rollbackPresentation())
         .finally(() => {
           if (!mounted.current) return;
           setSendingNow((current) => {
@@ -994,7 +1006,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           });
         });
     });
-  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !isSentNow(entry.id));
+  // Keep the accepted presentation visible while its bridge call is in flight. In the transcript,
+  // the optimistic sentNow state removes Stop & send immediately; the standalone queue keeps its
+  // disabled action mounted for the existing retry/acknowledgement affordance. The sendingNow lock
+  // still suppresses duplicate clicks from keyboard and queue action paths until the bridge answers.
+  const canSendNow = (entry: QueuedEntry) =>
+    Boolean(
+      sendNow && !entry.next && !entry.held && (!isSentNow(entry.id) || (!inTranscript && sendingNow.has(entry.id))),
+    );
   queueActions.current = {
     stopAndSend: () => {
       if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current, document))
