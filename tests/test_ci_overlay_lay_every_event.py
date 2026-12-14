@@ -37,8 +37,7 @@ def lay_destination(step: dict) -> str | None:
     """The path a lay step writes, or None when the step is not a lay."""
     uses = str(step.get("uses", ""))
     with_args = step.get("with") or {}
-    if step.get("name") == LAY or (uses.startswith("actions/download-artifact@") and
-                                   isinstance(with_args, dict) and with_args.get("pattern") == "ci-infra-overlay-*"):
+    if step.get("name") == LAY or uses.split("@")[0].endswith(".github/actions/ci-infra-lay"):
         return str(with_args.get("path", "")).rstrip("/") if isinstance(with_args, dict) else ""
     return None
 
@@ -109,9 +108,8 @@ jobs:
       - uses: actions/checkout@abc
       - name: "{LAY}"
         if: "github.event_name == 'pull_request' && vars.X != '0'"
-        uses: actions/download-artifact@x
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
           path: scripts/ci
       - name: Install headless engines
         if: steps.receipt.outputs.hit != 'true'

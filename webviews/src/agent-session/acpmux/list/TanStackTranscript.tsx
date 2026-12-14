@@ -91,6 +91,8 @@ import { installWheelGlide } from "../wheelGlide";
 import { installDockWheelHold, installWheelPassThrough, wheelPixels } from "../wheelPassThrough";
 import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
+import { useTranscriptView } from "../conversation/transcriptView";
+import { viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
 import { ReservePlanner } from "./reservePlanner";
@@ -164,6 +166,9 @@ const OWN_WRITE_MS = MOTION_MS.large;
 /// Brief settle window after landing an `openAt` anchor with `offset > 0` so first measurement of
 /// a tall row keeps the row's top at `openAt.offset` instead of anchoring its bottom (cancelled on input).
 const OPEN_AT_SETTLE_MS = MOTION_MS.large;
+/// How long a reopened chat waits, drawn out of sight, for the page holding its kept place (`openAt`
+/// with a `seq` whose row is not among the rows yet) before it opens at its newest message instead.
+const OPEN_AT_WAIT_MS = 1_500;
 /// Window during a pane/window resize while re-measure passes settle around the saved reading anchor.
 const RESIZE_SETTLE_MS = MOTION_MS.large;
 const sendClockMs = (node: HTMLElement) => cssTimeMs(motionToken(node, "--agent-motion-send")) ?? MOTION_SEND_MS;
@@ -504,6 +509,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     loadThrough,
     loadPromptIndex,
     loadTurnPreview,
+    openAround,
     openAt,
     onAnchor,
     onFollowingAnchor,
@@ -621,6 +627,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const openAtSettleUntilRef = useRef(0);
   const readerActedRef = useRef(false);
   const appliedOpenAtRef = useRef<{ sessionId: string | undefined; rowId: string; offset: number } | null>(null);
+  // The kept place a reopen waits for (`awaitsOpenAt`); `done` once its read failed or ran out.
+  const openAtWaitRef = useRef<{ sessionId: string | undefined; rowId: string; until: number; done: boolean } | null>(
+    null,
+  );
+  const [openAtWaitTick, setOpenAtWaitTick] = useState(0);
+  // The read a kept place waits on, without placing again on each render's new callback.
+  const openAroundRef = useRef(openAround);
+  useLayoutEffect(() => {
+    openAroundRef.current = openAround;
+  });
   const glideTokenRef = useRef(0);
   const cancelResizeRestore = useCallback(() => {
     resizingUntilRef.current = 0;
@@ -714,15 +730,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const [refinedSession, setRefinedSession] = useState<string | undefined | typeof UNPOSITIONED>(UNPOSITIONED);
   const roughAbove = !openAt && refinedSession !== sessionId ? ROUGH_ABOVE_PX : undefined;
   const [estimator] = useState(() => new ListEstimator());
+  // The view its rows open by (Normal, Thinking, Verbose): the estimate opens what they open.
+  const view = useTranscriptView(viewChat(sessionId));
   const estimate = useMemo(
     () =>
       estimator.estimate(
         rows,
         rowWidth,
-        { registry, sessionId, look: chatLook, attachments: attachmentView },
+        { registry, sessionId, look: chatLook, attachments: attachmentView, view },
         roughAbove,
       ),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, roughAbove],
+    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, view, roughAbove],
   );
   useEffect(() => {
     if (!estimate.rough) return;
@@ -731,6 +749,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // Only switch off rough offscreen estimates while still following at the tail; if the reader
       // already scrolled up, keep estimates steady so unmeasured rows above the viewport never jump.
       timer = setTimeout(() => {
+        // The scroll-up bench reads each refine (`__cmuxRefineTrace`) and whether it was skipped.
+        (globalThis as { __cmuxRefineTrace?: { at: number; following: boolean }[] }).__cmuxRefineTrace?.push({
+          at: performance.now(),
+          following: followingRef.current,
+        });
         if (followingRef.current) setRefinedSession(sessionId);
       }, 0);
     });
@@ -987,6 +1010,43 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     boxHeightRef.current = box.height;
   });
 
+  const captureReadingAnchorFromLayout = useCallback(
+    (scrollTop: number) => {
+      const curRows = rowsRef.current;
+      if (curRows.length === 0) return null;
+      const placed = placedLayoutRef.current;
+      const { geometry } = placed;
+      if (geometry.count > 0) {
+        const lift = subpixelLiftRef.current;
+        // Row DOM rect top relative to scrollerRect.top is:
+        //   (topInset + THREAD_TOP + lift + geometry.topAt(i)) - scrollTop.
+        // Find the first row whose bottom crosses `topInset + 1` in O(log N) with zero DOM reads
+        // so 120Hz scroll events never trigger forced synchronous layout after paintSoftEdges.
+        const targetOffset = scrollTop - THREAD_TOP - lift;
+        let idx = Math.max(0, Math.min(curRows.length - 1, geometry.upperBoundTop(Math.max(0, targetOffset)) - 1));
+        while (idx < curRows.length - 1 && geometry.topAt(idx) + geometry.heightAt(idx) <= targetOffset + 1) {
+          idx += 1;
+        }
+        const row = curRows[idx];
+        if (row) {
+          return {
+            sessionId: lastSessionRef.current,
+            rowId: row.id,
+            screenY: topInset + THREAD_TOP + lift + geometry.topAt(idx) - scrollTop,
+          };
+        }
+      }
+      const anchor = restingAnchor(scrollTop, false, placed, curRows);
+      if (!anchor) return null;
+      return {
+        sessionId: lastSessionRef.current,
+        rowId: anchor.rowId,
+        screenY: topInset + THREAD_TOP + subpixelLiftRef.current - anchor.offset,
+      };
+    },
+    [topInset],
+  );
+
   const captureReadingAnchor = useCallback(
     (el: HTMLDivElement) => {
       const curRows = rowsRef.current;
@@ -1004,15 +1064,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           }
         }
       }
-      const anchor = restingAnchor(el.scrollTop, false, placedLayoutRef.current, curRows);
-      if (!anchor) return null;
-      return {
-        sessionId: lastSessionRef.current,
-        rowId: anchor.rowId,
-        screenY: topInset + THREAD_TOP + subpixelLiftRef.current - anchor.offset,
-      };
+      return captureReadingAnchorFromLayout(el.scrollTop);
     },
-    [topInset],
+    [topInset, captureReadingAnchorFromLayout],
   );
 
   const restoreReadingAnchor = useCallback(
@@ -1543,6 +1597,41 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return true;
     };
 
+    // A kept place whose row is not among the rows yet (a reopen far above the newest page): the page
+    // around its record is read first (`openAround`) and the rows stay out of sight (`pendingScroll`)
+    // until it lands, so the chat opens at the place in one frame, never at its end and then scrolled
+    // up to it (Leo, 2026-12-10: "going back to a chat it loads and scrolls up rapidly to get back to
+    // where it was"). Bounded by OPEN_AT_WAIT_MS, then it opens at its end as before.
+    const awaitsOpenAt = (anchor: ScrollAnchor): boolean => {
+      const read = openAroundRef.current;
+      if (anchor.seq === undefined || !read) return false;
+      const wait = openAtWaitRef.current;
+      if (wait && wait.sessionId === sessionId && wait.rowId === anchor.rowId)
+        return !wait.done && performance.now() < wait.until;
+      const next = { sessionId, rowId: anchor.rowId, until: performance.now() + OPEN_AT_WAIT_MS, done: false };
+      openAtWaitRef.current = next;
+      const end = () => {
+        if (openAtWaitRef.current !== next || next.done) return;
+        next.done = true;
+        setOpenAtWaitTick((tick) => tick + 1);
+      };
+      // timeout: a read slower than the bound opens the chat at its end; a landed one never waits for it.
+      setTimeout(end, OPEN_AT_WAIT_MS);
+      // A read that holds the record brings the rows, which place the chat; one that cannot ends the wait.
+      void read(anchor.seq).then((held) => {
+        if (!held) end();
+      }, end);
+      return true;
+    };
+    if (
+      positionedSessionRef.current !== sessionId &&
+      openAt &&
+      !readerActedRef.current &&
+      rowIndexOf(rows, openAt.rowId) === undefined &&
+      awaitsOpenAt(openAt)
+    )
+      return;
+
     if (positionedSessionRef.current === sessionId) {
       const applied = appliedOpenAtRef.current;
       if (
@@ -1604,6 +1693,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     topInset,
     layoutReadyTick,
     openAt,
+    openAtWaitTick,
     reservePlanner,
     virtualApi,
     writeProgrammaticScrollTop,
@@ -1977,21 +2067,27 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [canLoadNewer, pinToLatest]);
 
   // Proactive newer-history prefetch when scrolling downward in a historical window.
-  const maybeFetchNewer = useCallback(() => {
-    const el = scroller.current;
-    if (!el || pendingScrollRef.current) return;
-    if (!canLoadNewer || !onLoadNewer || newerAskInFlightRef.current || scrollIntentDirRef.current !== "down") return;
-    const viewH = el.clientHeight;
-    const threshold = Math.max(viewH * NEWER_PREFETCH_VIEWPORTS, NEWER_PREFETCH_MIN_PX);
-    const distEnd = Math.max(0, el.scrollHeight - newerRoomPx - el.clientHeight - el.scrollTop);
-    if (distEnd < threshold) {
-      const token = ++newerAskTokenRef.current;
-      newerAskInFlightRef.current = true;
-      void Promise.resolve(onLoadNewer()).finally(() => {
-        if (newerAskTokenRef.current === token) newerAskInFlightRef.current = false;
-      });
-    }
-  }, [canLoadNewer, onLoadNewer, newerRoomPx]);
+  // Accepts already-measured scroll geometry so scroll handlers avoid post-write layout reads.
+  const maybeFetchNewer = useCallback(
+    (measured?: { top: number; viewH: number; maxTop: number }) => {
+      const el = scroller.current;
+      if (!el || pendingScrollRef.current) return;
+      if (!canLoadNewer || !onLoadNewer || newerAskInFlightRef.current || scrollIntentDirRef.current !== "down") return;
+      const viewH = measured ? measured.viewH : el.clientHeight;
+      const threshold = Math.max(viewH * NEWER_PREFETCH_VIEWPORTS, NEWER_PREFETCH_MIN_PX);
+      const distEnd = measured
+        ? Math.max(0, measured.maxTop - newerRoomPx - measured.top)
+        : Math.max(0, el.scrollHeight - newerRoomPx - el.clientHeight - el.scrollTop);
+      if (distEnd < threshold) {
+        const token = ++newerAskTokenRef.current;
+        newerAskInFlightRef.current = true;
+        void Promise.resolve(onLoadNewer()).finally(() => {
+          if (newerAskTokenRef.current === token) newerAskInFlightRef.current = false;
+        });
+      }
+    },
+    [canLoadNewer, onLoadNewer, newerRoomPx],
+  );
 
   // Check edges after rows or height changes (e.g., short initial page or after a page lands).
   useEffect(() => {
@@ -2146,14 +2242,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         updateFollowing(false, true);
       }
-      // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the new anchor.
+      // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the
+      // new anchor purely from placedLayout geometry (zero DOM reads / zero FSL at 120Hz).
       if (
         readerMoved &&
         !followingRef.current &&
         (!resizing || (!boxResizedNow && domBelow > 1 && Math.abs(delta) > 0.5))
       ) {
         cancelResizeRestore();
-        readingAnchorRef.current = captureReadingAnchor(el);
+        readingAnchorRef.current = captureReadingAnchorFromLayout(top);
       }
 
       // Once Jump to latest appears, keep it shown until the reader reaches the latest message.
@@ -2172,7 +2269,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (readerMoved) {
         checkOlder(true, clampedOlder || delta < -0.5);
         if (clampedNewer) scrollIntentDirRef.current = "down";
-        maybeFetchNewer();
+        maybeFetchNewer({ top, viewH, maxTop: domMaxTop });
       }
 
       if (readerMoved && onAnchor) {
@@ -2191,7 +2288,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       clearClampRetry,
       cancelResizeRestore,
       updateFollowing,
-      captureReadingAnchor,
+      captureReadingAnchorFromLayout,
       virtualApi,
       reservePlanner,
       writeProgrammaticScrollTop,
@@ -2673,20 +2770,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     placedLayout,
   ]);
 
-  const mountedWindow = useMemo(
-    () =>
-      mountedRanges.length > 0
-        ? { first: mountedRanges[0]!.first, last: mountedRanges[mountedRanges.length - 1]!.last }
-        : { first: 0, last: 0 },
-    [mountedRanges],
-  );
+  const mountedFirst = mountedRanges.length > 0 ? mountedRanges[0]!.first : 0;
+  const mountedLast = mountedRanges.length > 0 ? mountedRanges[mountedRanges.length - 1]!.last : 0;
+  const mountedWindow = useMemo(() => ({ first: mountedFirst, last: mountedLast }), [mountedFirst, mountedLast]);
+  const jumpToLatestUnfocused = useCallback(() => jumpToLatest(false), [jumpToLatest]);
 
   // Shared keyboard navigation, range selection, and Cmd-C copy (`useListKeys`).
   const keys = useListKeys(adapter, {
     rows,
     sessionId,
     window: mountedWindow,
-    toLatest: () => jumpToLatest(false),
+    toLatest: jumpToLatestUnfocused,
   });
 
   // Shared Find in Chat & explicit row reveal (`useListFind`, `useListReveal`).
@@ -2819,7 +2913,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     sinceRow: since.sinceRow,
     latestShown,
     sends,
-    toLatest: () => jumpToLatest(false),
+    toLatest: jumpToLatestUnfocused,
     left: leaveFind,
   });
 
@@ -3001,6 +3095,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const height = box.height;
   const dockSpace = stack.space;
   const restingSpace = useRestingDock(height, sessionId, dock, dockSpace);
+  const railBox = useMemo(
+    () => ({
+      height: height - topInset,
+      foot: height - topInset - (restingSpace || dockSpace),
+      live: height - topInset - dockSpace,
+    }),
+    [height, topInset, restingSpace, dockSpace],
+  );
 
   // The turn that just ended folds from the rows drawn then to the rows this commit placed.
   useLayoutEffect(() => {
@@ -3035,7 +3137,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         onAnchor={onAnchor}
         t={t}
         onScroll={handleScroll}
-        onWheel={NOOP}
         pendingScroll={pendingScroll}
         renderScroll={renderScroll}
         origin={0}
@@ -3064,11 +3165,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         loadTurnPreview={loadTurnPreview}
         sessionId={sessionId}
         room={baseBottomPadding}
-        railBox={{
-          height: height - topInset,
-          foot: height - topInset - (restingSpace || dockSpace),
-          live: height - topInset - dockSpace,
-        }}
+        railBox={railBox}
         paneWidth={box.paneWidth}
         width={box.width}
         minimapPlaced={minimapPlaced}

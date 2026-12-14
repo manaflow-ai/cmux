@@ -623,9 +623,9 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.11 is pinned from release cmux-rd-v0.2.11 (#67155's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.12 is pinned from release cmux-rd-v0.2.12 (#82836's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.11"), sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171", size: 13362670 });
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.12"), sha256: "4659c52da3e503980222c477a3cbbd3f13946a1c5e950baff35a1ea3e0e9b80a", size: 16202594 });
     expect(pinned.pendingRelease).toBeUndefined();
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
