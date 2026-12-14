@@ -404,6 +404,15 @@ impl<W> KeepOpen<W> {
     fn moved(&self) -> bool {
         self.movable.as_ref().is_some_and(|m| m.moved.load(Ordering::SeqCst))
     }
+
+    /// The write half itself, which this wrapper then neither writes nor shuts down: a held
+    /// pipe's connection taken whole to the pipe host (`server/stream.rs`). None once it moved.
+    pub(crate) fn into_inner(mut self) -> Option<W> {
+        if self.moved() {
+            return None;
+        }
+        self.inner.take()
+    }
 }
 
 impl<W> Drop for KeepOpen<W> {
