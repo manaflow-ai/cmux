@@ -109,6 +109,19 @@ class ReceiptTests(unittest.TestCase):
         self.receipt["cases"]["child_crash"]["readback"]["after"]["child"]["instance_id"] = "replacement"
         self.assertIn("child_crash: child identity or commit changed", self.errors())
 
+
+    def test_detach_requires_distinct_process_generations(self):
+        readback = self.receipt["cases"]["detach_reattach"]["readback"]
+        for phase in ("before", "after"):
+            readback[phase]["child"]["generation"] = readback[phase]["parent"]["generation"]
+        self.assertIn("detach_reattach: before roles share a generation", self.errors())
+        self.assertIn("detach_reattach: after roles share a generation", self.errors())
+
+    def test_crash_cannot_recover_into_parent_process(self):
+        after = self.receipt["cases"]["child_crash"]["readback"]["after"]
+        after["child"]["generation"] = after["parent"]["generation"]
+        self.assertIn("child_crash: after roles share a generation", self.errors())
+
     def test_parent_must_stay_running(self):
         self.receipt["cases"]["child_crash"]["readback"]["after"]["parent"]["generation"] = "p2"
         self.assertIn("child_crash: parent identity changed", self.errors())
