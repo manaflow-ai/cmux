@@ -27,6 +27,9 @@ Each attempt is one fresh session (new keys, new link). Per attempt it records:
   connect_ms      answer handed to the viewer -> host prints {"connected":true}
   first_frame_ms  the viewer's own clock: answer read -> first decoded marker
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
+  g2g_samples_ms  individual shown key-to-marker durations when the viewer reports complete samples
+  input_sent      total sampled inputs (shown and lost)
+  g2g_with_lost_ms  viewer latency distribution including lost inputs at its reported wait bound
   frames_per_s, mbit_per_s
   stalls_ms       with --blip-at: 100 % loss both ways for the selected drop duration, then the time from
                   the first lost key press to the next one that showed
@@ -245,6 +248,39 @@ def recovered_after_switch(switch_ns, sample_times, host_ended):
     if switch_ns is None or host_ended:
         return False
     return any(s.get("sent_ns", 0) > switch_ns and s.get("decoded_ns") for s in sample_times or [])
+
+
+def input_latencies_ms(report):
+    """Keep durations on the viewer's clock, without retaining its raw timestamps."""
+    stats = report.get("g2g_ms") or {}
+    samples = report.get("sample_times")
+    if not isinstance(samples, list) or len(samples) != stats.get("n", 0):
+        return None
+    if not samples:
+        sent, lost = report.get("input_sent"), report.get("lost")
+        if type(sent) is not int or type(lost) is not int or sent <= 0 or sent != lost:
+            return None
+    durations = []
+    for sample in samples:
+        if not isinstance(sample, dict):
+            return None
+        sent, decoded = sample.get("sent_ns"), sample.get("decoded_ns")
+        if type(sent) is not int or type(decoded) is not int or not 0 <= sent <= decoded:
+            return None
+        durations.append((decoded - sent) / 1e6)
+    return durations
+
+
+def retain_input_evidence(rec, report):
+    """Preserve delivered durations and the viewer's loss accounting."""
+    rec["g2g_ms"] = report.get("g2g_ms")
+    rec["lost"] = report.get("lost")
+    for key in ("input_sent", "g2g_with_lost_ms"):
+        if key in report:
+            rec[key] = report[key]
+    durations = input_latencies_ms(report)
+    if durations is not None:
+        rec["g2g_samples_ms"] = durations
 
 
 def row_name(row):
@@ -468,8 +504,7 @@ def attempt(args, n, drop_s=None):
         rep = rec.get("report")
         if rep:
             rec["first_frame_ms"] = rep.get("first_frame_ms")
-            rec["g2g_ms"] = rep.get("g2g_ms")
-            rec["lost"] = rep.get("lost")
+            retain_input_evidence(rec, rep)
             rec["stalls_ms"] = rep.get("stalls_ms")
             if switch:
                 rec["recovered_after_drop"] = recovered_after_switch(
