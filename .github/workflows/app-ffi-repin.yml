@@ -19,9 +19,8 @@ on:
   # No schedule: a scheduled run starts from the default branch (main), where
   # neither this job's ref check nor the ffi-release environment admits it.
   # A merge with an App token or a person's token starts this workflow by its
-  # push. A merge with the job's GITHUB_TOKEN starts no push workflow, so the
-  # batch lander dispatches this one after it lands (scripts/ci/next_batch.py
-  # after_landing); with nothing newer published the run changes nothing.
+  # push. A merge with the job's GITHUB_TOKEN starts no push workflow; dispatch
+  # this one by hand then. With nothing newer published the run changes nothing.
   workflow_dispatch:
 
 permissions: {}

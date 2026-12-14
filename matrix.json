@@ -39,7 +39,8 @@
     "suite": "ios",
     "test": "cellNetworkFlaps",
     "asserts": "path change reconnects <= 2 s; no path change p50 and p95 below the old backoff's, worst <= 30 s; every flap reconnects",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -138,7 +139,8 @@
     "suite": "rust",
     "test": "a_phone_link_holds_60s_on_a_flapping_direct_path_with_slow_turn",
     "asserts": "0 link closes, 0 redials, every echoed frame back, 0 REKEY_TIMEOUT or CONNECTION_EXPIRED",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -204,7 +206,8 @@
     "suite": "rust",
     "test": "with_no_internet_the_hub_is_the_whole_dial",
     "asserts": "link up over the Mac's LAN hub, no signaling; data echoed",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -215,7 +218,8 @@
     "suite": "rust",
     "test": "the_hub_wins_against_a_hung_worker",
     "asserts": "hub link < 2 s; data echoed",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -226,7 +230,8 @@
     "suite": "rust",
     "test": "a_stale_local_ad_does_not_delay_the_service_dial",
     "asserts": "service link within 500 ms of the no-ad dial",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -237,7 +242,8 @@
     "suite": "rust",
     "test": "a_network_change_forgets_the_local_ads",
     "asserts": "the old network's ads are forgotten",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -248,7 +254,8 @@
     "suite": "rust",
     "test": "the_losing_service_dial_leaves_the_pool_sound",
     "asserts": "next dial reuses the loser's socket, fetches ICE, echoes",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -270,7 +277,8 @@
     "suite": "ios",
     "test": "resumeRedialsAtOnceBesideTheStaleLink",
     "asserts": "redial at once, no probe first",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -581,7 +589,8 @@
     "suite": "ios",
     "test": "aPrimaryScreenSessionNeverResizesTheMac",
     "asserts": "0 Mac PTY resizes; 0 frames at a width other than the phone's; no re-layout after an app switch, lock, keyboard or tab switch",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   },
@@ -592,7 +601,8 @@
     "suite": "ios",
     "test": "aMacPaneNarrowerThanThePhoneIsShownAtThePhonesWidth",
     "asserts": "every grid the page gets is the phone's width, never the pane's 39; 0 Mac PTY resizes",
-    "gate": true,
+    "gate": false,
+    "held": "its test went back to 11-22 with the iPhone code (#73277); its replay brings the test back and sets gate to true again",
     "status": "not run",
     "numbers": ""
   }

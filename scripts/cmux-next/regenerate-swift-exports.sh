@@ -3,14 +3,13 @@
 # CMUX_UPDATE_*: the action contracts, links, daemon capabilities, settings
 # schema and MDM manifests, plus the CI target graph when the tree has one,
 # then the docs reference data that follows the action catalog and the schema.
-# Needs a Mac with the package toolchain. scripts/ci/next_batch.py runs it on
-# a batch stack that kept one side of a conflicted export.
+# Needs a Mac with the package toolchain.
 set -euo pipefail
 # cmux-ci-warm-contract: swiftpm-v1
 
 root="$(git rev-parse --show-toplevel)"
-# cmux-next-batch.yml runs this copy from a sparse checkout of the workflow's ref: the
-# library then comes from the stack being built.
+# A caller may run this copy from a sparse checkout of the workflow's ref: the
+# library then comes from the tree being built.
 warm_lib="$(dirname "${BASH_SOURCE[0]}")/lib/warm-swiftpm.sh"
 [[ -f "$warm_lib" ]] || warm_lib="$root/scripts/cmux-next/lib/warm-swiftpm.sh"
 # shellcheck source=scripts/cmux-next/lib/warm-swiftpm.sh

@@ -336,14 +336,6 @@
       "class": "apple-app-build",
       "placement_followup": "CI v2 step 9 (#75263): attempt 1 asks the CI controller for cmux-mac + cmux-gui-ready; a rerun falls back to vars.CI_SIDE_LANE_RUNNER, the pool picker is gone."
     },
-    "cmux-next-batch.yml#build": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-batch.yml#regen": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-car-guards.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
