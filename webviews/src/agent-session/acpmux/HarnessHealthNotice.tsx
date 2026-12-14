@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CloudSignIn } from "./conversation/CloudSignIn";
 import { ErrorDetails } from "./conversation/ErrorDetails";
@@ -205,7 +206,7 @@ function HarnessHealthNoticeView({
     buttons = signIn ? (
       <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} />
     ) : (
-      <button type="button" data-notice-action="login" onClick={() => run(signedOut!)}>
+      <button type="button" data-notice-action="login" onClick={() => open(loginTerminal(signedOut!, cwd))}>
         {t("auth.fix.signInTo", { name })}
       </button>
     );
