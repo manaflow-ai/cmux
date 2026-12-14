@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49194895563",
+  "recorded_at": "2026-12-14T02:09:18Z",
+  "reason": "cmux-tui 5d383d247def changes the image's cmux-tui (pinned 9a386f22ed1b)",
+  "dry_run": false,
+  "cmux_tui": "5d383d247def31e2cec04ff584137591b683f13c",
+  "fixes": [
+    {
+      "sha": "2370044890f85b51ebeb246fba4f2e82ae1df7d3",
+      "mergedAt": "2026-12-13T17:14:22-08:00",
+      "subject": "cmux-wg: repair on a full link no longer costs the bulk two thirds of it; repair turns are logged (#82169)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T02:09:18Z",
+    "snapshot_id": "sh-ea795b552d434d8288001ebb3242204d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49194895563): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8f41579e918145d7070eb2e289a3be4fd32852e3",
+    "image": "cloud-native-auto-5d383d24-49194895563-1",
+    "revision": "ci-49194895563-1",
+    "at": "2026-12-14T02:09:18Z"
+  },
+  "rolled_back": false
+}
