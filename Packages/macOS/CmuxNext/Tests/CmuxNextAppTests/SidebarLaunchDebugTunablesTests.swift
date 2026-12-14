@@ -72,6 +72,35 @@ struct SidebarLaunchDebugTunablesTests {
                 "a late tunable load mutated observers after the first frame")
     }
 
+    @Test func prepareLaunchActivatesSavedTunablesBeforeServicesConstruct() throws {
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: "prepare-launch-tunables-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let payload = """
+        {
+          "version": 1,
+          "values": {
+            "sidebar.workspacesAsTabs": true,
+            "sidebar.groupByStatus": true,
+            "sidebar.rowTitle": "focusedTab"
+          }
+        }
+        """
+        let store = TunableStore()
+        let read = TunableStore.LaunchRead(fileURL: file, data: Data(payload.utf8))
+        let launch = AppEnvironment.current([:]).launch
+
+        let preparedURL = DebugSettingsService.prepareLaunch(
+            launch: launch, preloaded: read, store: store, devTools: true, applyProcessSideEffects: false
+        )
+
+        #expect(preparedURL == file)
+        #expect(store.isActive)
+        #expect(SidebarTunables.workspacesAsTabs.value(in: store) == true)
+        #expect(SidebarTunables.groupByStatus.value(in: store) == true)
+        #expect(SidebarTunables.rowTitle.value(in: store) == .focusedTab)
+    }
+
     @Test func followTopItemsWritesNavItemsSynchronouslyBeforeFirstFrame() {
         let previousNav = DesignSettings.shared.sidebarSections.nav
         DesignSettings.shared.sidebarSections.nav = [SidebarNavRow(action: "newSurface", title: "New Terminal")]
