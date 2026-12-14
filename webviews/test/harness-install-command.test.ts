@@ -135,7 +135,8 @@ const vendorScripts = ["claude", "codex", "opencode", "antigravity", "grok", "ki
 test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
   for (const [id, packages] of [
     ["pi", "@earendil-works/pi-coding-agent pi-acp"],
-    ["deepseek", "@deepseek-ai/dsh"],
+    // Every dsh release is a prerelease: only its dist-tag names one (`@deepseek-ai/dsh@*` matches none).
+    ["deepseek", "@deepseek-ai/dsh@latest"],
     ["github-copilot-cli", "@github/copilot"],
   ] as const) {
     expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
@@ -270,4 +271,54 @@ test("a Node archive that does not match nodejs.org's checksum is never unpacked
   expect(result.code).toBe(1);
   expect(result.output).toContain("did not match its checksum");
   expect(result.log.filter((line) => line.startsWith("npm "))).toEqual([]);
+});
+
+/// The DeepSeek install on a Mac whose npm and Node exist: `fits` says whether that Node meets dsh's
+/// `engines.node`. cmux's own Node (an earlier nodejs.org fetch, ~/.local/share/cmux-node) is there
+/// too. Each npm logs which Node's it is; every `dsh` prints the `node` its `env node` would start.
+function deepseekOnNode(fits: boolean): { code: number; log: string[]; launched: string } {
+  const dir = mkdtempSync(join(tmpdir(), "harness-dsh-"));
+  dirs.push(dir);
+  const log = join(dir, "log");
+  writeFileSync(log, "");
+  const home = join(dir, "home");
+  const write = (path: string, body: string) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+  };
+  const npm = (who: string, prefix: string) =>
+    `case "$1" in prefix) echo "${prefix}";; root) echo "${prefix}/lib/node_modules";; view) echo "^24.22.3 || >=26.13.1";; *) echo "${who} npm $*" >> "${log}";; esac`;
+  const dsh = `[ "$1" = --version ] && exit 0; command -v node`;
+  const system = join(dir, "system");
+  write(join(system, "npm"), npm("system", system));
+  // The semver check (`node -e ...`): this Node meets the range only when `fits`.
+  write(join(system, "node"), `exit ${fits ? 0 : 1}`);
+  write(join(system, "bin/dsh"), dsh);
+  const own = join(home, ".local/share/cmux-node/current");
+  write(join(own, "bin/npm"), npm("cmux", own));
+  write(join(own, "bin/node"), "exit 0");
+  write(join(own, "bin/dsh"), dsh);
+  const env = { PATH: `${system}:/usr/bin:/bin`, HOME: home, TMPDIR: dir };
+  const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.deepseek!], { env });
+  // acpmux starts ~/.local/bin/dsh with the system Node first on PATH.
+  const launcher = join(home, ".local/bin/dsh");
+  const launched = Bun.spawnSync(["/bin/sh", "-c", `"${launcher}" --profile acp`], { env }).stdout.toString().trim();
+  return { code: result.exitCode, log: readFileSync(log, "utf8").trim().split("\n").filter(Boolean), launched };
+}
+
+// The person's Mac, 2026-12-14: Homebrew Node 26.9.0 while dsh 0.3.0-rc.2 needs ^24.22.3 || >=26.13.1,
+// so npm found no release it would install (ETARGET). cmux's own Node, which meets it, installs and
+// runs dsh instead, and the launcher acpmux finds starts it on that Node.
+test("DeepSeek on a Node older than dsh needs installs and runs dsh with cmux's own Node", () => {
+  const result = deepseekOnNode(false);
+  expect(result.code).toBe(0);
+  expect(result.log).toEqual(["cmux npm install -g --engine-strict @deepseek-ai/dsh@latest"]);
+  expect(result.launched).toEndWith(".local/share/cmux-node/current/bin/node");
+});
+
+test("DeepSeek on a Node that meets dsh's range installs with that npm", () => {
+  const result = deepseekOnNode(true);
+  expect(result.code).toBe(0);
+  expect(result.log).toEqual(["system npm install -g --engine-strict @deepseek-ai/dsh@latest"]);
 });
