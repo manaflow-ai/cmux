@@ -68,11 +68,18 @@ th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-
 """
 
 
-def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
+def render(out_dir: str, title: str = "cmux Computer Use evals", run_ids: list[str] | None = None) -> str:
     rows = _load(os.path.join(out_dir, "results.jsonl"))
-    tool = _load(os.path.join(out_dir, "tool-tier.jsonl"))
+    # --runs selects agent runs. Tool-tier receipts have a separate scope.
+    tool = [] if run_ids else _load(os.path.join(out_dir, "tool-tier.jsonl"))
+    if run_ids:
+        selected = set(run_ids)
+        rows = [r for r in rows if r.get("run_id") in selected]
     parts = [f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              f"<title>CU eval report</title><style>{CSS}</style></head><body><h1>{html.escape(title)}</h1>"]
+    if run_ids:
+        parts.append(f"<p class=mut>Selected agent runs: {html.escape(', '.join(run_ids))}. "
+                     "Tool tier omitted for this agent-run selection.</p>")
     if rows:
         meta = sorted({(r["agent"], r["model"], r["platform"], r.get("prereg", "")[:12]) for r in rows})
         parts.append("<p class=mut>" + "; ".join(
@@ -137,7 +144,7 @@ def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
             parts.append(f"<tr><td><code>{c}</code></td>{''.join(cells)}</tr>")
         parts.append("</table>")
     if not rows and not tool:
-        parts.append("<p>No results yet.</p>")
+        parts.append("<p>No agent results for the selected run IDs.</p>" if run_ids else "<p>No results yet.</p>")
     parts.append("</body></html>")
     path = os.path.join(out_dir, "report.html")
     with open(path, "w") as f:
@@ -166,8 +173,9 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
     rows = [r for r in _load(os.path.join(out_dir, "results.jsonl")) if r.get("tier") == "agent"]
     calls = _load(os.path.join(out_dir, "calls.jsonl"))
     if run_ids:
-        rows = [r for r in rows if r["run_id"] in run_ids]
-        calls = [c for c in calls if c["run_id"] in run_ids]
+        selected = set(run_ids)
+        rows = [r for r in rows if r.get("run_id") in selected]
+        calls = [c for c in calls if c.get("run_id") in selected]
     if not rows:
         return "no agent results"
     out = []
@@ -251,6 +259,23 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
             f"images ~{img} tokens = {100 * img / fresh if fresh else 0:.0f}% of fresh input",
             f"after an action, the next call was a look (screenshot/tree/list/wait): "
             f"{sum(r.get('relooks_after_action') or 0 for r in rows)} times over {len(rows)} trials"]
+    routed = [r for r in rows if "route_calls" in r and "route_switches" in r]
+    if routed:
+        out += ["", "Observed direct tool choices (attempts, not proof of effects; scripts are opaque):"]
+        for arm in sorted({r["arm"] for r in routed}):
+            rs = [r for r in routed if r["arm"] == arm]
+            all_arm_rows = sum(1 for r in rows if r["arm"] == arm)
+            counts = {k: sum(r["route_calls"].get(k, 0) for r in rs)
+                      for k in ("browser", "native", "opaque", "other")}
+            switches = {k: sum(r["route_switches"].get(k, 0) for r in rs)
+                        for k in ("browser_to_native", "native_to_browser")}
+            repeats = sum(r.get("adjacent_unchanged_native_reads", 0) for r in rs)
+            out.append(f"  {arm}: {len(rs)}/{all_arm_rows} trials with counters; "
+                       f"browser={counts['browser']} native={counts['native']} "
+                       f"opaque={counts['opaque']} other={counts['other']}; "
+                       f"browser->native={switches['browser_to_native']} "
+                       f"native->browser={switches['native_to_browser']}; "
+                       f"adjacent unchanged native reads={repeats}")
     reran = [r for r in rows if r.get("api_attempt")]
     left = [r for r in rows if r.get("fail_cause") == "api_error"]
     if reran or left:  # published, not hidden: a model API outage must not read as a Computer Use pass

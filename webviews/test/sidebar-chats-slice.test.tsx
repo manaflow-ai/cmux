@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
 import { mountedRowRenders } from "./support/mountedRowRenders";
 
@@ -81,8 +82,21 @@ async function mount() {
     handle: () => () => {},
   };
   let chats!: ReturnType<typeof mountSidebarChats>;
+  let rootRenders = 0;
   await act(async () => {
     chats = mountSidebarChats(host, client as never, FIXTURE_STRINGS, {
+      makeRoot: (container, options) => {
+        const root = createRoot(container, options);
+        return {
+          render(children) {
+            rootRenders += 1;
+            root.render(children);
+          },
+          unmount() {
+            root.unmount();
+          },
+        };
+      },
       nextFrame: (run) => {
         frames.push(run);
         return () => {};
@@ -103,6 +117,7 @@ async function mount() {
     rows,
     ids: () => rows().map((row) => row.dataset.chat),
     renders: mountedRowRenders(rows),
+    rootRenders: () => rootRenders,
     /** The block's laid-out height: the header, the spacers' and rows' heights, the tail. */
     laidOut: () => {
       let height = 0;
@@ -193,6 +208,51 @@ test("a one-row scroll of the slice draws only the row entering; the rest draw 0
   expect([entering.length, leaving.length]).toEqual([1, 1]);
   // Only the entering row rendered (mounted); every row that stayed drew 0 times.
   expect(page.renders.since()).toBe(entering.length);
+});
+
+test("scroll samples inside the same row window schedule no React root render", async () => {
+  const page = await mount();
+  await page.block(fixtureBlock({ revision: 1, rows: fixtureRows(1_000) }));
+  const height = 300;
+  const top = FIXTURE_METRICS.header + 100 * STRIDE + height + 1;
+  await page.slice({ revision: 1, top, height });
+  const before = page.rootRenders();
+  const ids = page.ids();
+  for (let offset = 1; offset <= 20; offset += 1) {
+    await page.slice({ revision: 1, top: top + offset, height });
+    expect(page.ids()).toEqual(ids);
+  }
+  expect(page.rootRenders()).toBe(before);
+
+  await page.slice({ revision: 1, top: top + STRIDE, height });
+  expect(page.rootRenders()).toBe(before + 1);
+  expect(page.ids()).toEqual(expected(1_000, top + STRIDE, height));
+});
+
+test("an equivalent slice is kept for the next block with more rows", async () => {
+  const page = await mount();
+  await page.block(fixtureBlock({ revision: 1, rows: fixtureRows(2) }));
+  await page.slice({ revision: 1, top: 0, height: 100 });
+  const before = page.rootRenders();
+  await page.slice({ revision: 1, top: 0, height: 120 });
+  expect(page.rootRenders()).toBe(before);
+  await page.block(fixtureBlock({ revision: 2, rows: fixtureRows(100) }));
+  expect(page.ids()).toEqual(expected(100, 0, 120));
+});
+
+test("slice equivalence uses the optimistically unfolded rows, not the folded host block", async () => {
+  const page = await mount();
+  await page.block(fixtureBlock({ revision: 1, rows: fixtureRows(100) }));
+  await page.slice({ revision: 1, top: 0, height: 100 });
+  await page.block(fixtureBlock({ revision: 2, folded: true, rows: [], tail: null }));
+  await act(async () => {
+    page.host.querySelector(".sc-header")!.dispatchEvent(new view.MouseEvent("click", { bubbles: true }));
+  });
+  expect(page.ids()).toEqual(expected(100, 0, 100));
+  const before = page.rootRenders();
+  await page.slice({ revision: 2, top: 0, height: 120 });
+  expect(page.rootRenders()).toBe(before + 1);
+  expect(page.ids()).toEqual(expected(100, 0, 120));
 });
 
 test("a slice older than the drawn block, or a malformed one, changes nothing", async () => {

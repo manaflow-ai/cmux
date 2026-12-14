@@ -48,8 +48,8 @@ def manifest() -> dict[str, str]:
 
 
 def digest(p: Path) -> str:
-    # Hash the committed blob, not the disk: CI jobs lay the ci-infra-overlay
-    # artifact (ci-stable) over scripts/ci, which is not this PR's edit.
+    # Hash the committed blob, not the disk: CI jobs lay ci-stable over
+    # scripts/ci (.github/actions/ci-infra-lay), which is not this PR's edit.
     rel = p.relative_to(ROOT).as_posix()
     tree = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "HEAD", "--", rel],
                           capture_output=True, text=True).stdout.split()
@@ -91,7 +91,7 @@ def changed_since(base: str) -> set[str] | None:
 
 
 # RFD 0284 step 3 deleted the pin and manifest: cmux CI reads cmux-infra scripts/ci at ci-stable through the
-# ci-infra-overlay workflow. This file stays because cmux-infra's fast_gate COPY_GUARD runs it by path and its own
+# .github/actions/ci-infra-lay action. This file stays because cmux-infra's fast_gate COPY_GUARD runs it by path and its own
 # test drives it in a fixture repo that still carries a manifest: there the old guard runs, here CopyRetired does.
 OVERLAY = ROOT / ".github" / "actions" / "ci-infra-lay" / "action.yml"
 

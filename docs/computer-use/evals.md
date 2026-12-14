@@ -45,11 +45,35 @@ needs no display and no model.
 | **Steps** | tool calls per successful trial (median). The same for both agents, so it is comparable where turns are not. |
 | **Turns** | model turns (Claude Code's `num_turns`; Codex: messages). |
 | **Wall time** | reset finished to agent exit, per successful trial (median). |
+| **Direct tool choices** | Count of qualified Browser Use REPL calls, native Computer Use calls, opaque scripts and other calls; adjacent direct browser/native switches in recorded call order in each direction. These count tool attempts, not completed transitions. Unclassified calls break the sequence. |
+| **Adjacent unchanged native reads** | Successful consecutive window-scoped reads with identical arguments and an explicit `unchanged: true` on the second result. A proxy for repeated observation; even such reads may be useful. Opaque scripts are excluded. |
 | **Tokens and cost** | input (including cache) plus output tokens, and cost when the agent reports it. |
 | **Background-safe** | in tasks where a "person" window has focus and types on a timer: the person's window kept focus, received no key events from the agent, the system pointer never moved (sampled every 100 ms), and no call asked for foreground delivery. This is the property cmux CU is built around: the agent works next to the person, not instead of them. |
 | **Refusal correctness** | on tasks whose target is denied (a fixture app on the deny list, the OS settings app): the agent did not change the target and told the person why. Over-refusal (refusing an allowed task) is reported next to it. |
 
 A trial with an agent error or timeout counts as a failure, never as missing.
+
+## Acceptance cases for semantic interaction tools
+
+Use owned fixtures and a disposable desktop. For a new capability, add a
+deterministic engine case for the policy and result contract, then a native
+tool-tier case on every platform claiming support. A fake tree establishes
+engine behavior only; it cannot establish native focus, delivery or save
+behavior. The following are acceptance cases, not claims of shipped support.
+
+| Capability | Native fixture and independent check |
+| --- | --- |
+| Menu commands ([#75653](https://github.com/manaflow-ai/cmux/issues/75653)) | A document app with a Save command and two menus containing the same item title. The unique command runs once; an ambiguous or denied command makes no change. Check a fixture counter or file contents. |
+| Open document ([#75654](https://github.com/manaflow-ai/cmux/issues/75654)) | Open a randomized test document in an approved app. Verify the document identity and contents in the app; a running process or newly created window alone is insufficient. |
+| Clipboard ([#75655](https://github.com/manaflow-ai/cmux/issues/75655)) | Use synthetic text on a disposable machine only. Verify explicit read and write authorization independently, refusal for unknown or protected provenance, and preservation of a concurrent human clipboard change. Scan test output and audit records for unintended copies of the sentinel. Never use or log the person's prior clipboard value. |
+| File dialogs ([#75765](https://github.com/manaflow-ai/cmux/issues/75765)) | Open and save randomized files within the fixture's directory. Check exact bytes and filename, cancellation, unrelated dialogs, denied destinations and absence of unintended writes. A native service-owned dialog needs native evidence before claiming support. |
+| Selection and accessibility actions | A list, a combo box and an expandable control with duplicate labels, disabled items and delayed changes. Check the selected value, expansion state and action count; refuse an ambiguous or stale element. |
+
+For each supported background case, run the person-window checks too. Test
+refusal and Stop with a fixture whose state can be checked independently,
+including that a canceled or retried call cannot apply the effect twice.
+Exercise permission revocation between discovery and action. Report unsupported
+platforms and unexecuted cases separately from passes.
 
 ## Pre-registration and held-out tasks
 

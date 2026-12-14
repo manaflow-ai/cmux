@@ -34,8 +34,8 @@ fn tools() -> Value {
                 "prompt": {"type": "string", "description": "The new chat's first message: the whole task, with the context it needs (files, what you saw). It starts with none of this chat's history."},
                 "worktree": {"type": "boolean", "description": "Start it in a new git worktree of this project, so its changes stay apart from this chat's. Default false."},
                 "cwd": {"type": "string", "description": "The folder it runs in, as an absolute path. Default: this chat's folder."},
-                "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the user's default agent."},
-                "model": {"type": "string", "description": "The model to run it on. Default: the agent's default."}
+                "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: this chat's agent."},
+                "model": {"type": "string", "description": "The model to run it on. Default: this chat's model."}
             },
             "required": ["title", "prompt"]
         }
@@ -56,8 +56,8 @@ fn tools() -> Value {
                             "prompt": {"type": "string", "description": "The new chat's first message: the whole task, with the context it needs (files, what you saw)."},
                             "cwd": {"type": "string", "description": "The folder it runs in, as an absolute path. Default: this chat's folder."},
                             "worktree": {"type": "boolean", "description": "Start it in a new git worktree of this project, so its changes stay apart from this chat's. Default false."},
-                            "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the user's default agent."},
-                            "model": {"type": "string", "description": "The model to run it on. Default: the agent's default."}
+                            "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: this chat's agent."},
+                            "model": {"type": "string", "description": "The model to run it on. Default: this chat's model."}
                         },
                         "required": ["title", "prompt"]
                     }

@@ -55,6 +55,20 @@ public struct NewTerminalFolderPolicy {
         exact ?? (pickedAgentHome ? nil : localPageFolder(pageCwd, agentHomes: agentHomes))
     }
 
+    /// Resolves a local agent tab's folder for inheritance (Cmd-D / Cmd-Shift-D split, Cmd-T,
+    /// new terminal): an explicit agent-home pick stops inheritance (returns `nil`), otherwise
+    /// the live view's `terminalFolder` wins and falls back to `localPageFolder(pageCwd)` when
+    /// the view has no folder yet.
+    public nonisolated static func resolvedAgentTabFolder(
+        pickedAgentHome: Bool,
+        viewFolder: String?,
+        pageCwd: String?,
+        agentHomes: AgentHome? = nil
+    ) -> String? {
+        guard !pickedAgentHome else { return nil }
+        return viewFolder ?? localPageFolder(pageCwd, agentHomes: agentHomes)
+    }
+
     /// The start folder for a terminal opened via a new workspace's first New Tab page handler:
     /// an explicit request folder wins, an explicit agent-home pick returns `nil`, otherwise
     /// `pageCwd` -> `uninherited` -> `inherited` -> `tabCwd`.
