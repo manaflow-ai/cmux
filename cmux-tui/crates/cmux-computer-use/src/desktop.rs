@@ -509,6 +509,15 @@ pub trait Desktop: Send + Sync {
     fn list_apps(&self) -> DResult<Vec<App>>;
     /// All top-level windows (the engine filters by app and policy).
     fn list_windows(&self) -> DResult<Vec<Window>>;
+    /// The windows on screen now, nothing else: no off-screen or minimized
+    /// windows and no title read from the app. A caller that only needs
+    /// where windows are (the recorder painting out denied apps, every
+    /// frame) uses this, because [`Self::list_windows`] may ask each app
+    /// about its windows (macOS Accessibility, seconds when an app does
+    /// not answer). The default filters [`Self::list_windows`].
+    fn list_windows_on_screen(&self) -> DResult<Vec<Window>> {
+        Ok(self.list_windows()?.into_iter().filter(|w| w.on_screen && !w.minimized).collect())
+    }
     /// One window by id, `None` when there is none: what most calls need,
     /// without reading every window. The default filters [`Self::list_windows`].
     fn window(&self, id: &str) -> DResult<Option<Window>> {
