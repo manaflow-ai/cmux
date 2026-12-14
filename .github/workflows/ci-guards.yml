@@ -3825,7 +3825,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_sign_runner.py
 
-      - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
+      - name: Validate a signing job on an owned Mac holds the signing slot and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
 
@@ -3839,7 +3839,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_signer_admission_twin.py
 
-      - name: Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac
+      - name: Validate every nightly job runs on our own Mac minis and the publishers hold the signing slot
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_owned_minis_only.py
 
