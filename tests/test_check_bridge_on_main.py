@@ -132,6 +132,35 @@ class BridgeOnMainTests(unittest.TestCase):
         # frame (WorkspaceTodoRow's beginEdit); bridge-ok skips
         self.assertEqual(lines, [10])
 
+    def test_enum_case_pattern_and_dispatch_suspend_are_not_calls(self):
+        # 2026-12-14 base reds: HomeRecipientSuggestionsView's cell matched `case .recipient(let item)` as a call of a
+        # `recipient` function that reaches a rule, and ControlConnection.flush's `writeSource?.suspend()` as a call
+        # of PaneController.suspend. Neither is a call of those; a real call in the same cell still is.
+        rules = """final class Rules {
+    func recipient(_ id: String) -> String { welcomeRule("welcome.recipient", id, fallback: id) }
+    func suspend() { _ = welcomeRule("welcome.suspend", 1, fallback: 0) }
+}
+"""
+        cells = """final class Cells {
+    func cell(_ row: Row) -> NSView? {
+        switch row {
+        case .recipient(let item): return label(item)
+        case .other, .recipient(let item): return label(item)
+        }
+    }
+    func flush() {
+        writeSource?.suspend()
+    }
+    func cellNamed(_ id: String) -> String {
+        if case .recipient(let item) = row { return item }
+        return recipient(id)
+    }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Rules.swift": rules, "Cells.swift": cells})
+        lines = [line for line, _ in found["Cells.swift"][check.ROW_RULE]]
+        self.assertEqual(lines, [13])
+
     def test_a_row_builders_press_handler_is_per_press(self):
         """TabGroupEditorPanel's `row(_:command:)` builds an AppKit row once and sets `row.onPress = { ... }`, which
         the row calls per press: a bridge call there runs per press, as in a Button's action. A bridge call in the

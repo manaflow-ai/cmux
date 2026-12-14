@@ -530,21 +530,22 @@ fn flatten(nodes: &[Node]) -> Text {
     Text { string: f.out, spans: merge(f.spans) }
 }
 
-fn merge(spans: Vec<Span>) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
-    for x in spans {
-        if let Some(l) = out.last_mut()
-            && l.location.saturating_add(l.length) == x.location
+fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    // dedup_by passes the later span first and keeps the earlier span on a match.
+    // Extend that earlier span in place, preserving its metadata and allocation.
+    spans.dedup_by(|x, l| {
+        if l.location.saturating_add(l.length) == x.location
             && l.style == x.style
             && canon_eq_opt(l.link.as_deref(), x.link.as_deref())
             && canon_eq_opt(l.image.as_deref(), x.image.as_deref())
         {
             l.length = l.length.saturating_add(x.length);
+            true
         } else {
-            out.push(x);
+            false
         }
-    }
-    out
+    });
+    spans
 }
 
 /// Trailing spaces of a line are not drawn (hard breaks are "\n"): spaces before each "\n" and
@@ -977,4 +978,51 @@ pub(crate) fn unescape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod merge_span_tests {
+    use super::*;
+
+    fn span(location: usize, length: usize, style: u16, link: Option<&str>) -> Span {
+        Span { location, length, style, link: link.map(str::to_owned), image: None }
+    }
+
+    #[test]
+    fn merge_reuses_the_owned_span_buffer() {
+        let spans = vec![span(0, 1, style::LINK, Some("one")), span(1, 2, style::LINK, Some("one"))];
+        let buffer = spans.as_ptr();
+        let merged = merge(spans);
+        assert_eq!(merged.as_ptr(), buffer);
+        assert_eq!(merged, vec![span(0, 3, style::LINK, Some("one"))]);
+    }
+
+    #[test]
+    fn merge_chains_keep_first_metadata_and_respect_boundaries() {
+        let first = span(0, 1, style::LINK, Some("é"));
+        let mut other_image = span(6, 1, style::LINK, Some("é"));
+        other_image.image = Some("different".to_owned());
+        let input = vec![
+            first.clone(),
+            span(1, 2, style::LINK, Some("e\u{301}")),
+            span(3, 1, style::LINK, Some("é")),
+            span(5, 1, style::LINK, Some("é")),
+            other_image.clone(),
+            span(7, 1, style::CODE, None),
+            span(8, 1, style::LINK, Some("other")),
+        ];
+        assert_eq!(
+            merge(input),
+            vec![
+                Span { length: 4, ..first },
+                span(5, 1, style::LINK, Some("é")),
+                other_image,
+                span(7, 1, style::CODE, None),
+                span(8, 1, style::LINK, Some("other")),
+            ]
+        );
+        assert!(merge(Vec::new()).is_empty());
+        let single = span(0, 1, style::CODE, None);
+        assert_eq!(merge(vec![single.clone()]), vec![single]);
+    }
 }

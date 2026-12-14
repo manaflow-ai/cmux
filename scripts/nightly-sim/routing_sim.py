@@ -119,6 +119,7 @@ class Job:
 class TreeResult:
     jobs: list[Job]
     replay: dict[str, Any] = field(default_factory=dict)
+    live: frozenset[str] = frozenset()  # the tree's .github/live-runner-labels.txt
 
     @property
     def per_push(self) -> float:
@@ -548,9 +549,26 @@ def _guess(j: Job) -> float:
 
 
 # ---- compare -------------------------------------------------------------------------------------------------------
+LIVE_LIST = Path(".github") / "live-runner-labels.txt"
+
+
+def live_labels(tree: Path) -> frozenset[str]:
+    """The labels TREE's .github/live-runner-labels.txt lists (lower case), each with a live runner behind it.
+
+    Leo, 2026-12-12 (paraphrased): stop making complexity; the label sprawl is one more failure point. A literal label
+    the base tree already lists as live is no new routing decision: moving a job onto it adds no label, so
+    new-literal-label leaves it to the capacity replay. Only the base's list counts, so a pull request cannot bless a
+    label by listing it in the same change (tests/test_ci_runs_on_live_set.py holds the list to live runners)."""
+    try:
+        text = (tree / LIVE_LIST).read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    return frozenset(line.strip().lower() for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
 def analyse(tree: Path, args, variables, runners, durations, expr) -> TreeResult:
     jobs = expand(tree, args.repo, args.base_ref, variables, expr)
-    res = TreeResult(jobs)
+    res = TreeResult(jobs, live=live_labels(tree))
     if runners is not None:
         res.replay = replay(jobs, runners, durations, args.push_rate, args.hours)
     return res
@@ -596,7 +614,7 @@ def compare(base: TreeResult, head: TreeResult, runners, variables, durations: M
     findings: list[str] = []
     # 1. new literal self-hosted labels in runs-on text
     base_lits = {l.lower() for j in base.jobs for l in j.literal}
-    known = broad_labels(variables) | GENERIC
+    known = broad_labels(variables) | GENERIC | base.live
     for j in head.jobs:
         for lit in j.literal:
             low = lit.lower()
