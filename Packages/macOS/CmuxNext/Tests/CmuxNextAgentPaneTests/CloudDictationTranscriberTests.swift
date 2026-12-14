@@ -325,7 +325,7 @@ nonisolated struct CloudDictationTranscriberTests {
         }
     }
 
-    private struct AuthorizedStub: DictationAuthorizing {
+    private nonisolated struct AuthorizedStub: DictationAuthorizing {
         func microphoneAuthorization() async -> DictationAuthorizationStatus { .authorized }
         func requestMicrophoneAuthorization() async -> Bool { true }
         func speechRecognitionAuthorization() async -> DictationAuthorizationStatus { .authorized }

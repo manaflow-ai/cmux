@@ -17,9 +17,9 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
     private let keychainRead: KeychainKeyReader
 
     public init(
-        environment: @escaping EnvironmentProvider = Self.defaultEnvironment,
-        keychainSaved: @escaping KeychainSavedProbe = Self.defaultSavedKeychainProviders,
-        keychainRead: @escaping KeychainKeyReader = Self.defaultReadKeychainKey
+        environment: @escaping EnvironmentProvider = SystemCloudDictationCredentialStore.defaultEnvironment,
+        keychainSaved: @escaping KeychainSavedProbe = SystemCloudDictationCredentialStore.defaultSavedKeychainProviders,
+        keychainRead: @escaping KeychainKeyReader = SystemCloudDictationCredentialStore.defaultReadKeychainKey
     ) {
         self.environment = environment
         self.keychainSaved = keychainSaved

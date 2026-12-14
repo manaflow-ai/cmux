@@ -166,20 +166,21 @@ struct AgentPaneCloudDictationTests {
     }
 
     @Test func closeCancelsPendingCloudResolutionAndReleasesResources() async {
+        final class Flag { var hit = false }
         let gate = SuspendGate()
         let pane = AgentPaneDictation(send: { _ in }, microphone: DictationMicrophone())
-        var resolved = false
+        let flag = Flag()
         pane.resolveAndStartCloud(
             resolve: {
                 await gate.wait()
                 return CloudDictationCredential(provider: .openAI, apiKey: "sk-never-delivered-12345")
             },
-            onCredential: { _ in resolved = true },
-            onFallback: { resolved = true }
+            onCredential: { _ in flag.hit = true },
+            onFallback: { flag.hit = true }
         )
         #expect(pane.holdsResources)
         pane.close()
         #expect(!pane.holdsResources)
-        #expect(!resolved)
+        #expect(!flag.hit)
     }
 }
