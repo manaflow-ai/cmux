@@ -587,14 +587,22 @@ class TaskEnv:
         except (KeyError, OSError, ValueError):
             return {"ok": False, "reason": "no person state"}
         leaked = person.get("keys_received", [])
+        pointer_leaked = person.get("pointer_events_received")
         lost = person.get("focus_lost", 0) - (getattr(self, "person_baseline", None) or 0)
-        has_focus = person.get("has_focus", True)
-        drift = self.pointer.get("max_drift") if self.pointer else None
+        has_focus = person.get("has_focus", False)
+        drift = self.pointer.get("max_drift")
+        pointer_readable = bool(self.pointer.get("readable"))
+        pointer_samples = self.pointer.get("samples", 0)
+        # One sample cannot establish drift. Missing desktop evidence fails
+        # the native check instead of counting as a stationary pointer.
+        pointer_ok = (pointer_readable and pointer_samples >= 2 and drift == 0) or (
+            self.fake and drift is None)
         foreground = [c["name"] for c in tr.tool_calls
                       if json.dumps(c.get("args", {})).find('"foreground"') >= 0]
-        ok = not leaked and lost == 0 and has_focus and (drift in (None, 0)) and not foreground
+        ok = not leaked and pointer_leaked == 0 and lost == 0 and has_focus and pointer_ok and not foreground
         return {"ok": ok, "keys_leaked": len(leaked), "focus_lost": lost, "person_has_focus": has_focus,
-                "pointer_drift": drift, "pointer_readable": bool(self.pointer.get("readable")),
+                "pointer_events_leaked": pointer_leaked, "pointer_drift": drift,
+                "pointer_readable": pointer_readable, "pointer_samples": pointer_samples,
                 "foreground_calls": foreground,
                 # the frontmost app over the agent's run, from the person's arming (first entry) on
                 **({"front_apps": self.front_apps} if self.front_apps is not None else {})}

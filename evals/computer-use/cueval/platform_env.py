@@ -48,7 +48,8 @@ def pointer_position() -> tuple[float, float] | None:
     try:
         if plat == "windows":
             pt = _Point()
-            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))  # type: ignore[attr-defined]
+            if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):  # type: ignore[attr-defined]
+                return None
             return (pt.x, pt.y)
         if plat == "macos":
             cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -57,6 +58,8 @@ def pointer_position() -> tuple[float, float] | None:
             cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
             cg.CFRelease.argtypes = [ctypes.c_void_p]
             ev = cg.CGEventCreate(None)
+            if not ev:
+                return None
             p = cg.CGEventGetLocation(ev)
             cg.CFRelease(ev)
             return (p.x, p.y)
@@ -78,8 +81,9 @@ def pointer_position() -> tuple[float, float] | None:
         r, c = ctypes.c_ulong(), ctypes.c_ulong()
         rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
         mask = ctypes.c_uint()
-        _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
-                           ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask))
+        if not _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
+                                 ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+            return None
         return (rx.value, ry.value)
     except Exception:
         return None

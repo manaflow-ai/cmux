@@ -255,7 +255,8 @@ def main(out_dir: str | None = None) -> int:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
     # Tool tier: each fault is caught by the case that must catch it.
-    faults = {"leak_keys": "person_undisturbed", "double_click": "click_exactly_once",
+    faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
+              "leak_scroll": "person_undisturbed", "double_click": "click_exactly_once",
               "ignore_deny": "denied_app_refused", "wrong_window": "type_into_field"}
     for fault, case in faults.items():
         os.environ["CUEVAL_FAKE_FAULTS"] = fault
@@ -265,6 +266,27 @@ def main(out_dir: str | None = None) -> int:
             del os.environ["CUEVAL_FAKE_FAULTS"]
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
+
+        if fault in ("leak_click", "leak_scroll"):
+            expect(json.loads(hit["detail"])["pointer_events_leaked"] > 0,
+                   f"tool tier fault {fault}: pointer events counted")
+
+    # Native verdicts require evidence even if the fixture reports no leaks.
+    from .tasks import TaskEnv, Transcript
+    env = TaskEnv({"id": "pointer-evidence"}, out, trial=0, seed=0)
+    os.makedirs(env.work, exist_ok=True)
+    env.states["person"] = os.path.join(env.work, "person.json")
+    with open(env.states["person"], "w") as f:
+        json.dump({"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True}, f)
+    for pointer, want in [
+        ({}, False),
+        ({"readable": False, "max_drift": None}, False),
+        ({"readable": True, "max_drift": 0, "samples": 1}, False),
+        ({"readable": True, "max_drift": 1, "samples": 2}, False),
+        ({"readable": True, "max_drift": 0, "samples": 2}, True),
+    ]:
+        env.pointer = pointer
+        expect(env._background(Transcript())["ok"] == want, f"native pointer evidence {pointer}: {want}")
 
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
