@@ -198,6 +198,35 @@ even clean observations cannot rule out transient edits, untracked content,
 ignored files or external input changes. `exact_verification` stays false.
 Observed source drift interrupts the overall preflight result and asks for a rerun.
 
+### Measure the feedback loop
+
+```sh
+python3 scripts/verify-local.py --affected HEAD --swift-changed HEAD --jobs 2 --receipt - |
+  jq '.evidence.timings'
+```
+
+New local preflight receipts include advisory monotonic wall times in
+`evidence.timings`. The six `stage_seconds` values partition the time from
+entry into the preflight run to its flushed final diagnostic: initial source
+observation, changed-file selection (including affected-input hashing),
+preparation (including the compiler version probe), checks, final source and
+input observations, and assessment. `total_seconds` excludes Python startup,
+CLI argument parsing, automatic base selection and JSON serialization.
+Parallel check durations can overlap; use the checks stage's wall time for
+comparisons, not the sum of individual execution durations.
+
+`check_report_seconds` records offsets from the same start after each check's
+diagnostic has been flushed. `first_check_report_seconds` includes skipped
+checks; `first_actionable_report_seconds` is the first reported failed,
+unsupported or interrupted check, or null when no such diagnostic was emitted.
+It does not include failures detected only by final source assessment. A check
+without a diagnostic has no report offset. These offsets measure the producer's
+flush, not display or receipt transport latency.
+
+Compare identical selections, source state, toolchain and job counts. Preserve
+failed and interrupted runs as separate cohorts. Timing fields are optional in
+historical receipts and carry no pass, cache or merge authority.
+
 ## Existing CI result import
 
 The original narrow docs-auth recipe adapter remains available for compatibility:

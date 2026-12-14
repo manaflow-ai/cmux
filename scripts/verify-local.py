@@ -338,11 +338,44 @@ def stdin_swift_files(data):
     return [os.fsdecode(p) for p in data.split(b"\0") if p.endswith(b".swift")]
 
 
+class PreflightTiming:
+    """Monotonic wall-time evidence; never a verification decision."""
+
+    def __init__(self, clock=None):
+        self.clock = time.monotonic if clock is None else clock
+        self.started = self.previous = self.clock()
+        self.stages = {}
+        self.reports = {}
+        self.first_actionable = None
+
+    def mark_stage(self, name):
+        now = self.clock()
+        self.stages[name] = round(now - self.previous, 6)
+        self.previous = now
+
+    def record_report(self, check_id, status):
+        offset = round(self.clock() - self.started, 6)
+        self.reports.setdefault(check_id, offset)
+        if status in ("failed", "unsupported", "interrupted") and self.first_actionable is None:
+            self.first_actionable = offset
+
+    def snapshot(self):
+        return {
+            "stage_seconds": dict(self.stages),
+            "total_seconds": round(self.previous - self.started, 6),
+            "check_report_seconds": dict(self.reports),
+            "first_check_report_seconds": min(self.reports.values(), default=None),
+            "first_actionable_report_seconds": self.first_actionable,
+        }
+
+
 def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_changed=None, swift_stdin0=None,
         affected=None, jobs=1):
     if not isinstance(jobs, int) or jobs < 1:
         raise ValueError("jobs must be a positive integer")
+    timing = PreflightTiming()
     before = receipt.observe(repo)
+    timing.mark_stage("source_before")
     discovery = shared_changed_paths(repo, affected, swift_changed)
     affected_selection = None
     if affected is not None:
@@ -364,6 +397,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         selected.append("swift-syntax")
     if "swift-syntax" in selected and not swift_requested:
         raise ValueError("swift-syntax requires --swift FILE ..., --swift-changed [BASE], or --swift-stdin0")
+    timing.mark_stage("selection")
     result = receipt.envelope()
     result["recipe"] = {"id": "cmux-fast-static-checks/v1", "revision": receipt.digest(Path(__file__).read_bytes()),
                         "claim_class": "pre_build_static_sanity",
@@ -441,7 +475,9 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 rerun += ["--swift"] + [str(p.relative_to(repo.resolve())) for p in paths]
             print(f"Rerun from this checkout: {shlex.join(rerun)}", file=stream)
         stream.flush()
+        timing.record_report(item[0], execution["status"])
 
+    timing.mark_stage("preparation")
     # CI can overlap independent static recipes on one runner. Keep the local
     # default serial so callers retain the historical output and Ctrl-C
     # behavior, while an explicit jobs value makes the speed tradeoff visible.
@@ -520,6 +556,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 executions.append(execution)
                 if item[0] not in reported:
                     report(item, execution, output)
+    timing.mark_stage("checks")
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
     if affected_selection is not None:
@@ -531,6 +568,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         result["evidence"]["swift_inputs"] = {"before": swift_before, "after": swift_after}
         selection["paths"] = [str(p.relative_to(repo.resolve())) for p in paths]
         result["evidence"]["swift_selection"] = selection
+    timing.mark_stage("source_after")
     result["checks"].append({"phase": "static_analysis", "status": "skipped", "executed": False, "evidence": None})
     for phase in ("parsing", "tests", "static_analysis"):
         matching = [e for e in executions if e["phase"] == phase]
@@ -574,6 +612,9 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     print(f'{status.upper()}: {sum(e["executed"] for e in executions)}/{len(items)} selected checks ran. '
           'Native compilation, app tests and app launch were not checked.', file=stream)
     print("Next for Swift changes: use the normal native build/test workflow in CONTRIBUTING.md.", file=stream)
+    stream.flush()
+    timing.mark_stage("assessment")
+    result["evidence"]["timings"] = timing.snapshot()
     return result
 
 
