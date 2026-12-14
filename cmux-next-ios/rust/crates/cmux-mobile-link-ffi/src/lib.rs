@@ -15,6 +15,8 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod chat_split;
+mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
@@ -616,7 +618,7 @@ pub struct LinkHandle {
     /// The WebRTC media session beside a WireGuard link, when both sides
     /// support one (cmux_mobile_link::hybrid).
     media: Option<cmux_mobile_link::hybrid::MediaManager>,
-    /// The bandwidth windows in progress (`bandwidth_tick`); `None` until the app first ticks.
+    /// The bandwidth windows in progress (`bandwidth_tick`): from link up until the app resets them.
     bandwidth: Mutex<Option<cmux_mobile_link::bandwidth::Windows>>,
 }
 
@@ -745,6 +747,56 @@ impl LinkHandle {
     /// Whether the link has its own input-lane stream now.
     pub fn has_input_lane(&self) -> bool {
         self.link.input_lane() == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+    /// for the chat on screen, whose words then never wait behind other
+    /// chats, the list or a file. With a Mac or a carrier that has no such
+    /// stream it is an ordinary channel on the main stream.
+    pub async fn open_chat_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Chat).await
+    }
+
+    /// `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+    /// `body`): images, video, attachments and file previews. With a Mac or
+    /// a carrier that has no such stream it is an ordinary channel on the
+    /// main stream.
+    pub async fn open_body_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Body).await
+    }
+
+    /// `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+    /// `list`). With a Mac or a carrier that has no such stream it is what
+    /// `open_input_channel` opens, as the list's channel was before the lane.
+    pub async fn open_list_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::List).await
+    }
+
+    /// Whether the link has the Workspaces list's own stream now.
+    pub fn has_list_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::List) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the open chat's own stream now.
+    pub fn has_chat_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Chat) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the stream for large bodies now.
+    pub fn has_body_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Body) == cmux_mobile_link::LaneState::Ready
     }
 
     /// Open a streamed Mac browser tab (`browser` service, args JSON
@@ -1407,7 +1459,7 @@ async fn connect_on(
         timeline,
         session_id: connected.session_id,
         media,
-        bandwidth: Mutex::new(None),
+        bandwidth: Mutex::new(Some(cmux_mobile_link::bandwidth::Windows::since(tokio::time::Instant::now()))),
     }))
 }
 
