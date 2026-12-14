@@ -523,6 +523,10 @@ impl Hub {
                         && let (Some(child), Some(sid)) =
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
+                        // Before the cancel: the agent may answer it before the forced answer
+                        // below is posted, and that answer ends this turn as stalled too.
+                        *session.stalled_cut.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((turn_id.clone(), silent_ms));
                         super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
                         if !(main_only && Self::cancel_main_only(&session, &child, &sid).await) {
                             if main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst)
