@@ -4,7 +4,8 @@
 Run from a clean checkout:
   python3 scripts/ci/incident_receipt_replay.py [--historical] [--observation FILE]
 
-The first pilot covers a Python linux-guard detector. Route selection, historical
+The pilot covers Python linux-guard and ordinary Webviews Bun detectors.
+Route selection, historical
 red/green reproduction and observed CI execution are separate evidence. This
 does not dispatch jobs, fetch revisions, or change merge policy. An observation
 is a caller-supplied receipt from an inspected CI log, not an API attestation.
@@ -26,6 +27,7 @@ RELOAD_TEST = "tests/test_reload_relink_keeps_output.py"
 RELOAD_SOURCE = "scripts/reload.sh"
 SHA = re.compile(r"[0-9a-f]{40}")
 TEST_PATH = re.compile(r"tests/test_[a-zA-Z0-9_-]+\.py")
+WEB_TEST_PATH = re.compile(r"webviews/(?:src|test)/[A-Za-z0-9._/-]+\.test\.(?:ts|tsx|js|jsx|mjs)")
 
 
 def validate(receipt: dict) -> None:
@@ -37,12 +39,35 @@ def validate(receipt: dict) -> None:
             raise ValueError(f"expected full Git identity: {key}")
     if history["bad"] == history["good"]:
         raise ValueError("bad and good revisions must differ")
-    if detector["kind"] != "python" or detector["lane"] != "linux-guard":
-        raise ValueError("this pilot supports only Python linux-guard detectors")
-    if not TEST_PATH.fullmatch(detector["path"]):
-        raise ValueError("expected a tests/test_*.py detector")
-    if detector["command"] != ["python3", detector["path"]]:
-        raise ValueError("unexpected reproduction command")
+    if detector["kind"] == "python" and detector["lane"] == "linux-guard":
+        if not TEST_PATH.fullmatch(detector["path"]):
+            raise ValueError("expected a tests/test_*.py detector")
+        if detector["command"] != ["python3", detector["path"]]:
+            raise ValueError("unexpected Python reproduction command")
+        if not re.fullmatch(r"test_\w+", detector["red_test"]):
+            raise ValueError("missing historical failure oracle")
+    elif detector["kind"] == "web" and detector["lane"] == "webviews-bun":
+        path = detector["path"]
+        if not WEB_TEST_PATH.fullmatch(path) or ".." in Path(path).parts:
+            raise ValueError("expected a Webviews test file")
+        if detector["cwd"] != "webviews" or detector["command"] != ["bun", "test", "./" + path[len("webviews/"):]]:
+            raise ValueError("unexpected Webviews reproduction command")
+        if (not isinstance(detector["red_tests"], list) or not detector["red_tests"]
+                or any(not isinstance(name, str) or not name.strip() for name in detector["red_tests"])
+                or len(set(detector["red_tests"])) != len(detector["red_tests"])):
+            raise ValueError("missing or duplicate Webviews failure oracles")
+        control = receipt["negative_control"]
+        for key in ("detector_revision", "control_source_blob", "control_detector_blob"):
+            if not SHA.fullmatch(history[key]):
+                raise ValueError(f"expected full control identity: {key}")
+        if (control["kind"] != "single_text_replacement" or control["revision"] != history["detector_revision"]
+                or control["path"] != history["source_path"] or control["path"] not in receipt["trigger_paths"]
+                or not control["path"].startswith("webviews/src/") or not control["from"]
+                or not isinstance(control["from"], str) or not isinstance(control["to"], str)
+                or control["from"] == control["to"]):
+            raise ValueError("invalid pinned Webviews negative control")
+    else:
+        raise ValueError("unsupported detector kind or lane")
     if not SHA.fullmatch(detector["recorded_blob"]):
         raise ValueError("expected full detector blob identity")
     if not receipt["id"] or not detector["id"] or not receipt["invariant"]:
@@ -52,8 +77,11 @@ def validate(receipt: dict) -> None:
         for p in receipt["trigger_paths"]
     ):
         raise ValueError("expected repository-relative trigger paths")
-    if detector["minimum_tests"] < 1 or not re.fullmatch(r"test_\w+", detector["red_test"]):
-        raise ValueError("missing historical failure oracle")
+    minimum = detector["minimum_tests"]
+    if type(minimum) is not int or minimum < 1:
+        raise ValueError("expected positive test count")
+    if detector["kind"] == "web" and minimum < len(detector["red_tests"]):
+        raise ValueError("test count cannot be smaller than the named failure oracles")
 
 
 def route_status(detector: dict, present: bool, lanes: dict,
@@ -67,11 +95,14 @@ def route_status(detector: dict, present: bool, lanes: dict,
         return "wrong_lane"
     if plan is None or selected is None:
         return "unknown"
-    if any(row["what"] == path for row in plan["not_run"]):
+    kind = detector["kind"]
+    key = path[len("webviews/"):] if kind == "web" else path
+    if any(row["what"] in (path, key) for row in plan["not_run"]):
         return "not_selected"
-    # A broad plan is not evidence by itself. Require an actual Python unit;
-    # the wildcard is valid only after checking the detector's registry lane.
-    if path in selected["python"] or "*" in selected["python"]:
+    # A broad plan is not evidence by itself. Require an actual lane unit;
+    # a wildcard counts only after checking the detector's lane inventory.
+    chosen = selected.get(kind, set())
+    if key in chosen or "*" in chosen:
         return "selected"
     return "not_selected"
 
@@ -144,6 +175,8 @@ def historical_replay(root: Path, receipt: dict, head: str) -> dict:
     Other incident types need their own reviewed adapter.
     """
     detector, history = receipt["detector"], receipt["history"]
+    if detector["kind"] == "web":
+        return web_control_evidence(root, receipt)
     if detector["path"] != RELOAD_TEST:
         return {"status": "unsupported"}
     rows = []
@@ -178,6 +211,42 @@ def historical_replay(root: Path, receipt: dict, head: str) -> dict:
             "rows": rows}
 
 
+def web_control_evidence(root: Path, receipt: dict) -> dict:
+    """Check historical identities and the precise mutation without executing old code.
+
+    A reviewed Webviews runner in an isolated checkout is needed to execute this
+    control. Its verified source evidence remains separate from red/green execution.
+    """
+    history, detector, control = receipt["history"], receipt["detector"], receipt["negative_control"]
+    try:
+        for rev, path, expected in (
+            (history["bad"], history["source_path"], history["bad_source_blob"]),
+            (history["good"], history["source_path"], history["good_source_blob"]),
+            (control["revision"], control["path"], history["control_source_blob"]),
+            (control["revision"], detector["path"], history["control_detector_blob"]),
+        ):
+            if git(root, "rev-parse", f"{rev}:{path}") != expected:
+                return {"status": "source_identity_mismatch", "revision": rev, "path": path}
+        source = git_bytes(root, "show", f"{control['revision']}:{control['path']}").decode()
+        if source.count(control["from"]) != 1:
+            return {"status": "oracle_mismatch", "reason": "control anchor absent or ambiguous"}
+    except (subprocess.CalledProcessError, OSError, UnicodeError) as exc:
+        return {"status": "inconclusive", "reason": type(exc).__name__}
+    return {"status": "unsupported", "control_source": "confirmed",
+            "reason": "isolated Webviews red/green runner required",
+            "control": control, "cwd": detector["cwd"], "command": detector["command"]}
+
+
+def detector_lanes(root: Path, detector: dict, planner) -> dict:
+    if detector["kind"] == "python":
+        return planner.python_lane_tests(root)
+    path = detector["path"]
+    relative = path[len("webviews/"):]
+    if relative not in planner.web_tests(root):
+        return {}
+    return {path: "webviews-browser" if planner.is_browser_test(root, relative) else "webviews-bun"}
+
+
 def overall(route: str, diff: str, historical: str, execution: str) -> str:
     if route in ("missing_detector", "unregistered", "wrong_lane", "not_selected") or diff == "trigger_mismatch":
         return "gap"
@@ -210,7 +279,7 @@ def main(argv: list[str]) -> int:
     selection = None
     plan_error = None
     try:
-        lanes = affected_tests.python_lane_tests(ROOT)
+        lanes = detector_lanes(ROOT, detector, affected_tests)
         # Plan the isolated historical trigger on today's graph. A large
         # original PR can select everything and hide a missing focused route.
         plan = affected_tests.plan(ROOT, head, head, receipt["trigger_paths"], 4, False)

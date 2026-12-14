@@ -399,7 +399,7 @@ terminal, its scrollback and its shell process, and every agent session kept:
 ```sh
 cmux live start --rust --build-host HOST     # or no --build-host to build on this machine
 cmux live status                             # the last swap: when, which save, each step's time
-cmux live stop --rust                        # stop watching; the daemon keeps the last build
+cmux live stop --rust                        # stop watching and restore an app-owned daemon
 ```
 
 On each saved `.rs`, `Cargo.toml` or `Cargo.lock` under `cmux-tui/`, or a file outside it the build
@@ -419,9 +419,14 @@ reads (a design token, a schema, a skill page the daemon embeds), the loop
      stays, so both names are one build), and the owner gets SIGTERM. The app's reconnect then runs
      its own `server ensure` from the file, with its own install key, so the app keeps its launch
      identity and pid. A new owner that doesn't answer in 35 s puts the file back.
-     `cmux live stop --rust` puts the app's own build back and hands the daemon back to it.
+     `cmux live stop --rust` puts the app's own build back and hands its terminal daemon back to it.
    - **Any other daemon:** `server restart` when the build has it, else `server stop` and
-     `server ensure`. acpmux uses `daemon restart`.
+     `server ensure`. acpmux uses `daemon restart`. These daemons keep their last swapped build
+     when the watcher stops.
+
+Plain `cmux live stop` stops the web dev server only. Use `--rust` to stop the Rust watcher.
+If it is finishing a build, stop can return before that build settles; check `cmux live status --rust`
+for watcher state. If restoring the app's terminal daemon fails, retry `cmux live stop --rust`.
 
 The build host builds for the daemon's platform: a Mac build box for the app's daemon on a Mac, any
 Linux box for a daemon on Linux. Pass `--session NAME` for a daemon other than the default session
