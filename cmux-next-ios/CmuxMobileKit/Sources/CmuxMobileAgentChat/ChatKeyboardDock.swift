@@ -89,6 +89,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
+    /// The list's paging spinners and its top edge's line (tests).
+    var edgeSpinners: ChatEdgeSpinners { list.edgeSpinners }
+    /// Turns the list holds back above its first row until their heights are known (tests: the
+    /// list asks for no older page while one waits).
+    var turnsWaitingAbove: Int { list.steadyWaitingTurns }
+    /// The screen's top toast's height, said by a test instead of measured; `topToastChanged`
+    /// after a change.
+    var topToastHeight: (() -> CGFloat)? {
+        get { list.topToastHeight }
+        set { list.topToastHeight = newValue }
+    }
+    func topToastChanged() { list.topToastChanged() }
     private var scrollView: ChatTranscriptCollectionView { list.collectionView }
     /// Workspace chats have no navigation bar to provide a native top edge: TabsKit's top bar is
     /// drawn over the page, and this strip under it shapes the system's edge to the bar
@@ -384,6 +396,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // The person's own text size changed: a chat's zoom steps from the new size.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatTranscriptController, _: UITraitCollection) in
+            // The screen's top toast is drawn at that size and the line at the transcript's: the room
+            // kept under the toast follows, measured at the sizes the screen's traits say now.
+            let system = controller.traitCollection.preferredContentSizeCategory
+            controller.list.textSizeChanged(system: system, rows: controller.appliedDisplay?.category(system: system) ?? system)
             if let display = controller.appliedDisplay { controller.applyDisplay(display) }
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -1753,6 +1769,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             endSendScroll()
             scrollView.contentOffset.y = drawn
         }
+        list.readerMoved()
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()
@@ -1880,6 +1897,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
         #endif
         // A jump ends the reader's own drag and fling first, before its layout pass.
+        list.readerMoved()
         scrollView.haltScrollMomentum()
         endFoldHold(force: true)
         guard !toTop else {
@@ -2442,6 +2460,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     static let findBarClearance: CGFloat = 64
 
     func scrollTranscript(toContentY y: CGFloat, animated: Bool) {
+        list.readerMoved()
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
         endFoldHold(force: true)
@@ -2522,6 +2541,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // A flick's momentum kept moving the page under the animation, so Jump to Bottom
         // stopped short (Leo, 2026-11-12). Stop it first; the move starts from where it is now.
         scrollView.haltScrollMomentum()
+        list.readerMoved()
         if animated, !reducesMotion() {
             // A long jump animated the offset across pages SwiftUI had not drawn yet (a
             // blank band and stale fragments for ~300 ms). Cut to one screen short of the
