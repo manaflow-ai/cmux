@@ -329,8 +329,8 @@ extension AgentPaneDictation {
         case .modelDownloadFailed:
             // retry-prompt-ok: downloads a speech model (a download the person started)
             String(localized: "agentPane.dictation.modelDownloadFailed", defaultValue: "The speech model could not be downloaded. Try again when you are online.", bundle: .localizedModule)
-        case .audioCaptureFailed:
-            String(localized: "agentPane.dictation.noMicrophone", defaultValue: "No microphone is available.", bundle: .localizedModule)
+        case .audioCaptureFailed: String(localized: "agentPane.dictation.noMicrophone", defaultValue: "No microphone is available.", bundle: .localizedModule)
+        case .cloudTranscriptionFailed(let kind, _): cloudFailureMessage(kind)
         case .microphoneAccessDenied, .speechRecognitionAccessDenied, .transcriptionFailed:
             String(localized: "agentPane.dictation.failed", defaultValue: "Dictation stopped unexpectedly.", bundle: .localizedModule)
         }

@@ -7,10 +7,9 @@ import Foundation
 import os
 import CmuxNextCompat
 
-/// Owns the Accounts screen's model and its `AccountsServices`: detection
-/// over the login-shell environment, the cmux Keychain item for pasted
-/// keys, and the signed-in cmux user. Settings > Accounts, the onboarding
-/// step, the palette and the CLI all act through this one model.
+/// Owns the Accounts screen's model and its `AccountsServices`: detection over the
+/// login-shell environment, the cmux Keychain item for pasted keys, and the signed-in
+/// cmux user. Settings > Accounts, onboarding, palette and CLI all act through this one model.
 @MainActor
 final class AccountsService: AccountsServices {
     unowned let services: AppServices
@@ -26,8 +25,7 @@ final class AccountsService: AccountsServices {
     let keys: any ProviderKeyStoring
     /// The per-user salt behind every `acct_…` handle (Keychain, read once off the main actor).
     let labels: AccountLabelerStore
-    /// Test launches: detect in this fixture home, with the app's own
-    /// environment and no Keychain probe, so no real sign-in is read.
+    /// Test launches: detect in this fixture home with no Keychain probe.
     let fixtureHome: URL?
     /// The DEBUG auth capture fixture's provider side (`authCaptureFixture`); nil otherwise.
     private let capture: ProviderCaptureFixture?
@@ -53,19 +51,21 @@ final class AccountsService: AccountsServices {
         #endif
         capture = services.environment.authCaptureFixture ? ProviderCaptureFixture() : nil // the flag is DEBUG-only
         fixtureHome = capture?.home ?? environment[Self.fixtureHomeKey].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-        let bundleID = services.environment.launch.bundleID
-        let ownID = NextSupport.currentRunSegment.map { "\(bundleID ?? "cmux").\($0)" } ?? bundleID
-        let storeID = fixtureHome == nil ? ownID : "\(bundleID ?? "cmux").fixture"
-        keys = capture?.keys() ?? KeychainProviderKeyStore(service: KeychainProviderKeyStore.service(bundleID: storeID), loginKeychain: services.loginKeychain)
-        labels = AccountLabelerStore(provider: capture?.labelSalt ?? KeychainAccountLabelSalt(service: KeychainAccountLabelSalt.service(bundleID: storeID), loginKeychain: services.loginKeychain))
+        let store = Self.keychainStore(for: services, fixtureHome: fixtureHome != nil)
+        keys = capture?.keys() ?? KeychainProviderKeyStore(service: store.service, loginKeychain: services.loginKeychain)
+        labels = AccountLabelerStore(provider: capture?.labelSalt ?? KeychainAccountLabelSalt(service: KeychainAccountLabelSalt.service(bundleID: store.id), loginKeychain: services.loginKeychain))
         activation = MainActorObservation(NSApplication.didBecomeActiveNotification) { [weak self] in
             self?.model.appDidBecomeActive()
         }
         spreadMirror = SettingsModels.mirrorSpread(settings: { [weak services] in services?.settings }, environment: { [weak services] in services.flatMap(QuitAgents.environment) })
     }
 
-    /// The detection inputs. The login env is captured once per launch
-    /// (keys exported in shell rc files count); only presence is used.
+    static func keychainStore(for services: AppServices, fixtureHome: Bool? = nil) -> (id: String?, service: String, fixtureHome: Bool) {
+        let isFixture = fixtureHome ?? (services.environment.authCaptureFixture || !(ProcessInfo.processInfo.environment[fixtureHomeKey]?.isEmpty ?? true))
+        let bundleID = services.environment.launch.bundleID, id = isFixture ? "\(bundleID ?? "cmux").fixture" : (NextSupport.currentRunSegment.map { "\(bundleID ?? "cmux").\($0)" } ?? bundleID)
+        return (id, KeychainProviderKeyStore.service(bundleID: id), isFixture)
+    }
+    /// The detection inputs (login env captured once per launch; presence only).
     func detectionEnvironment() async -> DetectionEnvironment {
         if let capture { return capture.detectionEnvironment(labeler: await labeler()) }
         let keys = keys

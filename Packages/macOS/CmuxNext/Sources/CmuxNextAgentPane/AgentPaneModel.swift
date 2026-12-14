@@ -391,7 +391,7 @@ public final class AgentPaneModel {
     /// The icons of the apps this pane said attachments came from (`attachment.sourceIcon`).
     @ObservationIgnored let sourceIcons = AttachmentSourceIcons()
     @ObservationIgnored var dictationHandoff = AgentPaneDictationHandoff()
-    @ObservationIgnored var cloudDictationCredentials: any CloudDictationCredentialResolving = SystemCloudDictationCredentialStore()
+    @ObservationIgnored var cloudDictationCredentials: any CloudDictationCredentialResolving = SystemCloudDictationCredentialStore(environmentOnly: SystemCloudDictationCredentialStore.defaultEnvironment)
     @ObservationIgnored public internal(set) var composer = AgentPaneComposerSetting.fallback
     /// The native Debug Settings baseline for the sidebar's latest-reply preview. A user's
     /// `layout.sidebarPreviewVariant` can temporarily override it in the page.

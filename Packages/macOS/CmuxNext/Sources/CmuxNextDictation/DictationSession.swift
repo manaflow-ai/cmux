@@ -201,6 +201,10 @@ public final class DictationSession {
     /// The stream ended or the stop deadline passed: keep what was heard.
     private func finish(_ session: Int, timedOut: Bool = false) {
         guard session == generation, phase == .listening || phase == .finalizing else { return }
+        if timedOut, committed.isEmpty, transcript.volatileDelta.isEmpty, transcriber?.flushDeadline != nil {
+            fail(session, DictationFailure.cloudTranscriptionFailed(.timedOut, "cloud transcription timed out"))
+            return
+        }
         generation += 1
         deadline.cancel()
         listening?.cancel()
@@ -243,7 +247,7 @@ public final class DictationSession {
         deadline.cancel()
         listening = nil
         endLevels()
-        finishEngine()
+        cancelEngine()
         transcriber = nil
         recording?.discard()
         recording = nil

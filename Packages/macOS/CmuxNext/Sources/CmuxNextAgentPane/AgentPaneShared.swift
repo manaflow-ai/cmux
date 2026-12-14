@@ -1,5 +1,6 @@
 public import CmuxNextApps
 public import CmuxNextDesign
+public import CmuxNextDictation
 public import CmuxNextPalette
 
 /// The app-wide objects every agent pane view shares, built once in the composition root and handed to each
@@ -37,6 +38,7 @@ public struct AgentPaneShared {
     /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
     /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
     public let viewerAnnotations: ViewerAnnotationRelay?
+    public let cloudDictationCredentials: (any CloudDictationCredentialResolving)?
 
     /// The defaults (tests): no open panel, a posting-process table of the pane's own, no apps, no grant, no flicker log, no focus log,
     /// a New Tab text of this value's own and no host marks.
@@ -44,9 +46,11 @@ public struct AgentPaneShared {
                 actAsMe: AgentPaneActAsMe? = nil, flickerLog: AgentPageFlickerLog? = nil, focusLoss: AgentPaneView.PageFocusLoss? = nil,
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
-                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil) {
+                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil,
+                cloudDictationCredentials: (any CloudDictationCredentialResolving)? = nil) {
         self.hostMarks = hostMarks
         self.viewerAnnotations = viewerAnnotations
+        self.cloudDictationCredentials = cloudDictationCredentials
         self.projectPalette = projectPalette
         self.openPanel = openPanel
         self.eventSources = eventSources
@@ -71,6 +75,9 @@ public struct AgentPaneShared {
             view.pageEvents?.onViewerAnnotationsChanged = { [weak relay, weak view] value in
                 if let view { relay?.chatReported(view: view, value: value) }
             }
+        }
+        if let cloudDictationCredentials {
+            view.model.cloudDictationCredentials = cloudDictationCredentials
         }
     }
 }

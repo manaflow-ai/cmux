@@ -6,7 +6,6 @@ import Testing
 @testable import CmuxNextAgentPane
 
 @Suite
-@MainActor
 struct AgentPaneCloudDictationTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
@@ -27,19 +26,29 @@ struct AgentPaneCloudDictationTests {
     }
 
     private actor SuspendGate {
+        private var cancelled = false
+        private(set) var completed = false
         private var continuation: CheckedContinuation<Void, Never>?
 
         func wait() async {
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    self.continuation = continuation
+            if !cancelled {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        if cancelled {
+                            continuation.resume()
+                        } else {
+                            self.continuation = continuation
+                        }
+                    }
+                } onCancel: {
+                    Task { await self.markCancelled() }
                 }
-            } onCancel: {
-                Task { await self.resume() }
             }
+            completed = true
         }
 
-        private func resume() {
+        private func markCancelled() {
+            cancelled = true
             continuation?.resume()
             continuation = nil
         }
@@ -91,7 +100,6 @@ struct AgentPaneCloudDictationTests {
         let data = try #require(reply["data"] as? [String: Any])
         let sources = try #require(data["sources"] as? [[String: Any]])
         #expect(sources.map { $0["id"] as? String } == ["chatgpt", "gemini"])
-        // ChatGPT is offered without any desktop app installed; Gemini keeps its installed app icon.
         #expect(sources.first?["bundleId"] as? String == "")
         #expect(sources.first?["direct"] as? Bool == true)
         #expect(sources.last?["bundleId"] as? String == "com.google.GeminiMacOS")
@@ -106,7 +114,6 @@ struct AgentPaneCloudDictationTests {
             let posted = Posted()
             var commands: [AgentPaneDictationCommand] = []
             let model = AgentPaneModel(host: NoHost())
-            // Neither desktop app installed AND Accessibility denied: direct in-box dictation still works.
             model.dictationHandoff = handoff(installed: [], mayPost: false, posted: posted)
             model.cloudDictationCredentials = StubCredentialResolver(keys: [provider: key])
             model.composer = setting(source)
@@ -121,7 +128,6 @@ struct AgentPaneCloudDictationTests {
     }
 
     @Test func customShortcutOrMissingCredentialFallsBackToDesktopHandoff() async {
-        // 1. Explicit dictationShortcut override bypasses direct cloud dictation and posts shortcut.
         let postedWithShortcut = Posted()
         var commandsWithShortcut: [AgentPaneDictationCommand] = []
         let model1 = AgentPaneModel(host: NoHost())
@@ -136,7 +142,6 @@ struct AgentPaneCloudDictationTests {
         #expect(commandsWithShortcut.isEmpty)
         #expect(postedWithShortcut.presses.count == 1)
 
-        // 2. Missing credential falls back to desktop handoff.
         let postedNoKey = Posted()
         var commandsNoKey: [AgentPaneDictationCommand] = []
         let model2 = AgentPaneModel(host: NoHost())
@@ -151,7 +156,6 @@ struct AgentPaneCloudDictationTests {
         #expect(commandsNoKey.isEmpty)
         #expect(postedNoKey.presses.count == 1)
 
-        // 3. Missing credential and missing desktop app returns dictation.app_not_installed.
         let postedMissing = Posted()
         let model3 = AgentPaneModel(host: NoHost())
         model3.dictationHandoff = handoff(installed: [], mayPost: true, posted: postedMissing)
@@ -165,7 +169,17 @@ struct AgentPaneCloudDictationTests {
         #expect((reply3["error"] as? [String: Any])?["code"] as? String == "dictation.app_not_installed")
     }
 
-    @Test func closeCancelsPendingCloudResolutionAndReleasesResources() async {
+    @Test func cloudFailureKindsSurfaceDistinctActionableMessages() {
+        let generic = AgentPaneDictation.failureMessage(.transcriptionFailed("err"))
+        let kinds: [CloudDictationFailureKind] = [
+            .invalidAPIKey, .rateLimited, .audioTooLong, .timedOut, .contentBlocked, .requestFailed,
+        ]
+        let messages = kinds.map { AgentPaneDictation.failureMessage(.cloudTranscriptionFailed($0, "detail")) }
+        #expect(Set(messages).count == kinds.count)
+        #expect(messages.allSatisfy { $0 != generic && !$0.isEmpty })
+    }
+
+    @Test func closeCancelsPendingCloudResolutionAndReleasesResources() async throws {
         final class Flag { var hit = false }
         let gate = SuspendGate()
         let pane = AgentPaneDictation(send: { _ in }, microphone: DictationMicrophone())
@@ -175,12 +189,19 @@ struct AgentPaneCloudDictationTests {
                 await gate.wait()
                 return CloudDictationCredential(provider: .openAI, apiKey: "sk-never-delivered-12345")
             },
-            onCredential: { _ in flag.hit = true },
+            onCredential: { _, _ in flag.hit = true },
             onFallback: { flag.hit = true }
         )
         #expect(pane.holdsResources)
+        #expect(pane.isResolvingCloud)
         pane.close()
+        for _ in 0..<200 {
+            if await gate.completed { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await gate.completed)
         #expect(!pane.holdsResources)
+        #expect(!pane.isResolvingCloud)
         #expect(!flag.hit)
     }
 }

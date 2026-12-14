@@ -54,6 +54,7 @@ final class AgentPaneDictation {
     private var session: DictationSession?
     private var pendingCloudCredential: CloudDictationCredential?
     var cloudResolveTask: Task<Void, Never>?
+    var cloudResolveMonitor: Any?
     /// Delivers an update to the page (a script on the old host, an event on the page host).
     private let send: (DictationUpdate) -> Void
     /// The chat's harness takes voice input (``AgentPaneDictationCommand/recordAudio(_:)``), so
@@ -115,7 +116,7 @@ final class AgentPaneDictation {
     /// The on-device or direct cloud engine. Debug builds hear a recorded clip instead when
     /// `CMUX_NEXT_DICTATION_AUDIO_FILE` names one (machines without a microphone).
     static func defaultSession(
-        cloudCredential: @escaping @MainActor () -> CloudDictationCredential? = { nil }
+        cloudCredential: @escaping () -> CloudDictationCredential? = { nil }
     ) -> DictationSession {
         #if DEBUG
         if let recorded = DictationSession.recorded() { return recorded }
@@ -128,7 +129,13 @@ final class AgentPaneDictation {
         })
     }
 
+    func endCloudResolveMonitor() {
+        if let cloudResolveMonitor { NSEvent.removeMonitor(cloudResolveMonitor) }
+        cloudResolveMonitor = nil
+    }
+
     func cancelCloudResolve() {
+        endCloudResolveMonitor()
         cloudResolveTask?.cancel()
         cloudResolveTask = nil
     }
@@ -149,6 +156,7 @@ final class AgentPaneDictation {
             start()
         case .startCloud(let credential):
             cancelCloudResolve()
+            guard phase.isStartable else { return }
             pendingCloudCredential = credential
             start()
         case .stop:
@@ -190,6 +198,10 @@ final class AgentPaneDictation {
     }
 
     /// A key-down that is a modifier chord pressed just now, or nil.
+    func freshShortcutPress(_ event: NSEvent?) -> NSEvent? { shortcutPress(event) }
+
+    static func shortcutChord(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags { chord(flags) }
+
     private func shortcutPress(_ event: NSEvent?) -> NSEvent? {
         guard let event, event.type == .keyDown, !Self.chord(event.modifierFlags).isEmpty,
               now() - event.timestamp < 0.5 else { return nil }
@@ -240,7 +252,7 @@ final class AgentPaneDictation {
 
     /// Whether anything is still armed for a session (tests check nothing leaks).
     var holdsResources: Bool {
-        cloudResolveTask != nil || keyUpMonitor != nil || resignObserver != nil || sleepObserver != nil || session?.holdsResources == true
+        cloudResolveTask != nil || cloudResolveMonitor != nil || keyUpMonitor != nil || resignObserver != nil || sleepObserver != nil || session?.holdsResources == true
     }
 
     private func start() {

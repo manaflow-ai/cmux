@@ -1,11 +1,41 @@
 import AppKit
-import CmuxNextDictation
+public import CmuxNextCompat
+import struct CmuxNextDaemon.LoginEnvironment
+public import CmuxNextDictation
 import CmuxNextSettings
 
 /// Routes ChatGPT (`openai`) and Gemini (`gemini`) composer dictation directly into cmux's
 /// in-box ``DictationSession`` when an API key is available and no custom desktop shortcut
 /// override (`agentPane.dictationShortcut`) is set, falling back to desktop handoff otherwise.
-enum AgentPaneCloudDictation {
+public enum AgentPaneCloudDictation {
+    /// Builds the app-wide credential store sharing `AppServices.loginKeychain`,
+    /// `AccountsService`'s Keychain service (`storeID`), and the user's login-shell
+    /// environment merged with `ProcessInfo.processInfo.environment`.
+    public static func makeCredentialStore(
+        loginKeychain: LoginKeychain,
+        keychainService: String,
+        fixtureHome: Bool = false
+    ) -> SystemCloudDictationCredentialStore {
+        if fixtureHome {
+            return SystemCloudDictationCredentialStore(environmentOnly: SystemCloudDictationCredentialStore.defaultEnvironment)
+        }
+        return SystemCloudDictationCredentialStore(
+            loginKeychain: loginKeychain,
+            keychainService: keychainService,
+            environment: Self.mergedLoginEnvironment
+        )
+    }
+
+    /// Captures the user's login-shell environment (so keys exported in `~/.zshrc`/`~/.zprofile`
+    /// work in Dock/Finder launches) and overlays `ProcessInfo.processInfo.environment`.
+    private static nonisolated func mergedLoginEnvironment() async -> [String: String] {
+        let processEnv = ProcessInfo.processInfo.environment
+        guard let loginEnv = await LoginEnvironment.shared.capture() else {
+            return processEnv
+        }
+        return loginEnv.merging(processEnv) { _, processValue in processValue }
+    }
+
     /// Cloud provider backing `source`, ignoring shortcut overrides.
     static func provider(for source: AgentPaneDictationSource) -> CloudDictationProvider? {
         switch source {
@@ -62,11 +92,13 @@ enum AgentPaneCloudDictation {
     /// selects ChatGPT or Gemini with an available API key and no custom shortcut override;
     /// otherwise falls back to ``AgentPaneDictationHandoff/reply(_:)``.
     static func respondHandoff(for model: AgentPaneModel) async -> [String: Any] {
+        let composer = model.composer
         if let onDictation = model.onDictation,
            let credential = await resolveCredential(
-               for: model.composer,
+               for: composer,
                credentials: model.cloudDictationCredentials
-           ) {
+           ),
+           model.composer == composer {
             onDictation(.startCloud(credential))
             return AgentPaneReply.success()
         }
@@ -102,18 +134,30 @@ enum AgentPaneCloudDictation {
             view.dictation.toggle(from: event)
             return
         }
+        if event?.type == .keyDown, event?.isARepeat == true { return }
+        // A second press while credential resolution is in flight cancels the pending start.
+        if view.dictation.isResolvingCloud {
+            view.dictation.cancelCloudResolve()
+            return
+        }
         let person = byPerson && (event ?? NSApp.currentEvent).map {
             AgentPanePersonInput.isPerson($0, sources: view.eventSources)
         } == true
         let composer = model.composer
         if provider(for: composer) != nil {
             view.dictation.resolveAndStartCloud(
+                event: event,
                 resolve: { await resolveCredential(for: composer, credentials: model.cloudDictationCredentials) },
-                onCredential: { [weak view] credential in
-                    view?.dictation.toggle(from: event, cloud: credential)
+                onCredential: { [weak view] credential, releasedDuringResolve in
+                    guard let view, view.model.composer == composer else { return }
+                    if releasedDuringResolve {
+                        view.dictation.handle(.startCloud(credential))
+                    } else {
+                        view.dictation.toggle(from: event, cloud: credential)
+                    }
                 },
                 onFallback: { [weak view] in
-                    guard let view else { return }
+                    guard let view, view.model.composer == composer else { return }
                     finishHandoff(in: view, composer: composer, event: event, person: person)
                 }
             )
@@ -141,25 +185,62 @@ enum AgentPaneCloudDictation {
 }
 
 extension AgentPaneDictation {
-    /// Resolves a cloud dictation credential off the main actor, then starts either
-    /// direct cloud dictation or the desktop fallback if still startable and uncancelled.
+    var isResolvingCloud: Bool { cloudResolveTask != nil }
+
+    /// Resolves a cloud dictation credential off the main actor while tracking whether a
+    /// push-to-talk shortcut key was released during resolution so we never arm a stale hold.
     func resolveAndStartCloud(
-        resolve: @escaping @MainActor () async -> CloudDictationCredential?,
-        onCredential: @escaping @MainActor (CloudDictationCredential) -> Void,
-        onFallback: @escaping @MainActor () -> Void
+        event: NSEvent? = nil,
+        resolve: @escaping () async -> CloudDictationCredential?,
+        onCredential: @escaping (CloudDictationCredential, Bool) -> Void,
+        onFallback: @escaping () -> Void
     ) {
         cancelCloudResolve()
-        // task-owner: stored in cloudResolveTask; cancelled on close(), cancel(), or next start
-        cloudResolveTask = Task { [weak self] in
+        final class ReleaseTracker { var released = false }
+        let tracker = ReleaseTracker()
+        if let press = freshShortcutPress(event) {
+            let keyCode = press.keyCode
+            let chord = Self.shortcutChord(press.modifierFlags)
+            cloudResolveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .flagsChanged]) { incoming in
+                if incoming.type == .keyUp, incoming.keyCode == keyCode {
+                    tracker.released = true
+                } else if incoming.type == .flagsChanged, !Self.shortcutChord(incoming.modifierFlags).isSuperset(of: chord) {
+                    tracker.released = true
+                }
+                return incoming
+            }
+        }
+        // task-owner: stored in cloudResolveTask; cancelled on close(), cancel(), or next toggle
+        cloudResolveTask = Task<Void, Never> { [weak self] in
             let credential = await resolve()
             guard let self, !Task.isCancelled else { return }
+            self.endCloudResolveMonitor()
             self.cloudResolveTask = nil
             guard self.phase.isStartable else { return }
             if let credential {
-                onCredential(credential)
+                onCredential(credential, tracker.released)
             } else {
                 onFallback()
             }
+        }
+    }
+
+    static func cloudFailureMessage(_ kind: CloudDictationFailureKind) -> String {
+        switch kind {
+        case .invalidAPIKey:
+            String(localized: "agentPane.dictation.cloudInvalidKey", defaultValue: "Your API key was rejected. Check your key in Settings > Accounts.", bundle: .localizedModule)
+        case .rateLimited:
+            String(localized: "agentPane.dictation.cloudRateLimited", defaultValue: "Transcription rate limit or quota reached. Wait a moment or check your provider billing.", bundle: .localizedModule)
+        case .audioTooLong:
+            String(localized: "agentPane.dictation.cloudAudioTooLong", defaultValue: "Recording is too long for cloud transcription.", bundle: .localizedModule)
+        case .timedOut:
+            // retry-prompt-ok: re-sends a paid cloud transcription request the person started
+            String(localized: "agentPane.dictation.cloudTimedOut", defaultValue: "Cloud transcription timed out. Check your connection and try again.", bundle: .localizedModule)
+        case .contentBlocked:
+            String(localized: "agentPane.dictation.cloudContentBlocked", defaultValue: "The provider blocked transcription for this recording.", bundle: .localizedModule)
+        case .requestFailed:
+            // retry-prompt-ok: re-sends a paid cloud transcription request the person started
+            String(localized: "agentPane.dictation.cloudFailed", defaultValue: "Cloud transcription failed. Check your connection and try again.", bundle: .localizedModule)
         }
     }
 }

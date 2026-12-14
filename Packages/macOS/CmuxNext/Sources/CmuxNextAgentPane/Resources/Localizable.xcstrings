@@ -13331,6 +13331,72 @@
         }
       }
     },
+    "agentPane.dictation.cloudInvalidKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your API key was rejected. Check your key in Settings > Accounts."
+          }
+        }
+      }
+    },
+    "agentPane.dictation.cloudRateLimited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription rate limit or quota reached. Wait a moment or check your provider billing."
+          }
+        }
+      }
+    },
+    "agentPane.dictation.cloudAudioTooLong": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording is too long for cloud transcription."
+          }
+        }
+      }
+    },
+    "agentPane.dictation.cloudTimedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud transcription timed out. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "agentPane.dictation.cloudContentBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider blocked transcription for this recording."
+          }
+        }
+      }
+    },
+    "agentPane.dictation.cloudFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud transcription failed. Check your connection and try again."
+          }
+        }
+      }
+    },
     "agentPane.dictation.languageUnavailable": {
       "extractionState": "manual",
       "localizations": {

@@ -1,33 +1,70 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 #if canImport(Security)
 import Security
 #endif
 
-/// Resolves OpenAI and Gemini API keys from the process environment and cmux's
-/// `<bundle-id>.ai-provider-keys` Keychain store without touching the main actor
-/// or showing Keychain UI prompts.
+/// Resolves OpenAI and Gemini API keys from the login/process environment and cmux's
+/// `<bundle-id>.ai-provider-keys` Keychain store off the main actor without showing
+/// Keychain UI prompts.
+///
+/// Production callers MUST inject the composition root's single ``LoginKeychain``
+/// instance (`AppServices.loginKeychain`) and `AccountsService`'s `keychainService`
+/// so concurrent Keychain calls share one process-wide `withoutUI` depth counter.
 public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolving {
-    public typealias EnvironmentProvider = @Sendable () -> [String: String]
+    public typealias EnvironmentProvider = @Sendable () async -> [String: String]
     public typealias KeychainSavedProbe = @Sendable () -> Set<CloudDictationProvider>
     public typealias KeychainKeyReader = @Sendable (CloudDictationProvider) -> String?
 
-    private let environment: EnvironmentProvider
+    private let loadEnvironment: EnvironmentProvider
     private let keychainSaved: KeychainSavedProbe
     private let keychainRead: KeychainKeyReader
+    private var cachedEnvironment: [String: String]?
 
+    /// Production store backed by the app's single ``LoginKeychain`` and `keychainService`.
     public init(
-        environment: @escaping EnvironmentProvider = SystemCloudDictationCredentialStore.defaultEnvironment,
-        keychainSaved: @escaping KeychainSavedProbe = SystemCloudDictationCredentialStore.defaultSavedKeychainProviders,
-        keychainRead: @escaping KeychainKeyReader = SystemCloudDictationCredentialStore.defaultReadKeychainKey
+        loginKeychain: LoginKeychain,
+        keychainService: String,
+        environment: @escaping EnvironmentProvider = SystemCloudDictationCredentialStore.defaultEnvironment
     ) {
-        self.environment = environment
+        self.loadEnvironment = environment
+        self.keychainSaved = {
+            SystemCloudDictationCredentialStore.readSavedKeychainProviders(
+                service: keychainService,
+                loginKeychain: loginKeychain
+            )
+        }
+        self.keychainRead = { provider in
+            SystemCloudDictationCredentialStore.readKeychainKey(
+                provider,
+                service: keychainService,
+                loginKeychain: loginKeychain
+            )
+        }
+    }
+
+    /// Env-only store (never accesses Keychain; used for fixture/test homes and default model fallback).
+    public init(
+        environmentOnly: @escaping EnvironmentProvider = SystemCloudDictationCredentialStore.defaultEnvironment
+    ) {
+        self.loadEnvironment = environmentOnly
+        self.keychainSaved = { [] }
+        self.keychainRead = { _ in nil }
+    }
+
+    /// Test seam with injected environment and Keychain probes.
+    public init(
+        environment: @escaping EnvironmentProvider,
+        keychainSaved: @escaping KeychainSavedProbe,
+        keychainRead: @escaping KeychainKeyReader
+    ) {
+        self.loadEnvironment = environment
         self.keychainSaved = keychainSaved
         self.keychainRead = keychainRead
     }
 
     public func availableProviders() async -> Set<CloudDictationProvider> {
-        let env = environment()
+        let env = await resolvedEnvironment()
         var available: Set<CloudDictationProvider> = []
         for provider in CloudDictationProvider.allCases {
             if Self.environmentKey(for: provider, in: env) != nil {
@@ -41,7 +78,8 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
     }
 
     public func credential(for provider: CloudDictationProvider) async -> CloudDictationCredential? {
-        if let envKey = Self.environmentKey(for: provider, in: environment()) {
+        let env = await resolvedEnvironment()
+        if let envKey = Self.environmentKey(for: provider, in: env) {
             return CloudDictationCredential(provider: provider, apiKey: envKey)
         }
         guard let stored = keychainRead(provider)?
@@ -50,6 +88,13 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
             return nil
         }
         return CloudDictationCredential(provider: provider, apiKey: stored)
+    }
+
+    private func resolvedEnvironment() async -> [String: String] {
+        if let cachedEnvironment { return cachedEnvironment }
+        let loaded = await loadEnvironment()
+        cachedEnvironment = loaded
+        return loaded
     }
 
     /// Keychain service matching `KeychainProviderKeyStore.service(bundleID:)`.
@@ -74,14 +119,16 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
         return nil
     }
 
-    public static func defaultEnvironment() -> [String: String] {
+    public static func defaultEnvironment() async -> [String: String] {
         ProcessInfo.processInfo.environment
     }
 
     /// Presence check by Keychain attributes only (never decrypts secrets, never prompts).
-    public static func defaultSavedKeychainProviders() -> Set<CloudDictationProvider> {
+    public static func readSavedKeychainProviders(
+        service: String,
+        loginKeychain: LoginKeychain
+    ) -> Set<CloudDictationProvider> {
         #if canImport(Security)
-        let service = keychainService(bundleID: Bundle.main.bundleIdentifier)
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -90,7 +137,7 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
         ]
         let query = KeychainNoPromptContext.applied(to: baseQuery)
         var result: CFTypeRef?
-        let status = LoginKeychain().withoutUI {
+        let status = loginKeychain.withoutUI {
             SecItemCopyMatching(query as CFDictionary, &result)
         }
         guard status == errSecSuccess, let items = result as? [[String: Any]] else {
@@ -110,9 +157,12 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
     }
 
     /// Reads one saved provider key from cmux's Keychain without prompting.
-    public static func defaultReadKeychainKey(_ provider: CloudDictationProvider) -> String? {
+    public static func readKeychainKey(
+        _ provider: CloudDictationProvider,
+        service: String,
+        loginKeychain: LoginKeychain
+    ) -> String? {
         #if canImport(Security)
-        let service = keychainService(bundleID: Bundle.main.bundleIdentifier)
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -122,7 +172,7 @@ public actor SystemCloudDictationCredentialStore: CloudDictationCredentialResolv
         ]
         let query = KeychainNoPromptContext.applied(to: baseQuery)
         var result: CFTypeRef?
-        let status = LoginKeychain().withoutUI {
+        let status = loginKeychain.withoutUI {
             SecItemCopyMatching(query as CFDictionary, &result)
         }
         guard status == errSecSuccess, let data = result as? Data else {

@@ -34,7 +34,7 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(text.hasSuffix("\r\n--test-boundary--\r\n"))
     }
 
-    @Test func openAIResponseParsesTrimmedEmptyAndErrors() throws {
+    @Test func openAIResponseParsesTrimmedEmptyErrorsAndScrubsSecret() throws {
         let ok = try CloudDictationAPI.parseOpenAIResponse(
             data: Data(#"{"text":"  fix the build, please. \n"}"#.utf8),
             statusCode: 200
@@ -47,10 +47,15 @@ nonisolated struct CloudDictationTranscriberTests {
         )
         #expect(empty.isEmpty)
 
-        #expect(throws: DictationFailure.transcriptionFailed("OpenAI transcription failed (HTTP 401): Invalid API key")) {
+        let secret = "sk-secret-key-echoed-987654"
+        #expect(throws: DictationFailure.cloudTranscriptionFailed(
+            .invalidAPIKey,
+            "OpenAI transcription failed (HTTP 401): Incorrect API key provided: <redacted>"
+        )) {
             try CloudDictationAPI.parseOpenAIResponse(
-                data: Data(#"{"error":{"message":"Invalid API key"}}"#.utf8),
-                statusCode: 401
+                data: Data("{\"error\":{\"message\":\"Incorrect API key provided: \(secret)\"}}".utf8),
+                statusCode: 401,
+                secret: secret
             )
         }
 
@@ -59,11 +64,19 @@ nonisolated struct CloudDictationTranscriberTests {
         }
     }
 
-    @Test func openAIFallbackPredicateMatchesModelErrorsOnly() {
+    @Test func openAIFallbackPredicateMatchesModelErrorsIncluding403AccessOnly() {
         #expect(CloudDictationAPI.shouldFallbackOpenAIModel(statusCode: 404, data: Data()))
         #expect(CloudDictationAPI.shouldFallbackOpenAIModel(
             statusCode: 400,
             data: Data(#"{"error":{"code":"model_not_found","message":"The model does not exist"}}"#.utf8)
+        ))
+        #expect(CloudDictationAPI.shouldFallbackOpenAIModel(
+            statusCode: 403,
+            data: Data(#"{"error":{"code":"model_not_found","message":"Project does not have access to model gpt-4o-mini-transcribe"}}"#.utf8)
+        ))
+        #expect(!CloudDictationAPI.shouldFallbackOpenAIModel(
+            statusCode: 403,
+            data: Data(#"{"error":{"code":"insufficient_quota","message":"Account billing is inactive"}}"#.utf8)
         ))
         #expect(!CloudDictationAPI.shouldFallbackOpenAIModel(
             statusCode: 401,
@@ -97,9 +110,13 @@ nonisolated struct CloudDictationTranscriberTests {
         let inline = try #require(parts.last?["inline_data"] as? [String: Any])
         #expect(inline["mime_type"] as? String == "audio/wav")
         #expect(inline["data"] as? String == Self.testWAV.base64EncodedString())
+
+        #expect(throws: DictationFailure.self) {
+            _ = try CloudDictationAPI.geminiRequest(audioWAV: Self.testWAV, apiKey: "AIzaSyTest", model: "../bad")
+        }
     }
 
-    @Test func geminiResponseExtractsTextSkipsThoughtsAndMapsErrors() throws {
+    @Test func geminiResponseHandlesIntegerErrorCodesThoughtsAndSafetyBlocks() throws {
         let json = #"{"candidates":[{"content":{"parts":[{"text":"internal reasoning","thought":true},{"text":"  hello "},{"text":"cmux! \n"}]}}]}"#
         let parsed = try CloudDictationAPI.parseGeminiResponse(data: Data(json.utf8), statusCode: 200)
         #expect(parsed == "hello cmux!")
@@ -107,10 +124,32 @@ nonisolated struct CloudDictationTranscriberTests {
         let empty = try CloudDictationAPI.parseGeminiResponse(data: Data(#"{"candidates":[]}"#.utf8), statusCode: 200)
         #expect(empty.isEmpty)
 
-        #expect(throws: DictationFailure.transcriptionFailed("Gemini transcription failed (HTTP 403): API key not valid")) {
+        // Exact Google API error shape with integer `code` and `status`.
+        let google403 = #"{"error":{"code":403,"message":"API key not valid.","status":"PERMISSION_DENIED"}}"#
+        #expect(throws: DictationFailure.cloudTranscriptionFailed(
+            .invalidAPIKey,
+            "Gemini transcription failed (HTTP 403): API key not valid."
+        )) {
+            try CloudDictationAPI.parseGeminiResponse(data: Data(google403.utf8), statusCode: 403)
+        }
+
+        // Safety-blocked responses throw .contentBlocked instead of silently returning empty text.
+        #expect(throws: DictationFailure.cloudTranscriptionFailed(
+            .contentBlocked,
+            "Gemini blocked transcription (SAFETY)"
+        )) {
             try CloudDictationAPI.parseGeminiResponse(
-                data: Data(#"{"error":{"message":"API key not valid"}}"#.utf8),
-                statusCode: 403
+                data: Data(#"{"promptFeedback":{"blockReason":"SAFETY"}}"#.utf8),
+                statusCode: 200
+            )
+        }
+        #expect(throws: DictationFailure.cloudTranscriptionFailed(
+            .contentBlocked,
+            "Gemini blocked transcription (RECITATION)"
+        )) {
+            try CloudDictationAPI.parseGeminiResponse(
+                data: Data(#"{"candidates":[{"finishReason":"RECITATION"}]}"#.utf8),
+                statusCode: 200
             )
         }
     }
@@ -135,12 +174,9 @@ nonisolated struct CloudDictationTranscriberTests {
                 provider == .gemini ? "AIzaSyKeychainGemini123456" : nil
             }
         )
-        let available = await store.availableProviders()
-        #expect(available == [.openAI, .gemini])
-        let openAI = await store.credential(for: .openAI)
-        #expect(openAI?.apiKey == "sk-env-openai-key-1234567890")
-        let gemini = await store.credential(for: .gemini)
-        #expect(gemini?.apiKey == "AIzaSyGoogleFallbackKey12345")
+        #expect(await store.availableProviders() == [.openAI, .gemini])
+        #expect(await store.credential(for: .openAI)?.apiKey == "sk-env-openai-key-1234567890")
+        #expect(await store.credential(for: .gemini)?.apiKey == "AIzaSyGoogleFallbackKey12345")
 
         let keychainOnly = SystemCloudDictationCredentialStore(
             environment: { ["OPENAI_API_KEY": "too-short"] },
@@ -154,7 +190,7 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(await keychainOnly.credential(for: .gemini)?.apiKey == "AIzaSyKeychainOnly123456789")
     }
 
-    // MARK: - DictationSession End-to-End
+    // MARK: - DictationSession End-to-End & Reentrancy
 
     @Test @MainActor func sessionEndToEndOpenAIFallbackAndGemini() async throws {
         let requests = RequestRecorder()
@@ -179,10 +215,7 @@ nonisolated struct CloudDictationTranscriberTests {
 
         var phases: [DictationPhase] = []
         var finalUpdate: DictationUpdate?
-        let session = DictationSession(
-            authorizer: AuthorizedStub(),
-            makeTranscriber: { _ in openAITranscriber }
-        )
+        let session = DictationSession(authorizer: AuthorizedStub(), makeTranscriber: { _ in openAITranscriber })
         session.onUpdate = { update in
             phases.append(update.phase)
             if update.phase == .idle { finalUpdate = update }
@@ -200,10 +233,8 @@ nonisolated struct CloudDictationTranscriberTests {
 
         let recorded = await requests.all()
         #expect(recorded.count == 2)
-        let firstBody = String(decoding: recorded.first?.httpBody ?? Data(), as: UTF8.self)
-        let secondBody = String(decoding: recorded.last?.httpBody ?? Data(), as: UTF8.self)
-        #expect(firstBody.contains("gpt-4o-mini-transcribe"))
-        #expect(secondBody.contains("whisper-1"))
+        #expect(String(decoding: recorded.first?.httpBody ?? Data(), as: UTF8.self).contains("gpt-4o-mini-transcribe"))
+        #expect(String(decoding: recorded.last?.httpBody ?? Data(), as: UTF8.self).contains("whisper-1"))
 
         let geminiTranscriber = CloudDictationTranscriber(
             credential: CloudDictationCredential(provider: .gemini, apiKey: "AIzaSyGeminiTest1234567890"),
@@ -215,10 +246,7 @@ nonisolated struct CloudDictationTranscriberTests {
             }
         )
         var geminiText = ""
-        let geminiSession = DictationSession(
-            authorizer: AuthorizedStub(),
-            makeTranscriber: { _ in geminiTranscriber }
-        )
+        let geminiSession = DictationSession(authorizer: AuthorizedStub(), makeTranscriber: { _ in geminiTranscriber })
         geminiSession.onUpdate = { if $0.phase == .idle { geminiText = $0.text } }
         geminiSession.start()
         try await waitUntil { geminiSession.phase == .listening }
@@ -272,6 +300,31 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(!session2.holdsResources)
     }
 
+    @Test func cancelDuringAudioStartStopsCaptureSoMicNeverLeaks() async throws {
+        let capture = SuspendingStartCapture()
+        let transcriber = CloudDictationTranscriber(
+            credential: CloudDictationCredential(provider: .openAI, apiKey: "sk-reentrant-test-123456789"),
+            audioCapture: capture,
+            sendRequest: { request in
+                let url = try #require(request.url)
+                return (Data(#"{"text":""}"#.utf8), try Self.httpResponse(url: url, status: 200))
+            }
+        )
+        let startTask = Task {
+            try await transcriber.transcribe(locale: Locale(identifier: "en_US"))
+        }
+        try await waitUntil { await capture.startEntered }
+        await transcriber.cancelTranscribing()
+        await capture.releaseStart()
+        do {
+            _ = try await startTask.value
+            Issue.record("Expected CancellationError when cancelled during audio startup")
+        } catch is CancellationError {
+            // Expected.
+        }
+        #expect(await capture.stopCount >= 1)
+    }
+
     @Test @MainActor func httpFailureAndSilentRecordingHandleCleanly() async throws {
         let failingTranscriber = CloudDictationTranscriber(
             credential: CloudDictationCredential(provider: .openAI, apiKey: "sk-fail-test-key-1234567890"),
@@ -290,15 +343,14 @@ nonisolated struct CloudDictationTranscriberTests {
         session.stop()
         try await waitUntil { session.phase.isStartable }
 
-        guard case .failed(.transcriptionFailed(let reason)) = session.phase else {
-            Issue.record("Expected transcriptionFailed phase, got \(session.phase)")
+        guard case .failed(.cloudTranscriptionFailed(.rateLimited, let reason)) = session.phase else {
+            Issue.record("Expected cloudTranscriptionFailed(.rateLimited), got \(session.phase)")
             return
         }
         #expect(reason.contains("429"))
         #expect(reason.contains("Quota exceeded"))
         #expect(!session.holdsResources)
 
-        // Silent recording (0 samples) ends cleanly without making any network call.
         let silentRequests = RequestRecorder()
         let silentTranscriber = CloudDictationTranscriber(
             credential: CloudDictationCredential(provider: .gemini, apiKey: "AIzaSySilentTest1234567890"),
@@ -318,11 +370,38 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(!silentSession.holdsResources)
     }
 
-    @MainActor private func waitUntil(_ condition: () async -> Bool) async throws {
+    @Test @MainActor func cloudUploadTimeoutTransitionsToFailedTimedOut() async throws {
+        let gate = InFlightGate()
+        let transcriber = CloudDictationTranscriber(
+            credential: CloudDictationCredential(provider: .openAI, apiKey: "sk-timeout-test-1234567890"),
+            audioCapture: SyntheticCloudCapture(sampleCount: 16_000),
+            flushDeadline: .milliseconds(50),
+            sendRequest: { request in
+                try await gate.waitForCancellation()
+                let url = try #require(request.url)
+                return (Data(#"{"text":""}"#.utf8), try Self.httpResponse(url: url, status: 200))
+            }
+        )
+        let session = DictationSession(authorizer: AuthorizedStub(), makeTranscriber: { _ in transcriber })
+        session.start()
+        try await waitUntil { session.phase == .listening }
+        session.stop()
+        try await waitUntil { session.phase.isStartable }
+        try await waitUntil { await gate.cancelled }
+
+        guard case .failed(.cloudTranscriptionFailed(.timedOut, _)) = session.phase else {
+            Issue.record("Expected cloudTranscriptionFailed(.timedOut), got \(session.phase)")
+            return
+        }
+        #expect(!session.holdsResources)
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async throws {
         for _ in 0..<300 {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
+        #expect(await condition())
     }
 
     private nonisolated struct AuthorizedStub: DictationAuthorizing {
@@ -346,6 +425,33 @@ nonisolated struct CloudDictationTranscriberTests {
         func stop() async {}
     }
 
+    private actor SuspendingStartCapture: CloudDictationAudioCapturing {
+        private(set) var startEntered = false
+        private(set) var stopCount = 0
+        private var released = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func start(levelMeter: DictationAudioLevelMeter?, recording: DictationAudioRecording) async throws {
+            startEntered = true
+            guard !released else { return }
+            await withCheckedContinuation { continuation in
+                if released {
+                    continuation.resume()
+                } else {
+                    self.continuation = continuation
+                }
+            }
+        }
+
+        func releaseStart() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+        }
+
+        func stop() async { stopCount += 1 }
+    }
+
     private actor RequestRecorder {
         private var items: [URLRequest] = []
         func record(_ request: URLRequest) -> Int {
@@ -362,9 +468,14 @@ nonisolated struct CloudDictationTranscriberTests {
 
         func waitForCancellation() async throws {
             started = true
+            if cancelled { throw CancellationError() }
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    self.continuation = continuation
+                    if cancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        self.continuation = continuation
+                    }
                 }
             } onCancel: {
                 Task { await self.markCancelled() }

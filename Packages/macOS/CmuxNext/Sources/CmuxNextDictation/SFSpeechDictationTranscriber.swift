@@ -158,10 +158,9 @@ public actor SFSpeechDictationTranscriber: SpeechTranscribing {
     /// (device unplugged, default input switched) instead of crashing on a
     /// stale-format tap.
     private func observeConfigurationChanges() {
+        let engine = audioEngine
         configurationChangeTask = Task { [weak self] in
-            let changes = NotificationCenter.default.notifications(
-                named: .AVAudioEngineConfigurationChange
-            )
+            let changes = AudioEngineConfigurationChanges.notifications(for: engine)
             for await _ in changes {
                 guard let self else { return }
                 await self.handleConfigurationChange()
