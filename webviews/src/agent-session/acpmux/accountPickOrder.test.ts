@@ -49,10 +49,14 @@ test("a waiting fork observes a newer pending selection before sending", async (
     route = "B";
     return true;
   });
-  const fork = order.afterPending("s:1", async () => {
-    forks++;
-    return route;
-  }, refused);
+  const fork = order.afterPending(
+    "s:1",
+    async () => {
+      forks++;
+      return route;
+    },
+    refused,
+  );
   order.enqueue("s:1", async () => {
     await a.promise;
     route = "A";
@@ -77,9 +81,8 @@ test("a refused or rejected pending pick prevents a fork, then a later deliberat
       return false;
     });
     const waiting = order.afterPending("s:1", async () => ++forks, refused);
-    const assertion = expect(waiting).rejects.toThrow("account refused");
     gate.release(false);
-    await assertion;
+    await expect(waiting).rejects.toThrow("account refused");
     await pick.result.catch(() => false);
     expect(forks).toBe(0);
     expect(await order.afterPending("s:1", async () => ++forks, refused)).toBe(1);
@@ -110,13 +113,17 @@ test("a chat pick and a family pick serialize their shared default while another
   const gate = deferred();
   const calls: string[] = [];
   let familyDefault = "old";
-  const first = order.enqueue("s:1", async () => {
-    calls.push("chat A");
-    await gate.promise;
-    familyDefault = "A";
-    calls.push("default A");
-    return true;
-  }, "f:claude");
+  const first = order.enqueue(
+    "s:1",
+    async () => {
+      calls.push("chat A");
+      await gate.promise;
+      familyDefault = "A";
+      calls.push("default A");
+      return true;
+    },
+    "f:claude",
+  );
   const second = order.enqueue("f:claude", async () => {
     familyDefault = "B";
     calls.push("default B");
@@ -139,26 +146,42 @@ test("two chats in one family serialize their defaults and a fork waits for its 
   const gate = deferred();
   const calls: string[] = [];
   let familyDefault = "old";
-  const first = order.enqueue("s:1", async () => {
-    calls.push("A:start");
-    await gate.promise;
-    familyDefault = "A";
-    calls.push("A:commit");
-    return true;
-  }, "f:claude");
-  const second = order.enqueue("s:2", async () => {
-    familyDefault = "B";
-    calls.push("B:commit");
-    return true;
-  }, "f:claude");
-  const fork = order.afterPending("s:2", async () => {
-    calls.push("fork");
-    return familyDefault;
-  }, refused);
-  await order.enqueue("s:3", async () => {
-    calls.push("other");
-    return true;
-  }, "f:codex").result;
+  const first = order.enqueue(
+    "s:1",
+    async () => {
+      calls.push("A:start");
+      await gate.promise;
+      familyDefault = "A";
+      calls.push("A:commit");
+      return true;
+    },
+    "f:claude",
+  );
+  const second = order.enqueue(
+    "s:2",
+    async () => {
+      familyDefault = "B";
+      calls.push("B:commit");
+      return true;
+    },
+    "f:claude",
+  );
+  const fork = order.afterPending(
+    "s:2",
+    async () => {
+      calls.push("fork");
+      return familyDefault;
+    },
+    refused,
+  );
+  await order.enqueue(
+    "s:3",
+    async () => {
+      calls.push("other");
+      return true;
+    },
+    "f:codex",
+  ).result;
   const before = calls.slice();
   gate.release(true);
   await Promise.all([first.result, second.result]);
@@ -173,10 +196,14 @@ test("a refusal does not strand the shared family queue", async () => {
   const order = new AccountPickOrder();
   const gate = deferred();
   let route = "old";
-  const first = order.enqueue("s:1", async () => {
-    await gate.promise;
-    throw new Error("rpc");
-  }, "f:claude");
+  const first = order.enqueue(
+    "s:1",
+    async () => {
+      await gate.promise;
+      throw new Error("rpc");
+    },
+    "f:claude",
+  );
   const second = order.enqueue("f:claude", async () => {
     route = "new";
     return true;
@@ -206,15 +233,23 @@ test("same session stays ordered across different family keys", async () => {
   const order = new AccountPickOrder();
   const gate = deferred();
   const calls: string[] = [];
-  const first = order.enqueue("s:1", async () => {
-    await gate.promise;
-    calls.push("A");
-    return true;
-  }, "f:claude");
-  const second = order.enqueue("s:1", async () => {
-    calls.push("B");
-    return true;
-  }, "f:codex");
+  const first = order.enqueue(
+    "s:1",
+    async () => {
+      await gate.promise;
+      calls.push("A");
+      return true;
+    },
+    "f:claude",
+  );
+  const second = order.enqueue(
+    "s:1",
+    async () => {
+      calls.push("B");
+      return true;
+    },
+    "f:codex",
+  );
   gate.release(true);
   await Promise.all([first.result, second.result]);
   expect(calls).toEqual(["A", "B"]);
@@ -230,10 +265,15 @@ test("retarget waits for its destination account while unrelated families procee
     route = "new";
     return true;
   });
-  const fork = order.afterPending("s:claude", async () => {
-    sent++;
-    return route;
-  }, refused, "f:codex");
+  const fork = order.afterPending(
+    "s:claude",
+    async () => {
+      sent++;
+      return route;
+    },
+    refused,
+    "f:codex",
+  );
   await order.enqueue("f:other", async () => true).result;
   const before = sent;
   gate.release(true);
@@ -265,10 +305,9 @@ test("a destination refusal settled during a source wait still blocks the fork",
   let sent = 0;
   order.enqueue("s:claude", () => source.promise);
   const fork = order.afterPending("s:claude", async () => ++sent, refused, "f:codex");
-  const assertion = expect(fork).rejects.toThrow("account refused");
   await order.enqueue("f:codex", async () => false).result;
   source.release(true);
-  await assertion;
+  await expect(fork).rejects.toThrow("account refused");
   expect(sent).toBe(0);
   expect(await order.afterPending("s:claude", async () => ++sent, refused, "f:codex")).toBe(1);
 });
@@ -295,9 +334,8 @@ test("destination success cannot mask a source refusal", async () => {
   order.enqueue("s:claude", () => source.promise);
   order.enqueue("f:codex", () => destination.promise);
   const fork = order.afterPending("s:claude", async () => ++sent, refused, "f:codex");
-  const assertion = expect(fork).rejects.toThrow("account refused");
   source.release(false);
   destination.release(true);
-  await assertion;
+  await expect(fork).rejects.toThrow("account refused");
   expect(sent).toBe(0);
 });
