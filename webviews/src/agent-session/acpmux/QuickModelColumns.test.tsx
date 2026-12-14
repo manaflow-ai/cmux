@@ -143,6 +143,7 @@ type Calls = {
   defaults: string[];
   listFamilyCalls: string[];
   recheckAuthCalls: number;
+  launches: string[];
 };
 
 function Harness({
@@ -220,6 +221,9 @@ function Harness({
             : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
+        onModelEffort(_id, value) {
+          calls.efforts.push(value);
+        },
         inlineEffort: true,
         ...(auth
           ? {
@@ -234,19 +238,23 @@ function Harness({
               },
             }
           : {}),
-        effort: {
-          levels: [
-            { id: "low", name: "Low" },
-            { id: "medium", name: "Medium", recommended: true },
-            { id: "high", name: "High" },
-            ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
-          ],
-          current: effort,
-          onPick(value) {
-            calls.efforts.push(value);
-            setEffort(value);
-          },
-        },
+        ...(session.noEffort
+          ? {}
+          : {
+              effort: {
+                levels: [
+                  { id: "low", name: "Low" },
+                  { id: "medium", name: "Medium", recommended: true },
+                  { id: "high", name: "High" },
+                  ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
+                ],
+                current: effort,
+                onPick(value) {
+                  calls.efforts.push(value);
+                  setEffort(value);
+                },
+              },
+            }),
         // The session reports Fast later: the switch must show the pick before it does.
         fast: {
           checked: session.fastOn === true,
@@ -280,6 +288,10 @@ function Harness({
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
+          onLaunch(id) {
+            calls.launches.push(id);
+            return !session.refuseLaunch;
+          },
           stars: { has: () => false, toggle() {} },
         },
         ...(session.setup ? { setup: session.setup } : {}),
@@ -312,10 +324,13 @@ type Session = {
   accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
+  noEffort?: boolean;
   failSwitch?: boolean;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
+  /// onLaunch refuses (a signed-out or unsupported harness): nothing starts.
+  refuseLaunch?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -342,6 +357,7 @@ async function openMenu(
     terminalLogins: [],
     listFamilyCalls: [],
     recheckAuthCalls: 0,
+    launches: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -837,6 +853,48 @@ test("by default the Reasoning column is as wide as its widest row, Extra High w
   expect(fit).toBeGreaterThan("Reasoning".length * CHAR + 24);
   expect(fit).toBeGreaterThan("Ultracode".length * CHAR + gap + 14 + padding);
   expect(fit).toBeGreaterThan("Fast".length * CHAR + gap + 28 + padding);
+});
+
+test("an open menu keeps its size when names and levels change under it, and measures them at the next opening (cmux#83634)", async () => {
+  // A catalog landing, a pick the session answers with other levels, or a provider list arriving while the
+  // menu is open re-measured it and the open menu changed size under the pointer.
+  fakeLayout = installFakeLayout;
+  const calls = await openMenu();
+  const sizes = () => ({
+    width: popup().style.width,
+    tuneFit: popup().querySelector<HTMLElement>(".acpmux-cols-body")!.dataset.tuneFit,
+    fitHeight: popup().querySelector<HTMLElement>(".acpmux-cols-frame")!.dataset.fitHeight,
+  });
+  const opened = sizes();
+  expect(opened.width).toContain("em");
+  expect(Number(opened.tuneFit)).toBeGreaterThan(0);
+  const longName = "A Much Longer Model Name Than Any Other Model";
+  const routed = model("claude", "Routed", {
+    efforts: ["low", "high"],
+    offers: ["Anthropic", "A Provider With A Very Long Name"].map((provider) => ({
+      ...model("claude", `Routed-${provider}`),
+      provider,
+    })),
+  });
+  const grown = [{ ...claude, models: [...claude.models, routed, model("claude", longName)] }, codex, gemini];
+  await act(async () => {
+    root!.render(<Harness calls={calls} list={grown} startEffort="medium" />);
+  });
+  await settle();
+  await press("ArrowDown");
+  await press("ArrowDown");
+  expect(calls.open).toBe(true);
+  expect(sizes()).toEqual(opened);
+  // The next opening measures the longer name and the provider.
+  await press("Escape");
+  expect(calls.open).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+  await settle();
+  const reopened = sizes();
+  expect(Number.parseFloat(reopened.width.replace(/^min\(/, ""))).toBeGreaterThan(
+    Number.parseFloat(opened.width.replace(/^min\(/, "")),
+  );
+  expect(Number(reopened.tuneFit)).toBeGreaterThan(Number(opened.tuneFit));
 });
 
 test("arrows move the highlight without landing; Return lands it and closes", async () => {
@@ -1725,6 +1783,22 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   );
   expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
 });
+
+for (const refuseLaunch of [true, false])
+  test(`a launch-only harness picked in the card ${refuseLaunch ? "stays open when refused" : "closes the menu once launched"}`, async () => {
+    const launcher: QuickFamily = { ...claudeCode, launch: true, models: [], more: [] };
+    const calls = await openMenu([sr2, launcher, codex], "medium", undefined, {
+      ...onSr2,
+      accounts: noRoutes,
+      refuseLaunch,
+    });
+    await openCard();
+    await click(
+      [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+    );
+    expect(calls.launches).toEqual(["claude"]);
+    expect(!!document.querySelector(".acpmux-cols")).toBe(refuseLaunch);
+  });
 
 test("when an auth note has no terminal/cmux login action, the inline accounts view keeps the owner's own sign-in CTA", async () => {
   let ownerLogins = 0;
@@ -2796,4 +2870,29 @@ test("subscription rows show no plan line (not the plan, Subscription or OAuth)"
   expect(subRow?.querySelector(".acpmux-cols-acct-sub")).toBeNull();
   expect(accountsPanel()!.textContent).not.toContain("Subscription");
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+test("running model keeps its catalog reasoning levels when the session has not reported effort yet", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high", "xhigh"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    noEffort: true,
+    landsPicks: true,
+  });
+  expect(tune().querySelector(".acpmux-cols-none")).toBeNull();
+  expect(levels().map((choice) => choice.name)).toEqual(["Low", "Medium", "High", "Extra High"]);
+  // Clicking a fallback level still lands through onModelEffort while the live effort option is absent.
+  const highRow = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
+    (node) => node.querySelector(".acpmux-cols-name")?.textContent === "High",
+  )!;
+  await click(highRow);
+  expect(calls.efforts).toEqual(["high"]);
 });

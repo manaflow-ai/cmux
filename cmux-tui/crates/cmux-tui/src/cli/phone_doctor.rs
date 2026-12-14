@@ -503,10 +503,10 @@ pub(super) fn fold_line(log: &mut HostLog, line: &str) {
 /// `key="value"` (or `key=value`) in a tracing line.
 fn quoted(message: &str, key: &str) -> Option<String> {
     let start = message.find(&format!(" {key}="))? + key.len() + 2;
-    let rest = &message[start..];
+    let rest = message.get(start..)?;
     if let Some(rest) = rest.strip_prefix('"') {
         let end = rest.find('"')?;
-        return Some(rest[..end].to_owned());
+        return Some(rest.get(..end)?.to_owned());
     }
     Some(rest.split_whitespace().next()?.to_owned())
 }

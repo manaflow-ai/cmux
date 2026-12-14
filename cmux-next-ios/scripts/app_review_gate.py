@@ -168,9 +168,13 @@ PURPOSE_STRING_APIS = {
     "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
     "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
     "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
-    # The share sheet's Save Image adds an image to Photos and asks for this key.
+    # The share sheet's Save Image adds an image to Photos and asks for this key: an image named in its
+    # activityItems, or a local the line before binds to one (`let item: Any = videoURL ?? image` then
+    # `activityItems: [item]`, the photo viewer since cmux#81228; a local bound to anything else proves nothing).
     "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest|"
-                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b", "saving photos"),
+                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b|"
+                                          r"\blet (\w+)\b[^=\n]*=[^\n]*\bimage\b[^\n]*\n[^\n]*"
+                                          r"UIActivityViewController\(activityItems: \[\1\]", "saving photos"),
     "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
     "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
     "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),

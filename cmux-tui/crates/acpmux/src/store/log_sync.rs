@@ -211,7 +211,7 @@ impl LocalStore {
     pub(super) fn close_sync_failed(&self) -> bool {
         #[cfg(test)]
         note(&NOTE_BEFORE_CLOSE_NOTE_READ, "takes the writers' lock");
-        drop(self.writers.lock_or_recover());
+        drop(self.lock_writers());
         // An append's close syncs after the writers' lock (`store/segment_writer.rs`, `Closing`).
         self.closes.wait_for(None);
         self.sync_failed.load(std::sync::atomic::Ordering::SeqCst)
@@ -233,7 +233,7 @@ impl LocalStore {
             .into());
         }
         let open = {
-            let writers = self.writers.lock_or_recover();
+            let writers = self.lock_writers();
             match writers.open.get(id) {
                 Some(writer) => Some(writer.file().try_clone()?),
                 None => None,

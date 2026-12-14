@@ -249,10 +249,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
 
     override public func updateTrackingAreas() {
         super.updateTrackingAreas()
+        if let hoverTrackingArea, trackingAreas.contains(where: { $0 === hoverTrackingArea }) { return }
         if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverTrackingArea = area
+        addTrackingArea(area); hoverTrackingArea = area
     }
 
     override public func mouseMoved(with event: NSEvent) {

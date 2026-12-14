@@ -79,10 +79,10 @@ describe("reading layout experiment", () => {
 });
 
 describe("Session Info placement", () => {
-  test("defaults to inline while preserving explicit placements", () => {
-    expect(DEFAULT_CHAT_DISPLAY.sessionInfo).toBe("inline");
-    expect(sessionInfoPlacementOf(undefined)).toBe("inline");
-    expect(sessionInfoPlacementOf("stale-value")).toBe("inline");
+  test("defaults to overlay while preserving explicit placements", () => {
+    expect(DEFAULT_CHAT_DISPLAY.sessionInfo).toBe("overlay");
+    expect(sessionInfoPlacementOf(undefined)).toBe("overlay");
+    expect(sessionInfoPlacementOf("stale-value")).toBe("overlay");
     expect(sessionInfoPlacementOf("inline")).toBe("inline");
     expect(sessionInfoPlacementOf("overlay")).toBe("overlay");
     expect(sessionInfoPlacementOf("push")).toBe("push");

@@ -298,6 +298,100 @@ test("pure last-turn floor: send reserves viewport room, survives scroll up/down
   }
 });
 
+test("sent turn keeps Thinking connected right under Working for and streaming replies with composited placement", async () => {
+  const base = turnsOf(12);
+  let rows = turnView(base, new Set());
+  let sends = 0;
+  let working = false;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const placedY = (node: HTMLElement) => {
+    const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(node.style.transform);
+    return (
+      (Number.parseFloat(node.style.top) || 0) +
+      (Number.parseFloat(node.style.marginTop) || 0) +
+      (match ? Number.parseFloat(match[1]!) : 0)
+    );
+  };
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          working={working}
+          sessionId="send-thinking-connected"
+          rows={rows}
+          sends={sends}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    const beforeHeight = scroller().scrollHeight;
+
+    // Send a prompt into an active turn: prompt anchors near the top with sendTopRoom > 0 below it.
+    sends += 1;
+    working = true;
+    rows = turnView([...base, row("user-13", "user", "Did we merge the thinking gap fix?")], new Set(), {
+      working: true,
+    });
+    await render();
+
+    // Confirm the sent-turn floor is active (hundreds of px of open viewport room under the turn).
+    expect(scroller().scrollHeight).toBeGreaterThan(beforeHeight + 200);
+
+    const thread = dom.window.document.querySelector<HTMLElement>(".acpmux-thread")!;
+    expect(thread.hasAttribute("data-pin-live")).toBe(false);
+
+    const worked = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
+    const live = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
+    expect(worked).toBeTruthy();
+    expect(live).toBeTruthy();
+
+    // Thinking must sit right beneath Working for, not stranded hundreds of px down at the floor foot.
+    const workedY = placedY(worked);
+    const liveY = placedY(live);
+    expect(liveY).toBeGreaterThan(workedY);
+    expect(liveY - workedY).toBeLessThanOrEqual(100);
+
+    // Thinking uses composited translateY placement (top: 0px) so downward travel under streaming
+    // replies triggers zero Chromium layout-shift (CLS), while regular rows keep normal `top`.
+    expect(live.style.top).toBe("0px");
+    expect(live.style.transform).toMatch(/^translateY\(-?\d+(?:\.\d+)?px\)$/);
+    expect(Number.parseFloat(worked.style.top)).toBeGreaterThan(0);
+    expect(worked.style.transform).toBe("");
+
+    // As the reply streams in beneath Working for, Thinking rides right beneath it with zero top shift.
+    rows = turnView(
+      [
+        ...base,
+        row("user-13", "user", "Did we merge the thinking gap fix?"),
+        {
+          ...row("a-13", "assistant", "First paragraph of the reply.\n\nSecond paragraph of the reply."),
+          streaming: true,
+        },
+      ],
+      new Set(),
+      { working: true },
+    );
+    await render();
+
+    const reply = dom.window.document.querySelector<HTMLElement>('[data-row-id="a-13"]')!;
+    const liveAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
+    const replyY = placedY(reply);
+    const liveAfterY = placedY(liveAfter);
+    expect(liveAfterY).toBeGreaterThan(replyY);
+    expect(liveAfterY - replyY).toBeLessThanOrEqual(200);
+    expect(liveAfterY).toBeGreaterThan(liveY);
+    expect(liveAfter.style.top).toBe("0px");
+    expect(liveAfter.style.transform).toMatch(/^translateY\(-?\d+(?:\.\d+)?px\)$/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("Cmd+Down / End on document.body jump to latest and wheel-down at the bottom re-engages follow", async () => {
   const rows = turnView(turnsOf(16), new Set());
   let following = true;

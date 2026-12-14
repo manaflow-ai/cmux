@@ -331,9 +331,23 @@ class Recording(unittest.TestCase):
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 
+SCALAR_ANCHOR = re.compile(r"^( *[^ #\n][^\n]*?: )&([A-Za-z0-9_-]+) ([^\n]+)$", re.MULTILINE)
+
+
+def write_out_scalar_aliases(text: str) -> str:
+    """`key: &name value` and its `key: *name` reuses written out as `key: value`: the workflow shares
+    repeated values as YAML anchors, and these checks read each step's own text."""
+    values = {}
+    for match in SCALAR_ANCHOR.finditer(text):
+        values.setdefault(match.group(2), match.group(3))
+    text = SCALAR_ANCHOR.sub(lambda m: m.group(1) + m.group(3), text)
+    return re.sub(r"(: )\*([A-Za-z0-9_-]+)$", lambda m: m.group(1) + values.get(m.group(2), "*" + m.group(2)),
+                  text, flags=re.MULTILINE)
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
-        text = write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text())
+        text = write_out_scalar_aliases(write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text()))
         self.job = text[text.index("\n  build-nightly-app:\n"):text.index("\n  resolve-nightly-cmux-tui-client:\n")]
         self.lookup = self.job[self.job.index("id: nightly-product\n"):self.job.index("      - name: Compute Xcode compilation cache key")]
 
@@ -343,7 +357,10 @@ class Workflow(unittest.TestCase):
     def test_every_decide_flag_reaches_the_key(self):
         for name in fingerprint.NIGHTLY_PRODUCT_FLAGS:
             with self.subTest(flag=name):
-                self.assertIn(f"NIGHTLY_PRODUCT_{name.upper()}: ${{{{ needs.decide.outputs.{name} }}}}", self.lookup)
+                self.assertRegex(
+                    self.lookup,
+                    rf"NIGHTLY_PRODUCT_{re.escape(name.upper())}: (?:&[A-Za-z0-9_-]+ )?\$\{{\{{ needs\.decide\.outputs\.{re.escape(name)} \}}\}}",
+                )
 
     def test_skipped_steps_read_no_unkeyed_decide_output(self):
         condition = self.lookup.splitlines()[1]
@@ -369,9 +386,19 @@ class Workflow(unittest.TestCase):
             # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
             # shadow comparison; the shadow never changes the built app.
             shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
+            # Cache-transport variables (SwiftPM cache backend and compile-output-cache helper/manifests, like
+            # cold_cache above) only choose cache transport and never change the compiled app.
+            cache_transport_vars = {
+                "vars.CI_CACHE_BACKEND",
+                "vars.CI_CACHE_R2_BUCKET",
+                "vars.CMUX_COMPILE_CACHE_HELPER",
+                "vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST",
+                "vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST",
+            }
             with self.subTest(step=step.splitlines()[0].strip()):
                 self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
-                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")], [])
+                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")
+                                  and v not in cache_transport_vars], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}
