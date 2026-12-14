@@ -14,9 +14,7 @@ import Foundation
 /// - At most `limitBytes` in all and `largestBytes` a file; the least recently opened go first.
 /// - In the app's Caches folder (the system may empty it); emptied at sign-out.
 final class PreviewCopyCache: @unchecked Sendable {
-    static let shared = PreviewCopyCache(
-        root: (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory).appendingPathComponent("cmux-mobile-preview-kept", isDirectory: true))
+    static let shared = KeptFiles.standard.previews
 
     /// One kept copy.
     struct Kept: Equatable {
@@ -151,7 +149,7 @@ final class PreviewCopyCache: @unchecked Sendable {
 /// with the kept previews (512 MB) and `largestBytes` a file, the least recently shown leaving
 /// first, kept per `scope` (the account and the Mac), emptied at sign-out.
 public struct KeptAttachmentCopies: Sendable {
-    public static let shared = KeptAttachmentCopies(cache: .shared)
+    public static let shared = KeptFiles.standard.attachments
 
     private let cache: PreviewCopyCache
 
@@ -189,4 +187,21 @@ public struct KeptAttachmentCopies: Sendable {
 
     /// Bytes kept now, the previews too (tests).
     public var byteCount: Int64 { cache.byteCount }
+}
+
+/// The files this phone keeps under one Caches folder, as the app wires them: the previews of
+/// files opened from agent chats, terminals and links, and the pictures of Chief's conversations.
+struct KeptFiles: Sendable {
+    static let standard = KeptFiles(
+        caches: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)
+
+    let previews: PreviewCopyCache
+    let attachments: KeptAttachmentCopies
+
+    init(caches: URL, limitBytes: Int64 = 512 << 20, largestBytes: Int64 = 128 << 20) {
+        previews = PreviewCopyCache(
+            root: caches.appendingPathComponent("cmux-mobile-preview-kept", isDirectory: true),
+            limitBytes: limitBytes, largestBytes: largestBytes)
+        attachments = KeptAttachmentCopies(cache: previews)
+    }
 }
