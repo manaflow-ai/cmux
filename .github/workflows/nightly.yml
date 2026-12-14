@@ -315,8 +315,6 @@ jobs:
         run: |
           case "$GITHUB_JOB:$GITHUB_REF" in
             runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
-            pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*) cd .publish-tooling ;;
-            pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
           esac
           bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
       - name: Every routing label has an online runner
@@ -481,7 +479,6 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
-            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
@@ -1229,7 +1226,14 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
-      - *ci-infra-scripts-local
+      - name: Use local cmux-infra scripts/ci (zero network)
+        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
+        timeout-minutes: 2
+        working-directory: .publish-tooling
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
       - name: Mint the owned-pool routing token
         id: route-token
         if: &shared-if-6 github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))
@@ -6009,6 +6013,19 @@ jobs:
           POOL: ${{ steps.pick-spare-token-pool.outputs.token }}
           MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      - name: Mint a live runner read token for the pick (pick-live-runners-token)
+        # LIVE_RUNNERS_FOR_A_PIN: the census in vars is as old as the run, so a pin is made only on a live
+        # runner read; without this token the pick is the signer label alone (never a runner gone offline).
+        id: pick-live-runners-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
       - name: Pick an idle signer Mac, else the one whose build ends soonest
         id: pick
         continue-on-error: true
@@ -6019,6 +6036,7 @@ jobs:
           NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}
           NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}
           SPARE_READ_TOKEN: ${{ steps.pick-spare-token.outputs.token }}
+          LIVE_RUNNERS_TOKEN: ${{ steps.pick-live-runners-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_next_signer_pick.py
 
@@ -6638,6 +6656,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         id: final-dmg-matrix-upload
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &w-fdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
@@ -6648,6 +6667,7 @@ jobs:
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
       - name: Finish verifying the final DMG
@@ -7076,6 +7096,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
@@ -7087,6 +7108,7 @@ jobs:
       - name: Upload the prebuilt app (retry)
         if: "!cancelled() && steps.up_app.outcome == 'failure' && (!env.LEFT_SLOT)"
         id: up_app_retry
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-pre
       - name: Record arm64 product for RC reuse

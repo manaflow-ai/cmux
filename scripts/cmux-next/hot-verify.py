@@ -3725,6 +3725,10 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
 
 
 FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse Code"}
+# The test agent's FAKE_STABLE_IDS seed: it names each cmux message id by its order in the chat, so a flow's before
+# and after passes echo the same text and their shots differ only by the change (cmux#74932, 2026-12-14: the two
+# passes' shots differed in the daemon's random msg_ ids alone).
+LOOK_ID_SEED = "look"
 
 
 def fake_chat_state(steps: list, scratch: Path) -> str | None:
@@ -3746,7 +3750,7 @@ def fake_chat_state(steps: list, scratch: Path) -> str | None:
         chat["harness"] = named
     path = scratch / "fake-chat-state.json"
     path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named}}))
+                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
     return str(path)
 
 

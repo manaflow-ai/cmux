@@ -118,7 +118,7 @@ impl PreviewHub {
         self.update(true, f);
     }
 
-    /// A frame or pointer event cannot change stream membership or generation.
+    /// Publish card updates that leave stream membership and generation unchanged.
     fn publish(&self, f: impl FnOnce(&mut State, &mut Out)) {
         self.update(false, f);
     }
@@ -227,7 +227,9 @@ impl PreviewHub {
 
     /// The session's Computer Use is active (its cursor shows): its card runs.
     pub fn activate(&self, session: &str, label: &str) {
-        self.change(|state, out| {
+        // A newly activated card starts without a window. Reactivating an
+        // existing card retains its window; both leave the stream set intact.
+        self.publish(|state, out| {
             state.tick += 1;
             let tick = state.tick;
             let card = state.cards.entry(session.to_string()).or_default();

@@ -818,6 +818,7 @@ jobs:
           python3 tests/test_nightly_job_budget_covers_overlay.py
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
           python3 tests/test_nightly_overlay_step_finds_its_script.py
+          python3 tests/test_nightly_split_builder_lease.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2455,6 +2456,7 @@ jobs:
           python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_jobs_lay_before_ci_copy.py
+          python3 tests/test_ci_steps_own_copy_loads.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -2490,6 +2492,7 @@ jobs:
           python3 tests/test_ci_tui_linux_pool_warm.py
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
+          python3 tests/test_ci_windows_computer_use_native.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
           python3 tests/test_ci_warm_target_namespaces.py
           python3 tests/test_clippy_base_seed_due.py
@@ -2511,6 +2514,7 @@ jobs:
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_direct_lan_seed_order.py
           python3 tests/test_nightly_failure_report_app_token.py
+          python3 tests/test_nightly_handoff_upload_concurrency.py
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
@@ -2723,6 +2727,10 @@ jobs:
       - name: Validate pr-checks skips advisory steps only on base-only updates
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_pr_checks_base_only.py
+
+      - name: Validate optional feed links in PR comments
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_pr_review_link.py
 
       - name: Validate the advisory UI review section check
         if: ${{ !cancelled() && matrix.group == 'ci' }}

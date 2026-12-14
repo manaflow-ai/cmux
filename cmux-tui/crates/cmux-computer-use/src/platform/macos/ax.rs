@@ -14,7 +14,7 @@ use crate::desktop::{DResult, DesktopError, Element, Rect, TreeOptions, UiTree};
 /// `cannot complete` (a hung app must not hang the worker).
 pub(super) const MESSAGE_TIMEOUT_SECONDS: f32 = 1.5;
 /// The longest value text kept per element.
-const MAX_VALUE_CHARS: usize = 2000;
+const MAX_VALUE_CHARS: usize = crate::desktop::MAX_AX_VALUE_CHARS;
 /// Windows whose element cache is kept.
 const MAX_CACHED_WINDOWS: usize = 32;
 
