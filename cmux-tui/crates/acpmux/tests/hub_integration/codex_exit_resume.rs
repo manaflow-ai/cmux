@@ -183,7 +183,7 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .last()
+        .next_back()
         .expect("the fake Codex wrote an active-turn snapshot");
     assert_eq!(
         active_snapshot["activeTurns"].as_object().map_or(0, |turns| turns.len()),

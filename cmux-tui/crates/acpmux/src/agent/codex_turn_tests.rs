@@ -129,6 +129,7 @@ async fn completion_wait_times_out_with_the_active_turn_visible() {
 
     assert!(
         !link
+            .turns
             .wait_for_completion_until(
                 &expected,
                 tokio::time::Instant::now() + Duration::from_millis(20),

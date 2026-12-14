@@ -55,10 +55,10 @@ impl Turns {
 
     fn register_request(&self, id: &Value, method: &str) {
         let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
-        if requests.len() >= 64 {
-            if let Some(oldest) = requests.keys().next().cloned() {
-                requests.remove(&oldest);
-            }
+        if requests.len() >= 64
+            && let Some(oldest) = requests.keys().next().cloned()
+        {
+            requests.remove(&oldest);
         }
         requests.insert(key(id), method.to_owned());
     }
