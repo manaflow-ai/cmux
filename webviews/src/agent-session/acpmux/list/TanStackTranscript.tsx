@@ -1878,9 +1878,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Shared helper to return to and pin the live edge (used by send, Jump to latest, End/Cmd-Down, and `canLoadNewer` completion).
   const pinToLatest = useCallback(
-    /// `path`: what asked, for the follow trace ("jump", "end-key"; a send is "send").
     (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean; path?: string }) => {
-      const { focused, behavior, isSend = false, path = "jump" } = options;
+      const { focused, behavior, isSend = false, path } = options;
       const el = scroller.current;
       disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
@@ -1906,7 +1905,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       followingRef.current = true;
       setFollowingState(true);
-      followTrace.armed(isSend ? "send" : path, null, el?.scrollTop ?? null);
+      followTrace.armed(path ?? (isSend ? "send" : "jump"), null, el?.scrollTop ?? null);
       behindRef.current = false;
       setBehind(false);
       onFollowingChange?.(true);
@@ -2286,6 +2285,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [syncScrollVisuals]);
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).
+  // `path`: what asked, for the follow trace ("jump" unless End or Cmd-Down: "end-key").
   const jumpToLatest = useCallback(
     (focused: boolean, behavior?: ScrollBehavior, path?: string) => {
       pinToLatest({ focused, behavior, path });
