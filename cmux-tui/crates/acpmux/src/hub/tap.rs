@@ -498,7 +498,9 @@ impl Hub {
                     return true;
                 }
                 if let Some(opts) = params.pointer_mut("/update/configOptions") {
-                    tap_session.read_meta(|meta| super::muse_effort::options(meta, opts));
+                    tap_session.read_meta(|meta| {
+                        super::meta_effort::synthetic_options(meta, opts);
+                    });
                 }
                 // Gemini's plan approval names its plan file only: the update carries the plan
                 // (`gemini_plan.rs`), in the log every client reads.

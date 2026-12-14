@@ -4,11 +4,13 @@
 //! overlay asks for WDA_EXCLUDEFROMCAPTURE, but on Windows Server 2022 with
 //! the basic display adapter the arrow still showed in a BitBlt shot.
 
+use std::ptr::NonNull;
+
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW,
-    HBITMAP, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW,
+    HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW,
     MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
@@ -39,17 +41,29 @@ pub fn virtual_screen() -> Rect {
 struct Dib {
     dc: HDC,
     bitmap: HBITMAP,
-    old: windows::Win32::Graphics::Gdi::HGDIOBJ,
-    bits: *mut u8,
+    old: HGDIOBJ,
+    bits: NonNull<u8>,
+    byte_len: usize,
     width: i32,
     height: i32,
 }
 
 impl Dib {
     fn new(width: i32, height: i32) -> DResult<Self> {
-        if width <= 0 || height <= 0 || width > 32768 || height > 32768 {
-            return Err(DesktopError::Failed(format!("cannot capture a {width}x{height} area")));
-        }
+        Self::new_with_selector(width, height, |dc, bitmap| {
+            // SAFETY: the constructor owns both handles.
+            unsafe { SelectObject(dc, bitmap.into()) }
+        })
+    }
+
+    fn new_with_selector(
+        width: i32,
+        height: i32,
+        select: impl FnOnce(HDC, HBITMAP) -> HGDIOBJ,
+    ) -> DResult<Self> {
+        let byte_len = pure::dib_byte_len(width, height).ok_or_else(|| {
+            DesktopError::Failed(format!("cannot capture a {width}x{height} area"))
+        })?;
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -78,18 +92,32 @@ impl Dib {
                     return Err(DesktopError::Failed(format!("CreateDIBSection failed: {e}")));
                 }
             };
-            let old = SelectObject(dc, bitmap.into());
-            Ok(Self { dc, bitmap, old, bits: bits.cast(), width, height })
+            let Some(bits) = NonNull::new(bits.cast::<u8>()) else {
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                return Err(DesktopError::Failed("CreateDIBSection returned null bits".into()));
+            };
+            let old = select(dc, bitmap);
+            if old.is_invalid() {
+                let _ = DeleteDC(dc);
+                let _ = DeleteObject(bitmap.into());
+                return Err(DesktopError::Failed("SelectObject failed for capture bitmap".into()));
+            }
+            Ok(Self { dc, bitmap, old, bits, byte_len, width, height })
         }
     }
 
     fn rgba(&self) -> Vec<u8> {
+        self.rgba_crop(0, 0, self.width as usize, self.height as usize).0
+    }
+
+    fn rgba_crop(&self, x: usize, y: usize, width: usize, height: usize) -> (Vec<u8>, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
         // SAFETY: GDI is flushed, then the section holds w*h*4 bytes.
         unsafe {
             let _ = GdiFlush();
-            let bgra = std::slice::from_raw_parts(self.bits, w * h * 4);
-            pure::bgra_to_rgba(bgra, w, h, w * 4)
+            let bgra = std::slice::from_raw_parts(self.bits.as_ptr(), self.byte_len);
+            pure::bgra_crop_to_rgba(bgra, w, h, x, y, width, height)
         }
     }
 }
@@ -98,9 +126,14 @@ impl Drop for Dib {
     fn drop(&mut self) {
         // SAFETY: undoes `new` in reverse order.
         unsafe {
-            SelectObject(self.dc, self.old);
-            let _ = DeleteObject(self.bitmap.into());
-            let _ = DeleteDC(self.dc);
+            if SelectObject(self.dc, self.old).is_invalid() {
+                // Restoration failed. Release the private DC before deleting its bitmap.
+                let _ = DeleteDC(self.dc);
+                let _ = DeleteObject(self.bitmap.into());
+            } else {
+                let _ = DeleteObject(self.bitmap.into());
+                let _ = DeleteDC(self.dc);
+            }
         }
     }
 }
@@ -110,6 +143,9 @@ fn blit_screen(r: RECT) -> DResult<Vec<u8>> {
     // SAFETY: the screen DC is released after the copy.
     unsafe {
         let screen = GetDC(None);
+        if screen.is_invalid() {
+            return Err(DesktopError::Failed("GetDC failed for screen capture".into()));
+        }
         let ok = BitBlt(
             dib.dc,
             0,
@@ -162,13 +198,9 @@ pub fn window(h: Hwnd) -> DResult<RawFrame> {
     // SAFETY: draws into our own DC.
     let printed =
         unsafe { PrintWindow(hwnd, dib.dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) }.as_bool();
-    let full = dib.rgba();
-    // PrintWindow renders the whole window rectangle; crop it to the visible
+    // PrintWindow renders the whole window rectangle; convert only its visible
     // frame so the image's origin is the frame we list.
-    let (rgba, width, height) = pure::crop_rgba(
-        &full,
-        dib.width as usize,
-        dib.height as usize,
+    let (rgba, width, height) = dib.rgba_crop(
         (frame.left - outer.left).max(0) as usize,
         (frame.top - outer.top).max(0) as usize,
         (frame.right - frame.left).max(0) as usize,
@@ -295,4 +327,54 @@ pub fn display(id: Option<&str>) -> DResult<RawFrame> {
         scale: 1.0,
         origin: Point { x: f64::from(r.left), y: f64::from(r.top) },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::GetObjectType;
+
+    // GetObjectType returns zero for a released GDI handle. These probes use
+    // only handles allocated by the current test, with no intervening GDI
+    // allocations on this thread.
+    fn object_types(dc: HDC, bitmap: HBITMAP) -> (u32, u32) {
+        // SAFETY: GetObjectType accepts GDI handles and reports failure as zero.
+        unsafe { (GetObjectType(HGDIOBJ(dc.0)), GetObjectType(bitmap.into())) }
+    }
+
+    #[test]
+    fn dib_rejects_failed_bitmap_selection() {
+        let mut acquired = None;
+        let result = Dib::new_with_selector(2, 1, |dc, bitmap| {
+            acquired = Some((dc, bitmap, object_types(dc, bitmap)));
+            HGDIOBJ::default()
+        });
+        assert!(matches!(
+            result,
+            Err(DesktopError::Failed(message)) if message.contains("SelectObject")
+        ));
+        let (dc, bitmap, (dc_type, bitmap_type)) = acquired.expect("selector ran");
+        assert_ne!(dc_type, 0, "fixture acquired a valid memory DC");
+        assert_ne!(bitmap_type, 0, "fixture acquired a valid bitmap");
+        assert_eq!(object_types(dc, bitmap), (0, 0), "failed selection releases both objects");
+    }
+
+    #[test]
+    fn dib_converts_private_offscreen_pixels() {
+        let dib = Dib::new(2, 1).expect("create private memory bitmap");
+        let pixels = [3u8, 2, 1, 0, 6, 5, 4, 0];
+        assert_eq!(dib.byte_len, pixels.len());
+        // SAFETY: the test owns the selected private DIB; no desktop pixels are read.
+        unsafe {
+            let _ = GdiFlush();
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), dib.bits.as_ptr(), pixels.len());
+        }
+        assert_eq!(dib.rgba(), vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        let (dc, bitmap) = (dib.dc, dib.bitmap);
+        let (dc_type, bitmap_type) = object_types(dc, bitmap);
+        assert_ne!(dc_type, 0);
+        assert_ne!(bitmap_type, 0);
+        drop(dib);
+        assert_eq!(object_types(dc, bitmap), (0, 0), "normal drop releases both objects");
+    }
 }
