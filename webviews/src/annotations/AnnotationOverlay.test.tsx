@@ -288,6 +288,7 @@ describe("AnnotationOverlay", () => {
         valueSetter.call(field, text);
         field.dispatchEvent(new win.Event("input", { bubbles: true }));
         field.dispatchEvent(new win.Event("change", { bubbles: true }));
+        await new Promise<void>((resolve) => win.setTimeout(resolve, 0));
       });
     };
 
