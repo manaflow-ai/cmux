@@ -138,6 +138,11 @@ if "--suite=renderer-rest" in sys.argv:
 if "--suite=bench-smoke" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench-launch-smoke.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=bench-smoke"])
+# `--suite=doom-timedemo`: one Freedoom demo under Doom's -timedemo, frames/s headless, in a NEXT terminal (kitty
+# graphics) and in a NEXT Chromium tab (WASM) (scripts/cmux-next/doom-timedemo-bench.py).
+if "--suite=doom-timedemo" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doom-timedemo-bench.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=doom-timedemo"])
 # `--suite=terminal-throughput`: one large output burst through a NEXT terminal and through standalone Ghostty, MB/s
 # each and their ratio (scripts/cmux-next/terminal-throughput-bench.py; the perf cron's throughput part).
 if "--suite=terminal-throughput" in sys.argv:
