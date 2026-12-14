@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CU AX fixture</title>
+<style>
+body { font: 14px system-ui, sans-serif; margin: 8px; }
+section { display: grid; grid-template-columns: repeat(12, minmax(50px, 1fr)); gap: 2px; }
+button { min-height: 24px; }
+</style>
+</head>
+<body>
+<main>
+<h1>CU AX fixture</h1>
+<div id="tree"></div>
+</main>
+<script>
+"use strict";
+const params = new URLSearchParams(location.search);
+const requested = Number(params.get("rows") || 1000);
+const count = Number.isInteger(requested) && requested >= 1 && requested <= 4000
+  ? requested : 1000;
+document.title = "CU AX fixture " + count;
+const root = document.getElementById("tree");
+for (let i = 0; i < count; i += 120) {
+  const section = document.createElement("section");
+  section.setAttribute("aria-label", "Group " + (i / 120));
+  for (let j = i; j < Math.min(i + 120, count); j++) {
+    const button = document.createElement("button");
+    button.id = "item-" + j;
+    button.textContent = String(j);
+    button.setAttribute("aria-label", "CU AX fixture item " + String(j).padStart(4, "0"));
+    section.appendChild(button);
+  }
+  root.appendChild(section);
+}
+</script>
+</body>
+</html>
