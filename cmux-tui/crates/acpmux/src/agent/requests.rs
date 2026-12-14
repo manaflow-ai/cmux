@@ -16,58 +16,18 @@ impl ChildAgent {
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
 
-        // Register before writing `turn/interrupt`: Codex can emit `turn/completed` before it
-        // answers the interrupt request, and the completion must release this reconciliation.
-        let mut completion = Box::pin(codex.completion.notified());
-        completion.as_mut().enable();
         if codex.completed(&expected) {
             return Ok(());
         }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let mut interrupt = Box::pin(self.request_within(
-            "turn/interrupt",
-            serde_json::json!({"threadId": expected.0.clone(), "turnId": expected.1.clone()}),
-            remaining,
-        ));
-        loop {
-            tokio::select! {
-                result = &mut interrupt => {
-                    match result {
-                        Some(Ok(_)) => {
-                            if codex.wait_for_completion_until(&expected, deadline).await {
-                                return Ok(());
-                            }
-                            return Err(RpcError::internal(
-                                "timed out waiting for Codex turn completion after interrupt",
-                            ));
-                        }
-                        Some(Err(error)) => {
-                            return Err(RpcError::internal(format!(
-                                "Codex turn interrupt failed: {}",
-                                error.message
-                            )));
-                        }
-                        None => {
-                            return Err(RpcError::internal(
-                                "timed out waiting for Codex turn interrupt response",
-                            ));
-                        }
-                    }
-                }
-                _ = &mut completion => {
-                    if codex.completed(&expected) {
-                        return Ok(());
-                    }
-                    completion = Box::pin(codex.completion.notified());
-                    completion.as_mut().enable();
-                }
-                () = tokio::time::sleep_until(deadline) => {
-                    return Err(RpcError::internal(
-                        "timed out reconciling Codex's active turn",
-                    ));
-                }
-            }
+        self.notify("session/cancel", serde_json::json!({"sessionId": expected.0.clone()}))
+            .await
+            .map_err(|error| {
+                RpcError::internal(format!("Codex turn cancellation failed: {error}"))
+            })?;
+        if codex.wait_for_completion_until(&expected, deadline).await {
+            return Ok(());
         }
+        Err(RpcError::internal("timed out waiting for Codex turn completion after cancellation"))
     }
 
     /// Send a request and wait for its response.
