@@ -18,6 +18,10 @@ pub struct NewArgs {
     /// `local` keeps it on this machine. `--host` still works.
     #[arg(long = "machine", alias = "host", value_name = "MACHINE")]
     pub host: Option<String>,
+    /// Start on a --machine reserved for someone (acpmux's `reservations.json`), which is
+    /// refused without it. Pass it only once the holder has said yes.
+    #[arg(long)]
+    pub reserved_ok: bool,
     /// Compatibility spelling for `--machine local`.
     #[arg(long, conflicts_with = "host")]
     pub stay: bool,

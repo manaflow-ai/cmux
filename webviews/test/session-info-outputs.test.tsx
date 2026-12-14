@@ -302,3 +302,35 @@ test("a chat whose replies only gave links has no Outputs", async () => {
   expect(outputLinks(rows).length).toBeGreaterThan(0);
   expect(container.querySelector('[data-section="outputs"]')).toBeNull();
 });
+
+test("Outputs only reads file entries whose rows are drawn, even with 10,000 files", async () => {
+  const container = installDom();
+  const read = new Set<number>();
+  const files = Array.from({ length: 10000 }, (_, index) => ({
+    path: `/src/f${index}.ts`,
+    get displayPath() {
+      read.add(index);
+      return `src/f${index}.ts`;
+    },
+    edits: [],
+    additions: 1,
+    deletions: 0,
+    created: false,
+  }));
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<OutputsSection files={files} artifacts={0} />);
+  });
+  expect([...read]).toEqual([0, 1, 2, 3, 4]);
+  const fold = container.querySelector<HTMLButtonElement>("button.acpmux-session-info-fold")!;
+  expect(fold.textContent).toBe(translate("sessionInfo.list.showMore", { n: files.length - OUTPUTS_SHOWN }));
+  read.clear();
+  await act(async () => fold.click());
+  expect(read.size).toBeGreaterThan(OUTPUTS_SHOWN);
+  expect(read.size).toBeLessThan(128);
+  expect(read.has(files.length - 1)).toBe(false);
+  read.clear();
+  await act(async () => fold.click());
+  expect(read.has(files.length - 1)).toBe(false);
+  expect(container.querySelectorAll('ul[data-section="outputs"] > li')).toHaveLength(OUTPUTS_SHOWN);
+});

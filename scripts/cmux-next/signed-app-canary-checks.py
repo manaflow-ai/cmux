@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -138,6 +139,26 @@ def new_page(cli, socket_path):
         raise Failed(f"cmux tab new-page answered after {elapsed:.1f}s (budget {NEW_PAGE_BUDGET_SECONDS}s)")
 
 
+def ensure_code(failure):
+    # DaemonLauncher.parseEnsure wraps the command's stderr as "exit N: ...".
+    # Only the CLI's known local_owner::EnsureError codes may leave the snapshot.
+    status, _, detail = failure.partition(": exit ")
+    if status != "cmux-tui server ensure failed":
+        return "other"
+    _, _, stderr = detail.partition(": ")
+    line = next((s for s in reversed(stderr.splitlines()) if s.lstrip().startswith("{")), "")
+    try:
+        reply = json.loads(line)
+    except (ValueError, RecursionError):
+        return "other"
+    code = reply.get("code") if isinstance(reply, dict) else None
+    if code in ("server.spawn_failed", "server.unavailable", "server.restore_timeout",
+                "server.busy", "server.wrong_owner", "server.different_session",
+                "server.different_state", "server.invalid_identity", "server.unsupported_protocol"):
+        return code
+    return "other"
+
+
 def daemon_status(snap):
     # ControlTopology+JSON.swift and DaemonError.description. A snapshot contains
     # user data and a startup error can include paths or subprocess output.
@@ -159,7 +180,10 @@ def daemon_status(snap):
         if isinstance(failure, str) and failure.startswith(prefix):
             reason = kind
             break
-    return f"daemon_state={state} daemon_failure={reason}"
+    status = f"daemon_state={state} daemon_failure={reason}"
+    if reason == "ensure_failed":
+        status += f" ensure_code={ensure_code(failure)}"
+    return status
 
 
 def main(argv=None):
