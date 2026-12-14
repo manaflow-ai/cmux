@@ -790,9 +790,23 @@ class Harness:
         from them the content, strip and sidebar rects. Again after a load changes the measured pane's size."""
         self.rec.begin()
         for name in self.index:
-            self.select(name)
+            reply = self.select(name)
             time.sleep(1.5)  # test script: the tab settles
             self.rec.flip(f"ref-{name}")
+            if name in ("terminal", "chat", "chromium"):
+                selected = self.selected_tab()
+                readback = {
+                    "tab": name,
+                    "expected": self.ids.get(name),
+                    "selected": "unknown" if selected is UNKNOWN else selected,
+                    "action_error": reply.get("error"),
+                }
+                if name == "chat":
+                    try:
+                        readback["fixture_visible"] = self.chat_tail_rendered("the anchor is the first row in view")
+                    except (Unmeasurable, capture.CaptureError, OSError, subprocess.SubprocessError) as error:
+                        readback["readback_error"] = str(error)
+                say(f"reference selection {json.dumps(readback)}")
         time.sleep(0.3)  # sleep-ok: recorded span after the last ref flip, so its tab's frame is in the video
         frames, flips = self.rec.end()
         shown = {name: self.at(frames, flips[f"ref-{name}"]) for name in self.index}
@@ -810,7 +824,13 @@ class Harness:
         if "chat" in self.index:
             chat = shown["chat"]
             cterm, cchat = (judge.crop(f, self.rec.w, self.content) for f in (terminal, chat))
-            if judge.diff_share(cterm, cchat) <= self.args.tolerance:
+            difference = judge.diff_share(cterm, cchat)
+            comparison = {"difference": difference, "tolerance": self.args.tolerance,
+                          "rect": self.content, "frames": len(frames), "marks": flips}
+            say(f"chat reference comparison {json.dumps(comparison)}")
+            if difference <= self.args.tolerance:
+                for name in ("terminal", "chromium", "chat"):
+                    self.write_png(judge.png_gray(self.rec.w, self.rec.h, shown[name]), f"reference-{name}")
                 # Its tab stays in the pane (the indexes hold); its scenario is reported unmeasured.
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
