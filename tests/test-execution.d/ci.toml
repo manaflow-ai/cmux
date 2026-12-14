@@ -708,6 +708,10 @@ path = "tests/test_ci_job_own_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_jobs_lay_before_ci_copy.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_killpg_tolerates_eperm.py"
 lane = "linux-guard"
 
