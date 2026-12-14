@@ -2,6 +2,7 @@
 """The judge of pane_drag.py (RFD 0022 item 1) on synthetic traces: input to move, blank frames, layout jumps,
 frames over 8.33 ms and the pixel-late count, and the xbench report section that publishes them.
 Run: python3 -I scripts/ci/frame-pacing/tests/test_pane_drag.py"""
+import itertools
 import json, os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -174,6 +175,65 @@ class Judge(unittest.TestCase):
         missing = FakeDriver("missing")
         pd.Driver.tab_drops(missing, 2, {"a": "chromium"})
         self.assertEqual(len(missing.calls), 1)
+
+    def test_swap_exchanges_the_two_pane_rectangles_and_keeps_tab_ownership(self):
+        before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 500), "c": (800, 500, 800, 500)}
+        owners = {"a": {"a1", "a2"}, "b": {"b1"}, "c": {"c1"}}
+        after = {**before, "a": before["b"], "b": before["a"]}
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "matched")
+        self.assertEqual(pd.pane_swap_outcome(after, before, owners, owners, "a", "b"), "matched")
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "b", "a"), "matched")
+
+    def test_swap_rejects_unrelated_geometry_or_tab_changes(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500), "c": (800, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}, "c": {"c1"}}
+        wrong_pair = {**before, "a": before["c"], "c": before["a"]}
+        correct = {**before, "a": before["b"], "b": before["a"]}
+        changed_tabs = {**owners, "a": {"b1"}, "b": {"a1"}}
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, owners, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, wrong_pair, owners, owners, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, correct, owners, changed_tabs, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, {**correct, "c": (900, 0, 400, 500)}, owners, owners, "a", "b"), "mismatch")
+
+    def test_swap_refuses_incomplete_or_degenerate_evidence(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}}
+        self.assertEqual(pd.pane_swap_outcome(before, None, owners, owners, "a", "b"), "unverified")
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, None, "a", "b"), "unverified")
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, owners, "a", "a"), "unverified")
+        same_slot = {**before, "b": before["a"]}
+        self.assertEqual(pd.pane_swap_outcome(same_slot, before, owners, owners, "a", "b"), "unverified")
+        bad = {**before, "b": (float("nan"), 0, 400, 500)}
+        self.assertEqual(pd.pane_swap_outcome(before, bad, owners, owners, "a", "b"), "unverified")
+
+    def test_swap_geometry_tolerance(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}}
+        after = {"a": (400.5, 0, 400, 500), "b": (0, 0, 400, 500)}
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "matched")
+        after["a"] = (400.51, 0, 400, 500)
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "mismatch")
+
+    def test_swap_all_small_layout_permutations(self):
+        # Independent slot-order oracle: only the transposition of the requested pair is valid.
+        cases = matched = 0
+        for n in range(2, 7):
+            ids = tuple(range(n))
+            rects = [(i * 400, 0, 400, 500) for i in ids]
+            before = dict(zip(ids, rects))
+            owners = {i: {f"tab-{i}"} for i in ids}
+            for a, b in itertools.combinations(ids, 2):
+                expected = list(ids)
+                expected[a], expected[b] = expected[b], expected[a]
+                for order in itertools.permutations(ids):
+                    after = dict(zip(order, rects))
+                    got = pd.pane_swap_outcome(before, after, owners, owners, a, b)
+                    valid = list(order) == expected
+                    self.assertEqual(got == "matched", valid)
+                    cases += 1
+                    matched += int(valid)
+        self.assertEqual(cases, 12164)
+        self.assertEqual(matched, 35)
 
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]
