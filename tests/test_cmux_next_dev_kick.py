@@ -79,7 +79,7 @@ def run_kick(step, answers, bot="bot"):
         fake.chmod(0o755)
         env = {"PATH": f"{tmp}:/usr/bin:/bin", "BOT_TOKEN": bot, "REPO_TOKEN": "repo", "GH_REPO": "o/r",
                "KICK": step["env"]["KICK"]}
-        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         tried = log.read_text().split() if log.exists() else []
         return proc.returncode, proc.stdout + proc.stderr, tried
 
@@ -106,7 +106,8 @@ for step in kick_steps:
     check(code == 0 and tried == ["repo"] and "::warning" in out,
           f"{step['name']}: with no cmux-bot token the kick runs on github.token alone")
 
-if failures:
-    print("FAIL: cmux NEXT DEV kick\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: cmux NEXT DEV kick")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: cmux NEXT DEV kick\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: cmux NEXT DEV kick")

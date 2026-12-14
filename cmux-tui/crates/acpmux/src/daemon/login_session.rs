@@ -344,6 +344,23 @@ fn gui_domain() -> String {
     format!("gui/{}", unsafe { libc::getuid() })
 }
 
+/// The user's background launchd domain, `user/<uid>`, when launchd answers for it: the domain
+/// a Mac with no one logged in at the screen still has (an ssh login brings it up). A daemon
+/// that runs as a job there has launchd's own bootstrap port, which outlives every login. One
+/// started in place instead keeps the port of the login that started it: once that login ends,
+/// its agents reach neither opendirectoryd nor trustd (`id -un` prints the uid, `gh` fails
+/// `x509: OSStatus -26276`). Blocking.
+fn background_domain() -> Option<String> {
+    // SAFETY: getuid has no preconditions.
+    let domain = format!("user/{}", unsafe { libc::getuid() });
+    gui_domain_print(&domain).map(|_| domain)
+}
+
+/// The session type a job loads in: the GUI login's, or the background domain's (`user/<uid>`
+/// takes no job without it: `5: Input/output error`).
+const AQUA: &str = "Aqua";
+const BACKGROUND: &str = "Background";
+
 /// The user's GUI launchd domain as `launchctl print` shows it, or None: no GUI login now (the
 /// domain does not exist) or launchd did not answer.
 fn gui_domain_print(domain: &str) -> Option<String> {
@@ -404,7 +421,8 @@ pub(crate) enum Started {
     /// No GUI login on this Mac: the daemon starts in place, and its agents
     /// cannot read the login keychain (`login_placement::NO_GUI_LOGIN`).
     NoGuiLogin,
-    /// The job `gui/<uid>/<label>` was bootstrapped.
+    /// The job `gui/<uid>/<label>` (or, with no GUI login, `user/<uid>/<label>`) was
+    /// bootstrapped.
     Job(String),
     /// This home's job is still running: another command's start, or a daemon
     /// that is stopping. It is never booted out; the caller waits for it as for a
@@ -425,7 +443,10 @@ pub(crate) fn job_running(target: &str, budget: std::time::Duration) -> bool {
 }
 
 /// Start `daemon run` for `home` as a job in the user's GUI domain when this
-/// process is outside the login session and the user has one.
+/// process is outside the login session and the user has one. With no GUI login the job goes to
+/// the user's background domain ([`background_domain`]), so the daemon never keeps the bootstrap
+/// port of the ssh login that started it; only when that domain does not answer, or does not
+/// take the job, does the daemon start in place ([`Started::NoGuiLogin`]).
 pub(crate) fn start_in_login_session(
     this: &crate::self_command::SelfCommand,
     home: &Path,
@@ -442,12 +463,15 @@ pub(crate) fn start_in_login_session(
     let domain_print =
         (here != Some(true) && own && !keyed).then(|| gui_domain_print(&domain)).flatten();
     let gui_login = domain_print.is_some();
-    match placement(here, own, gui_login, keyed) {
+    let (domain, session_type, domain_print) = match placement(here, own, gui_login, keyed) {
         Placement::InPlace => return Ok(Started::No),
         Placement::KeyedInPlace => return Ok(Started::KeyedInPlace),
-        Placement::NoGuiLogin => return Ok(Started::NoGuiLogin),
-        Placement::LoginJob => {}
-    }
+        Placement::NoGuiLogin => match background_domain() {
+            Some(background) => (background, BACKGROUND, None),
+            None => return Ok(Started::NoGuiLogin),
+        },
+        Placement::LoginJob => (domain, AQUA, domain_print),
+    };
     // One start per home at a time, from the check below through the bootstrap: a
     // second command waits here, then finds the first one's job and waits for it.
     let lock = crate::config::private_state_rw(&home.join("daemon-login-session.lock"))?;
@@ -496,7 +520,7 @@ pub(crate) fn start_in_login_session(
         use std::io::Write;
         let mut file = crate::config::private_state_rw(&plist)?;
         file.set_len(0)?;
-        file.write_all(job_plist(&label, &argv, &env, log).as_bytes())
+        file.write_all(job_plist(&label, &argv, &env, log, session_type).as_bytes())
             .with_context(|| format!("write {}", plist.display()))?;
     }
     // A finished job of the same label (the last daemon's) is removed first; a
@@ -513,6 +537,12 @@ pub(crate) fn start_in_login_session(
             drop(lock);
             Ok(Started::Job(target))
         }
+        // The background domain is the fallback for a Mac with no GUI login: one that does not
+        // take the job leaves the daemon in place, as before it was tried, and says why.
+        Bootstrap::Failed if session_type == BACKGROUND => {
+            tracing::warn!(%domain, %said, "the background domain did not take the daemon's job");
+            Ok(Started::NoGuiLogin)
+        }
         Bootstrap::Failed => Err(anyhow!("launchctl bootstrap {domain} {plist_arg}: {said}")),
     }
 }
@@ -521,9 +551,15 @@ fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// A launchd job that runs `argv` once, in the Aqua session only, and leaves the
-/// daemon's agent hosts running when the daemon exits.
-fn job_plist(label: &str, argv: &[String], env: &[(String, String)], log: &Path) -> String {
+/// A launchd job that runs `argv` once, in `session_type` only ([`AQUA`] or [`BACKGROUND`]),
+/// and leaves the daemon's agent hosts running when the daemon exits.
+fn job_plist(
+    label: &str,
+    argv: &[String],
+    env: &[(String, String)],
+    log: &Path,
+    session_type: &str,
+) -> String {
     let args: String =
         argv.iter().map(|a| format!("<string>{}</string>", xml(a))).collect::<Vec<_>>().join("");
     let vars: String = env
@@ -539,7 +575,7 @@ fn job_plist(label: &str, argv: &[String], env: &[(String, String)], log: &Path)
 <key>Label</key><string>{label}</string>
 <key>ProgramArguments</key><array>{args}</array>
 <key>EnvironmentVariables</key><dict>{vars}</dict>
-<key>LimitLoadToSessionType</key><string>Aqua</string>
+<key>LimitLoadToSessionType</key><string>{session_type}</string>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><false/>
 <key>AbandonProcessGroup</key><true/>
@@ -548,7 +584,8 @@ fn job_plist(label: &str, argv: &[String], env: &[(String, String)], log: &Path)
 <key>StandardErrorPath</key><string>{log}</string>
 </dict></plist>
 "#,
-        label = xml(label)
+        label = xml(label),
+        session_type = xml(session_type)
     )
 }
 

@@ -150,14 +150,14 @@ cd -- "$d" && pwd -P"#;
 /// chat's folder; exit 4 when the repository is not at the commit after it.
 const UPDATE_BUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2
 case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
+case "$branch" in -*) exit 2;; esac
 top=$(git -C "$d" rev-parse --show-toplevel) || exit 1
 b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git -C "$top" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$top" symbolic-ref HEAD "refs/heads/$branch" || exit 1
-git -C "$top" reset -q --hard || exit 1
+if [ -n "$branch" ]; then git -C "$top" symbolic-ref HEAD "refs/heads/$branch" && git -C "$top" reset -q --hard || exit 1
+else git -C "$top" fetch -q "$b" HEAD && git -C "$top" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 [ "$(git -C "$top" rev-parse HEAD)" = "$at" ] || exit 4
 cd -- "$d" && pwd -P"#;
 
@@ -183,14 +183,14 @@ fn run_update(host: &str, script: &str, input: &[u8]) -> Result<String> {
     let out = if host.is_empty() {
         run_here(script, input)?
     } else {
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(host), script, Some(input))?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(input))?
     };
     if !out.ok {
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
         bail!("the folder made before the freeze was not brought up to date: {last}");
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("the target answered no plain folder path for the chat");
     }
     Ok(path)

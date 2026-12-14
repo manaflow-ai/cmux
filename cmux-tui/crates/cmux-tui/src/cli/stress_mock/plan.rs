@@ -105,16 +105,17 @@ const TERMINALS: [(&str, &[&str]); 4] = [
     ),
 ];
 
-/// Public pages that need no sign-in; several change while open.
+/// Public pages that need no sign-in; several change while open. Pages on a host docs/privacy.md does not list
+/// use a reserved name (RFC 6761 `.test`), so the stress mock adds no new outbound host.
 const PAGES: [(&str, &str); 8] = [
     ("Hacker News", "https://news.ycombinator.com/"),
-    ("Time", "https://time.is/"),
+    ("Time", "https://time.test/"),
     ("Wikipedia", "https://en.wikipedia.org/wiki/Special:Random"),
     ("GitHub Trending", "https://github.com/trending"),
     ("SwiftUI docs", "https://developer.apple.com/documentation/swiftui"),
-    ("Rust std", "https://doc.rust-lang.org/std/"),
+    ("Rust std", "https://rust-std.test/std/"),
     ("MDN", "https://developer.mozilla.org/en-US/"),
-    ("BBC News", "https://www.bbc.com/news"),
+    ("News", "https://news.test/"),
 ];
 
 /// `terminals` busy terminals then `browsers` live pages, over the same `groups` as the chats

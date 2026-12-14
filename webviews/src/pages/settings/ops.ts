@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -589,7 +589,16 @@ export type AccountsTeamDetails = {
   error: string | null;
   facts: Array<{ label: string; value: string }>;
   membersTitle: string;
-  members: Array<{ id: string; name: string; detail: string | null; role: string; you: string | null }>;
+  /** `avatar` is an inline `data:image/...` URL once loaded; `initials` its fallback (older hosts send neither). */
+  members: Array<{
+    id: string;
+    name: string;
+    detail: string | null;
+    role: string;
+    you: string | null;
+    avatar?: string | null;
+    initials?: string | null;
+  }>;
   /** Pending invitations; null unless admin. */
   invitationsTitle: string | null;
   invitations: Array<{ id: string; email: string; role: string; expires: string | null }> | null;
@@ -668,7 +677,15 @@ export type GitHubConnectionState = {
     canDisconnect: boolean;
     /** An active connection: Reconfigure opens its installation's GitHub page. */
     canReconfigure?: boolean;
+    /** The installation is active (not pending, suspended or failed); absent from an older host. */
+    active?: boolean;
   }>;
+  /**
+   * One row per GitHub identity (github.com and the login, any case): the App's installation and gh's
+   * login for the same account joined by the host (GitHubConnections+Identities.swift). Absent from an
+   * older host, which sends the two lists apart.
+   */
+  identities?: GitHubIdentity[];
   /** Sign In button title while signed out of cmux; null or absent otherwise. */
   signIn?: string | null;
   /** Optional personal GitHub CLI login shown below the App connection. */
@@ -676,6 +693,17 @@ export type GitHubConnectionState = {
   cliSignInDetail?: string;
   /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
+};
+
+/** One GitHub identity and what it grants: gh's login on this Mac (`cli`), the cmux GitHub App (`app`). */
+export type GitHubIdentity = {
+  /** `github.com/<login>`, lowercased. */
+  id: string;
+  login: string;
+  /** gh's active login, signed in. */
+  default: boolean;
+  cli: AccountRowWire | null;
+  app: GitHubConnectionState["connections"][number] | null;
 };
 
 /** One agent's team key: never the key, only whether set and its summary. */
@@ -975,6 +1003,8 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
   canCheckAccess?: boolean;
   /** Unix seconds for a Claude token captured on this Mac. */
@@ -1024,7 +1054,13 @@ export type ModelsState = {
   /** Null without a team. */
   members: { ownConnections: boolean; chooseRunout: boolean; canEdit: boolean } | null;
   /** `attempt`: a Continue with ChatGPT sign-in awaiting the browser; `error`: last failure code (`access_denied`, `no_chatgpt_account`, ...). */
-  chatgpt: { attempt: string | null; error: string | null };
+  chatgpt: {
+    attempt: string | null;
+    error: string | null;
+    target?: string | null;
+    actual?: string | null;
+    expected?: string | null;
+  };
   chatgptDevice?: ChatGPTDeviceState;
   deviceProvider?: ModelDeviceProvider;
   deviceRegion?: string | null;
@@ -1065,7 +1101,7 @@ export type ModelsRun =
   | { action: "enable"; id: string; on: boolean }
   | { action: "rename"; id: string; instance: string | null; name: string }
   | { action: "remove"; id: string; instance: string | null }
-  | { action: "connectChatGPT"; id?: string }
+  | { action: "connectChatGPT"; id?: string; servesCloud?: boolean }
   | { action: "cancelChatGPT" }
   | {
       action: "connectChatGPTDevice";
@@ -1166,7 +1202,7 @@ export type AccountsRun = {
   /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
 };
 
 /** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
@@ -1194,6 +1230,8 @@ export type AgentHarnessRow = {
   unavailable?: string;
   probeError?: string;
   sourcePath?: string;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
 };
 
 export type AgentDoctorStep = {
@@ -1325,6 +1363,8 @@ export type HarnessesState = {
   harnesses: HarnessRow[];
   /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
+  /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
+  nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;

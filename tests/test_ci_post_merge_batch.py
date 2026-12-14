@@ -435,6 +435,69 @@ class PlanAndJudgeTest(unittest.TestCase):
             older[r["id"]] = ({}, True)
         self.assertEqual(pmb.stuck_reds("a" * 40, verdicts, again + [probe] + runs, lambda rid: older[rid], self.suites, start), [])
 
+    def rebisected(self):
+        """stuck_setup's red after MAX_REBISECTS finished bisects of d..c with no revert."""
+        verdicts, runs, older = self.stuck_setup()
+        spent = [run(5 + i, "c" * 40, f"2026-11-21T09:{i:02d}:00Z", title=f"probe rust test at {'c' * 40}")
+                 for i in range(pmb.MAX_REBISECTS)]
+        for r in spent:
+            older[r["id"]] = ({}, True)
+        return verdicts, spent + runs, older
+
+    def test_a_red_no_rebisect_could_pin_gallops_back_from_its_green_not_to_a_person(self) -> None:
+        # Judge 46576709060 (12-01 04:34Z): five reds "2 bisects ... already ran with no revert; a person should read
+        # them". Their confirm's green side was red at the bisect's own green (tooling-tests at f2bec31e92f).
+        verdicts, runs, older = self.rebisected()
+        start = lambda good, bad: "c" * 40 if good == "d" * 40 else "e" * 40
+        back = lambda sha, n: f"{n:040x}" if sha == "d" * 40 and n == 1 else ""  # one commit of history before d
+        name = "rust / test (linux, 1)"
+
+        def judge(extra=(), **env):
+            gallops: list = []
+            skipped: dict = {}
+            with mock.patch.dict(os.environ, env):
+                got = pmb.stuck_reds("a" * 40, verdicts, list(extra) + runs, lambda rid: older[rid], self.suites, start,
+                                     skipped=skipped, back=back, gallops=gallops)
+            return got, gallops, skipped
+        got, gallops, skipped = judge()
+        self.assertEqual(got, [])
+        self.assertEqual(gallops, [(name, "rust", f"{1:040x}", "d" * 40, 1)])
+        self.assertIn("red at its green `ddddddddddd` too; galloping back 1 commits", skipped[name])
+        self.assertNotIn("person", skipped[name])
+        # Green one commit before the old green: bisected again over the wider range, a new chain.
+        green = run(40, "9" * 40, "2026-11-21T09:30:00Z", title=f"probe rust test at {1:040x}")
+        older[40] = ({name: ("rust", "success")}, True)
+        got, gallops, _ = judge([green])
+        self.assertEqual((got, gallops), ([(name, "rust", f"{1:040x}", "c" * 40)], []))
+        # Red there too, and back runs out: named only, still no person.
+        older[40] = ({name: ("rust", "failure")}, True)
+        got, gallops, skipped = judge([green])
+        self.assertEqual((got, gallops), ([], []))
+        self.assertIn("no green galloping back", skipped[name])
+        # vars.POST_MERGE_REBISECT_GALLOP=0: named only, as before, with no gallop.
+        got, gallops, skipped = judge(POST_MERGE_REBISECT_GALLOP="0")
+        self.assertEqual((got, gallops), ([], []))
+        self.assertTrue(skipped[name].endswith("already ran with no revert; named only"), skipped[name])
+
+    def test_a_rebisect_gallop_whose_wider_bisect_also_failed_gallops_further_once_per_judge_pass(self) -> None:
+        verdicts, runs, older = self.rebisected()
+        name = "rust / test (linux, 1)"
+        one = f"{1:040x}"
+        # Two finished bisects from the gallop green too (chain start e): it gallops back from that green next.
+        start = lambda good, bad: {"d" * 40: "c" * 40, one: "e" * 40}.get(good, "f" * 40)
+        back = lambda sha, n: {"d" * 40: one, one: f"{2:040x}"}.get(sha, "") if n == 1 else ""
+        green = run(40, "9" * 40, "2026-11-21T09:30:00Z", title=f"probe rust test at {one}")
+        older[40] = ({name: ("rust", "success")}, True)
+        wide = [run(41 + i, "e" * 40, f"2026-11-21T09:4{i}:00Z", title=f"probe rust test at {'e' * 40}")
+                for i in range(pmb.MAX_REBISECTS)]
+        for r in wide:
+            older[r["id"]] = ({}, True)
+        gallops: list = []
+        got = pmb.stuck_reds("a" * 40, verdicts, wide + [green] + runs, lambda rid: older[rid], self.suites, start,
+                             skipped={}, back=back, gallops=gallops)
+        self.assertEqual(got, [])
+        self.assertEqual(gallops, [(name, "rust", f"{2:040x}", one, 1)])
+
     def test_a_bisect_whose_judge_died_is_not_a_rebisect(self) -> None:
         # 2026-11-27: web-typecheck and five more reds were capped after chains whose judge hit the rate limit
         # (cmux#60709); red batch runs were counted, not finished bisects.
@@ -1649,7 +1712,9 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual([g[0] for g in gallops], legs, skipped)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        # A Linux probe's title carries the checkout version (pmb.probe_prefix): one without it predates the pool
+        # mirror honoring the requested SHA and is not read as this gallop's green.
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=pmb.probe_prefix("pr-pipeline-linux", "linux-1") + f"{1:040x}")
         gallops, skipped = go([green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)
@@ -2556,19 +2621,21 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
 
     def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp, "env"))}), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
             self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+            self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)
-        step = steps[names.index(pmb.DEFER_STEP)]
-        self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertIn(pmb.FAIL_STEP, names)
         judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("POST_MERGE_JUDGE_DEFERRED", steps[names.index(pmb.DEFER_STEP)]["if"])
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:

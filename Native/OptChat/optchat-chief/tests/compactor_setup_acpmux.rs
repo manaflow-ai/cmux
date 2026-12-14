@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use optchat_chief::acpmux::{Acpmux, AgentEvent, Family};
-use optchat_chief::compactor::{
-    AcpmuxCompactor, COMPACTOR_SESSIONS, Slots, compactor_presets, compactor_spec,
-};
+use optchat_chief::compactor::{AcpmuxCompactor, compactor_presets, compactor_spec};
 use optchat_chief::paths::Paths;
 use optchat_core::{Kind, PLACEHOLDER};
 use optchat_host::{Config, OptChat, SystemClock};
@@ -133,7 +131,7 @@ fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
         AcpmuxCompactor::new(
             agents.clone(),
             compactor_spec(&paths, &home, HARNESS, Family::Claude, None),
-            Slots::new(COMPACTOR_SESSIONS),
+            slots(),
         )
         .with_log(Arc::new(move |line: &str| {
             compactor_lines
@@ -226,7 +224,7 @@ fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
     let compactor = Arc::new(AcpmuxCompactor::new(
         bare.clone(),
         compactor_spec(&paths, &home, &harness, family, None),
-        Slots::new(COMPACTOR_SESSIONS),
+        slots(),
     ));
     let config = Config {
         reporter: Arc::new(|_| {}),

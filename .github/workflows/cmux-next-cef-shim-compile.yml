@@ -34,6 +34,8 @@ on:
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
       - scripts/cmux-next/cef-shim-compile-step.sh
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
@@ -44,8 +46,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
@@ -56,7 +58,11 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
            (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
     timeout-minutes: 60
     env:
@@ -66,17 +72,33 @@ jobs:
       REPORT_CHECK: cef shim compile
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Compile the shim on a fleet Mac
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cef shim compile::ref must be 40 hex"; exit 2; }
+          # The fleet submit carries this run's OIDC token, and the controller pins the step to the token's commit
+          # (RFD 0253): a dispatch compiles the dispatched branch's tip, whatever inputs.ref says. Run 49021682333
+          # was dispatched on feat-cmux-next with ref=a97203453020 (cmux#81243), compiled e9577cca64e0, and posted
+          # success on a97203453020; the shim error it missed failed five NIGHTLY runs. Dispatch on the head's own
+          # branch (gh workflow run ... --ref BRANCH -f ref=HEAD), or this refuses rather than judge another commit.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error title=cef shim compile::dispatched on ${GITHUB_REF_NAME} at ${GITHUB_SHA:0:12}, asked for ${SHA:0:12}: the fleet compiles the run's own commit, so dispatch on the branch whose tip is ${SHA:0:12}"
+            exit 2
+          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! "$client" run --help 2>/dev/null | grep -q -- --detach; then
             # This runner has no client that can detach: take the controller's, sha256-checked against its manifest
@@ -84,13 +106,24 @@ jobs:
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=cef shim compile::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
             python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
-            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
+            launch='import runpy, sys; d = sys.argv.pop(1); sys.path.insert(0, d); sys.argv[0] = d + "/ci-client.py"; runpy.run_path(sys.argv[0], run_name="__main__")'
+            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I -c %q %q "$@"\n' "$CONTROLLER" "$launch" "$fresh" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"
           fi
           log="$RUNNER_TEMP/cef-shim-compile.log"
           status=0
-          "$client" run --class isolated --script scripts/cmux-next/cef-shim-compile-step.sh \
+          # land-judge refuses the head (compile_missing) until this check posts, so the step ranks as a PR gate, due
+          # when its queue bound ends, not as a plain agent step. At the default agent rank (-10) cmux#82247's step
+          # 1915d68175ce sat queued 35 min behind older agent steps, past its placement SLO, while the pinned land
+          # waited; it started 3 min after an operator promote. A client without --priority still submits.
+          # A plain string, not an array: the container job's default shell may be sh.
+          rank=""
+          if "$client" run --help 2>/dev/null | grep -q -- '--priority {'; then
+            rank="--priority pr --deadline 1200s"
+          fi
+          # shellcheck disable=SC2086 # rank is two flag pairs, split on purpose
+          "$client" run --class isolated --script scripts/cmux-next/cef-shim-compile-step.sh $rank \
             --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 1800 --queue-timeout 1200 \
             --reason "cef shim compile ${PR:+#$PR }${SHA:0:12}" \
             --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}

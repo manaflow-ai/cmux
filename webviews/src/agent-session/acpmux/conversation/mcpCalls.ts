@@ -72,14 +72,14 @@ function readMcpCall(tool: Tool): McpCall | undefined {
   if (name)
     return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary), description: tool.description };
   const input = parseJSON(tool.inputSummary);
-  if (
-    isRecord(input) &&
-    typeof input.server === "string" &&
-    typeof input.tool === "string" &&
-    "arguments" in input &&
-    !tool.command
-  )
-    return { server: input.server, tool: input.tool, args: input.arguments, description: tool.description };
+  if (isRecord(input) && !tool.command) {
+    if (typeof input.server === "string" && typeof input.tool === "string" && "arguments" in input)
+      return { server: input.server, tool: input.tool, args: input.arguments, description: tool.description };
+    // Antigravity (`agy acp`) lazy MCP tool calls wrap server/tool/arguments in PascalCase
+    // (`call_mcp_tool` with `{ ServerName, ToolName, Arguments }`).
+    if (typeof input.ServerName === "string" && typeof input.ToolName === "string" && "Arguments" in input)
+      return { server: input.ServerName, tool: input.ToolName, args: input.Arguments, description: tool.description };
+  }
   // Older adopted Codex calls kept just the arguments and named the pair in their title.
   if (tool.kind === "other" && !tool.provenance && isRecord(input)) {
     const legacy = /^([\w.-]+): ([\w.-]+)$/.exec(tool.title);

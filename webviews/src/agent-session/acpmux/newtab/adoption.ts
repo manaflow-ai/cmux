@@ -6,8 +6,10 @@ import { flushSync } from "react-dom";
 import { newTabHost, type NewTabHost } from "../newTabModel";
 import { EMPTY_OMNIBAR, omnibarActions, omnibarContext } from "../omnibar";
 import { lacksSharedPart, wholeNewTab } from "./sharedPart";
+import { AGENT_TONES } from "../subagents/agentTones";
 import { revealedSubagent } from "../subagents/subagentPanes";
 import { keepHandedTail } from "../tailCache";
+import { anchorSeq, type ScrollAnchor } from "../transcript/scrollAnchors";
 
 export const NEW_TAB_ADOPT_EVENT = "acpmux-newtab-adopt";
 /// Host's open tabs/workspaces changed while the page shows (AgentPaneView.refreshNewTabPlaces).
@@ -23,34 +25,44 @@ export const SESSION_ADOPT_EVENT = "acpmux-session-adopt";
 export type SessionAdoption = {
   sessionId: string;
   revealTurn?: string;
+  subagentTone?: number;
   tail?: unknown;
-  scrollAnchor?: { rowId: string; offset: number } | null;
+  scrollAnchor?: ScrollAnchor | null;
 };
 
 /// The place an adopt event carries: a place, null for none kept, undefined when unusable.
-function adoptedPlace(value: unknown): { rowId: string; offset: number } | null | undefined {
+function adoptedPlace(value: unknown): ScrollAnchor | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object" || value === undefined) return undefined;
-  const { rowId, offset } = value as { rowId?: unknown; offset?: unknown };
+  const { rowId, offset, seq } = value as { rowId?: unknown; offset?: unknown; seq?: unknown };
   return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
-    ? { rowId, offset }
+    ? { rowId, offset, ...anchorSeq(seq) }
     : undefined;
 }
 
 /// The adoption an event's detail names; undefined when it names no session.
 export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
   if (typeof detail !== "object" || detail === null) return undefined;
-  const { sessionId, revealTurn, tail, scrollAnchor } = detail as {
+  const { sessionId, revealTurn, subagentTone, tail, scrollAnchor } = detail as {
     sessionId?: unknown;
     revealTurn?: unknown;
+    subagentTone?: unknown;
     tail?: unknown;
     scrollAnchor?: unknown;
   };
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   const place = adoptedPlace(scrollAnchor);
+  const validTone =
+    typeof subagentTone === "number" &&
+    Number.isInteger(subagentTone) &&
+    subagentTone >= 0 &&
+    subagentTone < AGENT_TONES
+      ? subagentTone
+      : undefined;
   return {
     sessionId,
     ...(typeof revealTurn === "string" && revealTurn ? { revealTurn } : {}),
+    ...(validTone !== undefined ? { subagentTone: validTone } : {}),
     ...(typeof tail === "object" && tail !== null && !Array.isArray(tail) ? { tail } : {}),
     ...(place !== undefined ? { scrollAnchor: place } : {}),
   };
@@ -74,9 +86,7 @@ export function adoptionPlan(adoption: SessionAdoption): { readsAnchor: boolean;
 
 /// The place an adoption opens at without asking the host: the event's own (none kept: undefined, latest
 /// message). Only when `adoptionPlan` reads no anchor.
-export function carriedAnchor(
-  adoption: SessionAdoption,
-): ({ rowId: string; offset: number } & { sessionId: string }) | undefined {
+export function carriedAnchor(adoption: SessionAdoption): (ScrollAnchor & { sessionId: string }) | undefined {
   return adoption.scrollAnchor ? { sessionId: adoption.sessionId, ...adoption.scrollAnchor } : undefined;
 }
 

@@ -1,3 +1,5 @@
+import { loginTerminal } from "./loginTerminal";
+import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
@@ -72,7 +74,7 @@ import { OpenAppCard } from "./OpenAppCard";
 import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
-import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { projectForCloudOptions, useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
@@ -83,6 +85,7 @@ import type { NewTabScreenActions } from "./newtab/NewTabScreen";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
 import { HarnessesScreen } from "./lazyScreens";
+import { PostOnboardingAgents } from "./newtab/PostOnboardingAgents";
 import { ContextScreen } from "./lazyScreens";
 import { contextAccess, contextSave } from "./context/contextAccess";
 import { registerHarnessesPage } from "./harnesses/harnessesPage";
@@ -171,7 +174,12 @@ import type { HeldCloneDraft } from "./localCloneStart";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
-import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
+import {
+  activeNewTabBoot,
+  dismissNewTabBoot,
+  markDocumentBecameChat,
+  newTabBootOutlivesPage,
+} from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
@@ -310,7 +318,7 @@ import {
   type AutoLanding,
 } from "./autoWhereModel";
 import { usePeerCloudMachine } from "./peerCloudMachine";
-import { inThisVisit, useFolderTrustAsk, visitOf } from "./useFolderTrustAsk";
+import { inThisVisit, trustQuestionDrawn, useFolderTrustAsk, visitOf } from "./useFolderTrustAsk";
 import {
   movedOn,
   sentIn as sentInHeld,
@@ -363,7 +371,7 @@ import {
   callIds,
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
-import { SubagentTray } from "./subagents/SubagentTray";
+import { SubagentTray } from "./lazyScreens";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
@@ -395,7 +403,7 @@ import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
 import { AnnotationLayer } from "./annotations/AnnotationLayer";
 import { setQuoteReplySink } from "./conversation/selectionReplyModel";
-import { agentTone, agentTones } from "./subagents/agentTones";
+import { agentTone, agentTones, pinAgentTone } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "./summary/foldWorkflows";
@@ -482,7 +490,7 @@ import {
   turnInsideIds,
 } from "./conversation/turns";
 import { PendingAsks, useLeavingAsks } from "./conversation/PendingAsks";
-import { forgetInsideTurn } from "./conversation/transcriptDisclosureModel";
+import { forgetInsideTurn, KeepThoughtsContext } from "./conversation/transcriptDisclosureModel";
 import {
   answerState,
   bottomAsks,
@@ -498,7 +506,7 @@ import {
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
 import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
-import { callChipHost } from "./chips/host";
+import { callChipHost, tryChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
 import { pullRequestRef } from "./chips/pullRequestCardModel";
@@ -529,7 +537,7 @@ import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotion
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
-import { useHasLivePresence } from "./multiplayer/LivePresence";
+import { useHasLivePresence } from "./multiplayer/useLivePresence";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,
@@ -716,11 +724,19 @@ import { Notice, NoticeSlot } from "./NoticeSlot";
 import { createPaneToasts, paneNotices, postNativePaneToast } from "./paneToasts";
 import { turnPhase } from "./turnPhase";
 import { type ForumRule, forumRules } from "./rulesNoticeModel";
-import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
+import {
+  type SignIn,
+  SignInContext,
+  boundFamilyRoutes,
+  harnessAuthStates,
+  isHarnessUnsigned,
+  shortUnsignedBrand,
+  signedOutHarnesses,
+} from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
-import { localAccountSignIn, loginFor } from "./localAccountSignIn";
+import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { hostLineText, peerLinkFailure } from "./hostLine";
@@ -737,6 +753,7 @@ import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
 import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
+import { keptPaneSubagent } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
 import { useSenderIconLook } from "./subagents/senderIconLook";
@@ -780,7 +797,8 @@ import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { shapeThoughts } from "./conversation/thoughts";
+import { shapeThoughts, withTurnEndKept } from "./conversation/thoughts";
+import { TurnEndKeep, withoutTurnEndHidden } from "./conversation/turnEndKeep";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -818,6 +836,7 @@ import {
 import { experimentArm } from "../../experiments/experiment";
 import { usePaneView } from "./paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { afterSwapRestored } from "../../pages/shared/swapHandoff";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
@@ -888,6 +907,13 @@ import {
   TranscriptRowsContext,
   useRowsValue,
 } from "./pane/rowsStore";
+const QUEUED_PROMPTS_ROW: AcpmuxRow = {
+  id: "pane-queued-prompts",
+  kind: "queuedPrompts",
+  version: 0,
+  at: 0,
+};
+
 export { VirtualTranscript } from "./VirtualTranscript";
 export type { ScrollAnchor } from "./VirtualTranscript";
 import "./pane/bridgeGlobals";
@@ -907,7 +933,7 @@ import {
 import { keepLeftoverChips, takeLeftoverChips } from "./composer/leftoverChips";
 import { stashTab } from "./composer/draftStash";
 import { postTyping, newChatDraft, postNewChatDraft, keptAttachments } from "./pane/draftHost";
-import { postScrollAnchor, fetchScrollAnchor } from "./pane/scrollAnchorHost";
+import { postScrollAnchor, fetchScrollAnchor, withRecord } from "./pane/scrollAnchorHost";
 import {
   beginCloudSendWith,
   sendHeldForPlanWith,
@@ -919,6 +945,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { notifyHarnessHealthChanged, subscribeHarnessHealth } from "./harnessHealthStore";
 import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
@@ -1743,7 +1770,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The queue as drawn (queuedMessages.ts `useShownQueue`): an entry that comes and goes within TRANSIENT_SHOW_MS never paints, in the composer queue or waiting card (Leo, 2026-11-17: "i also dont like seeing the flicker flash of the Queued blah blah blah something"). Both read this list, so they match per frame.
   const shownQueue = useShownQueue(snapshot.queue, snapshot.sessionId ?? snapshot.summary?.sessionId);
   // The person's own queued prompts: another agent's message never draws in the composer's queue.
-  const queueIds = useMemo(() => ownQueue(shownQueue).map((entry) => entry.id), [shownQueue]);
   // Another chat ends the replay: returning opens it live.
   if (replaying && snapshot.sessionId !== replaying) setReplaying(undefined);
   // A /btw failure belongs to its chat: another chat drops it.
@@ -1911,6 +1937,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// Set when the next shaped rows close that Worked for with the view at the latest row: the transcript folds it in the turn's end motion (VirtualTranscript `heldWorkedClosing`).
   const heldWorkedClosing = useRef(false);
+  /// What a turn's end keeps on screen for a reader at the latest row until it is off it: the thought
+  /// the live turn drew and the folds the end would close (conversation/turnEndKeep.ts).
+  const turnEndKeep = useRef<TurnEndKeep | null>(null);
+  turnEndKeep.current ??= new TurnEndKeep();
+  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
+  const transcriptOnScreen = useRef<(() => readonly string[] | null) | undefined>(undefined);
+  /// Bumps when the turn end's keep lets go, so the rows shape again without it.
+  const [turnEndLetGo, letGoTurnEnd] = useReducer((count: number) => count + 1, 0);
+  /// Lets go of the turn end's keep once none of it is on screen (set below, read by `seenRows`).
+  const turnEndOffScreen = useRef<(() => void) | undefined>(undefined);
   // Reset once the render handing over those rows has committed; the transcript read it there.
   useLayoutEffect(() => {
     heldWorkedClosing.current = false;
@@ -1931,6 +1967,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// once its chat is. It shows the chat's other subagents in place, never in more panes.
   const [requestedSubagent, setRequestedSubagent] = useState<string>();
   const subagentPane = useRef(false);
+  /// The chat this pane's subagent showed under (subagents/subagentPaneKeep.ts): a chat change the
+  /// link made (the chat gone and back on a loaded Mac) keeps the subagent shown, never its chat.
+  const paneSubagentHome = useRef<string | undefined>(undefined);
   /// Pane opened on a subagent (`subagent:` reveal): while showing one, it uses the subagent's
   /// composer, not the chat's (`readOnlySubagent`).
   const [ownSubagentPane, setOwnSubagentPane] = useState(false);
@@ -2108,17 +2147,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       method === "harness.health" ? readHarnessHealth(params) : callNative(method, params),
     [readHarnessHealth],
   );
-  // After a Log In in a terminal tab, returning to the chat rechecks; so does a host-run
-  // `harness.update` once the chat restarts on it.
+  // After a Log In in a terminal tab, or after signing in via Settings > Models while blocked,
+  // returning to the chat rechecks health and session auth; so does a host-run `harness.update`.
   const healthStale = useRef(false);
+  const authBlockedRef = useRef(false);
+  const lastAuthFocusRecheck = useRef(0);
   const [healthRecheck, setHealthRecheck] = useState(0);
+  const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  useEffect(() => subscribeHarnessHealth(recheckHealth), [recheckHealth]);
+  const harnessUpdated = useCallback(() => notifyHarnessHealthChanged(), []);
+  const recheckAuth = useCallback(() => {
+    setAuthRouteVersion((version) => version + 1);
+    setHealthRecheck((count) => count + 1);
+  }, []);
   const healthRechecked = useRef(0);
   useEffect(() => {
     const recheck = () => {
-      if (!healthStale.current || document.visibilityState === "hidden") return;
-      healthStale.current = false;
-      setHealthRecheck((count) => count + 1);
+      if (document.visibilityState === "hidden") return;
+      if (healthStale.current) {
+        healthStale.current = false;
+        lastAuthFocusRecheck.current = Date.now();
+        recheckAuth();
+        return;
+      }
+      if (!authBlockedRef.current) return;
+      const now = Date.now();
+      if (now - lastAuthFocusRecheck.current < 1000) return;
+      lastAuthFocusRecheck.current = now;
+      recheckAuth();
     };
     window.addEventListener("focus", recheck);
     document.addEventListener("visibilitychange", recheck);
@@ -2126,7 +2183,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       window.removeEventListener("focus", recheck);
       document.removeEventListener("visibilitychange", recheck);
     };
-  }, []);
+  }, [recheckAuth]);
   useEffect(() => {
     if (!healthHarness || !agentLocal) {
       setHarnessHealth(undefined);
@@ -2218,7 +2275,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     own: healthHarness,
     nameFor: harnessName,
     native: callNative,
-    onUpdated: recheckHealth,
+    onUpdated: harnessUpdated,
     offered: harnessOffered,
     // A one-agent app look (Claude Code app profile) offers only the chat's own agent's update.
     ownOnly: ownHarnessUpdatesOnly,
@@ -2268,8 +2325,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const [authRouteVersion, setAuthRouteVersion] = useState(0);
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     await client.setChatRoute(sessionId, routeId);
@@ -2311,35 +2367,76 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const {
     auth: sessionAuth,
     pending: authPending,
+    revalidating: authRevalidating,
     recheck: recheckSession,
   } = useSessionAuth(authQuery, readAuth, authEpoch, healthRecheck, authObservation);
-  const targetSignInHealth: HarnessHealth | undefined =
-    !snapshot.sessionId &&
-    !!healthHarness &&
-    sessionAuth.state === "signedOut" &&
-    sessionAuth.harness === healthHarness &&
-    sessionAuth.login?.kind === "terminal" &&
-    !!sessionAuth.login.command
-      ? {
-          id: healthHarness,
-          auth: "signedOut",
-          login: sessionAuth.login.command,
-        }
-      : undefined;
+  // Unsigned local accounts now render in the fused composer top strip rather than a floating notice card.
+  const targetSignInHealth: HarnessHealth | undefined = undefined;
   useEffect(() => {
-    settleRoute(snapshot.sessionId, authPending);
-  }, [authPending, settleRoute, snapshot.sessionId]);
+    settleRoute(snapshot.sessionId, authRevalidating);
+  }, [authRevalidating, settleRoute, snapshot.sessionId]);
+  const harnessAuth = useMemo(() => harnessAuthStates(healthRows), [healthRows]);
+  const [activeFamilyRoutes, setActiveFamilyRoutes] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const client = directClient.current;
+    if (!connected || !client || !healthLocal) {
+      setActiveFamilyRoutes((held) => (held.size ? new Set() : held));
+      return;
+    }
+    let live = true;
+    void Promise.resolve()
+      .then(() => client.routes())
+      .then((reply) => {
+        if (!live) return;
+        const next = boundFamilyRoutes(reply);
+        setActiveFamilyRoutes((held) =>
+          held.size === next.size && [...next].every((id) => held.has(id)) ? held : next,
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [connected, healthLocal, healthRecheck, authRouteVersion]);
   const authPreflightPending = isAuthPreflightPending(routeChanging, routeAuthPending, snapshot.sessionId, authPending);
+  const healthFamily =
+    snapshot.summary?.family ??
+    catalog.find((entry) => entry.id === healthHarness)?.family ??
+    (healthHarness ? agentKey(healthHarness) : undefined);
+  const healthHasActiveRoute = Boolean(
+    (healthFamily && activeFamilyRoutes.has(healthFamily)) || (healthHarness && activeFamilyRoutes.has(healthHarness)),
+  );
+  const healthUnsigned = isHarnessUnsigned(healthHarness, sessionAuth, harnessAuth, {
+    ...(healthFamily ? { accountFamily: healthFamily } : {}),
+    pending: authPreflightPending,
+    local: agentLocal,
+    hasSignIn: Boolean(snapshot.summary?.authSource),
+    hasActiveRoute: healthHasActiveRoute,
+  });
+  useEffect(() => {
+    authBlockedRef.current = authBlocksSend(sessionAuth) || healthUnsigned;
+  }, [sessionAuth, healthUnsigned]);
+  const healthUnsignedBlock = healthUnsigned
+    ? (() => {
+        const brand = shortUnsignedBrand(healthHarness, healthHarness ? harnessName(healthHarness) : undefined);
+        return brand ? `No ${brand} account connected. Add an account to send messages.` : t("harnesses.signIn");
+      })()
+    : undefined;
   const authBlock = authPreflightPending
     ? t("harnesses.checking")
     : authBlocksSend(sessionAuth)
       ? authText(sessionAuth, t)
-      : undefined;
+      : healthUnsignedBlock;
   const signIn = useMemo<SignIn>(
     () => ({
       signedOut,
+      harnessAuth,
+      activeFamilyRoutes,
       sessionAuth,
+      authPending: authPreflightPending,
       recheckSession,
+      recheckHealth,
+      recheckAuth,
       readSessionAuth: readAuth,
       authEpoch,
       authRefresh: healthRecheck,
@@ -2355,21 +2452,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       },
       logIn: (_harness, login) => {
         healthStale.current = true;
-        void callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).catch(() => undefined);
+        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
       },
       openLogIn: (_harness, login) => {
         healthStale.current = true;
-        return callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).then(
+        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
           () => true,
           () => false,
         );
@@ -2377,8 +2464,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [
       signedOut,
+      harnessAuth,
+      activeFamilyRoutes,
       sessionAuth,
+      authPreflightPending,
       recheckSession,
+      recheckHealth,
+      recheckAuth,
       readAuth,
       authEpoch,
       healthRecheck,
@@ -2397,43 +2489,49 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               if (!client) throw new Error("acpmux.notConnected");
               return readChatAccounts(await client.routes(sessionId));
             },
+            listFamily: async (family) => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              return readChatAccounts(await client.routes(), family);
+            },
             set: switchRoute,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
               await client.setFamilyRoute(family, routeId);
+              recheckAuth();
             },
             add: async (account) => {
               await postNative("account.add", account);
               // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
-              recheckHealth();
+              recheckAuth();
             },
             // A new Claude or ChatGPT login signs in in place; once it did, acpmux checks the
             // harnesses again and the picker's models follow (cmux#68911).
             signIn: localAccountSignIn({
               client: () => directClient.current ?? undefined,
-              openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
-              onSignedIn: recheckHealth,
+              openURL: (url) => {
+                void tryChipHost("browser.openIn", { url, browserId: "default" }).then((ok) => {
+                  if (!ok) void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
+                });
+              },
+              onSignedIn: recheckAuth,
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
-            logIn: async (harness) => {
-              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
-              if (!login) return "none";
+            logIn: (harness) => {
               healthStale.current = true;
-              return callNative("tab.open", {
-                kind: "terminal",
-                text: login,
-                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
-                run: true,
-              }).then(
-                () => "opened" as const,
-                () => "refused" as const,
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
               );
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckHealth],
+    [connected, healthLocal, switchRoute, recheckAuth],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -2703,8 +2801,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Show Verbose Transcript (palette): this chat to Verbose and back.
   useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
-  // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
-  const chatThoughts = showsThoughts(chatDetail);
+  // Normal (default) draws no thoughts for most harnesses; Thinking, Verbose, and Gemini /
+  // Antigravity sessions keep thoughts so tool calls do not strip them (thoughts.ts).
+  const listedSession = shownSessionId
+    ? snapshot.sessions.find((entry) => entry.sessionId === shownSessionId)
+    : undefined;
+  const configModel = snapshot.summary?.configOptions?.find(
+    (opt) => opt.category === "model" || opt.id === "model",
+  )?.currentValue;
+  const chatThoughts = showsThoughts(chatDetail, {
+    family: snapshot.summary?.family,
+    harness: snapshot.summary?.harness ?? snapshot.summary?.sessionStart?.harness ?? listedSession?.harness,
+    model:
+      snapshot.summary?.model ??
+      snapshot.summary?.confirmedModel ??
+      snapshot.summary?.sessionStart?.model ??
+      configModel ??
+      listedSession?.model,
+  });
   // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
   const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
@@ -2853,6 +2967,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     readSubagentLog,
     connected,
   );
+  const selectedSubagent = subagentView ? freshAgents.find((agent) => agent.id === subagentView) : undefined;
+  const childThoughts =
+    selectedSubagent && (selectedSubagent.harness || selectedSubagent.model || selectedSubagent.spawnModel)
+      ? showsThoughts(chatDetail, {
+          harness:
+            selectedSubagent.harness ??
+            snapshot.summary?.harness ??
+            snapshot.summary?.sessionStart?.harness ??
+            listedSession?.harness,
+          model: selectedSubagent.model ?? selectedSubagent.spawnModel,
+        })
+      : chatThoughts;
   const childRows = useMemo(() => {
     if (workflowTranscript.rows) return workflowTranscript.rows;
     if (!subagentView) return undefined;
@@ -2922,11 +3048,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
-    return shapeThoughts(
-      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
-      rowsWorking,
-      chatThoughts,
-    );
+    const recapped = oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed);
+    // An ended turn's rows keep the thought the live turn drew until it is off screen, so the end
+    // takes nothing out from under a reader (conversation/turnEndKeep.ts). Shaped again when it lets go.
+    void turnEndLetGo;
+    // The rows on screen now (the live turn's, while it works): the end draws only the work rows
+    // the reader saw while it ran, until they are off screen (turnEndKeep.ts `undrawnTurnRows`).
+    const keep = turnEndKeep.current!;
+    const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
+    return shapeThoughts(withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden), kept), rowsWorking, chatThoughts);
   }, [
     snapshot.rows,
     snapshot.permissionGroups,
@@ -2935,6 +3065,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatThoughts,
     recapsDismissed,
     chatHooks,
+    shownSessionId,
+    turnEndLetGo,
   ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
@@ -3146,6 +3278,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnRowsShownFrom({
         chatPresentation,
         chatThoughts,
+        childThoughts,
         chatHooks,
         childRows,
         sourceRows,
@@ -3163,6 +3296,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         heldRuns,
         heldWorked,
         heldWorkedClosing,
+        turnEndKeep,
+        transcriptOnScreen,
         snapshot: {
           isWorking: rowsWorking,
           canLoadNewer: snapshot.canLoadNewer,
@@ -3182,6 +3317,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [
       chatPresentation,
       chatThoughts,
+      childThoughts,
       chatHooks,
       childRows,
       sourceRows,
@@ -3507,6 +3643,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (subagentChat !== shownSessionId) {
     setSubagentChat(shownSessionId);
     setSubagentView(undefined);
+    // A pane opened on a subagent keeps it across a chat change the link made (a dropped socket, a
+    // refused or timed-out attach: the chat goes away and comes back). It shows again in the render
+    // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
+    const keptSubagent = ownSubagentPane
+      ? keptPaneSubagent(subagentView ?? requestedSubagent, paneSubagentHome.current, shownSessionId)
+      : requestedSubagent;
+    if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
     const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
     if (subagentChat !== undefined)
       setChatFolds(
@@ -3561,6 +3704,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (requestedSubagent && shownSessionId && subagentChat === shownSessionId) {
     setSubagentView(requestedSubagent);
     setRequestedSubagent(undefined);
+    if (ownSubagentPane) paneSubagentHome.current = shownSessionId;
   }
   // A subagent's pane shows the subagent with the composer relayed to it (Composer.tsx `relay`),
   // never the chat's queue, pull request or turn controls. Once it shows a chat ("Subagent of", a
@@ -4214,7 +4358,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       supported: loginSupported,
       gesture: (intent) =>
         postNative<{ ticket?: string }>("transport.gesture", { intent }).then((reply) => reply?.ticket),
-      openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
+      openURL: (url) => {
+        void tryChipHost("browser.openIn", { url, browserId: "default" }).then((ok) => {
+          if (!ok) void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
+        });
+      },
       // Claude's automatic page opens in a Chromium tab whose localhost is the chat's machine
       // (AgentPaneSignInPage.swift); where the host refuses, the card pastes instead.
       openOnMachine: (url) =>
@@ -4303,6 +4451,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     healthLocal,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     connected,
     cloudMachineID,
     cloudTeamMachine,
@@ -4317,6 +4466,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   ]);
   // Declared before the turn actions, which read them (pane/useTurnActions.ts `turnActionsFrom`).
   const composerHandle = useRef<ComposerHandle | null>(null);
+  // The prerendered New Tab composer can focus before React knows this tab is a chat. Once the
+  // hydrated composer mounts, return focus to the chat composer after dismissing that boot field.
+  const focusChatComposerAfterBoot = useRef(false);
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
   useEffect(() => onHandedBackRecorded((back) => composerHandle.current?.withdraw(back.text, back.attachments)), []);
   /// The newest snapshot, for host requests (pane.context).
@@ -4588,6 +4740,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (turn) openDiff(turn.rowId, path);
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
+  const [queueTranscriptTarget, setQueueTranscriptTarget] = useState<HTMLDivElement | null>(null);
+  const chatRegistry = useMemo<NativeRegistry>(
+    () => ({
+      ...registry,
+      queuedPrompts: function QueuedPromptsSlot() {
+        return <div ref={setQueueTranscriptTarget} />;
+      },
+    }),
+    [registry],
+  );
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
   /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
   const noDismissRegistry = useMemo(
@@ -4600,6 +4762,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
+  const [postOnboardingAgentsOpen, setPostOnboardingAgentsOpen] = useState(() => {
+    const initial = injectedNewTabContext();
+    return initial?.postOnboardingAgents === true && !initial?.parked;
+  });
+  const postOnboardingAgentsConsumed = useRef(false);
+  useEffect(() => {
+    if (newTab?.postOnboardingAgents === true && !newTab?.parked && !postOnboardingAgentsConsumed.current) {
+      postOnboardingAgentsConsumed.current = true;
+      setPostOnboardingAgentsOpen(true);
+      void callNative("newTab.remember", { postOnboardingAgents: "dismissed" }).catch(() => undefined);
+    }
+  }, [newTab?.postOnboardingAgents, newTab?.parked]);
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -4824,9 +4998,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);
@@ -4928,7 +5103,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Run as is a new chat's choice, in a tab pane (not the floating chat).
   /// Not once a chat is starting here (harness pick, deferred start): its session would replace the sandbox result; the host refuses `sandbox.run` then too (AcpmuxPaneReplacements). Not before the host reports what this tab already sent (`sandbox.checked`): a held run takes the chat view, so an earlier send would be refused with its prompt.
   /// Excludes the host check: the New Tab project pick goes to the host under this, so a pick before `sandbox.checked` still goes with a Cloud start (newTabProjectPick).
+  /// cmux Cloud off by release flag: neither Cloud nor Sandboxed (a Cloud VM) is ever this chat's choice.
+  const cloudRelease = useReleaseFlag("cloudRelease");
   const sandboxOfferable =
+    cloudRelease &&
     freshChat &&
     !snapshot.sessionId &&
     !snapshot.summary?.sessionId &&
@@ -4961,7 +5139,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     quick: surface === "quick",
   });
   /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, or on a pick-only page.
-  const cloudOfferable = !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
+  const cloudOfferable = cloudRelease && !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
@@ -5020,7 +5198,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Tab page's project while it shows, else the composer's).
   const cloudOptions = useChatCloudOptions(
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
-    snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
+    snapshot.sessionId ? undefined : projectForCloudOptions(projectDraft, newTabProject, newTabGeneration),
   );
   const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
@@ -5033,6 +5211,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     runModePicked.current = true;
     sandbox.setMode(mode);
   };
+  // cmux Cloud off by release flag: a Cloud or Sandboxed mode kept from an earlier chat (or picked before the flag
+  // turned off) is This Mac again, so no new chat starts on a Cloud machine.
+  useEffect(() => {
+    if (cloudRelease || snapshot.sessionId) return;
+    if (sandbox.mode === "cloud" || sandbox.mode === "sandboxed") sandbox.setMode("persistent");
+  }, [cloudRelease, sandbox, sandbox.mode, snapshot.sessionId]);
   /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
@@ -5041,8 +5225,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
-  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  // AutoCloud is a normal Cloud placement choice. The Cloud release flag and Cloud v2 rules below
+  // still decide whether this page can offer it.
   const autoCloudLab = useAutoCloudLab();
   // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
@@ -5329,8 +5513,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newTabRunMode = newTabRunModeRows(sandboxModeRows, {
     sandbox: sandboxOffered,
     cloud: cloudOfferable,
-    sandboxPicked: sandboxPickedNotOffered,
-    cloudPicked: cloudPickedNotOffered,
+    sandboxPicked: cloudRelease && sandboxPickedNotOffered,
+    cloudPicked: cloudRelease && cloudPickedNotOffered,
   });
   /// Cloud v2 behind Add project's GitHub repository picker (cloudV2GitHub.ts): this Mac's gh login, read by the bridge.
   useEffect(() => {
@@ -5417,8 +5601,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = useMemo(
+    () => (cloudV2Picked ? includedOffer(cloudIncluded) : undefined),
+    [cloudV2Picked, cloudIncluded],
+  );
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
@@ -5434,7 +5621,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId]);
+  }, [cloudIncludedOffer]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
@@ -6267,7 +6454,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useShownSubagent(
     callNative,
     ownSubagentPane,
-    subagentView,
+    // The subagent the pane waits to show again counts as shown: a chat that left and came back at
+    // load never tells the app this tab shows the chat (AgentPaneModel shownSubagent), so a page
+    // built again later still opens on the subagent.
+    subagentView ?? (ownSubagentPane ? requestedSubagent : undefined),
     shownSubagentTitle,
     shownFacts,
     subagentRowMark(shownAgent, chatMark, senderBadge),
@@ -6951,6 +7141,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const seenRows = useCallback(
     (rows: readonly AcpmuxRow[]) => {
       if (shownSessionId) directClient.current?.markSeenRows(shownSessionId, rows);
+      // What a turn's end kept goes once it scrolled off screen (conversation/turnEndKeep.ts).
+      turnEndOffScreen.current?.();
     },
     [shownSessionId],
   );
@@ -8072,6 +8264,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     )
       releaseCalls();
   }, []);
+  // A turn's end kept what it would have taken off screen (conversation/turnEndKeep.ts): it goes once
+  // the reader is at the latest row and none of it is on screen, where nothing in view moves.
+  const letGoOffScreen = useCallback(() => {
+    const keep = turnEndKeep.current;
+    if (!keep?.holding || !followingTranscript.current) return;
+    if (!keep.release(transcriptOnScreen.current?.())) return;
+    letGoTurnEnd();
+    releaseCalls();
+  }, []);
+  turnEndOffScreen.current = letGoOffScreen;
+  useEffect(letGoOffScreen);
   /// Oldest row the followed transcript draws; the client sheds no held record above it (direct.ts `setKeepFrom`).
   const onTranscriptKeepFrom = useCallback(
     (rowId: string | null, at?: number) => directClient.current?.setKeepFrom(rowId, at),
@@ -8079,6 +8282,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const composerRef = useCallback((handle: ComposerHandle | null) => {
     composerHandle.current = handle;
+    if (handle && focusChatComposerAfterBoot.current) {
+      focusChatComposerAfterBoot.current = false;
+      handle.focus();
+    }
     if (handle && pendingWake.current) {
       handle.wake(pendingWake.current);
       pendingWake.current = undefined;
@@ -8472,6 +8679,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pickedProject.current = undefined;
       dropCloudAgentPickForAdoption();
       clearCloudModePick();
+      // Pin the parent chat's subagent tone before rendering so the subagent pane matches the parent's color.
+      if (adoption.revealTurn && adoption.subagentTone !== undefined) {
+        const agent = revealedSubagent(adoption.revealTurn);
+        if (agent !== undefined) pinAgentTone(agent, adoption.subagentTone);
+      }
       void runAdoption(adoption);
     },
     [runAdoption],
@@ -9769,9 +9981,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lit: litSplits,
   } = useHeaderState();
   // The moves the chat's right-click menu offers now; the composer's picker offers the same.
+  // cmux Cloud off by release flag: no Move to Cloud; Bring Back Local stays, so a chat already on Cloud can come home.
   const offloads = useMemo(
-    () => (["move", "bringBack"] as const).filter((kind) => moves.includes(CONNECT_ACTIONS[kind])),
-    [moves],
+    () =>
+      (["move", "bringBack"] as const).filter(
+        (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (cloudRelease || kind !== "move"),
+      ),
+    [moves, cloudRelease],
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
@@ -10400,7 +10616,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
   // never covers `#root`.
   useLayoutEffect(() => {
-    if (!showsWhatItIs) return;
+    // A chat is known as soon as the page stops being the New Tab, even while its rows are loading.
+    // Waiting for `showsWhatItIs` leaves the parse-time #nt-boot composer focused over the chat.
+    const chatViewIsKnown =
+      !showNewTab && !harnessesOpen && !contextOpen && !(replaying && replaying === snapshot.sessionId);
     const rendersMinimalNewTab =
       showNewTab &&
       !harnessesOpen &&
@@ -10410,8 +10629,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
-    if (!rendersMinimalNewTab) dismissNewTabBoot();
-  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
+    if (!chatViewIsKnown) focusChatComposerAfterBoot.current = false;
+    if (
+      activeNewTabBoot() !== undefined &&
+      newTabBootOutlivesPage({
+        showsWhatItIs,
+        rendersMinimalNewTab,
+        loadsChat: chatViewIsKnown,
+      })
+    ) {
+      focusChatComposerAfterBoot.current = chatViewIsKnown;
+      dismissNewTabBoot();
+      const handle = composerHandle.current;
+      if (handle) {
+        focusChatComposerAfterBoot.current = false;
+        handle.focus();
+      }
+    }
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen, replaying, snapshot.sessionId]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.
@@ -11363,6 +11598,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
     return { sessionId, onAction };
   }, [remoteChat, snapshot.origin, snapshot.sessionId, readOnlySubagent, quick, shellRuns]);
+  const queueInTranscript = !childRows && !readOnlySubagent;
+  const hasQueuedPrompts = useMemo(() => ownQueue(composerDrawn.queue).length > 0, [composerDrawn.queue]);
+  const hasQueueNote = composerDrawn.summary?.queuePaused === true && composerDrawn.queue.length > 0;
+  const rowsWithQueue = useMemo(
+    () =>
+      queueInTranscript && (hasQueuedPrompts || hasQueueNote) && !snapshot.canLoadNewer
+        ? withWaitingRows(transcriptRows, [QUEUED_PROMPTS_ROW])
+        : transcriptRows,
+    [queueInTranscript, hasQueuedPrompts, hasQueueNote, snapshot.canLoadNewer, transcriptRows],
+  );
   const transcriptContent = (
     <TranscriptChief.Provider value={chatChief}>
       {/* Quick Chat's panel has no room beside it: its fences have no Open preview. */}
@@ -11407,251 +11652,298 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
-                                                            <ChatFindScope
-                                                              rows={
-                                                                chatPresentation === "messages"
-                                                                  ? transcriptRows
-                                                                  : (childRows ?? findRows)
-                                                              }
-                                                              shown={childRows ? undefined : transcriptRows}
-                                                              openFold={openFold}
-                                                              showHeld={showHeldRuns}
-                                                              findRef={findRef}
+                                                            <KeepThoughtsContext.Provider
+                                                              value={childRows ? childThoughts : chatThoughts}
                                                             >
-                                                              {(find) => (
-                                                                <VirtualTranscript
-                                                                  key={chatPresentation}
-                                                                  topInset={soloUnder ? tabRow.height : 0}
-                                                                  extraTopInset={shellCardUnder ? shellCardHeight : 0}
-                                                                  rows={transcriptRows}
-                                                                  streams={!childRows}
-                                                                  earlier={
-                                                                    !childRows ? snapshot.earlierPrompts : undefined
-                                                                  }
-                                                                  promptCount={
-                                                                    !childRows ? snapshot.promptCount : undefined
-                                                                  }
-                                                                  loadThrough={
-                                                                    !childRows
-                                                                      ? (seq) =>
-                                                                          directClient.current?.loadThrough(seq) ??
-                                                                          Promise.resolve(false)
-                                                                      : undefined
-                                                                  }
-                                                                  loadPromptIndex={
-                                                                    !childRows
-                                                                      ? () =>
-                                                                          directClient.current?.loadPromptIndex() ??
-                                                                          Promise.resolve(false)
-                                                                      : undefined
-                                                                  }
-                                                                  loadTurnPreview={
-                                                                    !childRows
-                                                                      ? (seq) =>
-                                                                          directClient.current?.loadTurnPreview(seq) ??
-                                                                          Promise.resolve(undefined)
-                                                                      : undefined
-                                                                  }
-                                                                  sourceRows={childRows ? undefined : sourceRows}
-                                                                  minimapBeside={chatMinimapBeside}
-                                                                  working={snapshot.isWorking}
-                                                                  // Its stage positions Jump to latest; the Quick Composer has no room for it.
-                                                                  jumpButton={!quick}
-                                                                  onJumpShownChange={
-                                                                    quick ? undefined : setJumpLatestShown
-                                                                  }
-                                                                  needsYou={needsYou.pill}
-                                                                  focusComposer={() => composerHandle.current?.focus()}
-                                                                  // Quick Chat stacks its composer below the transcript.
-                                                                  dock={quick ? undefined : dock}
-                                                                  dockPending={
-                                                                    !quick && !childRows && !snapshot.listedSessions
-                                                                  }
-                                                                  stackOutside={
-                                                                    !quick && composerPlaceArm === "outside"
-                                                                  }
-                                                                  queueWithdrawn={snapshot.queueWithdrawn}
-                                                                  queueIds={quick ? undefined : queueIds}
-                                                                  queuedTail={queuedRows}
-                                                                  find={quick ? undefined : find}
-                                                                  sessionId={
-                                                                    childRows
-                                                                      ? `${shownSessionId}:subagent:${subagentView}`
-                                                                      : shownSessionId
-                                                                  }
-                                                                  canLoadOlder={
-                                                                    workflowTranscript.rows
-                                                                      ? workflowTranscript.canLoadOlder
-                                                                      : !childRows && snapshot.canLoadOlder
-                                                                  }
-                                                                  noOlderTurns={
-                                                                    !workflowTranscript.rows &&
-                                                                    !childRows &&
-                                                                    snapshot.noOlderTurns === true
-                                                                  }
-                                                                  historyFrom={
-                                                                    workflowTranscript.rows
-                                                                      ? workflowTranscript.historyFrom
-                                                                      : childRows
-                                                                        ? undefined
-                                                                        : snapshot.historyFrom
-                                                                  }
-                                                                  onLoadOlder={
-                                                                    workflowTranscript.rows
-                                                                      ? workflowTranscript.loadOlder
-                                                                      : !childRows
-                                                                        ? (
-                                                                            fill: boolean,
-                                                                            rising: boolean,
-                                                                            near: boolean,
-                                                                          ) =>
-                                                                            directClient.current?.loadOlder(
-                                                                              undefined,
-                                                                              fill,
-                                                                              rising,
-                                                                              !near,
-                                                                            ) ?? Promise.resolve()
+                                                              <ChatFindScope
+                                                                rows={
+                                                                  chatPresentation === "messages"
+                                                                    ? transcriptRows
+                                                                    : (childRows ?? findRows)
+                                                                }
+                                                                shown={childRows ? undefined : transcriptRows}
+                                                                openFold={openFold}
+                                                                showHeld={showHeldRuns}
+                                                                findRef={findRef}
+                                                              >
+                                                                {(find) => (
+                                                                  <VirtualTranscript
+                                                                    key={chatPresentation}
+                                                                    topInset={soloUnder ? tabRow.height : 0}
+                                                                    extraTopInset={shellCardUnder ? shellCardHeight : 0}
+                                                                    rows={rowsWithQueue}
+                                                                    streams={!childRows}
+                                                                    earlier={
+                                                                      !childRows ? snapshot.earlierPrompts : undefined
+                                                                    }
+                                                                    promptCount={
+                                                                      !childRows ? snapshot.promptCount : undefined
+                                                                    }
+                                                                    loadThrough={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.loadThrough(seq) ??
+                                                                            Promise.resolve(false)
                                                                         : undefined
-                                                                  }
-                                                                  onLoadFold={
-                                                                    !childRows
-                                                                      ? (fold: number) =>
-                                                                          directClient.current?.loadFold(fold) ??
-                                                                          Promise.resolve()
-                                                                      : undefined
-                                                                  }
-                                                                  canLoadNewer={
-                                                                    !workflowTranscript.rows &&
-                                                                    !childRows &&
-                                                                    snapshot.canLoadNewer === true
-                                                                  }
-                                                                  historyThrough={
-                                                                    childRows ? undefined : snapshot.historyThrough
-                                                                  }
-                                                                  later={childRows ? undefined : snapshot.laterPrompts}
-                                                                  onLoadNewer={
-                                                                    !childRows
-                                                                      ? () =>
-                                                                          directClient.current?.loadNewer() ??
-                                                                          Promise.resolve()
-                                                                      : undefined
-                                                                  }
-                                                                  onReturnToLatest={
-                                                                    !childRows
-                                                                      ? () =>
-                                                                          directClient.current?.returnToLatest() ??
-                                                                          Promise.resolve()
-                                                                      : undefined
-                                                                  }
-                                                                  openAt={
-                                                                    !childRows &&
-                                                                    shownSessionId &&
-                                                                    scrollAnchor?.sessionId === shownSessionId
-                                                                      ? scrollAnchor
-                                                                      : undefined
-                                                                  }
-                                                                  anchorNow={
-                                                                    quick || childRows ? undefined : transcriptAnchor
-                                                                  }
-                                                                  placeNow={
-                                                                    quick || childRows ? undefined : placeTranscript
-                                                                  }
-                                                                  inViewNow={
-                                                                    quick || childRows ? undefined : transcriptInView
-                                                                  }
-                                                                  heldWorkedClosing={
-                                                                    quick || childRows ? undefined : heldWorkedClosing
-                                                                  }
-                                                                  rowsAreCopy={!childRows && drawsCopy(snapshot)}
-                                                                  // A prompt goes to the chat, not the subagent shown in its place.
-                                                                  sends={childRows ? undefined : sends}
-                                                                  onFollowingChange={
-                                                                    childRows ? undefined : onTranscriptFollowingChange
-                                                                  }
-                                                                  onKeepFrom={
-                                                                    childRows ? undefined : onTranscriptKeepFrom
-                                                                  }
-                                                                  onAnchor={
-                                                                    quick || childRows || !shownSessionId
-                                                                      ? undefined
-                                                                      : (anchor) =>
-                                                                          postScrollAnchor(shownSessionId, anchor)
-                                                                  }
-                                                                  onFollowingAnchor={
-                                                                    quick || childRows || !shownSessionId
-                                                                      ? undefined
-                                                                      : (anchor) =>
-                                                                          postScrollAnchor(shownSessionId, anchor)
-                                                                  }
-                                                                  expanded={folds}
-                                                                  showMinimap={minimapVisible}
-                                                                  reveal={
-                                                                    (revealRow?.child === true) === Boolean(childRows)
-                                                                      ? revealRow
-                                                                      : undefined
-                                                                  }
-                                                                  sinceKey={childRows ? undefined : sinceKey}
-                                                                  promptAuthor={directClient.current?.presence.selfId}
-                                                                  onJumpToSince={jumpToSince}
-                                                                  onSeenRows={childRows ? undefined : seenRows}
-                                                                  clockOffset={snapshot.clockOffsetMs ?? 0}
-                                                                  coldOpen={
-                                                                    !childRows && opened.cold ? opened.open : undefined
-                                                                  }
-                                                                  onColdOpenShown={coldOpenShown}
-                                                                  // Still reading the chat: content after a blank first paint fades in (shared/loadFade.ts).
-                                                                  loading={transcriptLoading(
-                                                                    snapshot,
-                                                                    transcriptRows.length,
-                                                                    childRows
-                                                                      ? {
-                                                                          reading:
-                                                                            !workflowTranscript.rows && ownLoading,
-                                                                        }
-                                                                      : undefined,
-                                                                  )}
-                                                                  afterLatest={
-                                                                    childRows || snapshot.canLoadNewer
-                                                                      ? undefined
-                                                                      : afterLatestFooter(
-                                                                          showOpenAppCard ? (
-                                                                            <OpenAppCard ports={cloudPreviewPortList} />
-                                                                          ) : null,
-                                                                          trayPlacement === "after-latest-message"
-                                                                            ? trayNode
-                                                                            : null,
-                                                                        )
-                                                                  }
-                                                                  registry={
-                                                                    readOnlySubagent ? noDismissRegistry : registry
-                                                                  }
-                                                                  githubRepository={githubRepository}
-                                                                  fallbackRepository={
-                                                                    pullRequestRef(headerPullRequest?.url ?? "")?.repo
-                                                                  }
-                                                                  // The Quick Composer has no room for the changes view; file rows stay plain.
-                                                                  onOpenDiff={quick ? undefined : openDiff}
-                                                                  onToggleActivity={toggleActivity}
-                                                                  // A subagent's view: no origin line; its close (in place only) and Resume go in the corner.
-                                                                  corner={
-                                                                    childRows ? (
-                                                                      <SubagentViewCorner
-                                                                        view={subagentView}
-                                                                        agent={shownAgent}
-                                                                        close={!ownSubagentPane}
-                                                                      />
-                                                                    ) : undefined
-                                                                  }
+                                                                    }
+                                                                    openAround={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.openAround(seq) ??
+                                                                            Promise.resolve(false)
+                                                                        : undefined
+                                                                    }
+                                                                    loadPromptIndex={
+                                                                      !childRows
+                                                                        ? () =>
+                                                                            directClient.current?.loadPromptIndex() ??
+                                                                            Promise.resolve(false)
+                                                                        : undefined
+                                                                    }
+                                                                    loadTurnPreview={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.loadTurnPreview(
+                                                                              seq,
+                                                                            ) ?? Promise.resolve(undefined)
+                                                                        : undefined
+                                                                    }
+                                                                    sourceRows={childRows ? undefined : sourceRows}
+                                                                    minimapBeside={chatMinimapBeside}
+                                                                    working={snapshot.isWorking}
+                                                                    // Its stage positions Jump to latest; the Quick Composer has no room for it.
+                                                                    jumpButton={!quick}
+                                                                    onJumpShownChange={
+                                                                      quick ? undefined : setJumpLatestShown
+                                                                    }
+                                                                    needsYou={needsYou.pill}
+                                                                    focusComposer={() =>
+                                                                      composerHandle.current?.focus()
+                                                                    }
+                                                                    // Quick Chat stacks its composer below the transcript.
+                                                                    dock={quick ? undefined : dock}
+                                                                    dockPending={
+                                                                      !quick && !childRows && !snapshot.listedSessions
+                                                                    }
+                                                                    stackOutside={
+                                                                      !quick && composerPlaceArm === "outside"
+                                                                    }
+                                                                    queueWithdrawn={snapshot.queueWithdrawn}
+                                                                    queuedTail={queuedRows}
+                                                                    find={quick ? undefined : find}
+                                                                    sessionId={
+                                                                      childRows
+                                                                        ? `${shownSessionId}:subagent:${subagentView}`
+                                                                        : shownSessionId
+                                                                    }
+                                                                    canLoadOlder={
+                                                                      workflowTranscript.rows
+                                                                        ? workflowTranscript.canLoadOlder
+                                                                        : !childRows && snapshot.canLoadOlder
+                                                                    }
+                                                                    noOlderTurns={
+                                                                      !workflowTranscript.rows &&
+                                                                      !childRows &&
+                                                                      snapshot.noOlderTurns === true
+                                                                    }
+                                                                    turnWindowHistory={
+                                                                      !workflowTranscript.rows &&
+                                                                      !childRows &&
+                                                                      snapshot.turnWindowHistory === true
+                                                                    }
+                                                                    historyFrom={
+                                                                      workflowTranscript.rows
+                                                                        ? workflowTranscript.historyFrom
+                                                                        : childRows
+                                                                          ? undefined
+                                                                          : snapshot.historyFrom
+                                                                    }
+                                                                    onLoadOlder={
+                                                                      workflowTranscript.rows
+                                                                        ? workflowTranscript.loadOlder
+                                                                        : !childRows
+                                                                          ? (
+                                                                              fill: boolean,
+                                                                              rising: boolean,
+                                                                              near: boolean,
+                                                                            ) =>
+                                                                              directClient.current?.loadOlder(
+                                                                                undefined,
+                                                                                fill,
+                                                                                rising,
+                                                                                !near,
+                                                                              ) ?? Promise.resolve()
+                                                                          : undefined
+                                                                    }
+                                                                    onLoadFold={
+                                                                      !childRows
+                                                                        ? (fold: number) =>
+                                                                            directClient.current?.loadFold(fold) ??
+                                                                            Promise.resolve()
+                                                                        : undefined
+                                                                    }
+                                                                    canLoadNewer={
+                                                                      !workflowTranscript.rows &&
+                                                                      !childRows &&
+                                                                      snapshot.canLoadNewer === true
+                                                                    }
+                                                                    historyThrough={
+                                                                      childRows ? undefined : snapshot.historyThrough
+                                                                    }
+                                                                    later={
+                                                                      childRows ? undefined : snapshot.laterPrompts
+                                                                    }
+                                                                    onLoadNewer={
+                                                                      !childRows
+                                                                        ? () =>
+                                                                            directClient.current?.loadNewer() ??
+                                                                            Promise.resolve()
+                                                                        : undefined
+                                                                    }
+                                                                    onReturnToLatest={
+                                                                      !childRows
+                                                                        ? () =>
+                                                                            directClient.current?.returnToLatest() ??
+                                                                            Promise.resolve()
+                                                                        : undefined
+                                                                    }
+                                                                    openAt={
+                                                                      !childRows &&
+                                                                      shownSessionId &&
+                                                                      scrollAnchor?.sessionId === shownSessionId
+                                                                        ? scrollAnchor
+                                                                        : undefined
+                                                                    }
+                                                                    anchorNow={
+                                                                      quick || childRows ? undefined : transcriptAnchor
+                                                                    }
+                                                                    placeNow={
+                                                                      quick || childRows ? undefined : placeTranscript
+                                                                    }
+                                                                    inViewNow={
+                                                                      quick || childRows ? undefined : transcriptInView
+                                                                    }
+                                                                    onScreenNow={
+                                                                      quick || childRows
+                                                                        ? undefined
+                                                                        : transcriptOnScreen
+                                                                    }
+                                                                    heldWorkedClosing={
+                                                                      quick || childRows ? undefined : heldWorkedClosing
+                                                                    }
+                                                                    rowsAreCopy={!childRows && drawsCopy(snapshot)}
+                                                                    // A prompt goes to the chat, not the subagent shown in its place.
+                                                                    sends={childRows ? undefined : sends}
+                                                                    onFollowingChange={
+                                                                      childRows
+                                                                        ? undefined
+                                                                        : onTranscriptFollowingChange
+                                                                    }
+                                                                    onKeepFrom={
+                                                                      childRows ? undefined : onTranscriptKeepFrom
+                                                                    }
+                                                                    onAnchor={
+                                                                      quick || childRows || !shownSessionId
+                                                                        ? undefined
+                                                                        : (anchor) =>
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
+                                                                    }
+                                                                    onFollowingAnchor={
+                                                                      quick || childRows || !shownSessionId
+                                                                        ? undefined
+                                                                        : (anchor) =>
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
+                                                                    }
+                                                                    expanded={folds}
+                                                                    showMinimap={minimapVisible}
+                                                                    reveal={
+                                                                      (revealRow?.child === true) === Boolean(childRows)
+                                                                        ? revealRow
+                                                                        : undefined
+                                                                    }
+                                                                    sinceKey={childRows ? undefined : sinceKey}
+                                                                    promptAuthor={directClient.current?.presence.selfId}
+                                                                    onJumpToSince={jumpToSince}
+                                                                    onSeenRows={childRows ? undefined : seenRows}
+                                                                    clockOffset={snapshot.clockOffsetMs ?? 0}
+                                                                    coldOpen={
+                                                                      !childRows && opened.cold
+                                                                        ? opened.open
+                                                                        : undefined
+                                                                    }
+                                                                    onColdOpenShown={coldOpenShown}
+                                                                    // Still reading the chat: content after a blank first paint fades in (shared/loadFade.ts).
+                                                                    loading={transcriptLoading(
+                                                                      snapshot,
+                                                                      transcriptRows.length,
+                                                                      childRows
+                                                                        ? {
+                                                                            reading:
+                                                                              !workflowTranscript.rows && ownLoading,
+                                                                          }
+                                                                        : undefined,
+                                                                    )}
+                                                                    afterLatest={
+                                                                      childRows || snapshot.canLoadNewer
+                                                                        ? undefined
+                                                                        : afterLatestFooter(
+                                                                            showOpenAppCard ? (
+                                                                              <OpenAppCard
+                                                                                ports={cloudPreviewPortList}
+                                                                              />
+                                                                            ) : null,
+                                                                            trayPlacement === "after-latest-message"
+                                                                              ? trayNode
+                                                                              : null,
+                                                                          )
+                                                                    }
+                                                                    registry={
+                                                                      readOnlySubagent
+                                                                        ? noDismissRegistry
+                                                                        : chatRegistry
+                                                                    }
+                                                                    githubRepository={githubRepository}
+                                                                    fallbackRepository={
+                                                                      pullRequestRef(headerPullRequest?.url ?? "")?.repo
+                                                                    }
+                                                                    // The Quick Composer has no room for the changes view; file rows stay plain.
+                                                                    onOpenDiff={quick ? undefined : openDiff}
+                                                                    onToggleActivity={toggleActivity}
+                                                                    // A subagent's view: no origin line; its close (in place only) and Resume go in the corner.
+                                                                    corner={
+                                                                      childRows ? (
+                                                                        <SubagentViewCorner
+                                                                          view={subagentView}
+                                                                          agent={shownAgent}
+                                                                          close={!ownSubagentPane}
+                                                                        />
+                                                                      ) : undefined
+                                                                    }
+                                                                  />
+                                                                )}
+                                                              </ChatFindScope>
+                                                              {!childRows && (
+                                                                <NativeTranscript
+                                                                  link={nativeLink}
+                                                                  sessionId={shownSessionId}
                                                                 />
                                                               )}
-                                                            </ChatFindScope>
-                                                            {!childRows && (
-                                                              <NativeTranscript
-                                                                link={nativeLink}
-                                                                sessionId={shownSessionId}
-                                                              />
-                                                            )}
-                                                            <AnnotationLayer sessionId={shownSessionId} />
+                                                              <AnnotationLayer sessionId={shownSessionId} />
+                                                            </KeepThoughtsContext.Provider>
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
                                                       </SubsessionNamesProvider>
@@ -11726,7 +12018,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
   const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
-  const trustOpen = Boolean(trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"));
+  // The open question waits for a prompt sent under it (trustQuestionDrawn): a new or idle chat shows none.
+  const trustOpen = trustQuestionDrawn(trustAsk.ask, {
+    held: trustHeld.rows.some((row) => !row.waking),
+    refused: trustAsk.askedOnSend,
+    sendOff: trustSendOff,
+  });
   // An answered trust question folds out on the fold's clock (conversation/fold.ts), so the stack's
   // top and the rows over it move together instead of dropping in one frame (gallery
   // `agent-pane.bottom-stack` trust-fold-*). While folding it draws the last question, inert, no keys.
@@ -11820,7 +12117,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   ) : null;
   const trustQuestion =
-    trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted") ? (
+    trustAsk.ask && trustOpen ? (
       <TrustAsk
         ask={trustAsk.ask}
         agent={
@@ -12307,6 +12604,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     harnessHealth,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     setUpdateOffer,
     setSignInNoticeVisible,
     rulesLocal,
@@ -12370,6 +12668,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStarting,
     onCloudStartQueue: queueCloudStartSend,
     composerDrawn,
+    queueTranscriptTarget: queueInTranscript ? queueTranscriptTarget : undefined,
     guestsHere,
     composerSnapshot,
     isSideSession,
@@ -12671,7 +12970,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <section className="acpmux-shell" data-surface="quick">
           <QuickSurface
             transcript={
-              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 ? transcript : undefined
+              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 || hasQueuedPrompts
+                ? transcript
+                : undefined
             }
             asks={
               <>
@@ -12797,6 +13098,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }}
     />
   );
+  const postOnboardingAgentsNode =
+    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+      <PostOnboardingAgents
+        catalog={pickerCatalog}
+        acpmux={snapshot.catalog}
+        {...(harnessFolder ? { cwd: harnessFolder } : {})}
+        callNative={harnessesNative}
+        checking={harnessesChecking}
+        initialHealthRows={healthRows}
+        refreshCatalog={pickerState.refresh}
+        onDismiss={() => setPostOnboardingAgentsOpen(false)}
+      />
+    ) : undefined;
   const framesDock = quick ? undefined : (
     <FramesDock
       pane={framesPaneKey(snapshot.sessionId)}
@@ -12852,14 +13166,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setPaneMain,
     setToastTop,
     harnessesOpen,
+    postOnboardingAgentsNode,
     newTabApp,
     setNewTab,
     folderAskView,
     newTabGeneration,
     setNewTabAppGone,
     newTabAdoptions,
-    setupContinuation,
-    setHarnessesOpen,
     handleCmuxCommand,
     importFile,
     importError,

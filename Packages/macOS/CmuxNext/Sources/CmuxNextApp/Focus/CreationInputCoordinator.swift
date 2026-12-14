@@ -31,8 +31,8 @@ final class CreationInputCoordinator {
     private let claims = CreationKeyboardClaims()
     /// Set while a captured key runs again (`lane`: it was held for a terminal): not captured a second time; `run`: its run, judged as held.
     private(set) var replaying: (lane: Bool, run: CrossWindowInputGuard.HeldRun)?
-    /// The longest a key waits for a selected terminal's surface (the slowest takes about 350 ms).
-    var holdLimit: Duration = .seconds(2)
+    /// The longest a key waits for a selected terminal's surface (about 350 ms when idle; seconds while the machine is busy).
+    var holdLimit: Duration = KeyRouter.typeAheadWait
     var replyWaitLimit: Duration = CreationInputBuffer.replyWaitBound // a creation's reply keeps the keys at most this (tests: short)
     private let replay: HeldKeyReplay // a held key runs again (``HeldKeyReplay``)
 

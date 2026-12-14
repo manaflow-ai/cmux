@@ -21,7 +21,10 @@ class _UnsetIsEmpty(dict):
 
 
 class _RunnerPools(dict):
-    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool`."""
+    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool` and `fromJSON(vars.CI_LINUX_SPLIT || '{}')[key]`."""
+
+    def __missing__(self, key):
+        return ""
 
     def __getattr__(self, name):
         return self[name]
@@ -43,8 +46,10 @@ def evaluate(expression: str, context: dict):
     """Evaluate a job `if:` or `runs-on:` against literal context values.
 
     Covers the subset of GitHub's expression syntax this workflow uses: `&&`, `||`, `!`,
-    `==`, `!=`, `<=`, contains(), startsWith(), fromJSON(), format() and `!cancelled()` (true: the
-    run was not cancelled). A context name the test does not set reads as '' (unset).
+    `==`, `!=`, `<=`, contains(), startsWith(), endsWith(), fromJSON(), format() and `!cancelled()` (true: the
+    run was not cancelled). It resolves the github, needs, inputs, vars, env, steps and runner
+    contexts; success() reads true and failure() false.
+    A context name the test does not set reads as '' (unset).
     """
     text = expression.strip()
     # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
@@ -56,7 +61,7 @@ def evaluate(expression: str, context: dict):
     if text.startswith("${{"):
         text = text[3:].rsplit("}}", 1)[0]
     text = text.replace("!cancelled()", "True")
-    text = re.sub(r"\b(?:github|needs|inputs|vars)\.[A-Za-z0-9_.*-]+",
+    text = re.sub(r"\b(?:github|needs|inputs|vars|env|steps|runner)\.[A-Za-z0-9_.*-]+",
                   lambda match: f"_ctx[{match.group(0)!r}]", text)
     text = text.replace("&&", " and ").replace("||", " or ")
     text = re.sub(r"!(?!=)", " not ", text)
@@ -66,8 +71,11 @@ def evaluate(expression: str, context: dict):
     names = {
         "_ctx": _UnsetIsEmpty(eval_context),
         "always": lambda: True,
+        "success": lambda: True,
+        "failure": lambda: False,
         "contains": lambda haystack, needle: needle in haystack,
         "startsWith": lambda value, prefix: str(value).startswith(prefix),
+        "endsWith": lambda value, suffix: str(value).endswith(suffix),
         "fromJSON": lambda value: (
             _RunnerPools(json.loads(value)) if isinstance(json.loads(value), dict) else json.loads(value)
         ),

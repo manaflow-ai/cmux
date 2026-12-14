@@ -53,8 +53,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve:
@@ -143,7 +143,7 @@ jobs:
           echo "Timing #$PR at $sha, $RUNS samples per action" >> "$GITHUB_STEP_SUMMARY"
 
   viewer:
-    needs: resolve
+    needs: [resolve]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux'
     # The staging agent account (CMUX_DOGFOOD_STACK_*), as cloud-chat-proof.yml's staging half and the
     # machine-join suite read it.
@@ -181,6 +181,7 @@ jobs:
       # The pull request's head: the app under test.
       - name: Checkout the pull request head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
@@ -189,6 +190,7 @@ jobs:
       # The driver and the AX helper from this workflow's own commit, beside the build.
       - name: Checkout the timing scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: .rct-scripts
           persist-credentials: false
@@ -197,6 +199,7 @@ jobs:
             scripts/measure/screen-share-ax-walk.swift
             scripts/cmux-next/app_launch_env.py
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       # Before the hub probe: it runs its URLSessionWebSocketTask check with `xcrun swift` (#72260).
@@ -306,6 +309,10 @@ jobs:
         id: node-pin
         run: if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -532,7 +539,8 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: remote-commands-timing
-          path: rct-out
+          # The runner's temp directory: a stale comment-linux.md in a persistent workspace would be posted as this run's.
+          path: ${{ runner.temp }}/rct-out
       - name: Comment the p50/p95 table
         env:
           GH_TOKEN: ${{ github.token }}
@@ -548,7 +556,7 @@ jobs:
             echo
             echo "Seconds from the click on More to the command's output (Run Command) or the first prompt (Open Terminal)."
             echo
-            cat rct-out/comment-linux.md 2>/dev/null || echo "No timing came back; see the run."
+            cat "$RUNNER_TEMP/rct-out/comment-linux.md" 2>/dev/null || echo "No timing came back; see the run."
             echo
             echo "A second fleet Mac target is not measured yet."
           } > comment.md
