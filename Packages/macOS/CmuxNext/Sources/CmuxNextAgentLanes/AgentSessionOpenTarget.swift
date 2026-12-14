@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextAgentActivity
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import Foundation
@@ -94,6 +95,13 @@ extension AgentLaneStore {
             return try swiftTabSession(session, host: host, localHost: localHost, localNames: localNames)
         }
         return try reply.binding()
+    }
+
+    /// This Mac's own machine names (its kernel host name, its local host name and `shown`, the name it shows other
+    /// Macs), which a `cmux agent open --host` run on it may name. Read without DNS (``MacName``).
+    public nonisolated static func ownMachineNames(shown: String?) -> [String] {
+        let mac = MacName()
+        return Array(Set([mac.kernelHostName(), mac.hostName(), shown ?? ""].filter { !$0.isEmpty })).sorted()
     }
 
     /// One fact lane per machine a chat is live on: ``lanes`` keeps one lane per id, ``peerCopies`` the other peers that

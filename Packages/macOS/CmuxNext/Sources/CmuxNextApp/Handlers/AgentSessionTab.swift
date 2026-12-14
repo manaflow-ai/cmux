@@ -2,7 +2,6 @@ import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import CmuxNextDaemon
-import CmuxNextServer
 import Foundation
 
 /// `agent.openSessionTab` (`cmux agent open-tab SESSION`, MCP `app_agent_open_tab`): the agent
@@ -25,7 +24,7 @@ enum AgentSessionTab {
     private static func open(_ invocation: ActionInvocation, context: AppActionContext) throws {
         let services = context.services
         let (session, host): (String, String?)
-        do { (session, host) = try services.agentLanes.tabSession(for: invocation, localHost: services.agentTabs.localHost, chiefHost: services.agentTabs.chiefHost, peers: services.devices.listing?.acpmuxPeerNames ?? [], localNames: services.agentTabs.localMachineNames, sessionRequired: MiscHandlerStrings.sessionRequired) } catch { throw ActionFailure(message: error.description) }
+        do { (session, host) = try services.agentLanes.tabSession(for: invocation, localHost: services.agentTabs.localHost, chiefHost: services.agentTabs.chiefHost, peers: services.devices.listing?.acpmuxPeerNames ?? [], localNames: AgentLaneStore.ownMachineNames(shown: services.agentTabs.localHostName), sessionRequired: MiscHandlerStrings.sessionRequired) } catch { throw ActionFailure(message: error.description) }
         guard services.agentTabs.canHostChat else { throw ActionFailure(message: MiscHandlerStrings.quickChatUnavailable) }
         let shows = invocation.allowsViewChange
         if let shown = liveTab(showing: session, host: host, services: services) { // its ids, and a failed reveal throws (ask-a0466e9c05)
