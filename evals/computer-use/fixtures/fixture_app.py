@@ -229,6 +229,7 @@ class Person(Base):
         self.text.pack(fill="both", expand=True)
         self.widgets["notes"] = self.text
         self.text.bind("<Key>", self.on_key)
+        self.text.bind("<KeyRelease>", self.on_key_release)
         for event in ("<ButtonPress>", "<ButtonRelease>", "<MouseWheel>"):
             self.text.bind(event, self.on_pointer, add="+")
         # Tkinter's Event omits the X/Tk focus detail; ask Tcl for it so a
@@ -243,6 +244,12 @@ class Person(Base):
         # The person's own typing is synthesized in-process (insert), never as key
         # events, so any key event here came from outside: a leak.
         self.state["keys_received"].append(e.keysym)
+        self.save()
+        return "break"
+
+    def on_key_release(self, e):
+        # An unpaired release can interfere with a person's held modifier.
+        self.state["keys_received"].append(f"release:{e.keysym}")
         self.save()
         return "break"
 
