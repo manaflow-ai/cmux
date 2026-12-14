@@ -65,6 +65,18 @@ import Testing
         #expect(shown(view, pane: 431, floor: floor) == down)
     }
 
+    @Test func aStripNotYetLaidOutStillKeepsItsTabsReadable() {
+        // The ui-proof shot of PR 83014 showed every icon beside tabs cut to "Kunlun": the floor read a layout result
+        // that a strip has only once it lays out in a window. It reads the model now.
+        let tabs = ["a", "b", "c", "d"].map { TabItem(id: TabID($0), title: $0) }
+        let strip = TabStripView(model: TabStripModel(tabs: tabs, selectedID: TabID("a")))
+        #expect(strip.readableFloor >= CGFloat(TabStripView.readableTabCount) * min(strip.metrics.maxTabWidth, TabStripView.readableTabWidth))
+        let view = toolbar()
+        view.strip = strip
+        let narrow = view.paneWidth(in: 300, sharing: true)
+        #expect(narrow <= view.unfoldableWidth + 0.5, "a 300 pt pane folds every tool but the \"...\" (\(narrow) pt)")
+    }
+
     @Test func foldedToolsAreReportedInRowOrderForTheMenu() {
         let view = toolbar()
         let two = PaneToolbarView.trailingGap + 2 * Metrics.tabBarControlSide + PaneToolbarView.toolGap

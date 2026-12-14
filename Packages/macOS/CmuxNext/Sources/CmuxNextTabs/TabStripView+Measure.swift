@@ -46,12 +46,14 @@ extension TabStripView {
     /// (``readableTabWidth``, or their full width when that is less): the pane's toolbar folds its buttons into the
     /// chat's "..." before it takes the tabs below this (Leo 2026-12-14, tabs cut to "Kun" and "Bisc" beside a full row
     /// of icons: "what if we had the terminal/browser icon, maybe even session info, gradually shrink into the
-    /// ellipsis at narrower widths?"). It reads the tab count and metrics, never a laid-out width, so the toolbar it
-    /// caps cannot move it.
+    /// ellipsis at narrower widths?"). It reads the model's tabs and the metrics, never a layout (a strip not yet laid
+    /// out has no layout result), so the toolbar it caps cannot move it.
     public var readableFloor: CGFloat {
         let scale = window?.backingScaleFactor ?? 2
         let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
-        let tabs = result.reservedWidth + CGFloat(min(result.flexibleCount, Self.readableTabCount)) * min(metrics.maxTabWidth, Self.readableTabWidth)
+        let unpinned = model.tabs.filter { !$0.isPinned }.count, pinned = model.tabs.count - unpinned
+        let tabs = CGFloat(pinned) * metrics.pinnedTabWidth
+            + CGFloat(min(unpinned, Self.readableTabCount)) * min(metrics.maxTabWidth, Self.readableTabWidth)
         return edges.leading + edges.trailing + titlebarTrailingRoom + windowControlsInset + tabs
             + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
     }
