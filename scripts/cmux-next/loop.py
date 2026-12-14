@@ -3975,7 +3975,10 @@ def resolve_target(p, exact_tip: bool) -> dict:
         run(["git", "-C", str(wt), "update-ref", "--no-deref", "HEAD", tip])
         res = run([str(p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh"), "resolve-newest-published"],
                   check=False, cwd=wt, timeout=600)
-    except (RuntimeError, subprocess.TimeoutExpired) as e:
+    # OSError: a push left the checkout on a branch with no pin-cmux-tui.sh (a classic `main` push, 2026-12-14): the
+    # tip goes back on, whose tree has it. Raising here failed every keep-warm and refresh of that slot, and it read
+    # unhealthy (no side-instance.sh) for 19 h.
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
         out["why"] = str(e)[-300:]
         return out
     fields = dict(line.split("=", 1) for line in (res.stdout or "").splitlines() if "=" in line)
