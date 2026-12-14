@@ -618,9 +618,8 @@ class Scenario:
     @staticmethod
     def start_failure(log_tail: str) -> str:
         """The stop cause when `web-overlay.sh server --local` exits non-zero, with the dev server's own words. The
-        artifact the perf cron keeps is the summary alone, so a bare "did not start" left no cause anywhere: steps
-        e46a7fc1bc0e and later on cmux18-bench (2026-12-13) said only that, and web-overlay.sh's line had no error
-        in it, because the log had none."""
+        artifact the perf cron keeps is the summary alone, so a bare "did not start" left no cause anywhere (every
+        hot-swap part since 2026-12-13 said only that)."""
         lines = [line.strip() for line in str(log_tail or "").splitlines() if line.strip()]
         if not lines or lines[0].startswith("no dev-server.log at "):
             return f"the dev server did not start: {lines[0] if lines else 'its dev-server.log is empty'}"

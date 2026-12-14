@@ -37,7 +37,7 @@ class DevServerCheck(unittest.TestCase):
 
 
 class StartFailure(unittest.TestCase):
-    """A dev server that did not start names why, from its log (steps on cmux18-bench, 2026-12-13: a bare
+    """A dev server that did not start names why, from its log (hot-swap parts since 2026-12-13: a bare
     "the dev server did not start" in the only artifact the cron keeps)."""
 
     def test_the_cause_carries_the_logs_last_error(self):
