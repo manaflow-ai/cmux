@@ -1,7 +1,11 @@
 // l10n-allow-file: recorded tool fixtures, not shipped UI.
 import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { artifactLiveSource, WrittenArtifactLive } from "../src/agent-session/acpmux/conversation/artifactLive";
+import {
+  artifactLiveSource,
+  mergeArtifactVersions,
+  WrittenArtifactLive,
+} from "../src/agent-session/acpmux/conversation/artifactLive";
 import { toolArtifacts } from "../src/agent-session/acpmux/conversation/artifactWrites";
 import {
   latestWrittenArtifacts,
@@ -166,4 +170,25 @@ test("a non-write tail update reuses the version list without revisiting histori
     doc("Finished"),
   ]);
   expect(historicalReads).toBe(0);
+});
+
+test("a written artifact's version window reads only its bounded tail", () => {
+  const versions = Array.from({ length: 10_000 }, (_, index) => ({
+    kind: "html" as const,
+    lang: "html",
+    code: doc(String(index)),
+    path: "release.html",
+  }));
+  let reads = 0;
+  const tracked = new Proxy(versions, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const visible = mergeArtifactVersions([], tracked);
+  expect(visible).toEqual(versions.slice(-64));
+  expect(reads).toBe(64);
+  expect(mergeArtifactVersions([], versions.slice(0, 2))).toEqual(versions.slice(0, 2));
+  expect(mergeArtifactVersions(versions, versions)).toBe(versions);
 });
