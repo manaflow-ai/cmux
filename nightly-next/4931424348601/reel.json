@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "build": "4931424348601",
+  "notes": "notes/4931424348601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 83121,
+      "title": "[ask-f52b7e1cfc] Keep Stop & send responsive across transcript updates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83121/hv-83163e730da1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83367,
+      "title": "CLI: suggest public command scopes shown in root help",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83281,
+      "title": "cli: classify invalid replies consistently across request stages",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83281/hv-996ff0a15627-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83351,
+      "title": "Derive Computer Use batch action schemas from standalone tools",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83353,
+      "title": "ci: replay historical reload incident against today's detector graph",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83345,
+      "title": "Scope workflow restart fixture observations and emit correlated checkpoints",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83304,
+      "title": "Computer Use evals: measure Codex payloads and explicit outcomes",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83319,
+      "title": "Unify dev-build checkout identity and hash actual dirty inputs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83352,
+      "title": "Report pooled input latency in network impairment benchmarks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83347,
+      "title": "Document NEXT Rust source ownership and focused test targets",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83335,
+      "title": "Support host-target ACPmux fetching on Linux and Windows",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83350,
+      "title": "Browser perf reports expose p95, sample counts and token provenance",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72017,
+      "title": "measure: rank the app FFI's code by Rust crate (app-ffi-size-linux.sh --crates)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83311,
+      "title": "test(computer-use): cover redacted image processing and preview isolation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83307,
+      "title": "perf(webviews): skip equivalent pane notice publications",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72073,
+      "title": "iOS verify: a hung ios-live lease drop no longer throws away a finished slot result",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83160,
+      "title": "perf(agent-pane): bound touch diagnostic work by history and case name",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83160/hv-ac025676d3ec-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83322,
+      "title": "docs(browser): clarify routing between Browser Use and Computer Use",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83320,
+      "title": "Keep failed attempts visible in network impairment summaries",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83331,
+      "title": "visible-only ratchet: drop draw_question_card, it walks nothing now (spec base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83205,
+      "title": "ci: scope stored Zig by host platform",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73899,
+      "title": "fix(cmux-next): crash gate relaunches once on an infra/display no-socket",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73899/hv-1e127fd4ba67-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83234,
+      "title": "Report NEXT build metrics from the current Xcode attempt",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83268,
+      "title": "Dev-build inventory: distinguish unknown process state and skip empty scans",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83257,
+      "title": "optchat-chief: keep a session whose background move answers after its turn ended; deflake its tests",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83285,
+      "title": "Computer Use: borrow native-size screenshot pixels and benchmark processing stages",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83282,
+      "title": "Computer Use: skip JPEG encoding entirely for unchanged previews",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82459,
+      "title": "acpmux defaults/preset: say that env.KEY is written only from the cmux app",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83269,
+      "title": "perf(webviews): skip transcript row projection for hidden minimaps",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83269/hv-99d3dccec110-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83277,
+      "title": "perf(webviews): skip equivalent sidebar chat viewport renders",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83277/hv-0d072a3bdde2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83279,
+      "title": "docs: discover verification checks from the current recipe",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83194,
+      "title": "perf(webviews): reuse inspected closed-fold prompt suffixes",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83194/hv-36070b788b93-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83237,
+      "title": "perf(sidebar): avoid sorting and copying already ordered membership",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83221,
+      "title": "Exercise the Pi CLI behind its ACP adapter in the Bun health fixture",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83276,
+      "title": "docs: clarify test routing and checker ownership",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83273,
+      "title": "docs: align public CLI lifecycle contract with detached owners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83264,
+      "title": "Nightly: give primary builds the signer before retrying optional deltas",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83270,
+      "title": "docs: explain detached TUI session ownership and daemon commands",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83098,
+      "title": "cmux-next: motion-tokens base red: colour-allow above its line counts; conversation page fallbacks read the tokens",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82896,
+      "title": "acpmux: ignore OAuth token refreshes in ACP model re-probe fingerprint",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83200,
+      "title": "acpmux census: the Codex yield-floor relay and its release's host are the harness's, so idle Codex chats auto-pause",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83245,
+      "title": "Skip local dev-build reuse when source observation is incomplete",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80644,
+      "title": "Sidebar: keep extension sections visible when their title is hidden",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83233,
+      "title": "fix(ios): a chat screen takes its Jump to top route once when it opens; the one-step jump tests choose their route",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81786,
+      "title": "cmux-tui: perf profile and ui_goto read JSON with .get(), not indexing (panic ratchet)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77236,
+      "title": "acpmux: load a chat stop set before taking its retry mark",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82791,
+      "title": "Send now moves a foreground subagent aside so the message is read at once; drop its cut-off tooltip",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82691,
+      "title": "perf(webviews): speed up hover removals, search/model picker, and live turn shaping + fast hotpaths bench",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82691/hv-d566e26f7f9d-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 82823,
+      "title": "perf(macos): cache SidebarRowTokens DesignCore lookups and cut VerticalTabListView draw allocations",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82823/hv-64da76534017-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80698,
+      "title": "acpmux: preflight Claude transcript rollover before detaching the harness",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83253,
+      "title": "request-nightly-next test: the marker backfill cases read the marker alone",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83167,
+      "title": "acpmux: the fork working-set e2e writes its files readable, as a project keeps them",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69014,
+      "title": "cloud: declare owner.timed_out (retryable) on cloud machine ops",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69014/hv-8e1409df51ff-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83108,
+      "title": "fast-gates: a dispatch with no fleet compile verdict posts stopped, not the PR's red",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83230,
+      "title": "perf(webviews): reuse noted live transcript predecessors across views",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83133,
+      "title": "fix(acpmux): clear remaining clippy errors",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82711,
+      "title": "test(sidebar): the held-drag patch fixture changes what the row content carries",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81461,
+      "title": "perf(cmux-tui): narrow task, launch and identify dependencies",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83248,
+      "title": "CI copy: nightly-sign-shadow.sh at ci-stable (signs through /v1/codesign, prints the manifest line)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83192,
+      "title": "CI: preserve Swift local warm seeds across ISO weeks and skip unused restores",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83229,
+      "title": "app-ffi-release: build on a push to cmux-deadline, an FFI input",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83236,
+      "title": "Report parallel preflight failures as soon as checks complete",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83241,
+      "title": "nightly-sim: exercise job execution deadlines and recovery",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83243,
+      "title": "nightly-sim: discard incomplete artifact receipts on workflow cancellation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83240,
+      "title": "docs: clarify web lint coverage and evidence",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83238,
+      "title": "docs: correct tagged NEXT backend and socket verification",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83215,
+      "title": "Dev-build inspector: keep legacy PR attribution independent of caller environment",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83225,
+      "title": "cmux NEXT script tests: follow the workflows they test (tree-publish-v2, tree-key-v2, version-surfaces, generated-ownership, base-autofix-land)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80654,
+      "title": "acpmux: retry cold archive recovery under steady disk pressure",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80654/hv-065281cf3f17-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83227,
+      "title": "nightly-sim: honor job-level cancel-in-progress before runner admission",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82944,
+      "title": "acpmux: a pipe host or broker forward whose binary was replaced hands over to the new build",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82944/hv-15e45ac18489-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83196,
+      "title": "nightly: generate-nightly-deltas selects no Xcode and downloads by hand-off (RFD 0217)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82935,
+      "title": "perf(webviews): optimize hot paths and add repeatable benches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82935/hv-85d1046de0ff-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 83163,
+      "title": "fix(acpmux): keep a wanted peer on the fast reconnect cap through a 150 s drop",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83046,
+      "title": "acpmux: calls lane punches, bulk shares its direct connection",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83066,
+      "title": "perf(markdown): scan nested quote prefixes without repeated allocations",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83056,
+      "title": "fix(cmux-remote): release loss-burst test tasks after every transfer",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83045,
+      "title": "Keep render cards visible in chat replays (ask-5ebca1a6e3)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83045/hv-8f0b33e42f18-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 83220,
+      "title": "docs: route agents to feature, hot-loop and verification instructions",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83217,
+      "title": "docs: align contributor setup and verification with NEXT",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83012,
+      "title": "webviews tests: agent-pane-sr-only reads kit Row, the pane's live .ui-sr-only user",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
