@@ -310,3 +310,41 @@ test("session list publications preserve unchanged collection snapshots", () => 
     store.close(sid);
   }
 });
+
+test("a shared row update rebuilds all affected session list projections", () => {
+  const store = new SessionListStore();
+  const a = "s.a";
+  const b = "s.b";
+  store.open(a);
+  store.open(b);
+  const publish = (change: SessionListChange) => {
+    for (const touched of store.apply(change)) store.commit(touched);
+  };
+  publish({ ...rowsChange(a, ["shared"]), kind: "rows" });
+  publish({ ...rowsChange(b, ["shared"]), kind: "rows" });
+  store.questionAsked(b, "q", "family");
+  publish({ ...pageChange(b, "q"), rows: [row("shared")] });
+  const beforeA = store.snapshot(a)!;
+  const beforeB = store.snapshot(b)!;
+  publish({
+    kind: "rows",
+    sid: a,
+    slot: "all",
+    upserts: [{ ...row("shared"), title: "Updated" }],
+    remove: [],
+    complete: false,
+  });
+  const afterA = store.snapshot(a)!;
+  const afterB = store.snapshot(b)!;
+  expect(afterA.slots.get("all")?.[0]?.title).toBe("Updated");
+  expect(afterA.slotComplete.get("all")).toBe(false);
+  expect(afterA.questions).toBe(beforeA.questions);
+  expect(afterB.slots.get("all")?.[0]?.title).toBe("Updated");
+  expect(afterB.questions.get("q")?.rows[0]?.title).toBe("Updated");
+  expect(afterB.origins).toBe(beforeB.origins);
+  expect(beforeA.slots.get("all")?.[0]?.title).toBe("shared");
+  expect(beforeA.slotComplete.get("all")).toBe(true);
+  expect(beforeB.questions.get("q")?.rows[0]?.title).toBe("shared");
+  store.close(a);
+  store.close(b);
+});
