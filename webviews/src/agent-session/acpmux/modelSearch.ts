@@ -166,8 +166,11 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
     const text = words.join(" ");
     const tierOf = new Map<E, number>();
+    const fuzzy = new Set<SearchRow<M, E>>();
     for (const row of matched) {
-      const tier = this.tier(row.at, query) + (this.text.holdsWords(row.at, text) ? 0 : FUZZY_TIER);
+      const holds = this.text.holdsWords(row.at, text);
+      if (!holds) fuzzy.add(row);
+      const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
       const was = tierOf.get(row.entry);
       if (was === undefined || tier < was) tierOf.set(row.entry, tier);
     }
@@ -175,8 +178,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // One stable sort by harness tier (a harness's rows stay together, catalog order within a tier).
     const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
-    const strength = (row: SearchRow<M, E>) =>
-      this.text.holdsWords(row.at, text) ? matchStrength(row.model.name, words) : 4;
+    const strength = (row: SearchRow<M, E>) => (fuzzy.has(row) ? 4 : matchStrength(row.model.name, words));
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,
