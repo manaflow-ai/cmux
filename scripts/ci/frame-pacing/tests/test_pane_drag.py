@@ -2,6 +2,7 @@
 """The judge of pane_drag.py (RFD 0022 item 1) on synthetic traces: input to move, blank frames, layout jumps,
 frames over 8.33 ms and the pixel-late count, and the xbench report section that publishes them.
 Run: python3 -I scripts/ci/frame-pacing/tests/test_pane_drag.py"""
+import itertools
 import json, os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +55,185 @@ class Judge(unittest.TestCase):
         self.assertTrue(got["landed"])
         self.assertEqual(got["blank_frames"], 3)  # two with c missing (and b late), one with b late
         self.assertEqual(got["popin_pane_frames"], 2)
+
+    def test_a_resize_without_a_new_pane_is_not_a_split(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        frames = [(BEFORE, [], [])] * 21 + [(resized, [], [])] * 20
+        got = pd.judge_drop(drop(frames))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+        self.assertIsNotNone(got["drop_ms"])
+        self.assertIsNone(pd.summarize([got])["drop_ms"])
+
+    def test_a_split_must_retain_the_original_panes(self):
+        replaced = [row("d", 0, 0, 800, 1000), *AFTER[1:]]
+        frames = [(BEFORE, [], [])] * 21 + [(replaced, [], [])] * 20
+        got = pd.judge_drop(drop(frames))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+
+    def test_join_removes_one_pane_and_retains_the_others(self):
+        frames = [(AFTER, [], [])] * 21 + [(BEFORE, [], [])] * 20
+        got = pd.judge_drop(drop(frames, what="join"))
+        self.assertTrue(got["landed"])
+        self.assertTrue(got["topology_matches"])
+
+    def test_a_resize_without_a_removed_pane_is_not_a_join(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        frames = [(BEFORE, [], [])] * 21 + [(resized, [], [])] * 20
+        got = pd.judge_drop(drop(frames, what="join"))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+
+    def test_failed_drop_blank_frames_do_not_inflate_successful_drop_average(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        good = pd.judge_drop(drop([(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 20))
+        bad = pd.judge_drop(drop([(BEFORE, [], [])] * 21 + [(resized, resized[:1], [])] * 3
+                                 + [(resized, [], [])] * 20))
+        self.assertTrue(good["landed"])
+        self.assertFalse(bad["landed"])
+        self.assertEqual(bad["blank_frames"], 3)
+        summary = pd.summarize([good, bad])
+        self.assertEqual(summary["blank_frames"], 3)
+        self.assertEqual(summary["blank_frames_per_drop"], 0)
+
+    def test_snapshot_tab_ownership_is_workspace_scoped(self):
+        def workspace(key, pane, tabs):
+            return {"id": "public-" + key, "key": key, "screens": [
+                {"panes": [{"id": pane, "tabs": [{"id": tab} for tab in tabs]}]}]}
+        snapshot = {"topology": {"loaded": True, "daemon_state": "connected", "settling": False,
+                                 "workspaces": [workspace("w", "a", ["t1", "t2"]),
+                                                workspace("other", "b", ["t3"])]}}
+        self.assertEqual(pd.workspace_tab_ownership(snapshot, "w"), {"a": {"t1", "t2"}})
+        self.assertEqual(pd.workspace_tab_ownership(snapshot, "public-w"), {"a": {"t1", "t2"}})
+        self.assertIsNone(pd.workspace_tab_ownership(snapshot, "missing"))
+        snapshot["topology"]["workspaces"][0]["screens"][0]["panes"][0]["tabs"].append({"id": "t1"})
+        self.assertIsNone(pd.workspace_tab_ownership(snapshot, "w"))
+
+    def test_snapshot_tab_ownership_refuses_unready_or_incomplete_evidence(self):
+        topology = {"loaded": True, "daemon_state": "connected", "settling": False,
+                    "workspaces": [{"id": "w", "screens": [{"panes": [{"id": "a"}]}]}]}
+        self.assertIsNone(pd.workspace_tab_ownership({"topology": topology}, "w"))
+        topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"] = [{"id": "t"}]
+        for state in ({"loaded": False}, {"daemon_state": "connecting"}, {"settling": True}):
+            self.assertIsNone(pd.workspace_tab_ownership({"topology": {**topology, **state}}, "w"))
+
+    def test_split_ownership_requires_one_tab_from_the_requested_source(self):
+        before = {"a": {"a1", "a2"}, "b": {"b1", "b2"}}
+        good = {"a": {"a1"}, "b": {"b1", "b2"}, "c": {"a2"}}
+        wrong = {"a": {"a1", "a2"}, "b": {"b1"}, "c": {"b2"}}
+        unrelated = {"a": {"a1"}, "b": {"b1", "b3"}, "c": {"a2"}}
+        self.assertEqual(pd.tab_drop_ownership("split", before, good, "a", "b"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("split", before, wrong, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("split", before, unrelated, "a", "b"), "mismatch")
+
+    def test_join_ownership_requires_the_requested_destination(self):
+        before = {"a": {"a1"}, "b": {"b1"}, "c": {"c1"}}
+        good = {"b": {"b1", "a1"}, "c": {"c1"}}
+        wrong = {"b": {"b1"}, "c": {"c1", "a1"}}
+        lost = {"b": {"b1"}, "c": {"c1"}}
+        self.assertEqual(pd.tab_drop_ownership("join", before, good, "a", "b"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("join", before, wrong, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("join", before, lost, "a", "b"), "mismatch")
+
+    def test_ownership_requires_evidence_and_valid_fixture_preconditions(self):
+        before = {"a": {"a1", "a2"}, "b": {"b1"}}
+        self.assertEqual(pd.tab_drop_ownership("split", before, None, "a", "b"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "missing"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("join", before, before, "a", "b"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "a"), "unverified")
+
+    def test_return_join_uses_the_verified_split_pane_not_an_unrelated_new_pane(self):
+        class FakeDriver:
+            def __init__(self, created):
+                self.created = created
+                self.calls = []
+                self.before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 1000)}
+                self.after = {**self.before, "unrelated": (0, 500, 400, 500), "c": (800, 500, 800, 500)}
+
+            def left(self):
+                return 100
+
+            def panes(self):
+                return self.after if self.calls else self.before
+
+            def strips(self):
+                return None
+
+            def strip_of(self, rect, strips):
+                return {"tabs": [{"frame": [rect[0], rect[1], 100, 30]}] * (2 if rect == self.before["a"] else 1)}
+
+            def measure(self, start, end, modifiers, meta, name):
+                self.calls.append(meta)
+                return {"ownership": "matched", "created_pane": self.created, "landed": True}
+
+        driver = FakeDriver("c")
+        pd.Driver.tab_drops(driver, 2, {"a": "chromium"})
+        self.assertEqual(len(driver.calls), 2)
+        self.assertEqual(driver.calls[1]["source_pane"], "c")
+        self.assertEqual(driver.calls[1]["target_pane"], "a")
+        missing = FakeDriver("missing")
+        pd.Driver.tab_drops(missing, 2, {"a": "chromium"})
+        self.assertEqual(len(missing.calls), 1)
+
+    def test_swap_exchanges_the_two_pane_rectangles_and_keeps_tab_ownership(self):
+        before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 500), "c": (800, 500, 800, 500)}
+        owners = {"a": {"a1", "a2"}, "b": {"b1"}, "c": {"c1"}}
+        after = {**before, "a": before["b"], "b": before["a"]}
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "matched")
+        self.assertEqual(pd.pane_swap_outcome(after, before, owners, owners, "a", "b"), "matched")
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "b", "a"), "matched")
+
+    def test_swap_rejects_unrelated_geometry_or_tab_changes(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500), "c": (800, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}, "c": {"c1"}}
+        wrong_pair = {**before, "a": before["c"], "c": before["a"]}
+        correct = {**before, "a": before["b"], "b": before["a"]}
+        changed_tabs = {**owners, "a": {"b1"}, "b": {"a1"}}
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, owners, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, wrong_pair, owners, owners, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, correct, owners, changed_tabs, "a", "b"), "mismatch")
+        self.assertEqual(pd.pane_swap_outcome(before, {**correct, "c": (900, 0, 400, 500)}, owners, owners, "a", "b"), "mismatch")
+
+    def test_swap_refuses_incomplete_or_degenerate_evidence(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}}
+        self.assertEqual(pd.pane_swap_outcome(before, None, owners, owners, "a", "b"), "unverified")
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, None, "a", "b"), "unverified")
+        self.assertEqual(pd.pane_swap_outcome(before, before, owners, owners, "a", "a"), "unverified")
+        same_slot = {**before, "b": before["a"]}
+        self.assertEqual(pd.pane_swap_outcome(same_slot, before, owners, owners, "a", "b"), "unverified")
+        bad = {**before, "b": (float("nan"), 0, 400, 500)}
+        self.assertEqual(pd.pane_swap_outcome(before, bad, owners, owners, "a", "b"), "unverified")
+
+    def test_swap_geometry_tolerance(self):
+        before = {"a": (0, 0, 400, 500), "b": (400, 0, 400, 500)}
+        owners = {"a": {"a1"}, "b": {"b1"}}
+        after = {"a": (400.5, 0, 400, 500), "b": (0, 0, 400, 500)}
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "matched")
+        after["a"] = (400.51, 0, 400, 500)
+        self.assertEqual(pd.pane_swap_outcome(before, after, owners, owners, "a", "b"), "mismatch")
+
+    def test_swap_all_small_layout_permutations(self):
+        # Independent slot-order oracle: only the transposition of the requested pair is valid.
+        cases = matched = 0
+        for n in range(2, 7):
+            ids = tuple(range(n))
+            rects = [(i * 400, 0, 400, 500) for i in ids]
+            before = dict(zip(ids, rects))
+            owners = {i: {f"tab-{i}"} for i in ids}
+            for a, b in itertools.combinations(ids, 2):
+                expected = list(ids)
+                expected[a], expected[b] = expected[b], expected[a]
+                for order in itertools.permutations(ids):
+                    after = dict(zip(order, rects))
+                    got = pd.pane_swap_outcome(before, after, owners, owners, a, b)
+                    valid = list(order) == expected
+                    self.assertEqual(got == "matched", valid)
+                    cases += 1
+                    matched += int(valid)
+        self.assertEqual(cases, 12164)
+        self.assertEqual(matched, 35)
 
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]

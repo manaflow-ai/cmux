@@ -139,6 +139,66 @@ fn show_cursor_off_from_the_start_draws_nothing() {
     assert!(seen.0.lock().unwrap().is_empty());
 }
 
+#[test]
+fn disabling_cursor_cannot_overtake_an_admitted_move() {
+    use std::sync::mpsc;
+    use std::sync::TryLockError;
+
+    struct BlockingSink {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        events: Mutex<Vec<CursorEvent>>,
+    }
+
+    impl CursorSink for BlockingSink {
+        fn show(&self, event: CursorEvent) {
+            if matches!(&event, CursorEvent::Move { .. }) {
+                self.entered.send(()).unwrap();
+                self.release.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let sink = Arc::new(BlockingSink {
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+        events: Mutex::new(Vec::new()),
+    });
+    let gate = ShowCursor::new(sink.clone(), true);
+    std::thread::scope(|scope| {
+        let action = scope.spawn(|| gate.show(mv("a", 1.0, 2.0)));
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Check the ordering invariant while delivery is blocked, without
+        // relying on thread scheduling or sleep to reproduce the race.
+        let serialized = matches!(gate.up.try_lock(), Err(TryLockError::WouldBlock));
+        let disable = scope.spawn(|| gate.set(false));
+        release_tx.send(()).unwrap();
+        action.join().unwrap();
+        disable.join().unwrap();
+        assert!(serialized, "admission must stay locked until publication");
+    });
+    assert!(!gate.on());
+    assert_eq!(*sink.events.lock().unwrap(), vec![mv("a", 1.0, 2.0), hide("a")]);
+}
+
+#[test]
+fn cursor_setting_hides_each_admitted_session_once() {
+    let seen = Arc::new(Seen::default());
+    let gate = ShowCursor::new(seen.clone(), true);
+    gate.show(mv("a", 1.0, 1.0));
+    gate.show(mv("b", 2.0, 2.0));
+    gate.show(mv("a", 3.0, 3.0));
+    gate.set(false);
+    gate.set(false);
+    assert_eq!(
+        *seen.0.lock().unwrap(),
+        vec![mv("a", 1.0, 1.0), mv("b", 2.0, 2.0), mv("a", 3.0, 3.0), hide("a"), hide("b")]
+    );
+}
+
 // #65900: a cursor whose turn end never reached the worker stayed on screen for good.
 #[test]
 fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
