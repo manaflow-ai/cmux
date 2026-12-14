@@ -214,6 +214,24 @@ fn unknown_help_topics_suggest_visible_scope_names() {
 }
 
 #[test]
+fn prefix_help_matches_suffix_help_for_resource_verbs() {
+    let cli = Cli::new();
+    for words in [
+        &["daemon", "stats"][..],
+        &["workspace", "rename"][..],
+        &["tab", "current", "rename"][..],
+    ] {
+        let prefix: Vec<&str> = std::iter::once("help").chain(words.iter().copied()).collect();
+        let suffix: Vec<&str> = words.iter().copied().chain(std::iter::once("--help")).collect();
+        let a = cli.run(&prefix);
+        let b = cli.run(&suffix);
+        assert!(a.status.success() && b.status.success(), "{words:?}: {:?} {:?}", a.status, b.status);
+        assert!(!a.stdout.is_empty(), "{words:?}");
+        assert_eq!(a.stdout, b.stdout, "{words:?}");
+    }
+}
+
+#[test]
 fn every_scope_answers_help_on_stdout() {
     let cli = Cli::new();
     let mut failures = Vec::new();
