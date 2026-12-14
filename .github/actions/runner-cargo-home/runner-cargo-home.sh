@@ -48,6 +48,22 @@ if [[ "$runners" -lt 2 || ! -f "$runner_root/.runner" ]]; then
 fi
 
 cargo_home="$work/.cargo-home"
+# Seed a new home's registry as an APFS clone of the shared one (cp -c: no bytes
+# copied, blocks shared until one side changes), so each runner does not download
+# its own copy of the same crates (idle-runner eviction skips .cargo-home, so
+# those copies were never bounded). The clone is still this runner's own tree, so a sibling's rust-cache
+# cleanup cannot remove a crate from under it. Linux, or a volume without clones:
+# cp -c fails and the home starts empty, as before.
+if [[ ! -e "$cargo_home/registry" && -d "$HOME/.cargo/registry" && "$(uname -s)" == "Darwin" ]]; then
+  mkdir -p "$cargo_home"
+  tmp="$cargo_home/.registry-clone.$$"
+  if cp -cR "$HOME/.cargo/registry" "$tmp" 2>/dev/null; then
+    mv "$tmp" "$cargo_home/registry" && echo "seeded $cargo_home/registry as an APFS clone of $HOME/.cargo/registry"
+  else
+    rm -rf "$tmp"  # our own half-made clone dir
+    echo "cp -c could not clone $HOME/.cargo/registry; the home starts empty"
+  fi
+fi
 mkdir -p "$cargo_home/bin"
 # Keep the host's cargo configuration (read through a link), never its caches.
 for name in config.toml config; do

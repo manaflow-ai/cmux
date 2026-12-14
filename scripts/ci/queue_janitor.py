@@ -1074,7 +1074,12 @@ def fleet_gates(raw: str | None) -> tuple[dict[str, Any] | None, str | None]:
                       "held_offline": {key: held[key] for key in FLEET_GATES_HELD},
                       **{key: row[key] for key in FLEET_GATES_COUNTS[2:]},
                       "as_of": stamp(row.get("as_of")) or as_of}
-    return {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}, None
+    reading = {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}
+    # Whether the dashboard read GitHub's runner listing fresh this pass: only then does a row of zeros mean that no
+    # runner carries the label (starved_labels.carriers()); anything but true is left out, which reads unread.
+    if data.get("runners_listed") is True:
+        reading["runners_listed"] = True
+    return reading, None
 
 
 def _runner_state_moment(value: Any) -> dt.datetime:
@@ -1239,8 +1244,8 @@ def may_hold_owned_pool(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]
     ios-screenshots.yml and iroh-release-gate.yml uploads the same marker),
     can: a full re-run picks again like attempt 1 and publishes its own
     marker, and a re-run of failed jobs publishes none, costing one listing.
-    A pull request run's re-run someone other than github-actions[bot]
-    started follows a code failure and picks like attempt 1
+    A pull request run's re-run someone other than the bot
+    (rescue.RESCUE_ACTORS) started follows a code failure and picks like attempt 1
     (pr_runner_pool.host_fault_retry()), so any attempt of it can too; the
     bot's later attempts never hold one. Its other macOS jobs say nothing:
     swift-package-tests usually runs on a Blacksmith pool beside a run on an
@@ -1248,7 +1253,7 @@ def may_hold_owned_pool(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]
     """
     path = str(run.get("path") or "")
     code_retry = (run.get("event") == "pull_request" and path.endswith("/ci.yml")
-                  and str((run.get("triggering_actor") or {}).get("login") or "") != "github-actions[bot]")
+                  and str((run.get("triggering_actor") or {}).get("login") or "") not in rescue.RESCUE_ACTORS)
     if (run.get("run_attempt") or 1) > 2 and not code_retry:
         return False
     if (run.get("head_repository") or {}).get("id") != (run.get("repository") or {}).get("id"):
