@@ -2527,6 +2527,7 @@ jobs:
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_direct_lan_seed_order.py
           python3 tests/test_nightly_failure_report_app_token.py
+          python3 tests/test_nightly_handoff_upload_concurrency.py
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
@@ -2739,6 +2740,10 @@ jobs:
       - name: Validate pr-checks skips advisory steps only on base-only updates
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_pr_checks_base_only.py
+
+      - name: Validate optional feed links in PR comments
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_pr_review_link.py
 
       - name: Validate the advisory UI review section check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
