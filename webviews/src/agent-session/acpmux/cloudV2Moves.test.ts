@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
 import { extraConfigOptions } from "./agentOptions";
+import type { CloudV2MoveNow } from "./cloudV2Place";
 import {
   CLOUD_V2_OPTION,
   cloudV2GitHubConnect,
@@ -10,7 +11,6 @@ import {
   cloudV2StartOptions,
   splitCloudV2Options,
   type CloudV2Meta,
-  type CloudV2MoveNow,
   type CloudV2MovePort,
   cloudV2SetPolicy,
 } from "./cloudV2Moves";
