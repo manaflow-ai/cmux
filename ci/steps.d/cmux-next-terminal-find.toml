@@ -16,19 +16,24 @@ inputs = [
 run = '''
 set -euo pipefail
 cd cmux-tui
+# Accept only the complete legacy layout or the complete extracted layout.
+# Reject partial and duplicate moves before spending time compiling.
+old=crates/cmux-tui-core/src
+new=crates/cmux-terminal-find/src
+if [ -f "$old/wait_pattern.rs" ] && [ -f "$old/wait_pattern_tests.rs" ] &&
+   [ ! -e "$new/wait_pattern.rs" ] && [ ! -e "$new/wait_pattern_tests.rs" ]; then
+  extracted=0
+elif [ ! -e "$old/wait_pattern.rs" ] && [ ! -e "$old/wait_pattern_tests.rs" ] &&
+     [ -f "$new/wait_pattern.rs" ] && [ -f "$new/wait_pattern_tests.rs" ]; then
+  extracted=1
+else
+  echo "Incomplete or duplicate wait-pattern relocation" >&2
+  exit 1
+fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 cargo test --locked -p cmux-terminal-find --lib 2>&1 | tee "$log"
-# Older base trees have the wait tests in core. On the extracted layout,
-# each original case must execute in this package.
-if [ -f crates/cmux-tui-core/src/wait_pattern.rs ] && [ -f crates/cmux-tui-core/src/wait_pattern_tests.rs ]; then
-  if [ -e crates/cmux-terminal-find/src/wait_pattern.rs ] || [ -e crates/cmux-terminal-find/src/wait_pattern_tests.rs ]; then
-    echo "Unexpected duplicate wait-pattern implementation or tests" >&2
-    exit 1
-  fi
-else
-  test -f crates/cmux-terminal-find/src/wait_pattern.rs
-  test -f crates/cmux-terminal-find/src/wait_pattern_tests.rs
+if [ "$extracted" = 1 ]; then
   grep -F 'test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok' "$log"
   grep -F 'test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok' "$log"
 fi
