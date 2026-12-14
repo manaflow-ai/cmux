@@ -413,12 +413,13 @@ pub fn redact(text: &str) -> (String, usize) {
             at = at.max(r.end);
             continue;
         }
-        out.push_str(&text[at..r.start]);
+        // Regex match ranges sit on char boundaries, so `get` always finds the text between them.
+        out.push_str(text.get(at..r.start).unwrap_or_default());
         out.push_str("[redacted]");
         at = r.end;
         n += 1;
     }
-    out.push_str(&text[at..]);
+    out.push_str(text.get(at..).unwrap_or_default());
     (out, n)
 }
 
