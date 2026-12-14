@@ -2020,3 +2020,6 @@ mod fence_tests;
 /// Review findings F1 and F4 of #41285 on a cancelled agent request (`request_cancel.rs`).
 #[cfg(test)]
 mod cancel_tests;
+
+#[cfg(test)]
+mod codex_turn_tests;

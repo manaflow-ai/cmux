@@ -26,7 +26,7 @@ impl ChildAgent {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         let mut interrupt = Box::pin(self.request_within(
             "turn/interrupt",
-            json!({"threadId": expected.0.clone(), "turnId": expected.1.clone()}),
+            serde_json::json!({"threadId": expected.0.clone(), "turnId": expected.1.clone()}),
             remaining,
         ));
         loop {
