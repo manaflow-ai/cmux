@@ -804,6 +804,7 @@ jobs:
           python3 tests/test_ci_mac_grants.py
           python3 tests/test_mac_live_delivery.py
           python3 tests/test_nightly_next_signer_pick.py
+          python3 tests/test_nightly_live_code_signer.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py

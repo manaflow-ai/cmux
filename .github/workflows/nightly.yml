@@ -8473,6 +8473,12 @@ jobs:
           retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
+      - name: Yield to primary Nightly signing
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/live-code/yield-signer.py
 
   # Why: 2026-11-28-sign-live-code-variant-comments.md
   sign-live-code-variant:
@@ -8481,7 +8487,7 @@ jobs:
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
     # Why: 2026-12-03-sign-live-code-variant-runs-on.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: *shared-runs-on-13
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
@@ -8491,10 +8497,7 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *github-token-for-git
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
+      - *checkout-default
       - *nightly-step-dup-8
       - *legacy-route-shared-5
       - *select-xcode
@@ -8502,7 +8505,7 @@ jobs:
       - *set-up-node
       - *nightly-step-dup-7
       - name: Download the grafted variant
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *a-download
         with:
           name: live-code-variant-unsigned-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code-variant
@@ -8534,7 +8537,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Upload the notarized variant DMG
         id: signed-up
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *a-upload
         with:
           name: live-code-variant-signed-${{ env.BUILD }}
           path: ${{ github.workspace }}/${{ env.LIVE_CODE_DMG_IMMUTABLE }}
