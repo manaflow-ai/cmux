@@ -687,8 +687,16 @@ COLOUR_TOKEN_PATHS = (
     f"{NATIVE_SOURCES}/CmuxNextDesign/ThemeRGB", f"{NATIVE_SOURCES}/CmuxNextSettings/Schema/SettingsSchema+Samples.generated.swift",
 )
 COLOUR_TOKEN_NAME = re.compile(r"(?:Palette|Theme|Colors?|Tokens?)(?:\+\w+)?\.swift$|[Mm]ock|Fixture|Demo|Playground")
-# A reviewed exception: `colour-allow: <reason>` (or `color-allow:`) on the line.
+# A reviewed exception: `colour-allow: <reason>` (or `color-allow:`) on the line, or in a comment on the line
+# above it (as a `motion-allow:` duration's mark may be).
 COLOUR_ALLOW = re.compile(r"colou?r-allow:\s*\S")
+COMMENT_LINE = re.compile(r"^\s*(?://|/\*|\*|\{/\*)")
+
+
+def colour_allowed(lines: list[str], index: int) -> bool:
+    here = lines[index] if index < len(lines) else ""
+    above = lines[index - 1] if 0 < index <= len(lines) else ""
+    return bool(COLOUR_ALLOW.search(here) or (COLOUR_ALLOW.search(above) and COMMENT_LINE.match(above)))
 HEX = re.compile(r"(?<![\w&#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 FUNC_COLOUR = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*(?!var\(|from\b)[\d.+-]")
 SWIFT_COLOUR = re.compile(
@@ -736,7 +744,7 @@ def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
                 # A script: colours inside string literals or CSS templates.
                 found = HEX.findall(line) + FUNC_COLOUR.findall(line)
                 found = [f for f in found if re.search(r"[\"'`][^\"'`]*" + re.escape(f), line)]
-            if found and COLOUR_ALLOW.search(text_lines[index] if index < len(text_lines) else ""):
+            if found and colour_allowed(text_lines, index):
                 found = []
             if found:
                 hits.append((index + 1, line.strip()[:140]))
