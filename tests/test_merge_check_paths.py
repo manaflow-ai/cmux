@@ -596,6 +596,14 @@ class LocalCheckPathsReadTests(unittest.TestCase):
         self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
         self.assertEqual(calls, [])
 
+    def test_the_read_leaves_no_ref_behind(self):
+        # The merged-head tests (tests/test_gh_merge_green.py) want refs/gh-merge-green empty after a run; the read
+        # fetched into refs/gh-merge-green/check-paths/BRANCH and kept it, so CI fast guards failed on #82293.
+        api, _ = self.api()
+        self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        refs = self.run("for-each-ref", "refs/gh-merge-green", cwd=self.clone).stdout
+        self.assertEqual(refs, "")
+
     def test_the_read_fetches_the_branch_first(self):
         (self.work / gate.CHECK_PATHS).write_text(CHECK_PATHS + "scripts/new-check-*\n")
         self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "newer", cwd=self.work)
