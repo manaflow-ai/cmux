@@ -194,6 +194,31 @@ fn redaction_precedes_resampling_digest_and_encoding() {
 }
 
 #[test]
+fn observation_dedup_requires_identical_coordinate_mapping() {
+    let original = frame(12, 8, 1.0);
+    let first = process_observation(original.clone(), &[], 40, None, false).unwrap();
+    let previous = Some((first.geometry, first.digest));
+    let same = process_observation(original.clone(), &[], 40, previous, false).unwrap();
+    assert!(same.unchanged && same.png_base64.is_none());
+
+    let mut moved = original.clone();
+    moved.origin = Point { x: -200.0, y: 55.0 };
+    let mut scaled = original.clone();
+    scaled.scale = 1.25;
+    // Identical RGBA byte count and content, different image dimensions.
+    let resized = frame(8, 12, 1.0);
+    for raw in [moved, scaled, resized] {
+        let changed = process_observation(raw, &[], 40, previous, false).unwrap();
+        assert_eq!(changed.digest, first.digest);
+        assert_ne!(changed.geometry, first.geometry);
+        assert!(!changed.unchanged && changed.png_base64.is_some());
+    }
+
+    let forced = process_observation(original, &[], 40, previous, true).unwrap();
+    assert!(forced.unchanged && forced.png_base64.is_some());
+}
+
+#[test]
 fn rounded_resize_preserves_both_axes_at_negative_origins() {
     // 103x77 at 1.25x -> 37x28. The axes have different resize ratios.
     let mut raw = frame(103, 77, 1.25);

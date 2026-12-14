@@ -428,8 +428,18 @@ impl Source {
 
 /// Scales `raw` so its long edge is at most `max_edge`, with even sides
 /// (4:2:0 video needs them).
-fn fit(raw: &RawFrame, max_edge: u32) -> RawFrame {
-    let (w, h, rgba) = frame::downscale(raw, max_edge);
+fn fit(raw: RawFrame, max_edge: u32) -> RawFrame {
+    // An already fitted frame can go straight to the encoder. The capture
+    // owns its pixels; avoid cloning the whole buffer on every tick.
+    if raw.width >= 2
+        && raw.height >= 2
+        && raw.width.is_multiple_of(2)
+        && raw.height.is_multiple_of(2)
+        && raw.width.max(raw.height) <= max_edge
+    {
+        return raw;
+    }
+    let (w, h, rgba) = frame::downscale(&raw, max_edge);
     let (even_w, even_h) = ((w & !1).max(2), (h & !1).max(2));
     let ratio = f64::from(w) / f64::from(raw.width.max(1));
     if (even_w, even_h) == (w, h) {
@@ -504,7 +514,7 @@ impl Recorder {
             let mut first = source
                 .shoot(&config, options.display.as_deref())
                 .map_err(|e| RecordError::desktop(&e))?;
-            first.frame = fit(&first.frame, options.max_edge);
+            first.frame = fit(first.frame, options.max_edge);
             let encoder = source
                 .desktop
                 .frame_encoder(first.frame.width, first.frame.height, options.fps)
@@ -626,7 +636,7 @@ fn run(job: Job) -> Result<Summary, RecordError> {
         }
         shot = match source.shoot(&config, options.display.as_deref()) {
             Ok(mut next) => {
-                next.frame = fit(&next.frame, options.max_edge);
+                next.frame = fit(next.frame, options.max_edge);
                 next
             }
             Err(e) => {
