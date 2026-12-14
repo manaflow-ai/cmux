@@ -135,41 +135,91 @@ SIGNING_JOBS = signing_jobs(WORKFLOW["jobs"])
 OWNED_ONLY_JOBS = tuple(sorted(SIGNING_JOBS))
 SECRET_JOBS = secret_jobs(WORKFLOW["jobs"])
 RECOVERY_JOBS = recovery_jobs(WORKFLOW["jobs"])
-# Mac jobs that hold signing material (runs_on_labels.holds_signing_material) but no sign picker places. job -> why.
+# Mac jobs that hold signing material (runs_on_labels.holds_signing_material), that no sign picker places, and
+# whose route does not end on the signer's label alone: the only exceptions, each with its reason. job -> why.
+# A job on the signer's label (nightly-next-one, build-sign-notarize-nightly, generate-nightly-deltas,
+# nightly-next-pkg, sign-live-code-variant) needs no entry: signer_route_failure reads its route.
 SIGNING_MATERIAL_UNPICKED = {
     "promote-nightly-next": "a main dispatch the signer refuses; its own route ends on the nightly slot "
                             "(test_nightly_trusted_routing.test_no_signing_job_reads_an_owned_runner_variable)",
     "promote-nightly-next-acked": "retired (if: false) twin of promote-nightly-next, same route",
-    "nightly-next-one": "builds and signs in one job on the signer Mac's label, a literal with no pick "
-                        "(tests/test_nightly_next_one_job.py)",
-    "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
-                                   "with no pick (pick-nightly-sign-runner retired: nightly-next-one signs nightly-next)",
-    "generate-nightly-deltas": "signs the deltas on the signer's label as a literal with no pick",
-    "nightly-next-pkg": "signs the pkg on the signer's label as a literal with no pick",
-    "sign-live-code-variant": "signs nightly-next-one's live code variant after it on the same signer label, a literal "
-                              "with no pick (docs: live-code-nightly design section 1)",
 }
+# What an unpicked signing job's route never reads: a Blacksmith label, a pool or a variable that can move it.
+SIGNER_ROUTE_NEEDLES = ("blacksmith", "RUNNER_POOLS", "MACOS_RUNNER", "sign_runner", "sign_alternate", "vars.")
+
+
+def signer_route_failure(job: dict) -> str | None:
+    """Why a job's route does not end on the signer's label alone (None when it does), in every matrix cell."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if not cells:
+        return "runs-on has a matrix value nothing resolves" if cells is None else "no runs-on"
+    for runs_on in cells:
+        needle = next((needle for needle in SIGNER_ROUTE_NEEDLES if needle in runs_on), None)
+        if needle:
+            return f"runs-on reads {needle}"
+        if not runs_on.endswith(SIGNING_FALLBACK):
+            return f"runs-on does not end {SIGNING_FALLBACK!r}"
+    return None
 
 
 def unpicked_signing_mac_jobs(jobs: dict) -> set[str]:
-    """Mac jobs holding signing material that neither a sign picker places nor SIGNING_MATERIAL_UNPICKED names."""
-    return {name for name, job in jobs.items() if is_mac(job) and holds_signing_material(job)} - set(
-        signing_jobs(jobs)) - set(SIGNING_MATERIAL_UNPICKED)
+    """Mac jobs holding signing material that no sign picker places, whose route does not end on the signer's label
+    alone, and that SIGNING_MATERIAL_UNPICKED does not name."""
+    return {name for name, job in jobs.items() if is_mac(job) and holds_signing_material(job)
+            and signer_route_failure(job) is not None} - set(signing_jobs(jobs)) - set(SIGNING_MATERIAL_UNPICKED)
 
 
 ROUTING_KEY = "GLAEDA_ROUTE_APP_KEY"
 
 
+ROUTING_KEY_SECRET = "${{ secrets.GLAEDA_ROUTE_APP_KEY }}"
+ROUTING_APP_ID = "${{ vars.GLAEDA_ROUTE_APP_ID }}"
+APP_TOKEN_ACTION = "actions/create-github-app-token@"
+# Parser anchors: jobs that read the key today, so a reader nothing finds fails instead of passing empty.
+ROUTING_KEY_ANCHORS = {"pick-nightly-build-runner", "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client"}
+
+
+def routing_mint_failure(step: dict) -> str | None:
+    """Why a step that reads the routing App key breaks the rule (None when it keeps it): the key goes only into an
+    App token mint that asks read scopes alone, can never fail the job, and is bounded to a minute."""
+    with_ = step.get("with") or {}
+    scopes = {key: value for key, value in with_.items() if str(key).startswith("permission-")}
+    rest = {**step, "with": {key: value for key, value in with_.items() if key != "private-key"}}
+    if not str(step.get("uses", "")).startswith(APP_TOKEN_ACTION) or "run" in step:
+        return "reads the key outside an App token mint"
+    if with_.get("private-key") != ROUTING_KEY_SECRET or workflow_jobs.reads_secret({"steps": [rest]}, ROUTING_KEY):
+        return "reads the key outside the mint's private-key"
+    if with_.get("app-id") != ROUTING_APP_ID:
+        return f"mints with app-id {with_.get('app-id')!r}"
+    if not scopes or any(value != "read" for value in scopes.values()):
+        return f"asks {scopes or 'the App installation scope'}, not read scopes alone"
+    if step.get("continue-on-error") is not True:
+        return "a failed mint can fail the job"
+    if not 0 < int(step.get("timeout-minutes") or 0) <= 1:
+        return f"timeout-minutes {step.get('timeout-minutes')!r}, not one minute"
+    return None
+
+
 def routing_key_failures(jobs: dict) -> dict[str, str]:
-    """Each job that reads the routing App key against the rule, with the reason."""
-    keyed = {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, ROUTING_KEY)}
-    failures = {name: "reads the routing App key but KEYED_JOBS does not name it"
-                for name in keyed - SnapshotReadToken.KEYED_JOBS}
-    failures.update({name: "KEYED_JOBS names it but it does not read the key"
-                     for name in SnapshotReadToken.KEYED_JOBS - keyed})
+    """Each job that reads the routing App key against the rule, with the reason; derived from every job, so a new
+    reader is checked the day it is added and needs no list edit."""
+    failures = {}
     for name, job in jobs.items():
-        if name not in SnapshotReadToken.KEYED_JOBS and "snapshot-read-token" in yaml.safe_dump(job):
-            failures[name] = "reads a snapshot-read-token it does not mint"
+        if not workflow_jobs.reads_secret(job, ROUTING_KEY):
+            if "snapshot-read-token" in yaml.safe_dump(job):
+                failures[name] = "reads a snapshot-read-token it does not mint"
+            continue
+        steps = job.get("steps") or []
+        readers = [step for step in steps if workflow_jobs.reads_secret({"steps": [step]}, ROUTING_KEY)]
+        outside = {**job, "steps": [step for step in steps if step not in readers]}
+        if workflow_jobs.reads_secret(outside, ROUTING_KEY):
+            failures[name] = "reads the key outside its steps"
+            continue
+        for step in readers:
+            problem = routing_mint_failure(step)
+            if problem:
+                failures[name] = f"{step.get('id') or step.get('name')}: {problem}"
+                break
     return failures
 # macOS jobs that still read vars.MACOS_RUNNER_26 directly: they build (no signing material)
 # and have owned-pool routes of their own.
@@ -602,6 +652,7 @@ class Workflow(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertTrue(is_mac(jobs[name]) and holds_signing_material(jobs[name]), "stale entry")
                 self.assertNotIn(name, SIGNING_JOBS)
+                self.assertIsNotNone(signer_route_failure(jobs[name]), "on the signer's label: it needs no entry")
         import copy
         fixture = copy.deepcopy(jobs)
         fixture["notarize-fixture-nightly"] = {
@@ -773,16 +824,10 @@ class SnapshotReadToken(unittest.TestCase):
     PICKERS = ("pick-nightly-build-runner",)
     READ = "${{ steps.snapshot-read-token.outputs.token || github.token }}"
     KEY = "GLAEDA_ROUTE_APP_KEY"
-    # The jobs that read the routing App key; no other job gains it (find-nightly-next-recovery and
-    # legacy-identity-target keep reading the snapshot with GITHUB_TOKEN). route-visual-gate-nightly
-    # picks the visual gate's idle owned Mac with it (docs/ci/nightly-next-visual-gate.md).
-    # build-nightly-app mints a read token from it for the unsigned restore, and decide mints a spare read
-    # token from the same read-only routing App. pick-nightly-next-signer reads the signer pick with it first,
-    # so a second push takes the idle signer (#56394). resolve-nightly-cmux-tui-client mints a contents: read
-    # token for the build-commit choice (#78248).
-    KEYED_JOBS = {"decide", "pick-nightly-build-runner", "route-visual-gate-nightly",
-                  "build-nightly-app", "find-nightly-next-recovery", "pick-nightly-next-signer",
-                  "resolve-nightly-cmux-tui-client"}
+    # The jobs that read the routing App key are read from nightly.yml (routing_key_failures), not listed: today
+    # decide, pick-nightly-build-runner, route-visual-gate-nightly, build-nightly-app, find-nightly-next-recovery,
+    # pick-nightly-next-signer and resolve-nightly-cmux-tui-client (#78248). Each reads it only into a read-scoped,
+    # continue-on-error, one-minute App token mint; a reader that asks more fails the day it is added.
 
     def test_each_snapshot_read_uses_the_read_token_with_the_github_token_fallback(self) -> None:
         for name in self.PICKERS:
@@ -843,14 +888,10 @@ class SnapshotReadToken(unittest.TestCase):
                          ["choose-read-token-mint"])
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
 
-    def test_no_other_job_gains_the_routing_app_key(self) -> None:
+    def test_no_job_reads_the_routing_app_key_past_a_read_only_mint(self) -> None:
         keyed = {name for name, job in WORKFLOW["jobs"].items() if workflow_jobs.reads_secret(job, self.KEY)}
-        self.assertEqual(keyed, self.KEYED_JOBS)
-        for name, job in WORKFLOW["jobs"].items():
-            if name in self.KEYED_JOBS:
-                continue
-            with self.subTest(job=name):
-                self.assertNotIn("snapshot-read-token", yaml.safe_dump(job))
+        self.assertLessEqual(ROUTING_KEY_ANCHORS, keyed)
+        self.assertEqual(routing_key_failures(WORKFLOW["jobs"]), {})
 
 
 if __name__ == "__main__":
