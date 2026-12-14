@@ -145,21 +145,33 @@ def stable_tui_session_dirs(home: Path | None = None) -> list[Path]:
     )
 
 
+def darwin_user_temp_dir() -> str | None:
+    try:
+        return subprocess.run(
+            ["getconf", "DARWIN_USER_TEMP_DIR"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def default_daemon_sockets(tmpdir: str | None = None, uid: int | None = None) -> list[Path]:
-    t = tmpdir or os.environ.get("TMPDIR")
-    if not t:
-        try:
-            t = subprocess.run(
-                ["getconf", "DARWIN_USER_TEMP_DIR"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-        except (OSError, subprocess.CalledProcessError):
-            t = "/tmp"
+    # The app is launched by `open`, so its daemon lives in launchd's per-user temp dir
+    # (DARWIN_USER_TEMP_DIR). This script's own $TMPDIR can differ (an agent session's
+    # private TMPDIR), so look there first and $TMPDIR only as a fallback.
+    roots = [tmpdir] if tmpdir else [darwin_user_temp_dir(), os.environ.get("TMPDIR"), "/tmp"]
     u = os.getuid() if uid is None else uid
-    base = Path(t) / f"cmux-tui-{u}"
-    return [base / "cmux-app.sock", base / "cmux-app"]
+    sockets: list[Path] = []
+    for root in roots:
+        if not root:
+            continue
+        base = Path(root) / f"cmux-tui-{u}"
+        for path in (base / "cmux-app.sock", base / "cmux-app"):
+            if path not in sockets:
+                sockets.append(path)
+    return sockets
 
 
 def sha256_file(path: Path) -> str:
