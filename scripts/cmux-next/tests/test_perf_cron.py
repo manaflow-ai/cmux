@@ -577,6 +577,19 @@ class DecideTests(unittest.TestCase):
         self.assertFalse(cron.goal_rows_missing(state, "web-ui", {"at": cron.iso(T0)}))
         self.assertFalse(cron.goal_rows_missing(state, "chat-anim", {"at": cron.iso(T0)}))
 
+    def test_a_web_ui_store_without_its_idle_wakeup_rows_stays_due_and_is_side_asked(self):
+        # RED proof only (throwaway branch): the new test of cmux#83690 without its fix.
+        self.assertEqual(cron.side_goal("web-ui"), "idle-cpu-wakeups")
+        self.assertTrue(cron.side_servable("web-ui"))
+        state = cron.empty_state(T0)
+        stored_at = cron.iso(at(1))
+        stored = {"at": stored_at, "rows": 22, "incomplete": "chat-switch: exit 1"}
+        state["part_stored"] = {"web-ui": stored, "diff-viewer": {"at": stored_at}}
+        state["part_rows"] = {"webui.ui.composer.idle_wakeups@h": {"p95": 0, "at": stored_at},
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": {"p95": 0, "at": cron.iso(T0)}}
+        self.assertTrue(cron.goal_rows_missing(state, "web-ui", stored))
+        self.assertEqual(cron.part_order(state, ["diff-viewer", "web-ui"], at(2)), ["web-ui", "diff-viewer"])
+
     def test_the_sim_parts_that_failed_last_time_still_go_first_for_their_goal(self):
         # Tip c2b1760e0a63 (2026-11-26): both sim parts failed at b4a3f5019f7f and stored no row, so they sat behind the
         # stale Linux parts while NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max kept one value.
