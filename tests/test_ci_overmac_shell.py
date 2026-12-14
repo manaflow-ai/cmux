@@ -48,8 +48,40 @@ class OvermacShell(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "ok\n")
         self.assertEqual([method for method, _, _ in calls], ["POST", "POST", "GET", "DELETE"])
         self.assertEqual(calls[0][2]["holder_pid"], 42)
+        self.assertEqual(calls[0][2]["home_quota_gb"], 0)
         self.assertEqual(calls[1][1], "/leases/om1/exec")
         self.assertEqual(calls[-1][1], "/leases/om1")
+
+    def test_overmac_falls_back_on_missing_or_refused_socket(self):
+        for exc in (FileNotFoundError("missing"), ConnectionRefusedError("refused"), PermissionError("denied")):
+            with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "CMUX_GUI_BACKEND": "", "CMUX_GUI_BACKEND_FALLBACK": ""}), \
+                    mock.patch.object(overmac_shell, "call", side_effect=exc), \
+                    mock.patch.object(overmac_shell.subprocess, "run", return_value=mock.Mock(returncode=3)) as run, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(overmac_shell.main(["step.sh"]), 3)
+            run.assert_called_once_with(["/bin/bash", os.path.abspath("step.sh")], check=False)
+
+    def test_overmac_socket_unavailable_can_fallback_to_host_world(self):
+        with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "CMUX_GUI_BACKEND_FALLBACK": "host-world"}), \
+                mock.patch.object(overmac_shell, "call", side_effect=ConnectionRefusedError("refused")), \
+                mock.patch.object(overmac_shell, "host_world", return_value=5) as hw, \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(overmac_shell.main(["step.sh"]), 5)
+        hw.assert_called_once_with(os.path.abspath("step.sh"))
+
+    def test_host_world_backend_isolates_home_and_cleans_up(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "env.txt"
+            script = Path(tmp) / "step.sh"
+            script.write_text(f'printf "%s\\n%s\\n%s\\n" "$HOME" "$TMPDIR" "$CMUX_GUI_WORLD_DIR" > "{out_file}"\n')
+            rc = overmac_shell.main(["--backend", "host-world", str(script)])
+            self.assertEqual(rc, 0)
+            home, tmpdir, world = out_file.read_text().splitlines()
+            self.assertNotEqual(home, os.environ.get("HOME"))
+            self.assertTrue(home.startswith(world + os.sep))
+            self.assertTrue(tmpdir.startswith(home + os.sep))
+            self.assertFalse(Path(world).exists(), "host-world dir must be removed after step exits")
 
     def test_workflow_routes_each_gui_job_before_side_fallback(self):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()

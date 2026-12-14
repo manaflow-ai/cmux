@@ -164,6 +164,8 @@ class HostRootTests(unittest.TestCase):
             "CMUX_NEXT_RUNNER": "glaeda-side-std-xcode-26.6", "CMUX_NEXT_COMPILATION_CACHE": "1",
             "DEVELOPER_DIR": DEVELOPER_DIR,
         })
+        # Exercise host locking with the stub compiler, without fetching the engine.
+        env["CMUX_NEXT_DEV_PRODUCT"] = "0"
         env.update(overrides)
         proc = subprocess.Popen(["/bin/bash", str(ws / "scripts/cmux-next/compile-dev-release.sh"),
                                  str(job / "app.zip")], cwd=ws, env=env, text=True,

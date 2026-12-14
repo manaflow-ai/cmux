@@ -1,24 +1,35 @@
 #!/usr/bin/env python3
-"""Run one GitHub Actions shell step in an overmac GUI-instance lease.
+"""Run one GitHub Actions shell step in an isolated GUI world or overmac lease.
 
-GitHub invokes this file through a job's ``defaults.run.shell`` setting. The
-lease is per step, so a cancelled step leaves no process or HOME behind after
-overmacd reaps its holder.
+GitHub invokes this file through a job's ``defaults.run.shell`` setting.
+Backends (selected via ``--backend`` or ``CMUX_GUI_BACKEND``):
+
+- ``auto`` (default): use ``overmac`` when ``CMUX_OVERMAC_EXEC=1``, else ``direct``.
+- ``overmac``: lease an isolated HOME via ``overmacd`` (default ``home_quota_gb=0``,
+  a plain directory instead of a 4 GB hdiutil sparseimage), falling back cleanly if
+  the socket is missing, refused, or unreadable.
+- ``host-world``: zero-VM, zero-overmacd, zero-hdiutil isolated ephemeral HOME/TMPDIR/XDG
+  world with process-group teardown on exit.
+- ``direct``: run ``/bin/bash SCRIPT`` directly.
 """
 from __future__ import annotations
 
 import http.client
 import json
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
 
 SOCKET = os.environ.get("CMUX_OVERMAC_SOCKET", "/var/run/cmux-overmac/overmacd.sock")
 POLL_SECONDS = 0.25
+VALID_BACKENDS = frozenset({"auto", "overmac", "host-world", "direct"})
 
 
 class UnixHTTP(http.client.HTTPConnection):
@@ -52,28 +63,107 @@ def direct(script: str) -> int:
     return subprocess.run(["/bin/bash", script], check=False).returncode
 
 
+def host_world(script: str) -> int:
+    """Run script in an ephemeral isolated HOME/TMPDIR/XDG world without a VM or overmacd."""
+    world = tempfile.mkdtemp(prefix="cmux-host-world-")
+    home = os.path.join(world, "home")
+    tmpdir = os.path.join(home, "tmp")
+    xdg_config = os.path.join(home, ".config")
+    xdg_cache = os.path.join(home, ".cache")
+    for path in (home, tmpdir, xdg_config, xdg_cache):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    env = dict(os.environ)
+    env.update({
+        "HOME": home,
+        "TMPDIR": tmpdir + "/",
+        "XDG_CONFIG_HOME": xdg_config,
+        "XDG_CACHE_HOME": xdg_cache,
+        "CMUX_GUI_WORLD_DIR": world,
+    })
+    proc = None
+    try:
+        proc = subprocess.Popen(["/bin/bash", script], env=env, start_new_session=True)
+        return proc.wait()
+    finally:
+        if proc is not None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    break
+                except OSError:
+                    break
+        shutil.rmtree(world, ignore_errors=True)
+
+
+def home_quota_gb() -> int:
+    raw = os.environ.get("CMUX_OVERMAC_HOME_QUOTA_GB", "").strip()
+    if not raw:
+        # Plain directory lease (0): avoids per-step hdiutil create/attach/detach
+        # latency (~17s/step) and 4 GB sparseimage ENOSPC / Resource busy flakes.
+        return 0
+    val = int(raw)
+    if val < 0:
+        raise ValueError(f"CMUX_OVERMAC_HOME_QUOTA_GB must be >= 0, got {val}")
+    return val
+
+
+def parse_args(argv: list[str]) -> tuple[str | None, str]:
+    backend = None
+    rest = list(argv)
+    if len(rest) >= 2 and rest[0] == "--backend":
+        backend = rest[1]
+        rest = rest[2:]
+    elif len(rest) >= 1 and rest[0].startswith("--backend="):
+        backend = rest[0].split("=", 1)[1]
+        rest = rest[1:]
+    if len(rest) != 1:
+        raise ValueError("usage: overmac-shell.py [--backend auto|overmac|host-world|direct] SCRIPT")
+    return backend, os.path.abspath(rest[0])
+
+
+def resolve_backend(cli_backend: str | None) -> str:
+    backend = (cli_backend or os.environ.get("CMUX_GUI_BACKEND") or "auto").strip().lower()
+    if backend not in VALID_BACKENDS:
+        raise ValueError(f"unsupported backend {backend!r} (want one of {', '.join(sorted(VALID_BACKENDS))})")
+    if backend == "auto":
+        return "overmac" if os.environ.get("CMUX_OVERMAC_EXEC") == "1" else "direct"
+    return backend
+
+
+def fallback_step(script: str, reason: str) -> int:
+    fb = os.environ.get("CMUX_GUI_BACKEND_FALLBACK", "direct").strip().lower()
+    if fb == "host-world":
+        print(f"overmac-shell: {reason}; running the step in an isolated host-world", file=sys.stderr)
+        return host_world(script)
+    print(f"overmac-shell: {reason}; running the step directly", file=sys.stderr)
+    return direct(script)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        print("usage: overmac-shell.py SCRIPT", file=sys.stderr)
+    try:
+        cli_backend, script = parse_args(argv)
+        backend = resolve_backend(cli_backend)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
         return 2
-    script = os.path.abspath(argv[0])
-    if os.environ.get("CMUX_OVERMAC_EXEC") != "1":
+    if backend == "direct":
         return direct(script)
+    if backend == "host-world":
+        return host_world(script)
     lease = None
     try:
         try:
             lease = call("POST", "/leases", {
                 "holder_pid": os.getpid(),
                 "owner": f"github:{os.environ.get('GITHUB_RUN_ID', 'local')}/{os.environ.get('GITHUB_JOB', 'step')}",
+                "home_quota_gb": home_quota_gb(),
             })
-        except FileNotFoundError:
-            # A host with no overmacd socket (a sched-mac-asker Mac that never ran overmacd) cannot lease anything:
-            # run the step directly, as a host without CMUX_OVERMAC_EXEC does, instead of failing "[Errno 2] No such
-            # file or directory" at the first step (cmux-next daemon tests, run 48460096199, 2026-12-10, ultra1-cv2).
-            # Read at the connect, not by a path check before it, so the lease path stays the one
-            # tests/test_ci_overmac_shell.py drives through a stubbed call().
-            print(f"overmac-shell: no overmacd socket at {SOCKET}; running the step directly", file=sys.stderr)
-            return direct(script)
+        except (FileNotFoundError, ConnectionRefusedError, PermissionError) as error:
+            # A host with no live overmacd socket (e.g. sched-mac-asker Mac that never ran overmacd,
+            # or a stale socket during daemon restart) cannot lease anything: fall back cleanly
+            # instead of failing at the first step (cmux-next daemon tests, run 48460096199).
+            return fallback_step(script, f"overmacd socket unavailable at {SOCKET} ({error})")
         lease_id = lease["id"]
         command = call("POST", f"/leases/{quote(lease_id, safe='')}/exec", {
             "argv": ["/bin/bash", script],

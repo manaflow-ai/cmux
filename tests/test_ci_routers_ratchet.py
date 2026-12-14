@@ -82,6 +82,23 @@ def fetched_for_an_importer(name: str, text: str) -> bool:
             and all(set(entries) & IMPORTERS.get(name, set()) for entries in sets))
 
 
+def case_lists_missing_a_part(name: str, text: str) -> list[str]:
+    """Each shell `case` pattern line of a workflow that names a router's file but leaves out one of its split
+    modules: an edit to the module would route as an edit to no router (#82696)."""
+    path = f"scripts/ci/{name}.py"
+    missing = []
+    for number, line in enumerate(text.splitlines(), 1):
+        pattern = line.strip()
+        if not pattern.endswith(")") or "|" not in pattern:
+            continue
+        alternatives = set(pattern[:-1].split("|"))
+        if path not in alternatives:
+            continue
+        missing += [f"line {number}: scripts/ci/{part}.py" for part in PARTS.get(name, {})
+                    if f"scripts/ci/{part}.py" not in alternatives]
+    return missing
+
+
 class RouterRatchetTest(unittest.TestCase):
     def test_no_router_grows(self):
         for name, (cap, _) in ROUTERS.items():
@@ -123,6 +140,21 @@ class RouterRatchetTest(unittest.TestCase):
         self.assertTrue(fetched_for_an_importer("cmux_next_route", text.replace("x.py", "focused_tests.py")))
         self.assertFalse(fetched_for_an_importer(
             "cmux_next_route", text.replace("x.py", "focused_tests.py") + "      run: python3 scripts/ci/cmux_next_route.py\n"))
+
+    def test_a_case_list_naming_a_router_names_its_split_modules(self):
+        for name in PARTS:
+            for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+                with self.subTest(router=name, workflow=workflow.name):
+                    missing = case_lists_missing_a_part(name, workflow.read_text(encoding="utf-8"))
+                    self.assertFalse(missing, f"{workflow.name} routes {name}.py but not {missing}")
+
+    def test_a_case_list_missing_a_split_module_is_found(self):
+        line = "            scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py)\n"
+        self.assertEqual(case_lists_missing_a_part("detect_ci_change_areas", line),
+                         ["line 1: scripts/ci/ci_source_refs.py", "line 1: scripts/ci/ci_package_closure.py"])
+        full = line.replace(".py|", ".py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|", 1)
+        self.assertEqual(case_lists_missing_a_part("detect_ci_change_areas", full), [])
+        self.assertEqual(case_lists_missing_a_part("detect_ci_change_areas", "  python3 scripts/ci/detect_ci_change_areas.py \\\n"), [])
 
 
 if __name__ == "__main__":
