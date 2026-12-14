@@ -77,7 +77,15 @@ fn replaced_element_identity_is_uncertain() {
 /// An incomplete or ill-typed comparison is unknown, never a zero count.
 #[test]
 fn no_effect_requires_complete_typed_comparison() {
-    for key in ["added", "changed", "removed", "renumbered", "windows_opened", "windows_closed", "focus_moved"] {
+    for key in [
+        "added",
+        "changed",
+        "removed",
+        "renumbered",
+        "windows_opened",
+        "windows_closed",
+        "focus_moved",
+    ] {
         for invalid in [None, Some(json!(null)), Some(json!("0")), Some(json!(-1))] {
             let mut f = quiet();
             let changes = f.changes.as_mut().unwrap().as_object_mut().unwrap();
