@@ -4693,6 +4693,8 @@ jobs:
           else
             for product in $CMUX_NEXT_DAEMON_TEST_PRODUCTS; do build "/$product" --product "$product" || exit; done
           fi
+          # The size this build left on the runner, so a regrowth of .build shows in the step summary.
+          echo "daemon-test .build: $(du -sh .build | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the test build measurement and log
         continue-on-error: true
