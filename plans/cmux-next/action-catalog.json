@@ -119247,9 +119247,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "options",
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"

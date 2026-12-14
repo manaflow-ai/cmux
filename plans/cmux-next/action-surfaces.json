@@ -52008,9 +52008,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-compact-list-toggle",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -58886,9 +58886,22 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "sidebar.customize",
+          "id" : "sidebar.compactList.toggle",
           "kind" : "action",
           "order" : 8,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.customize",
+          "kind" : "action",
+          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
