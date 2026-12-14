@@ -132,8 +132,8 @@ def setup(args):
     # The display is up when its socket is; a fixed sleep lost that race on a loaded runner
     # (testapp: "Connection refused").
     sock = f"/tmp/.X11-unix/X{disp.lstrip(':').split('.')[0]}"
-    deadline = time.time() + 10
-    while not os.path.exists(sock) and xvfb.poll() is None and time.time() < deadline:
+    deadline = time.monotonic() + 10
+    while not os.path.exists(sock) and xvfb.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)
     started(xvfb, "Xvfb " + disp)
     app = subprocess.Popen(["ip", "netns", "exec", HOST_NS, args.bin, "testapp", "--display", disp,
@@ -207,12 +207,12 @@ class Lines:
 
 
 def readline(lines, deadline):
-    """The next line from LINES (a Lines) by DEADLINE, "" at the end of the pipe, None on timeout."""
+    """Read by the monotonic deadline; return "" at EOF or None on timeout."""
     while True:
         line = lines.take()
         if line is not None:
             return line
-        left = deadline - time.time()
+        left = deadline - time.monotonic()
         if left <= 0:
             return None
         r, _, _ = (_readable([lines], left), [], [])
@@ -408,7 +408,7 @@ def attempt(args, n, drop_s=None):
     host = None
     try:
         viewer_out = Lines(viewer.stdout)
-        line = readline(viewer_out, time.time() + 10)
+        line = readline(viewer_out, time.monotonic() + 10)
         try:
             viewer_key = json.loads(line)["key"]
         except (ValueError, KeyError, TypeError):
@@ -426,11 +426,11 @@ def attempt(args, n, drop_s=None):
                                      "viewer": {"user": "viewer", "install": "bench"}}) + "\n")
         host.stdin.flush()
         host_key, cands = None, []
-        dl = time.time() + 10
+        dl = time.monotonic() + 10
         while True:
             # Once the key and a candidate are in, wait only briefly for more: serve with
             # no STUN prints no candidates_done, and the handshake clock is already running.
-            line = readline(host_out, min(dl, time.time() + 0.2) if host_key and cands else dl)
+            line = readline(host_out, min(dl, time.monotonic() + 0.2) if host_key and cands else dl)
             if not line:
                 break
             msg = json.loads(line)
@@ -443,7 +443,7 @@ def attempt(args, n, drop_s=None):
         # Only the veth's own candidate: what a LAN pair or a punched path gives.
         rec["host_candidates"] = cands
         cands = [c for c in cands if HOST_IP in c or args.one_ns] or cands
-        t0 = time.time()
+        t0 = time.monotonic()
         viewer.stdin.write(json.dumps({"session": session, "peer_key": host_key, "stun": [],
                                        "candidates": cands}) + "\n")
         viewer.stdin.flush()
@@ -453,17 +453,17 @@ def attempt(args, n, drop_s=None):
         drop_restored = drop_s is None
         streams = {host_out: "host", viewer_out: "viewer"}
         deadline = t0 + args.timeout
-        while streams and time.time() < deadline:
-            if not blip_done and "connect_ms" in rec and time.time() - t0 >= args.blip_at:
+        while streams and time.monotonic() < deadline:
+            if not blip_done and "connect_ms" in rec and time.monotonic() - t0 >= args.blip_at:
                 netem(args.rtt, 100)
-                blip_until = time.time() + drop_s
+                blip_until = time.monotonic() + drop_s
                 blip_done = True
                 rec["blip_s"] = drop_s
-            if switch and switch_ns is None and "connect_ms" in rec and time.time() - t0 >= (args.blip_at or 0):
+            if switch and switch_ns is None and "connect_ms" in rec and time.monotonic() - t0 >= (args.blip_at or 0):
                 move_viewer(SWITCH_IP, VIEW_IP)
                 switch_ns = time.monotonic_ns()
-                rec["switch_at_ms"] = round((time.time() - t0) * 1000, 1)
-            if blip_until and time.time() >= blip_until:
+                rec["switch_at_ms"] = round((time.monotonic() - t0) * 1000, 1)
+            if blip_until and time.monotonic() >= blip_until:
                 netem(args.rtt, args.loss)
                 blip_until = None
                 drop_restored = True
@@ -489,7 +489,7 @@ def attempt(args, n, drop_s=None):
                     host.stdin.write(json.dumps(msg) + "\n")
                     host.stdin.flush()
                 elif who == "host" and msg.get("connected"):
-                    rec["connect_ms"] = round((time.time() - t0) * 1000, 1)
+                    rec["connect_ms"] = round((time.monotonic() - t0) * 1000, 1)
                 elif who == "host" and "path" in msg:
                     rec.setdefault("paths", []).append(msg["path"])
                 elif who == "host" and "ended" in msg:
