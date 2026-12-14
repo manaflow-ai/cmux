@@ -20,16 +20,17 @@
       },
       "record": true
     },
-    {"title": "Closed edited-files pill", "shot": "closed", "wait": 0.5},
+    {"title": "Closed edited-files pill", "shot": "closed"},
+    {"title": "Settle the closed edited-files pill", "wait": 0.5},
     {
       "title": "Open the edited-files pill",
       "click": {
         "element": {"role": "AXButton", "label": "Show files"},
         "press": true
       },
-      "record": true,
-      "wait": 1
+      "record": true
     },
+    {"title": "Settle the open edited-files pill", "wait": 1},
     {
       "title": "Confirm the open edited-files control",
       "look": {
@@ -38,16 +39,17 @@
       },
       "record": true
     },
-    {"title": "Open edited-files pill", "shot": "open", "wait": 0.5},
+    {"title": "Open edited-files pill", "shot": "open"},
+    {"title": "Settle the open edited-files shot", "wait": 0.5},
     {
       "title": "Close the edited-files pill",
       "click": {
         "element": {"role": "AXButton", "label": "Hide changes"},
         "press": true
       },
-      "record": true,
-      "wait": 1
+      "record": true
     },
+    {"title": "Settle the first closed state", "wait": 1},
     {
       "title": "Confirm the first closed state",
       "look": {
@@ -56,16 +58,17 @@
       },
       "record": true
     },
-    {"title": "Closed after first cycle", "shot": "closed-again", "wait": 0.5},
+    {"title": "Closed after first cycle", "shot": "closed-again"},
+    {"title": "Settle the first closed shot", "wait": 0.5},
     {
       "title": "Reopen the edited-files pill",
       "click": {
         "element": {"role": "AXButton", "label": "Show files"},
         "press": true
       },
-      "record": true,
-      "wait": 1
+      "record": true
     },
+    {"title": "Settle the reopened edited-files pill", "wait": 1},
     {
       "title": "Confirm the reopened state",
       "look": {
@@ -74,16 +77,17 @@
       },
       "record": true
     },
-    {"title": "Reopened edited-files pill", "shot": "reopened", "wait": 0.5},
+    {"title": "Reopened edited-files pill", "shot": "reopened"},
+    {"title": "Settle the reopened shot", "wait": 0.5},
     {
       "title": "Close the edited-files pill again",
       "click": {
         "element": {"role": "AXButton", "label": "Hide changes"},
         "press": true
       },
-      "record": true,
-      "wait": 1
+      "record": true
     },
+    {"title": "Settle the final closed state", "wait": 1},
     {
       "title": "Confirm the final closed state",
       "look": {
@@ -92,6 +96,7 @@
       },
       "record": true
     },
-    {"title": "Closed after second cycle", "shot": "final-closed", "wait": 0.5}
+    {"title": "Closed after second cycle", "shot": "final-closed"},
+    {"title": "Settle the final closed shot", "wait": 0.5}
   ]
 }
