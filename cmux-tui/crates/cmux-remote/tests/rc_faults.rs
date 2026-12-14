@@ -85,6 +85,7 @@ fn claims(permission: RelayPermission, issued: u64, expires: u64) -> RelayTicket
         expires_at_unix: expires,
         grant: None,
         region: None,
+        home: None,
     }
 }
 

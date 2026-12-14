@@ -16,11 +16,10 @@ type Links = {
   generated: (page: NextDocPage) => string;
 };
 
-const localTableCommand: Record<NonNullable<NextDocPage["generated"]>, string> = {
+const localTableCommand: Record<Exclude<NonNullable<NextDocPage["generated"]>, "settings">, string> = {
   cli: "`cmux --help`, `cmux <scope> --help` and `cmux action list`",
   palette: "`cmux action list`",
   shortcuts: "`cmux keybinding list`",
-  settings: "`cmux settings get`",
 };
 
 function pageMarkdown(page: NextDocPage, links: Links): string {
@@ -55,7 +54,9 @@ function siteLinks(origin: string): Links {
 const localLinks: Links = {
   self: () => null,
   page: (slug) => `${slug}.md`,
-  generated: (page) => `The full table is generated from the app's own catalog. In a cmux terminal, ${localTableCommand[page.generated!]} print it.`,
+  generated: (page) => page.generated === "settings"
+    ? "Run `cmux settings list` to read effective values and defaults from the running session, or `cmux settings list --keys` to enumerate the installed build's setting keys without an app connection. `cmux settings schema` prints the JSON Schema without an app connection."
+    : `The full table is generated from the app's own catalog. In a cmux terminal, ${localTableCommand[page.generated!]} print it.`,
 };
 
 const fullHeader = (lead: string) => ["# cmux NEXT documentation", "", `> ${lead}`].join("\n");
