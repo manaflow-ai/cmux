@@ -5391,9 +5391,12 @@
   color: var(--danger);
 }
 
-/* ── Sidebar > Workspaces live row preview + compact field chips ───────────── */
+/* Sidebar > Workspaces: faithful ~240px cmux sidebar rail preview paired side-by-side with compact native switches. */
 :root[data-settings-look="refined"] .settings .ws-preview-row {
+  display: flex;
+  flex-direction: column;
   gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-head {
@@ -5402,46 +5405,69 @@
   gap: var(--grid-half-step);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-stage {
-  display: flex;
-  padding: var(--ds-space-3);
-  border-radius: var(--ds-radius-lg);
-  border: 1px solid var(--look-line);
-  background: color-mix(in srgb, var(--polish-ink) 2.5%, var(--polish-base));
-}
-
-:root[data-settings-look="refined"] .settings .ws-preview-card {
-  position: relative;
-  inline-size: min(320px, 100%);
+:root[data-settings-look="refined"] .settings .ws-preview-split {
   display: flex;
   align-items: stretch;
+  gap: var(--ds-space-4);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-rail-frame {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-rail-header {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-regular);
+  color: var(--polish-placeholder);
+}
+
+/* Faithful cmux sidebar workspace row: fills, no borders. */
+:root[data-settings-look="refined"] .settings .ws-preview-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  padding: var(--ds-space-2);
   border-radius: var(--ds-radius-md);
-  border: 1px solid color-mix(in srgb, var(--polish-ink) 12%, transparent);
-  background: color-mix(in srgb, var(--polish-ink) 4%, transparent);
+  background: transparent;
   overflow: hidden;
-  transition:
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="glass"] {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 20%, transparent),
-    color-mix(in srgb, var(--polish-ink) 3%, transparent)
-  );
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-active] {
+  background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="fill"] {
-  background: color-mix(in srgb, var(--accent) 26%, var(--polish-base));
-  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-active][data-color-style="glass"] {
+  background: color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, var(--polish-ink) 5%, transparent));
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-active][data-color-style="leftRail"] {
+  background: color-mix(in srgb, var(--accent) 9%, color-mix(in srgb, var(--polish-ink) 5%, transparent));
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-active][data-color-style="fill"] {
+  background: color-mix(in srgb, var(--accent) 18%, var(--polish-base));
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-sibling {
+  opacity: 0.62;
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-rail {
   display: none;
-  flex: none;
+  position: absolute;
+  inset-block: var(--ds-space-1);
+  inset-inline-start: 0;
   inline-size: 3px;
+  border-radius: 999px;
   background: var(--accent);
 }
 
@@ -5450,12 +5476,11 @@
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-content {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-1);
-  padding: var(--ds-space-2) var(--ds-space-3);
+  gap: var(--grid-half-step);
+  min-width: 0;
+  flex: 1;
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-top {
@@ -5467,142 +5492,153 @@
 
 :root[data-settings-look="refined"] .settings .ws-preview-dot {
   display: none;
-  flex: none;
   inline-size: 8px;
   block-size: 8px;
   border-radius: 999px;
+  flex-shrink: 0;
   background: var(--accent);
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="dot"] .ws-preview-dot {
-  display: block;
+  display: inline-block;
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-name {
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
-  font-weight: var(--weight-emphasis);
+  font-weight: var(--weight-regular);
   color: var(--polish-ink);
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="large"] .ws-preview-name,
-:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="larger"] .ws-preview-name {
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="compact"] .ws-preview-name {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="large"] .ws-preview-name {
   font-size: var(--text-title);
   line-height: var(--text-title--line-height);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-badge {
-  flex: none;
+:root[data-settings-look="refined"] .settings .ws-preview-trailing {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
-  padding: 0 var(--ds-space-2);
-  height: 20px;
-  border-radius: 999px;
+  gap: var(--ds-space-2);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
   color: var(--polish-muted);
-  background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-status {
-  color: var(--polish-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-status-dot {
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 999px;
-  background: var(--accent);
+:root[data-settings-look="refined"] .settings .ws-preview-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-meta {
+:root[data-settings-look="refined"] .settings .ws-preview-line {
   display: flex;
   align-items: center;
   gap: var(--ds-space-1);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
-  color: var(--polish-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--polish-placeholder);
+  min-width: 0;
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-sep {
-  opacity: 0.6;
+:root[data-settings-look="refined"] .settings .ws-preview-line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 :root[data-settings-look="refined"] .settings .ws-preview-notif {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  color: var(--polish-ink);
-  opacity: 0.82;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--polish-muted);
 }
 
-:root[data-settings-look="refined"] .settings .ws-preview-chips {
+:root[data-settings-look="refined"] .settings .ws-glyph {
+  flex-shrink: 0;
+}
+
+/* Right column: compact native cmux switch rows */
+:root[data-settings-look="refined"] .settings .ws-field-list {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-2);
+  flex-direction: column;
+  justify-content: center;
 }
 
-:root[data-settings-look="refined"] .settings .ws-field-chip {
+:root[data-settings-look="refined"] .settings .ws-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-control-row);
+  padding: var(--ds-space-2) 0;
+  border-bottom: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-row:last-child {
+  border-bottom: 0;
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-label {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-2);
-  height: 28px;
-  padding: 0 var(--ds-space-3);
-  border-radius: 999px;
-  border: 1px solid var(--look-control-line);
-  background: var(--look-control-fill);
-  color: var(--polish-muted);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--polish-placeholder);
+  transition: color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-row[data-on] .ws-field-icon {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-name {
   font-size: var(--text-detail);
   line-height: var(--text-detail--line-height);
-  font-weight: var(--weight-regular);
-  user-select: none;
-  transition:
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    color var(--cmux-motion-micro) var(--cmux-ease-out),
-    transform var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  :root[data-settings-look="refined"] .settings .ws-field-chip:hover:not(:disabled) {
-    background: var(--look-control-fill-hover);
-    color: var(--polish-ink);
-  }
-}
-
-:root[data-settings-look="refined"] .settings .ws-field-chip:active:not(:disabled) {
-  /* pressed-state: tactile toggle chip press feedback */
-  transform: scale(0.97);
-}
-
-:root[data-settings-look="refined"] .settings .ws-field-chip[data-on] {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--look-control-line));
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--polish-ink);
-  font-weight: var(--weight-emphasis);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-:root[data-settings-look="refined"] .settings .ws-field-chip-check {
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 999px;
-  border: 1.5px solid color-mix(in srgb, var(--polish-ink) 32%, transparent);
-  background: transparent;
-  transition:
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
-}
+@media (max-width: 640px) {
+  :root[data-settings-look="refined"] .settings .ws-preview-split {
+    flex-direction: column;
+  }
 
-:root[data-settings-look="refined"] .settings .ws-field-chip[data-on] .ws-field-chip-check {
-  border-color: var(--accent);
-  background: var(--accent);
+  :root[data-settings-look="refined"] .settings .ws-preview-rail-frame {
+    flex: 1 1 auto;
+  }
 }

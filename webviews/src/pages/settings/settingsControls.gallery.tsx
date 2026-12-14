@@ -39,7 +39,7 @@ export default settingsPageEntry({
     workspacePreview: {
       section: "sidebar",
       focus: "sidebar.workspaceRow.branch",
-      note: "Live miniature workspace row preview and compact metadata toggle chips.",
+      note: "Faithful cmux sidebar workspace row preview paired side-by-side with native metadata switches.",
     },
   },
 });

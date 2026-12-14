@@ -205,12 +205,12 @@ describe("editors", () => {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
           continue;
         }
-        // Sidebar > Workspaces draws its five metadata toggles as interactive chips inside WorkspaceRowPreview.
+        // Sidebar > Workspaces renders its five metadata switches beside the live preview in WorkspaceRowPreview.
         if (category.id === "sidebar" && WORKSPACE_ROW_FIELD_SET.has(row.key)) {
-          const chip = page.container.querySelector(
-            `[data-workspace-row-preview] [data-row-key="${row.key}"][role="switch"]`,
+          const toggle = page.container.querySelector(
+            `[data-workspace-row-preview] [data-row-key="${row.key}"] [role="switch"]`,
           );
-          if (!chip) failures.push(`${row.key}: missing workspace row preview chip`);
+          if (!toggle) failures.push(`${row.key}: missing workspace row preview switch`);
           continue;
         }
         const element = page.container.querySelector(`[data-row-key="${row.key}"] .row-control`);
