@@ -809,13 +809,16 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
         # publisher steps with the same name so neither host's work disappears.
         signer = next_signer if split_publish or next_build else None
         step_jobs = [(next_signer, "")] if not split_publish else [(next_signer, ""), (pub, "publish / ")]
+        # Builder details need stable keys independent of signer/publisher step names.
+        if next_build:
+            step_jobs.append((next_build, "build / "))
         for job, prefix in step_jobs:
             for step in (job or {}).get("steps") or []:
                 wall = span(step) if step.get("conclusion") != "skipped" else None
                 if wall is not None and wall >= STEP_FLOOR_MIN and step.get("name") not in (BUILD_STEP, NOTARIZE_STEP):
                     name = (step.get("name") or "?")[:60]
                     key = f"step:{name}"
-                    if prefix and key in stages:
+                    if prefix and (prefix == "build / " or key in stages):
                         key = f"step:{(prefix + name)[:60]}"
                     stages.setdefault(key, wall)
     # Both runs have jobs of one name (build-nightly-app), and a matrix repeats one in a run: the push run's first keeps

@@ -74,6 +74,39 @@ class SplitNightlySpeed(unittest.TestCase):
         self.assertEqual(row["stages"]["step:Set up runner"], 1)
         self.assertEqual(row["stages"]["step:publish / Set up runner"], 1)
 
+    def test_builder_step_timings_are_separate_from_signer_and_publisher(self):
+        row = record([
+            job("nightly-next-build", 4, 24, "compile-host",
+                [step("Set up runner", 4, 6), step(ns.BUILD_STEP, 6, 16),
+                 step("Upload the prebuilt app", 17, 21),
+                 step("Upload the prebuilt app (retry)", 21, 21, "skipped")]),
+            job("nightly-next-one", 26, 33, "sign-host",
+                [step("Set up runner", 26, 27), step(ns.NOTARIZE_STEP, 28, 32)]),
+            job("nightly-next-one-publish", 35, 41, "publish-host",
+                [step("Set up runner", 35, 36), *publish_steps(37, 39)]),
+        ])
+        self.phases(row, {"b_pre_build": 3, "c_build": 20, "f_pre_sign": 2,
+                          "g_sign": 7, "h_verify": 2, "i_publish": 4,
+                          "c1_compile": 10, "g1_notarize": 4})
+        stages = row["stages"]
+        self.assertEqual(stages["step:build / Set up runner"], 2)
+        self.assertEqual(stages["step:Set up runner"], 1)
+        self.assertEqual(stages["step:publish / Set up runner"], 1)
+        self.assertEqual(stages["step:build / Upload the prebuilt app"], 4)
+        self.assertNotIn("step:build / Upload the prebuilt app (retry)", stages)
+        self.assertNotIn("step:build / " + ns.BUILD_STEP, stages)
+
+    def test_failed_builder_step_remains_visible_on_signer_fallback(self):
+        row = record([
+            job("nightly-next-build", 4, 14, "compile-host",
+                [step("Upload the prebuilt app", 6, 12, "failure")], conclusion="failure"),
+            job("nightly-next-one", 16, 39, "sign-host",
+                [step(ns.BUILD_STEP, 17, 27), *publish_steps(35, 37)]),
+        ])
+        self.assertEqual(row["stages"]["step:build / Upload the prebuilt app"], 6)
+        self.assertEqual(row["stages"]["c1_compile"], 10)
+        self.assertEqual(row["runners"]["build"], "sign-host")
+
     def test_skipped_external_job_preserves_single_job_timing(self):
         row = record([
             job("nightly-next-build", 4, 4, "unused", conclusion="skipped"),
