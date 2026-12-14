@@ -3,12 +3,17 @@
 import json
 import os
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from . import runner
+if __package__:
+    from . import runner
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import runner
 
 
 class TrialCleanupTests(unittest.TestCase):
