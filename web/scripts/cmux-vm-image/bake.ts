@@ -263,6 +263,15 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
   ].join("\n");
   return `${cmuxTuiLayoutSelector()} && { ${script}\n} 2>&1`;
 }
+/**
+ * Right after clean: remove the bake's own scratch, then fail on anything left under /tmp or /var/tmp, naming it and
+ * its writer (tmpWritersCommand). The verdict and the names come from one read of the directories: roll 49071227164
+ * listed them with one find and tested a second, so a file that appeared between the two failed the step with no
+ * name at all. `dirs` and `scratch` are for tests.
+ */
+export function tmpEmptyCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"], scratch: readonly string[] = ["/tmp/cmux-out", "/tmp/cmux-out-syft", "/root/.cache"]): string {
+  return `${scratch.length ? `rm -rf ${scratch.map(sq).join(" ")} 2>&1 && ` : ""}${tmpWritersCommand(dirs)}`;
+}
 // The gh shim (github-auth.ts) comes first so plain `gh` gets a repo-scoped token.
 const STORE_PATH = `${GITHUB_SHIM_DIR}:${CURRENT_BIN}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
@@ -978,6 +987,7 @@ async function configureSystem(ctx: Ctx): Promise<void> {
   ].join(" && "));
   await writeGuestFile(vm, DNS_CHECK_PATH, dnsCheckScript(), 0o755);
   await writeGuestFile(vm, DNS_SCOPE_PATH, dnsScopeScript(), 0o755);
+  await L.step(vm, "resolver-dirs", "install -d -m 0755 /etc/systemd/system/systemd-resolved.service.d /etc/systemd/resolved.conf.d && echo ok");
   for (const [unitPath, text] of Object.entries(dnsScopeUnits())) await writeGuestFile(vm, unitPath, text, 0o644);
   ctx.result.resolver = (await L.step(vm, "resolver", resolverBakeCommand(), 120_000)).trim();
   // The fleet's network baseline (net-baseline.ts): IPv6 first, BBR where the kernel has it, the first SYN resent after 200 ms.
@@ -1428,7 +1438,7 @@ async function finalizeAndCollect(ctx: Ctx): Promise<void> {
   result.npmCacheMb = Number((await L.step(vm, "npm-cache-size", npmCacheSizeCommand())).trim());
   // The SBOM and file manifest: here, or after the snapshot on the same builder (--defer-inventory).
   if (!options.deferInventory) await collectInventory(vm, L, options, lock, result, name);
-  await L.step(vm, "tmp-empty", `rm -rf /tmp/cmux-out /tmp/cmux-out-syft /root/.cache && ${TMP_LEFTOVERS} | head -5; test -z "$(${TMP_LEFTOVERS})"`);
+  await L.step(vm, "tmp-empty", tmpEmptyCommand());
   result.dfAfterClean = (await L.step(vm, "df-after-clean", "df -B1 --output=used,iused / | tail -1")).trim();
   await recordDisk(ctx);
   result.fstrim = (await L.step(vm, "fstrim", "fstrim -v / 2>&1 || true")).trim();

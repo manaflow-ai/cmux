@@ -10,7 +10,9 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::all)]
 
+// build.rs uses every item of this file; the tests here use some of them.
 #[cfg(test)]
+#[allow(dead_code)]
 #[path = "../build_support.rs"]
 mod build_support;
 

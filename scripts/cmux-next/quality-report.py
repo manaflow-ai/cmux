@@ -25,7 +25,7 @@ So the nightly tracks three numbers over time, each from the source that already
                             (error-without-next-step, raw-error-code, dead-button, permanent-spinner, layout-break, ...).
                             A result older than JOURNEY_MAX_AGE_H is stale and not counted. HQ docs/qa/first-user-journey.md.
   nightly_speed             Leo, 2026-11-12: "we need to start freaking enforcing, like, the speed". Over the window:
-                            nightlies published, merge to feed p50 and p95 against SPEED_BUDGET_MIN (30), how many
+                            nightlies published, merge to feed p50 and p95 against SPEED_BUDGET_MIN (15), how many
                             were over it, and the stage with the largest p50. From the history that
                             scripts/ci/nightly_speed.py keeps in the cmuxterm-hq issue SPEED_TITLE (GH_TOKEN with
                             issues read on cmuxterm-hq).
@@ -108,7 +108,7 @@ SPEED_MARK = "<!-- cmux-next-nightly-speed -->"
 SPEED_HISTORY_RE = re.compile(r"<!-- nightly-speed-history: (\{.*?\}) -->", re.S)
 SPEED_HISTORY_Z_RE = re.compile(r"<!-- nightly-speed-history-z: (.*?) -->", re.S)
 SPEED_INFLATE_CAP = 4_000_000
-SPEED_BUDGET_MIN = 30.0
+SPEED_BUDGET_MIN = 15.0
 GOD_SMALL_LIMIT = 1.2
 V2_HOME_ERROR_MAX = 300  # characters of the gate home's error line kept in the report
 V2_HOME_UNFINISHED = -1  # the exit the workflow pre-writes, so a home killed by its timeout reads as unfinished

@@ -166,6 +166,9 @@ public final class AgentChatSurface {
     }
     @ObservationIgnored private var storedFollowing = true
     var showJump = false
+    /// Jump to top was asked and holds for the chat's first page (`ChatTranscriptController.holdForTop`):
+    /// the jump circle shows the wait.
+    var topHolds = false
     var diffRoute: DiffRoute?
     /// Subagents, a subagent, checkpoints or the handoff, pushed over the chat.
     public var parityRoute: AgentParityRoute?
@@ -413,6 +416,11 @@ public final class AgentChatSurface {
     /// Whether the chat has agent edits to open.
     public static func hasAgentEdits(_ store: AgentChatStore) -> Bool {
         store.hasAgentEdits
+    }
+
+    /// The jump circle was tapped while a jump to the top holds for the chat's first page: the hold ends.
+    func cancelTopHold() {
+        scroller?.cancelTopHold()
     }
 
     public func scrollToBottom(animated: Bool = true) {
@@ -907,7 +915,26 @@ struct AgentChatJumpButton: View {
 
     var body: some View {
         ZStack {
-            if surface.showJump {
+            if surface.topHolds {
+                // The reader asked for the chat's top and its first page is still coming: the wait shows here,
+                // where the jump's own control is, and nothing covers the rows. A tap ends the wait.
+                Button {
+                    surface.cancelTopHold()
+                } label: {
+                    // placeholder-ok: the chat's first turns are not on this phone yet; nothing stands in for them
+                    CmuxSpinner(role: .thinking)
+                        .controlSize(.small)
+                        .frame(width: metrics.smallCircle, height: metrics.smallCircle)
+                        .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
+                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
+                        .frame(width: metrics.glassButton, height: metrics.glassButton)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .accessibilityLabel("Jump to top")
+                .accessibilityValue("Loading")
+            } else if surface.showJump {
                 Button {
                     surface.scrollToBottom()
                 } label: {

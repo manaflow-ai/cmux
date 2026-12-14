@@ -1003,6 +1003,7 @@ class FeatWorkflowTests(unittest.TestCase):
     REMOVES_ONLY_JOBS = {(".github/workflows/storage-maintenance.yml", "pr-media")}
     ACTION_USE = "./.github/actions/pr-media-publish"
     NEEDED = (".github/actions/pr-media-publish", "scripts/pr-media.py", "scripts/ci/pr_media_privacy.py",
+              "scripts/ci/apt-retry.sh", "scripts/ci/timeout.sh",
               "scripts/ci/pr_media_gate.py", "scripts/ci/pr_media_ocr_tesseract.py", "scripts/ci/pr_media_ocr.swift")
     WRITERS = ("scripts/pr-media.py", "scripts/cmux-next/media/publish.py", "scripts/cmux-next/media/reel.py",
                "scripts/cmux-next/media/whats-new-gallery.py", "scripts/cmux-next/media/whats-new-clips.py")
@@ -1123,9 +1124,13 @@ class FeatWorkflowTests(unittest.TestCase):
                         self.assertEqual(retry.get("with"), first.get("with"))
                         self.assertEqual(str(retry.get("if", "")).replace(" ", ""),
                                          f"${{{{steps.{first.get('id')}.outcome=='failure'}}}}")
-                    sparse = checkouts[0].get("with", {}).get("sparse-checkout", "")
-                    for path in (*self.NEEDED, script):
-                        self.assertTrue(self.covers(sparse, path), f"{workflow} {job_id} does not check out {path}")
+                    mirrors = [step for step in steps if step.get("uses") == "./.github/actions/mirror-checkout"]
+                    for checkout in [first, *mirrors]:
+                        key = "sparse-checkout" if checkout is first else "sparse"
+                        sparse = checkout.get("with", {}).get(key, "")
+                        for path in (*self.NEEDED, script):
+                            self.assertTrue(self.covers(sparse, path),
+                                            f"{workflow} {job_id} {key} does not check out {path}")
                     commands = [str((step.get("with") or {}).get("command", "")) for step in steps
                                 if step.get("uses") == self.ACTION_USE]
                     self.assertTrue(any(self.runs_a_writer(command, script) for command in commands),

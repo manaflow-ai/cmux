@@ -13,7 +13,7 @@ import { DialogButton } from "../../ui/DialogButton";
 import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Check } from "../../agent-session/acpmux/conversation/icons";
-import { COMPUTER_USE_TILE } from "../../agent-session/acpmux/toolMentions";
+import { COMPUTER_USE_TILE } from "../../agent-session/acpmux/toolMentionTiles";
 import { OPS, type ComputerUseRow, type ComputerUseState } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { computerUseCaptureNote, computerUseLine, computerUseName, computerUseNote } from "./text";

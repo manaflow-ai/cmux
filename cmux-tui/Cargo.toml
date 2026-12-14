@@ -236,6 +236,7 @@ members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-backdrop-gen",
     "crates/cmux-action-catalog",
@@ -431,6 +432,7 @@ default-members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-action-catalog",
     "crates/cmux-host-budget",
@@ -554,6 +556,7 @@ cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }
 cmux-terminal-find = { path = "crates/cmux-terminal-find" }
+cmux-startup-timings = { path = "crates/cmux-startup-timings" }
 cmux-theme-tokens = { path = "crates/cmux-theme-tokens" }
 cmux-theme-pack = { path = "crates/cmux-theme-pack" }
 cmux-image-linear = { path = "crates/cmux-image-linear" }
@@ -793,12 +796,16 @@ terminput-crossterm = { path = "vendor/terminput-crossterm" }
 # RFC 6928's 10 segments (vendor/smoltcp/CMUX_PATCH.md).
 smoltcp = { path = "vendor/smoltcp" }
 
-# Thin LTO with one codegen unit (Leo, 2026-11-14: "yes"). Every NEXT nightly
-# waits on this build, so its time is merge-to-feed time. Built natively on one
-# fleet Mac (aarch64-apple-darwin), thin took 653 s against fat's 871 s (-25%);
-# the stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
-# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on x86_64
-# at +24% size; the package overrides below keep one unit per heavy crate.
+# Thin LTO with 16 codegen units is the release default. Every NEXT nightly
+# waits on this build, so its time is merge-to-feed time. The explicit acpmux
+# sweep fell from 867 s at one unit to 288 s at 16 units, while the runtime
+# turn overhead stayed within measurement spread; the package overrides below
+# keep one unit for crates where that tradeoff is still worthwhile.
+# Prior one-unit measurement, built natively on one fleet Mac
+# (aarch64-apple-darwin): thin took 653 s against fat's 871 s (-25%); the
+# stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
+# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on
+# x86_64 at +24% size.
 # cmux-tui-build-package.yml's `lto: fat` input means "this profile"; its
 # `lto: thin` is the machine channel's LTO-off build.
 #
@@ -817,7 +824,7 @@ smoltcp = { path = "vendor/smoltcp" }
 [profile.release]
 opt-level = "z"
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 
 # Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
 # Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
