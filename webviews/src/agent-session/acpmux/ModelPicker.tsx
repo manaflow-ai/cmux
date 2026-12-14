@@ -784,7 +784,9 @@ export function ModelPicker(given: ModelPickerProps) {
       if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
         return entry.login ?? terminalLoginFor([], catalog, id);
       if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
+      // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
       if (
+        !entry.signInRefusal &&
         !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(
           entry.unavailable,
         )

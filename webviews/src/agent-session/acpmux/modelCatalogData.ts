@@ -167,6 +167,8 @@ export type PickerHarness = {
   unavailable?: string;
   /** `unavailable` is only a failed model probe: the harness may still run. */
   probeFailed?: boolean;
+  /** `unavailable` is the agent's own sign-in (acpmux's `probeSignIn`): the picker offers its login. */
+  signInRefusal?: true;
   /** acpmux is retrying a failed model probe: unknown, so the picker says Checking…, not Unavailable. */
   checking?: true;
   defaultModel?: string;
@@ -855,6 +857,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
       (chosen === undefined || entryPickable(chosen)),
     ...(chosen?.unavailable ? { unavailable: chosen.unavailable } : {}),
     ...(chosen?.probeFailed ? { probeFailed: true } : {}),
+    ...(chosen?.unavailable && chosen.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(chosen?.checking ? { checking: true as const } : {}),
     ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
@@ -941,6 +944,7 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     pickable: entryPickable(entry),
     ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
     ...(entry.probeFailed ? { probeFailed: true } : {}),
+    ...(entry.unavailable && entry.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(entry.checking ? { checking: true as const } : {}),
     ...(kin ? { kin: kin.id } : {}),
     topModels: menuModels(entry.topModels, live, offered, reported, join),
