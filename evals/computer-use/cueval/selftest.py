@@ -386,6 +386,37 @@ def main(out_dir: str | None = None) -> int:
         text = f.read()
     expect("Wilson" in text and "Tool tier" in text and "<script" not in text, f"report rendered: {page}")
 
+    # Agent-run filters apply equally to text and HTML; unrelated tool-tier
+    # results and historical rows must not enter the selected report.
+    scoped = os.path.join(out, "report-scoped")
+    os.makedirs(scoped)
+    selected_row = dict(rows[0], run_id="selected-run", task="selected-fixture", success=True)
+    other_row = dict(rows[0], run_id="other-run", task="other-fixture", success=False)
+    legacy_row = dict(other_row, task="legacy-fixture")
+    legacy_row.pop("run_id", None)
+    with open(os.path.join(scoped, "results.jsonl"), "w") as f:
+        for record in (selected_row, other_row, legacy_row):
+            f.write(json.dumps(record) + "\n")
+    with open(os.path.join(scoped, "tool-tier.jsonl"), "w") as f:
+        f.write(json.dumps({"arm": "fake", "case": "unscoped-tool-case", "ok": True, "detail": "fixture"}) + "\n")
+    with open(report.render(scoped)) as f:
+        unfiltered = f.read()
+    expect(all(name in unfiltered for name in ("selected-fixture", "other-fixture", "legacy-fixture", "unscoped-tool-case")),
+           "unfiltered HTML retains all runs and tool cases")
+    with open(report.render(scoped, run_ids=["selected-run"])) as f:
+        filtered = f.read()
+    summary = report.text_summary(scoped, ["selected-run"])
+    expect("selected-fixture" in filtered and "selected-fixture" in summary
+           and all(name not in filtered and name not in summary
+                   for name in ("other-fixture", "legacy-fixture", "unscoped-tool-case"))
+           and "Tool tier omitted" in filtered,
+           "selected run HTML and text exclude unrelated history and unscoped tool cases")
+    with open(report.render(scoped, run_ids=["missing-run"])) as f:
+        empty = f.read()
+    expect("No agent results for the selected run IDs." in empty and "unscoped-tool-case" not in empty
+           and report.text_summary(scoped, ["missing-run"]) == "no agent results",
+           "missing run selection cannot fall back to unrelated results")
+
     print(f"\nself-test: {'PASS' if not fails else 'FAIL'} ({len(fails)} failure(s)); output in {out}")
     return 1 if fails else 0
 
