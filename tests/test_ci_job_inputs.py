@@ -206,6 +206,27 @@ class JobInputsTest(unittest.TestCase):
         self.assertEqual(totals["narrow"], 6)
         self.assertEqual(totals["by_source"]["undeclared"], 0)
 
+    def test_report_explain_shows_dependencies_and_always_reason(self):
+        self.quiet(job_inputs.fix, self.root, files=self.files())
+        code, out, err = self.quiet(job_inputs.main, [
+            "--root", str(self.root), "report", "--json", "--explain",
+        ])
+        self.assertEqual((code, err), (0, ""))
+        rows = {r["job"]: r for r in json.loads(out)["jobs"]}
+        self.assertEqual(rows["routed"]["needs"], ["fast-check-route"])
+        self.assertEqual(rows["size-budget"]["needs"], ["route"])
+        self.assertEqual(rows["loose"]["needs"], [])
+        self.assertEqual(rows["loose"]["always_reason"], job_inputs.UNDECLARED_WHY)
+        self.assertIn("scripts/check.py", rows["loose"]["suggested_inputs"])
+        self.assertNotIn("always_reason", rows["routed"])
+        self.assertNotIn("push-only", rows)
+        _, default_out, _ = self.quiet(job_inputs.report, self.root, True)
+        self.assertNotIn("needs", json.loads(default_out)["jobs"][0])
+        _, human_out, _ = self.quiet(job_inputs.report, self.root, False, True)
+        self.assertIn("needs: fast-check-route", human_out)
+        self.assertIn(job_inputs.UNDECLARED_WHY, human_out)
+        self.assertIn("scripts/check.py", human_out)
+
     def test_a_job_for_another_event_is_not_listed(self):
         self.assertNotIn("guards.yml:push-only", self.sources())
         self.assertTrue(job_inputs.runs_on_pull_requests({"if": "github.event_name == 'push' || inputs.force"}))
