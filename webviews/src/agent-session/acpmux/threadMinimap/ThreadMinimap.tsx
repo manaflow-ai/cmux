@@ -804,10 +804,12 @@ function ThreadMinimapView({
   useEffect(() => {
     const node = scroller.current;
     if (!node) return;
+    let capturedTop: number | undefined;
     const place = () => {
       frame = undefined;
       const { turns: all, tops, total, viewportHeight: height, onScreen: drawn, sessionId: session } = live.current;
-      const top = layoutScrollTop(node);
+      const top = capturedTop !== undefined ? capturedTop : layoutScrollTop(node);
+      capturedTop = undefined;
       domTop.current = { sessionId: session, top };
       restoring.current = undefined;
       if (!live.current.shown) return;
@@ -825,17 +827,19 @@ function ThreadMinimapView({
       // frame paints. Only a scroll that moves the band renders.
       if (!sameBand(next, drawn)) flushSync(() => setBandMoves((count) => count + 1));
     };
-    // One read per frame, in the frame's callbacks, not per scroll event: a trackpad sends several a
-    // frame, and each offset read laid the transcript out again (Leo,
-    // 2026-11-11: "scrolling up is slow and it layout shift and everythng lag"). Asked in the event,
-    // this callback precedes the transcript's own (scrollPacer.ts), so the band draws before that
-    // frame's rows mount. A motion's frame callback has already run: it places at once.
+    // Capture scrollTop once per frame on the capture-phase scroll event (before bubble-phase
+    // virtualizer commits mount new rows and dirty layout), then update the band in rAF without
+    // forcing a synchronous layout read inside the animation frame callback.
     let frame: number | undefined;
     const scrolled = () => {
-      if (frame === undefined) frame = requestAnimationFrame(place);
+      if (frame === undefined) {
+        capturedTop = layoutScrollTop(node);
+        frame = requestAnimationFrame(place);
+      }
     };
     const moved = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
+      capturedTop = undefined;
       place();
     };
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
