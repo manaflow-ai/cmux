@@ -56,7 +56,10 @@ def run_step(**stub: str) -> tuple[int, str, str, str]:
         out = Path(tmp) / "output"
         summary = Path(tmp) / "summary"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NIGHTLY_", "CMUX_TUI_TREE", "STUB_"))}
-        env.update(TIP_SHA=tip, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary), GH_TOKEN="", **stub)
+        event = Path(tmp) / "event.json"
+        event.write_text('{"inputs": {"rc_dry": "%s"}}' % stub.pop("RC_DRY", ""))
+        env.update(TIP_SHA=tip, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary), GH_TOKEN="",
+                   GITHUB_EVENT_PATH=str(event), GITHUB_REF=stub.pop("GITHUB_REF", "refs/heads/feat-cmux-next"), **stub)
         result = subprocess.run(["bash", "scripts/ci/nightly-steps/resolve-tree-pending.sh"], cwd=repo, env=env,
                                 capture_output=True, text=True, timeout=120)
         return result.returncode, result.stdout + result.stderr, out.read_text() if out.exists() else "", tip
@@ -85,6 +88,22 @@ def test_a_tip_whose_publisher_ended_or_is_stuck_still_builds() -> None:
 
 def test_an_unreadable_tree_still_builds_the_tip() -> None:
     assert_tip_pending(STUB_VERIFY="3")
+
+
+def test_rc_dry_run_tip_without_universal_tree_goes_to_the_resolver_run_49204665898() -> None:
+    """2026-12-14, run 49204665898: rc-intel-dry-run.yml dispatched nightly rc_dry=intel on feat-cmux-next after the
+    dry run's cmux-tui build published e7da60418894's universal tree; the tip was d02f643bb7b1 by then, its tree
+    arm64-only. It pended, the in-run tree (arm64 only) could not help, the bundle step took e7da6041's tree after
+    3855 s, and all six prepare jobs refused it. A dry run's unpublished tip now goes to the resolver, which builds
+    the newest commit with a universal tree, with that tree."""
+    for stub in ({"RC_DRY": "intel", "TRACK": "rc"}, {"RC_DRY": "intel", "TRACK": "rc", "STUB_VERIFY": "3"},
+                 {"GITHUB_REF": "refs/heads/rc-dry/x", "TRACK": "rc"}):
+        rc, log, output, _ = run_step(**stub)
+        assert rc == 0, log
+        assert output.splitlines() == ["tree_pending=false"], (stub, output)
+    # A real RC (rc/**) waits for its push run's universal tree of the tip, and a lane nightly stays pending.
+    assert_tip_pending(TRACK="rc", GITHUB_REF="refs/heads/rc/1.2")
+    assert_tip_pending(RC_DRY="intel")
 
 
 def test_a_published_tip_goes_to_the_resolver() -> None:

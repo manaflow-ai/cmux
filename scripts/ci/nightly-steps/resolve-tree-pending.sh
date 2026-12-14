@@ -10,7 +10,7 @@
 # by then, else the client set this run built from the tip beside the compile (build-cmux-tui-client.sh,
 # started by app-prefetch-pending-cmux-tui.sh). Nothing here picks an older commit or an older tree: the
 # NIGHTLY_TREE_MATCH older-commit pick, the "nothing will publish it" resolver hand-off and the older-tree
-# fallback search are gone (fallback= is always empty).
+# fallback search are gone (fallback= is always empty). One exception, an RC dry run, is below.
 # Env: TIP_SHA. Writes tree_pending=, and when true key=, source_commit= (the tip), candidates= (the tip
 # and its first-parent ancestors with the same key, oldest first, within the last 40: the commits whose
 # manifest await-tree-client.sh may install) and fallback= (empty).
@@ -30,6 +30,19 @@ if (( rc == 0 )); then
 fi
 why="is not published yet"
 (( rc == 1 )) || why="could not be read (verify-key exit $rc)"
+# An RC dry run (nightly.yml rc_dry=intel, or an rc-dry/ ref) needs a universal tree, and nothing builds the tip's:
+# the in-run tree is arm64 only (app-prefetch-pending-cmux-tui.sh) and only the dry run's own cmux-tui artifacts
+# dispatch builds an x86_64 slice, for the commit it ran on. rc-intel-dry-run.yml dispatches nightly on the branch,
+# whose tip can be past that commit by then. Run 49204665898 (2026-12-14): the tip d02f643bb7b1 pended, the bundle
+# step waited 3855 s, took e7da60418894's universal tree, and all six prepare jobs refused it (NIGHTLY_TREE_MATCH).
+# So a dry run is not pending: the resolver step builds the newest commit with a universal tree, with that tree.
+if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]] && { [[ "${GITHUB_REF:-}" == refs/heads/rc-dry/* ]] ||
+    { [[ -f "${GITHUB_EVENT_PATH:-}" ]] && python3 -c 'import json, sys
+sys.exit((json.load(open(sys.argv[1])).get("inputs") or {}).get("rc_dry") != "intel")' "$GITHUB_EVENT_PATH"; }; }; then
+  echo "tree_pending=false" >> "$GITHUB_OUTPUT"
+  echo "::notice title=cmux-tui tree::tree $key of the tip $why and an RC dry run cannot build its x86_64 slice in run; the resolver builds the newest commit with a universal tree"
+  exit 0
+fi
 candidates=()
 while read -r commit; do
   [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$commit" 2>/dev/null)" == "$key" ]] || break
