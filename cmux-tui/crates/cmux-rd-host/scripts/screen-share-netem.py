@@ -354,6 +354,11 @@ def stage_table(rows):
     return "\n".join(lines)
 
 
+def retain_latency_evidence(rec, report):
+    rec["g2g_ms"] = report.get("g2g_ms")
+    rec["lost"] = report.get("lost")
+
+
 def attempt(args, n, drop_s=None):
     """One fresh session. DROP_S is the row: None (baseline), a full-drop duration, or SWITCH."""
     switch = drop_s == SWITCH
@@ -468,8 +473,7 @@ def attempt(args, n, drop_s=None):
         rep = rec.get("report")
         if rep:
             rec["first_frame_ms"] = rep.get("first_frame_ms")
-            rec["g2g_ms"] = rep.get("g2g_ms")
-            rec["lost"] = rep.get("lost")
+            retain_latency_evidence(rec, rep)
             rec["stalls_ms"] = rep.get("stalls_ms")
             if switch:
                 rec["recovered_after_drop"] = recovered_after_switch(
