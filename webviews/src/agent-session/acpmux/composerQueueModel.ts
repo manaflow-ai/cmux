@@ -22,7 +22,7 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
       : withoutSkillDollars(prompt, skills);
     if (!annotated?.annotations.length) return words;
     const count = annotated.annotations.length;
-    const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+    const label = t("annotation.count", { n: count });
     return words.trim() ? `${label}\n${words}` : label;
   }
   return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
