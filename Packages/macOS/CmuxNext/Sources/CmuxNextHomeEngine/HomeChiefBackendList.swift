@@ -42,7 +42,9 @@ package nonisolated struct HomeChiefBackendList {
     /// picker lists (not a terminal, model router or `pickerHidden`), less what a Chief cannot run
     /// on: hidden ids, a Chief harness, an unpickable profile. No Settings > Models filter: the
     /// person's own harnesses (claude-sr2, muse-code, unii) show as in the model picker (#79893). `fallbackName` names an id the catalog does not.
-    package static func parse(_ answer: JSONValue, fallbackName: (String) -> String = { $0 }) -> [Backend] {
+    /// `particleOpen`: Particle's release gate (`particleInferenceRelease`); closed, no harness that runs Particle's
+    /// inference is listed (``isParticle(_:_:)``, webviews `experiments/particleGate.ts`).
+    package static func parse(_ answer: JSONValue, particleOpen: Bool, fallbackName: (String) -> String = { $0 }) -> [Backend] {
         let map = answer["harnesses"]?.objectValue ?? [:]
         let first = answer["defaultHarness"]?.stringValue
         let ids = map.keys.sorted { lhs, rhs in
@@ -57,10 +59,23 @@ package nonisolated struct HomeChiefBackendList {
             // A Chief harness under another id: the brain refuses it as a Chief's engine (`harness_gate`).
             if entry["family"]?.stringValue == "chief" { return nil }
             if entry["pickable"]?.boolValue == false || entry["pickerHidden"]?.boolValue == true { return nil }
+            if !particleOpen, isParticle(id, entry) { return nil }
             let unavailable = entry["unavailable"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             return Backend(id: id, name: displayName(id, given: entry["displayName"]?.stringValue, fallback: fallbackName),
                            unavailable: unavailable)
         }
+    }
+
+    /// Whether harness row `entry` (named `id`) runs Particle's inference: acpmux's `particle` mark
+    /// (`byo_endpoint::is_particle`), else an id or family named for Particle (`particle`, `particle-2`), as a row from an
+    /// older daemon says nothing. Port of webviews `experiments/particleGate.ts` `isParticle`.
+    package static func isParticle(_ id: String, _ entry: JSONValue) -> Bool {
+        if entry["particle"]?.boolValue == true { return true }
+        let named = { (value: String?) -> Bool in
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
+            return value == "particle" || value.hasPrefix("particle-")
+        }
+        return named(id) || named(entry["family"]?.stringValue)
     }
 
     /// A backend's name: the profile's own when it is not the id, else the catalog's, else `fallback`.
