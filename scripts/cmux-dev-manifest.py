@@ -103,6 +103,11 @@ def _infer_active_pr(branch: str, explicit_pr: Optional[int]) -> Optional[int]:
         raw = os.environ.get(env_key, "").strip().lstrip("#")
         if raw.isdigit() and int(raw) > 0:
             return int(raw)
+    return _infer_branch_pr(branch)
+
+
+def _infer_branch_pr(branch: str) -> Optional[int]:
+    """Infer a PR from a recorded branch without consulting the caller's environment."""
     if branch and branch != "detached":
         m = PR_BRANCH_RE.search(branch)
         if m:
@@ -352,7 +357,8 @@ def read_bundle_manifest(app_path: Path) -> Optional[Dict[str, Any]]:
     for m in re.finditer(r"#?(\d+)", prs_raw):
         included_prs.append({"number": int(m.group(1)), "title": "", "sha": "", "source": "plist"})
 
-    inferred_pr = _infer_active_pr(branch, None)
+    # Inspection describes the saved bundle, not the current build invocation.
+    inferred_pr = _infer_branch_pr(branch)
     if inferred_pr is not None:
         supersede_key = f"pr:{inferred_pr}"
     elif branch and branch not in ("detached", "feat-cmux-next", "main"):
@@ -390,14 +396,14 @@ def read_bundle_manifest(app_path: Path) -> Optional[Dict[str, Any]]:
     }
 
 
-def _running_ps_text() -> str:
+def _running_ps_text() -> Optional[str]:
     try:
         return subprocess.run(
             ["/bin/ps", "-axww", "-o", "command="],
             capture_output=True, text=True, check=True, timeout=5,
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
 
 
 def discover_dev_apps(home: Path, include_derived: bool = True, include_system_dev: bool = True) -> List[Path]:
@@ -456,8 +462,10 @@ def list_dev_builds(
     include_system_dev: bool = True,
     ps_text: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Fast inventory (<50ms typical) of all local dev `.app` bundles with dedup & supersede annotations."""
+    """Inventory dev bundles; running is None when process observation failed."""
     apps = discover_dev_apps(home, include_derived=include_derived, include_system_dev=include_system_dev)
+    if not apps:
+        return []
     running_str = _running_ps_text() if ps_text is None else ps_text
 
     records: List[Dict[str, Any]] = []
@@ -470,7 +478,8 @@ def list_dev_builds(
             res_prefix = str(app.resolve()).rstrip("/") + "/"
         except OSError:
             res_prefix = raw_prefix
-        is_running = (raw_prefix in running_str) or (res_prefix in running_str)
+        is_running = (None if running_str is None else
+                      raw_prefix in running_str or res_prefix in running_str)
         records.append({
             "app_path": str(app),
             "app_name": app.name,
@@ -555,7 +564,9 @@ def format_list(records: Sequence[Dict[str, Any]]) -> str:
     for rec in records:
         m = rec["manifest"]
         name = rec["app_name"][:38]
-        if rec["running"]:
+        if rec["running"] is None:
+            state = "UNKNOWN"
+        elif rec["running"]:
             state = "RUNNING"
         elif rec["duplicate_of"]:
             state = "DUP-TREE"
