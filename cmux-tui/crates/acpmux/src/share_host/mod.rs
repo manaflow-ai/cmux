@@ -287,14 +287,25 @@ impl std::fmt::Display for NotRunning {
 #[cfg(unix)]
 impl std::error::Error for NotRunning {}
 
-/// Stub until the fix lands (cmux#82714 red test).
+/// `name` without the " (3)" macOS appends to the ComputerName when another device on the network
+/// claimed it, and keeps after the clash is gone (cmux#82714: "cmux's MacBook Pro (3)"). The app's
+/// `MacName.computerName()` drops it too, so this Mac reads the same everywhere. A name that is only
+/// a counter ("(3)") is kept.
 #[cfg(unix)]
 fn without_conflict_counter(name: &str) -> &str {
-    name
+    let trimmed = name.trim_end();
+    let Some(open) = trimmed.strip_suffix(')').and_then(|rest| rest.rfind('(')) else { return name };
+    let digits = &trimmed[open + 1..trimmed.len() - 1];
+    let head = &trimmed[..open];
+    let base = head.trim_end();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || base.len() == head.len() || base.is_empty() {
+        return name;
+    }
+    base
 }
 
-/// This Mac's name for a new device: its ComputerName (what Sharing settings shows), else the
-/// host name.
+/// This Mac's name for a new device: its ComputerName (what Sharing settings shows) without a
+/// name-clash counter, else the host name.
 #[cfg(unix)]
 fn computer_name() -> String {
     #[cfg(target_os = "macos")]
@@ -305,7 +316,7 @@ fn computer_name() -> String {
             .output()
             .ok()
             .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .map(|out| without_conflict_counter(String::from_utf8_lossy(&out.stdout).trim()).to_owned())
             .filter(|name| !name.is_empty());
         if let Some(name) = name {
             return name;
