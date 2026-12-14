@@ -2842,6 +2842,42 @@ class BrowserEngineTest(unittest.TestCase):
             self.assertEqual(config.read_text(), "{ // a comment\n}")
 
 
+class SideRecordTest(unittest.TestCase):
+    def test_remember_publishes_a_complete_record_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / hv.STATE_FILE
+            record.write_text('{"owner_pid": 17, "try_head": "old"}')
+            side = hv.Side("try-record")
+            original_replace = os.replace
+
+            def inspect_replace(partial, target):
+                self.assertEqual(target, record)
+                self.assertEqual(json.loads(record.read_text()), {"owner_pid": 17, "try_head": "old"})
+                self.assertEqual(json.loads(Path(partial).read_text()), {"owner_pid": 17, "try_head": "new"})
+                original_replace(partial, target)
+
+            with unittest.mock.patch.object(side, "dir", return_value=root), \
+                    unittest.mock.patch.object(hv.os, "replace", side_effect=inspect_replace) as replace:
+                side.remember(try_head="new")
+                replace.assert_called_once()
+            self.assertEqual(json.loads(record.read_text()), {"owner_pid": 17, "try_head": "new"})
+            self.assertEqual(list(root.iterdir()), [record])
+
+    def test_failed_record_publish_preserves_previous_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / hv.STATE_FILE
+            record.write_text('{"try_head": "old"}')
+            side = hv.Side("try-record")
+            with unittest.mock.patch.object(side, "dir", return_value=root), \
+                    unittest.mock.patch.object(hv.os, "replace", side_effect=OSError("rename failed")):
+                with self.assertRaises(OSError):
+                    side.remember(try_head="new")
+            self.assertEqual(json.loads(record.read_text()), {"try_head": "old"})
+            self.assertEqual(list(root.iterdir()), [record])
+
+
 class ControlSocketTest(unittest.TestCase):
     """The copy's socket is the one side-instance.sh named, asked once: no scan of every cmux socket (each a 5 s
     timeout) while it launches."""
