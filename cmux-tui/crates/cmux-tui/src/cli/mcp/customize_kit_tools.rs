@@ -31,7 +31,7 @@ pub(super) fn descriptors() -> Vec<Value> {
                 "required": ["action"],
                 "additionalProperties": false
             },
-            "annotations": read_only.clone()
+            "annotations": read_only
         }),
         json!({
             "name": COMPONENTS,

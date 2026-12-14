@@ -649,6 +649,12 @@ def pane_brief(row):
     return {k: (v[:200] if isinstance(v, str) else v) for k, v in row.items() if k in PANE_BRIEF_FIELDS}
 
 
+def nsrect(text):
+    """(x, y, width, height) of an NSStringFromRect string ("{{410, 93}, {1100, 720}}"), or None."""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", text) if isinstance(text, str) else []
+    return tuple(float(n) for n in nums) if len(nums) == 4 else None
+
+
 def share_blocker(host_row, viewer_row, device):
     """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
     hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
@@ -2952,6 +2958,7 @@ def readline(proc, deadline):
 
 class Orchestrator:
     HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+    WINDOW_FIT = 0.9  # a viewer window under this share of the main display's width is zoomed
 
     def __init__(self, args):
         self.a = args
@@ -3783,6 +3790,60 @@ class Orchestrator:
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
         self.wait_viewable(device, rec)
+        tab, row = self.connect_pane(device, rec)
+        if self.fit_window(tab, row, rec):
+            # The stream size is fixed at the connect from the pane's width: a pane that grew
+            # keeps its first stream (1280x720 from a 1100 pt window). A second connect asks
+            # again from the wide pane; its open replaces the first session, whose tab is closed.
+            first = tab
+            rec["window_fit"]["first"] = {"tab": first, "connect": rec.pop("connect", None),
+                                          "tab_focus": rec.pop("tab_focus", None)}
+            tab, row = self.connect_pane(device, rec)
+            rec["window_fit"]["stream_after"] = row.get("frame")
+            rec["window_fit"]["close_first"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                "action": "closeTab", "origin": "cli", "target": {"kind": "tab", "id": first}})
+        if row.get("session_scope") != "full":
+            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
+        if row.get("window_on_primary_display") is False:
+            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
+        rec["tab"] = tab
+        return row
+
+    def fit_window(self, tab, row, rec):
+        """Fills the main display with the viewer's window when it is narrower than WINDOW_FIT of
+        it: the app's zoomWindow (the window's standard frame, the screen's visible frame). A
+        launched app's window opens 1100x720 (its test frame env needs CMUX_NEXT_NO_ACTIVATE),
+        and a pane under 1280 px asks for a 1280x720 stream, so the host's marker shows at a
+        fraction of its size and marker-locate misses it. True when the window grew. Records
+        rec["window_fit"]: both frames, the stream size and the zoom."""
+        win, screen = nsrect(row.get("window_frame_points")), nsrect(row.get("primary_screen_frame_points"))
+        fit = rec["window_fit"] = {"window_before": row.get("window_frame_points"),
+                                   "screen": row.get("primary_screen_frame_points"),
+                                   "stream_before": row.get("frame")}
+        if not win or not screen:
+            fit["null"] = "the pane row has no window or screen frame (an app before its window fields)"
+            return False
+        if win[2] >= self.WINDOW_FIT * screen[2]:
+            fit["zoomed"] = False
+            return False
+        a = self.a
+        fit["zoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {"action": "zoomWindow", "origin": "cli"})
+        last = [row]
+
+        def grown():
+            got = (self.pane_rows(tab) or [{}])[0]
+            last[0] = got
+            frame = nsrect(got.get("window_frame_points"))
+            return got if frame and frame[2] >= self.WINDOW_FIT * screen[2] else None
+
+        fit["zoomed"] = bool(self.until(15, grown, 1))
+        fit["window_after"] = last[0].get("window_frame_points")
+        return fit["zoomed"]
+
+    def connect_pane(self, device, rec):
+        """One connect to DEVICE and the wait for its tab's first frame in a window: (tab, row).
+        Raises naming what the pane lacked."""
+        a = self.a
 
         def tabs():
             return {t["tab"] for t in self.pane_rows()}
@@ -3846,12 +3907,7 @@ class Orchestrator:
             raise RuntimeError("the app's Mac Screen pane showed no frame of the host in "
                                f"{a.timeout:g} s (approve it on the host{hint}); the pane: "
                                f"{json.dumps(rec['pane'], sort_keys=True)}")
-        if row.get("session_scope") != "full":
-            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
-        if row.get("window_on_primary_display") is False:
-            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
-        rec["tab"] = tab
-        return row
+        return tab, row
 
     def viewer_hub(self):
         """The viewer app's device hub: `debug.device_hub state` (DEV), or a Release app's
@@ -3933,6 +3989,10 @@ class Orchestrator:
                 # Only the app this run launched; a reused one keeps running.
                 rec["quit"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
                                            {"id": "quitEndSessions"}, timeout=60)
+            elif (rec.get("window_fit") or {}).get("zoomed"):
+                # A reused app gets its window's own size back: a second zoom restores it.
+                rec["window_fit"]["unzoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
+                                                           {"action": "zoomWindow", "origin": "cli"})
         except Exception as e:  # noqa: BLE001
             rec["close_error"] = repr(e)[-300:]
 
