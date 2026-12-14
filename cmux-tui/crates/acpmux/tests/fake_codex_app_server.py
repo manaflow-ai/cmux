@@ -112,6 +112,44 @@ threads_made = 0
 asked = {}
 
 
+def load_active_turns():
+    path = os.environ.get("FAKE_CODEX_ACTIVE_TURNS")
+    if not path:
+        return {}
+    active = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    snapshot = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(snapshot, dict) and isinstance(snapshot.get("activeTurns"), dict):
+                    active = {str(thread): str(turn) for thread, turn in snapshot["activeTurns"].items()}
+    except FileNotFoundError:
+        pass
+    return active
+
+
+active_turns = load_active_turns()
+
+
+def save_active_turns():
+    path = os.environ.get("FAKE_CODEX_ACTIVE_TURNS")
+    if not path:
+        return
+    with open(path, "a") as f:
+        f.write(json.dumps({"activeTurns": active_turns}) + "\n")
+
+
+def record_interrupt(thread, turn, active):
+    path = os.environ.get("FAKE_CODEX_INTERRUPTS")
+    if not path:
+        return
+    with open(path, "a") as f:
+        f.write(json.dumps({"threadId": thread, "turnId": turn, "activeTurnId": active}) + "\n")
+
+
 def keep_policy(params):
     thread = params.get("threadId")
     if thread and params.get("approvalPolicy"):
@@ -227,7 +265,11 @@ for line in sys.stdin:
     if APPROVALS and method == "thread/resume":
         params = message.get("params") or {}
         keep_policy(params)
-        thread = {"id": params.get("threadId"), "cwd": params.get("cwd"), "turns": []}
+        thread_id = params.get("threadId")
+        turns = []
+        if thread_id in active_turns:
+            turns.append({"id": active_turns[thread_id], "status": "in_progress", "items": []})
+        thread = {"id": thread_id, "cwd": params.get("cwd"), "turns": turns}
         reply({"id": rid, "result": {"thread": thread, "model": "gpt-6.1-sol", "reasoningEffort": None,
                                      "approvalPolicy": params.get("approvalPolicy")}})
         continue
@@ -279,10 +321,21 @@ for line in sys.stdin:
         if os.environ.get("FAKE_CODEX_PROMPTS"):
             with open(os.environ["FAKE_CODEX_PROMPTS"], "a") as f:
                 f.write(json.dumps(text) + "\n")
+        if thread in active_turns:
+            reply({"id": rid, "error": {"code": -32603,
+                                         "message": "a turn is already running in this session"}})
+            continue
         reply({"id": rid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
         reply({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}})
         if APPROVALS:
             keep_policy(params)
+        if "codex-stuck-turn" in text:
+            active_turns[thread] = turn
+            save_active_turns()
+            reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "holding "}})
+            if os.environ.get("FAKE_CODEX_STUCK_EXIT") == "1":
+                sys.exit(1)
+            continue
         if "codex-hold" in text:
             if os.environ.get("FAKE_CODEX_PID"):
                 with open(os.environ["FAKE_CODEX_PID"], "a") as f:
@@ -325,6 +378,28 @@ for line in sys.stdin:
         reply({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": status, "items": []}}})
         if "bg-codex-wait" in text and "1004" in running:
             end_wait_later(thread, turn, running["1004"][2], "bg-codex-wait-ok" in text)
+    elif method == "turn/interrupt":
+        params = message.get("params", {})
+        thread, turn = params.get("threadId"), params.get("turnId")
+        active = active_turns.get(thread)
+        record_interrupt(thread, turn, active)
+        completion = os.environ.get("FAKE_CODEX_INTERRUPT_COMPLETION", "matching")
+        reply({"id": rid, "result": {}})
+        if completion == "timeout":
+            continue
+        if completion == "unrelated":
+            reply({"method": "turn/completed", "params": {
+                "threadId": thread,
+                "turn": {"id": "fake-unrelated-%s" % rid, "status": "completed", "items": []},
+            }})
+            continue
+        if active == turn:
+            active_turns.pop(thread, None)
+            save_active_turns()
+            reply({"method": "turn/completed", "params": {
+                "threadId": thread,
+                "turn": {"id": turn, "status": "interrupted", "items": []},
+            }})
     elif method == "account/rateLimits/read":
         # At rest (`_acpmux/account/usage`); FAKE_CODEX_HOME_SEEN=<path> gets the CODEX_HOME it ran in.
         if os.environ.get("FAKE_CODEX_HOME_SEEN"):

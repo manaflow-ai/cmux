@@ -102,3 +102,74 @@ async fn a_codex_turn_whose_app_server_is_terminated_goes_on_by_itself() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+#[tokio::test]
+async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
+    let scratch = std::env::temp_dir().join(format!("acpmux-cxbusy-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let active_turns = scratch.join("active-turns");
+    let interrupts = scratch.join("interrupts");
+    let (hub, mut c, root) = codex_hub_env(&[
+        ("FAKE_CODEX_APPROVALS", "1"),
+        ("FAKE_CODEX_ACTIVE_TURNS", active_turns.to_str().unwrap()),
+        ("FAKE_CODEX_INTERRUPTS", interrupts.to_str().unwrap()),
+        ("FAKE_CODEX_STUCK_EXIT", "1"),
+    ])
+    .await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![50]);
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+
+    for (prompt_id, expected_results) in [("p-stuck-1", 2), ("p-stuck-2", 4)] {
+        c.send(method::SESSION_PROMPT, prompt(&id, "codex-stuck-turn", Some(prompt_id))).await;
+        c.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "holding ").await;
+        until(&hub, &id, "the stuck turn was reconciled and retried", || {
+            records(&hub, &id, "turn_result").len() == expected_results
+        })
+        .await;
+    }
+
+    let interrupt_records: Vec<Value> = std::fs::read_to_string(&interrupts)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert_eq!(interrupt_records.len(), 2, "{interrupt_records:?}");
+    assert!(
+        interrupt_records.iter().all(|record| {
+            record["threadId"].is_string()
+                && record["turnId"].is_string()
+                && record["turnId"] == record["activeTurnId"]
+        }),
+        "{interrupt_records:?}"
+    );
+
+    let active_snapshot = std::fs::read_to_string(&active_turns)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .last()
+        .expect("the fake Codex wrote an active-turn snapshot");
+    assert_eq!(
+        active_snapshot["activeTurns"].as_object().map_or(0, |turns| turns.len()),
+        0,
+        "{active_snapshot}"
+    );
+
+    let busy_error = "a turn is already running in this session";
+    assert!(
+        records(&hub, &id, "turn_error").iter().all(|error| {
+            error["error"].as_str().is_none_or(|message| !message.contains(busy_error))
+        }),
+        "{:?}",
+        records(&hub, &id, "turn_error")
+    );
+    let summary = hub.session_summary(&hub.resolve(&id).unwrap());
+    assert_eq!(summary["lastTurn"]["status"], "completed", "{summary}");
+    assert_eq!(summary["status"], "ready", "{summary}");
+    assert!(summary["retry"].is_null(), "{summary}");
+
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
