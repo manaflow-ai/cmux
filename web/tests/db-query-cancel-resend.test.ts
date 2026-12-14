@@ -45,8 +45,9 @@ describe("postgres.js query cancellation", () => {
   test("resends stop after the bound", async () => {
     const { query, cancels, settle } = fakeQuery();
     const controller = new AbortController();
-    query.statement = { string: "select pg_sleep(60)" };
     watchPostgresJsQuery(query, controller.signal);
+    // Sent, then aborted: the cancel goes out at once.
+    query.statement = { string: "select pg_sleep(60)" };
     controller.abort();
     await wait(POSTGRES_JS_CANCEL_RESEND_MS * (POSTGRES_JS_CANCEL_RESENDS + 5));
     expect(cancels.length).toBe(POSTGRES_JS_CANCEL_RESENDS + 1);
