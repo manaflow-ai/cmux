@@ -16,6 +16,7 @@ pub(super) fn current() -> &'static str {
 }
 
 /// The kind of interface `name`, given whether the store has an AirPort entry for it.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn classify(name: Option<&str>, airport: bool) -> &'static str {
     let Some(name) = name.filter(|n| !n.is_empty()) else { return "unknown" };
     if airport {

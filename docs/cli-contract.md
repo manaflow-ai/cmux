@@ -318,9 +318,14 @@ own pane even while the person looks at another workspace, and
 `cmux tab create terminal` from a terminal with no `--workspace`, `--screen` or
 `--pane` opens in the caller's pane. `caller` fails without a caller; `current`
 is then the session's active object, as it is outside cmux and with
-`--socket`, `--session` or `--machine`. `focused` is the app's focused
-workspace, screen and pane, and the daemon's active ones without an app that
-owns the daemon. An id selector needs no ancestors. Nested forms name the chain
+a route to another session or machine. An explicit `--socket` or `--session`
+resolving to the caller's own socket preserves caller resolution. `focused` is
+the app's focused workspace, screen and pane, and the daemon's active ones
+when app focus is unavailable. A known agent chat that the app cannot place
+is refused; an unresolved MCP caller is also refused. Prefer `caller` for
+caller-only mutations or an explicit id for a specific target. See the
+[public CLI selector specification](../cmux-tui/spec/cli.md#selectors) for
+nested selectors, browser targets, and the separate `cmux agents` rules. An id selector needs no ancestors. Nested forms name the chain
 explicitly: `cmux workspace api screen current pane current split --down`.
 
 A selector id, or an id given to `--workspace`, `--screen`, `--pane`, `--tab`,

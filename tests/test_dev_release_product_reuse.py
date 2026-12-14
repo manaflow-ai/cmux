@@ -243,14 +243,15 @@ class Workflows(unittest.TestCase):
             text = workflow.read_text()
             uses = "dev_release_product_reuse.py" in text or "cmux-next-dev-release-product-" in text
             with self.subTest(workflow=workflow.name):
-                self.assertEqual(uses, workflow.name == "cmux-next.yml")
+                self.assertEqual(uses, workflow.name in ("cmux-next.yml", "cmux-next-dev-landing.yml"))
         text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
         job = text[text.index("\n  cmux-scheme-compile:\n"):text.index("\n  crash-ends-app:\n")]
-        # The landing compile (push only, through dev-landing-place) looks up the same key.
-        landing = text[text.index("\n  dev-landing-place:\n"):text.index("\n  request-cmux-next-dev-publish:\n")]
+        # The landing compile (push only, through dev-landing-place; cmux-next-dev-landing.yml) looks up the same key.
+        landing_text = inline_steps((ROOT / ".github/workflows/cmux-next-dev-landing.yml").read_text())
+        landing = landing_text[landing_text.index("\n  dev-landing-place:\n"):]
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
                       landing.split("\n    if: ", 1)[1].splitlines()[0])
-        self.assertEqual(text.count("dev_release_product_reuse.py lookup"),
+        self.assertEqual(text.count("dev_release_product_reuse.py lookup") + landing_text.count("dev_release_product_reuse.py lookup"),
                          job.count("dev_release_product_reuse.py lookup") + landing.count("dev_release_product_reuse.py lookup"))
         lookup = job[job.index("id: dev-product\n"):]
         condition = lookup.splitlines()[1]
@@ -275,7 +276,8 @@ class Workflows(unittest.TestCase):
         self.assertEqual(re.findall(r"(?<!')vars\.[A-Z0-9_]+\s*==\s*'[0-9]", lookup), [])
 
     def test_both_record_steps_pass_the_resolved_swift_mode(self):
-        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        text = "".join(inline_steps((ROOT / ".github/workflows" / name).read_text())
+                       for name in ("cmux-next.yml", "cmux-next-dev-landing.yml"))
         self.assertEqual(text.count("dev_release_product_reuse.py record"), 2)
         for compile_id in ("compile-cmux-next-dev-release", "compile"):
             with self.subTest(compile=compile_id):

@@ -634,3 +634,39 @@ test("a prompt handed off to an async send stays in rows until the session draws
   expect(observedCounts.slice(firstShown)).not.toContain(0);
   expect(harnessSwitch.view().settling).toBeUndefined();
 });
+
+test("a refused Copilot pick never sends on the previous model", async () => {
+  const calls: string[] = [];
+  const sw = new HarnessSwitch();
+  sw.connect({
+    ...openedPort(calls),
+    setModel: async () => {
+      throw new Error("model unavailable");
+    },
+  });
+  const started = sw.switchTo("github-copilot", "/work", { model: "github-copilot/gpt-5.4" });
+  const sent = sw.send("hello")!.then(
+    () => false,
+    (e) => e.handedBack,
+  );
+  await started;
+  expect(await sent).toBe(true);
+  expect(calls).toEqual([]);
+});
+
+test("a newer model picked during setModel wins before dispatch", async () => {
+  const calls: string[] = [];
+  const sw = new HarnessSwitch();
+  sw.connect({
+    ...openedPort(calls),
+    setModel: async (id) => {
+      calls.push(id);
+      if (id === "github-copilot/first") await sw.pickModel("github-copilot/second");
+    },
+  });
+  const started = sw.switchTo("github-copilot", "/work", { model: "github-copilot/first" });
+  const sent = sw.send("hello");
+  await started;
+  await sent;
+  expect(calls).toEqual(["github-copilot/first", "github-copilot/second", "send hello"]);
+});

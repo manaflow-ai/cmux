@@ -6,6 +6,10 @@ path = "tests/test_cmux_binaries_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_browser_repl_guide.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_browser_skill.py"
 lane = "linux-guard"
 
@@ -21,6 +25,14 @@ lane = "linux-guard"
 path = "tests/test_cmux_code_mode_packed.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_code_mode_packed.py"
+
+[[test]]
+path = "tests/test_cmux_dev_manifest.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_diagnostics_skill.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_duress_workflow.py"
@@ -103,6 +115,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18); run python3 
 path = "tests/test_cmux_next_compile_trailer.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). The compile trailer rule runs only in the local pre-push hook; run python3 -I tests/test_cmux_next_compile_trailer.py yourself (about 25 s, git and loopback HTTP only, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_daemon_test_products.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_deferred_terminate.py"
@@ -515,6 +531,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_daemon_tests_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_darwin_only_variant.py"
 lane = "linux-guard"
 
 [[test]]
