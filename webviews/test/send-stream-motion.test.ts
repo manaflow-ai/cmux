@@ -72,7 +72,8 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
       clock: "frames",
     });
     try {
-      await frames.page.waitForFunction(() => "__sendStream" in window);
+      // A loaded fleet VM can take over 30 s to serve the page cold (two runs timed out here with no assertion).
+      await frames.page.waitForFunction(() => "__sendStream" in window, undefined, { timeout: 120_000 });
       await frames.page.getByText("History answer 6.").waitFor();
       frames.start();
       const samples = (await frames.page.evaluate(
