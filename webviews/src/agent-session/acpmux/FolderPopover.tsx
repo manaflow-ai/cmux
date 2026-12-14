@@ -35,7 +35,7 @@ let sourcePickerModule: SourcePickerModule | undefined;
 let sourcePickerLoad: Promise<SourcePickerModule> | undefined;
 
 /** Fetches the Add Project source picker modal chunk once. */
-export const loadSourcePicker = lazyChunk((): Promise<SourcePickerModule> => {
+const loadSourcePicker = lazyChunk((): Promise<SourcePickerModule> => {
   sourcePickerLoad ??= import("./SourcePicker").then(
     (module) => (sourcePickerModule = module),
     (error: unknown) => {

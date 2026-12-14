@@ -20,7 +20,7 @@ let slotSceneModule: SlotSceneModule | undefined;
 let slotSceneLoad: Promise<SlotSceneModule> | undefined;
 
 /** Fetches the New Tab extension scene renderer chunk once. */
-export const loadNewTabAppSlotScene = lazyChunk((): Promise<SlotSceneModule> => {
+const loadNewTabAppSlotScene = lazyChunk((): Promise<SlotSceneModule> => {
   slotSceneLoad ??= import("./NewTabAppSlotScene").then(
     (module) => (slotSceneModule = module),
     (error: unknown) => {

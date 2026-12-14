@@ -36,7 +36,7 @@ let overlayModule: AnnotationOverlayModule | undefined;
 let overlayLoad: Promise<AnnotationOverlayModule> | undefined;
 
 /** Fetches the response annotation overlay chunk once; resolves to it. */
-export const loadAnnotationOverlay = lazyChunk((): Promise<AnnotationOverlayModule> => {
+const loadAnnotationOverlay = lazyChunk((): Promise<AnnotationOverlayModule> => {
   overlayLoad ??= import("../../../annotations/AnnotationOverlay").then(
     (module) => (overlayModule = module),
     (error: unknown) => {
