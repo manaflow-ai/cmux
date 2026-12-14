@@ -1315,6 +1315,24 @@ describe("auto-roll scripts", () => {
     expect(run).toContain('git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi');
     expect(run).not.toMatch(/--depth 1/);
   });
+
+  test("a failed bake smoke reaches the roll record and red issue", () => {
+    const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
+    type Step = { name?: string; run?: string; env?: Record<string, string> };
+    const roll = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-roll.yml", import.meta.url), "utf8")) as { jobs: { report: { steps: Step[] } } };
+    const record = roll.jobs.report.steps.find((step) => step.name === "Record the roll")!;
+    expect(record.env?.SMOKE_FAILURE).toBe("${{ needs.bake.outputs.smoke_failure }}");
+    expect(record.run).toContain('--arg smoke_failure "${SMOKE_FAILURE:-}"');
+    expect(record.run).toContain("smoke_failure: $smoke_failure");
+    expect(record.run).toContain("Smoke failure details:");
+
+    const bake = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8")) as {
+      on: { workflow_call: { outputs: Record<string, { value: string }> } };
+      jobs: { bake: { outputs: Record<string, string> } };
+    };
+    expect(bake.on.workflow_call.outputs.smoke_failure.value).toBe("${{ jobs.bake.outputs.smoke_failure }}");
+    expect(bake.jobs.bake.outputs.smoke_failure).toBe("${{ steps.smoke_failure.outputs.details }}");
+  });
 });
 
 // The roll calls cloud-vm-image-bake.yml as a reusable workflow; its Freestyle key and UI test login are

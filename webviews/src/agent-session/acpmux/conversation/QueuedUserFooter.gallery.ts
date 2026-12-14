@@ -1,8 +1,57 @@
 // l10n-allow-file: gallery fixture prompts, not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
+import { withAnnotations } from "../annotations/annotationModel";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 
+const SAMPLE_SHOT =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect width="320" height="80" rx="8" fill="#1e2230"/><text x="16" y="45" fill="#d6dcf0" font-family="sans-serif" font-size="14">Queued inline screenshot</text></svg>',
+  );
+const queuedNormalBubbles = () => {
+  const annotationOnly = withAnnotations("", [
+    {
+      id: "ann-q-1",
+      text: "All 42 tests pass.",
+      annotation: "Double check the timeout branch too",
+      source: { messageId: "assistant-1", startOffset: 0, endOffset: 18 },
+    },
+  ]);
+  const state = chat(
+    [...earlierTurn(), user("Check the cache", 4), assistant("Checking the cache.", 3, { streaming: true })],
+    {
+      isWorking: true,
+      queue: [
+        {
+          id: "q-inline-img",
+          prompt: "it should just look like this",
+          images: [
+            { id: "img-q-1", mimeType: "image/svg+xml", name: "shot.png", width: 320, height: 80, src: SAMPLE_SHOT },
+          ],
+          inlineParts: [
+            {
+              kind: "image",
+              id: "img-q-1",
+              mimeType: "image/svg+xml",
+              name: "shot.png",
+              width: 320,
+              height: 80,
+              src: SAMPLE_SHOT,
+              placed: true,
+            },
+            { kind: "text", text: " it should just look like this" },
+          ],
+        },
+        { id: "q-ann-only", prompt: annotationOnly },
+      ],
+    },
+  );
+  return {
+    ...state,
+    summary: { ...state.summary!, harness: "gemini", family: "gemini", steering: false },
+  };
+};
 const TEXT = "Use the cache directory for the next run";
 // A finished turn before the running one: its prompt is the sent row the waiting steers measure
 // against. The running turn's prompt sits right over the live "Working for" clock, so its action row
@@ -233,6 +282,19 @@ export default agentPaneEntry({
       note: "The agent read the prompt: only normal hover actions, with no check or dot.",
       snapshot: snapshot("landed"),
       play: async (ctx) => ctx.hover({ text: TEXT }),
+    },
+    "queued-normal-bubbles": {
+      note: "Pending prompts in the transcript render as normal right-aligned UserBubbles (inline images inside the bubble, visible annotation chips, Stop & send ⌘↩ under the right edge, no Queued header).",
+      snapshot: queuedNormalBubbles(),
+      play: async (ctx) => {
+        if (ctx.document.querySelector(".acpmux-queued-status"))
+          throw new Error("queued prompt should not show a Queued header");
+        if (!ctx.document.querySelector('[data-prompt-id="q-inline-img"] .cv-user__bubble .cv-user__inline-image'))
+          throw new Error("inline image should render inside the normal user bubble");
+        if (!ctx.document.querySelector('[data-prompt-id="q-ann-only"] .cv-user .cv-annotation-chip'))
+          throw new Error("annotation-only queued prompt should show a visible annotation chip");
+        await ctx.hover({ selector: '[data-prompt-id="q-inline-img"] .cv-user__bubble' });
+      },
     },
   },
 });

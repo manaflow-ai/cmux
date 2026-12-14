@@ -2,8 +2,9 @@
 # The Auto/Cloud MVP read back in the app on a published cmux NEXT NIGHTLY, on a fleet Mac with a console session.
 # The NIGHTLY DMG is copied into a side instance (its own bundle id, data, daemon and config folder; the Mac's own
 # apps are untouched), signed in with the step's own agent session (cmux-ci run --sign-in agent: its refresh token
-# goes into the copy's own token store file, never argv, environment or logs), with experiments.cloudToggle and
-# cloud.autoCloud on in the copy's own settings only, and launched in front while CuaDriver records the display
+# goes into the copy's own token store file, never argv, environment or logs), with the Settings > Machines
+# enrollment and placement gates on, plus experiments.cloudToggle for the full journey, in the copy's own settings
+# only, and launched in front while CuaDriver records the display
 # (launch_reveal_record.py: fleet steps hold no `screencapture -v` grant). scripts/measure/cloud-mvp-nightly-readback.py
 # then drives the copy the way a person does (through the accessibility tree CuaDriver reports): a Claude chat on a
 # small folder with Auto, one with Cloud, submit-to-first-reply timed, the place control's labels read as they go,
