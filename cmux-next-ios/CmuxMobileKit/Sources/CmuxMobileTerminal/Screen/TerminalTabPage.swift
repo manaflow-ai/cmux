@@ -77,7 +77,7 @@ public final class TerminalTabHost {
             view.accessibilityElements = []
         }
         guard view.isUserInteractionEnabled != exposed else { return }
-        _ = inPass
+        if inPass, !exposed, view.holdsFirstResponder { return }
         view.isUserInteractionEnabled = exposed
     }
 
