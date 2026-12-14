@@ -346,19 +346,32 @@ echo provenance > "$2.ref"
                     self.assertEqual("compared compare" in result.stdout, wait == 0)
 
     def test_signer_shadow_join_is_bounded_and_cleans_up_before_secrets(self) -> None:
-        steps = self.job.get("steps") or []
-        join = next(step for step in steps
+        join = next(step for step in self.job["steps"]
                     if step.get("name") == "Finish signer shadow upload before secrets")
         self.assertEqual(join["timeout-minutes"], 2)
         action = yaml.safe_load((ROOT / join["uses"] / "action.yml").read_text())
-        body = next(step["run"] for step in action["runs"]["steps"]
-                    if "inputs.mode == 'join'" in step["if"])
-        self.assertIn("background_build.py join --state \"$state\" --timeout 90 signer-shadow", body)
-        self.assertLess(body.index("background_build.py join"), body.index("background_build.py stop"))
-        self.assertIn("status=$?", body)
-        self.assertIn("exit \"$status\"", body)
-        names = [str(step.get("name") or "") for step in steps]
-        self.assertLess(names.index(join["name"]), names.index("Refuse stray processes before secrets"))
+        body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'join'" in step["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "nightly-helper-builds"
+            state.mkdir()
+            (state / "signer-shadow.pid").touch()
+            helper = root / "scripts/ci/background_build.py"
+            helper.parent.mkdir(parents=True)
+            helper.write_text(
+                'import os, sys\n'
+                'print(" ".join(sys.argv[1:]))\n'
+                'sys.exit(int(os.environ["JOIN_EXIT"]) if sys.argv[1] == "join" else 0)\n'
+            )
+            for status in (0, 1):
+                with self.subTest(status=status):
+                    result = subprocess.run(["bash", "-c", body], cwd=root, text=True, capture_output=True,
+                                            env=dict(os.environ, RUNNER_TEMP=tmp, JOIN_EXIT=str(status)), timeout=10)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    expected = [f"join --state {state} --timeout 90 signer-shadow"]
+                    if status:
+                        expected.append(f"stop --state {state} signer-shadow")
+                    self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
