@@ -177,19 +177,6 @@ public struct MobileHostLaunch: Sendable, Equatable {
         ])
     }
 
-    /// The control line that tells hostd which pairing requests the app puts before its person now
-    /// (`pair_asking`: its prompt, or a row in Settings > Mobile), the whole set. Only those phones
-    /// hear "asked" and say "Approve this iPhone"; every other waiting phone is only held while the
-    /// app decides (a paired phone while the list loads, a tagged dev build's own phone).
-    public static func pairAskingLine(_ requests: [MobileHostPairRequest]) -> Data {
-        anyLine([
-            "type": "pair_asking",
-            "requests": requests.filter { $0.transport == .hostd }.map {
-                ["id": $0.phoneDeviceID, "identity_key": $0.identityKey, "approval_key": $0.approvalKey, "kind": $0.kind]
-            },
-        ])
-    }
-
     /// This Mac's identity key for hostd (`mac_identity`, cmux-next-ios PROTOCOL.md
     /// "Mac identity"). Carries the private key: stdin only, never logged.
     public static func macIdentityLine(_ identity: MobileHostMacIdentity) -> Data {

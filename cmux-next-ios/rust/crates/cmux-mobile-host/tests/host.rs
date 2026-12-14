@@ -10,8 +10,8 @@ use cmux_mobile_host::config::{AcpmuxTarget, ChiefSocket, ServiceConfig};
 use cmux_mobile_host::control::Event;
 use cmux_mobile_host::host::{AnswerContext, IceSource, serve_signaling};
 use cmux_mobile_host::pairing::{
-    AskingRequest, DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, TunnelKeys,
-    challenge_message, challenge_message_v2, mac_proof_message, mac_proof_message_v2,
+    DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, TunnelKeys, challenge_message,
+    challenge_message_v2, mac_proof_message, mac_proof_message_v2,
 };
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
 use cmux_mobile_link::{
@@ -33,8 +33,6 @@ struct Fixture {
     phone_id: String,
     /// Pairing on: the app's `devices` line and the events hostd emitted.
     trust: Option<tokio::sync::watch::Sender<Option<DeviceTrust>>>,
-    /// Pairing on: the app's `pair_asking` line (the requests its person is asked about).
-    asking: Option<tokio::sync::watch::Sender<Vec<AskingRequest>>>,
     events: Option<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Event>>>,
     mac_id: String,
     /// Pairing on: this Mac's identity key (`mac_identity`).
@@ -227,10 +225,9 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     };
     let mut services = services;
     let mac_id = uuid::Uuid::new_v4().to_string();
-    let (mut trust, mut events, mut mac_key, mut activity, mut asking) = (None, None, None, None, None);
+    let (mut trust, mut events, mut mac_key, mut activity) = (None, None, None, None);
     if pairing {
         let (trust_tx, trust_rx) = tokio::sync::watch::channel(loaded.then(DeviceTrust::default));
-        let (asking_tx, asking_rx) = tokio::sync::watch::channel(Vec::new());
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         let identity = MacIdentity::generate().unwrap();
         mac_key = Some(identity.public_key().to_owned());
@@ -243,7 +240,6 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
                 }),
             )
             .with_identity(tokio::sync::watch::channel(Some(identity)).1)
-            .with_asking(asking_rx)
             .with_activity({
                 let log = Arc::new(cmux_mobile_host::activity::Activity::memory());
                 activity = Some(Arc::clone(&log));
@@ -251,7 +247,6 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
             }),
         );
         trust = Some(trust_tx);
-        asking = Some(asking_tx);
         events = Some(tokio::sync::Mutex::new(events_rx));
     }
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
@@ -274,7 +269,6 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
         phone,
         phone_id,
         trust,
-        asking,
         events,
         mac_id,
         mac_key,
@@ -1325,7 +1319,7 @@ async fn an_older_phones_pairing_code_token_is_ignored() {
     let mut channel =
         auth_presenting(&connected.link, &fixture, &keys, &keys.identity, "pair", Some("no spaces allowed"))
             .await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1363,7 +1357,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
 
     // Unknown keys: hostd asks the app, the phone waits, the user allows.
     let mut channel = auth(link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1407,7 +1401,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
         approval_hex: rotated.approval_hex,
     };
     let mut channel = auth(&connected.link, &fixture, &rotated, &rotated.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     assert!(matches!(
         fixture.events.as_ref().unwrap().lock().await.recv().await,
         Some(Event::PairRequest { .. })
@@ -1454,7 +1448,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     }));
     let token = "Zm9vYmFyLWJhel9xdXV4";
     let mut channel = auth_as(link, &fixture, &keys, &keys.identity, "pair", Some(token), "mac").await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1549,7 +1543,7 @@ async fn a_phone_the_user_refused_is_closed_denied() {
     let keys = phone_keys();
     let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
     let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![],
@@ -1592,7 +1586,7 @@ async fn channels_opened_after_auth_wait_for_it() {
     );
     let signature = hex(keys.identity.sign(&ring::rand::SystemRandom::new(), &message).unwrap().as_ref());
     channel.send(Bytes::from(serde_json::json!({"signature": signature}).to_string())).await.unwrap();
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![TrustedDevice {
@@ -1634,88 +1628,6 @@ async fn channels_opened_after_auth_wait_for_it() {
     assert_eq!(drain(&mut daemon).await.1, "unpaired");
 }
 
-/// What a waiting phone hears first: held while the app decides, not asked.
-fn held() -> serde_json::Value {
-    serde_json::json!({"pending": true, "asked": false})
-}
-
-/// The app's `pair_asking` entry for `keys` of the fixture's phone.
-fn asking_about(fixture: &Fixture, keys: &PhoneKeys) -> AskingRequest {
-    AskingRequest {
-        id: fixture.phone_id.clone(),
-        identity_key: keys.identity_hex.clone(),
-        approval_key: keys.approval_hex.clone(),
-        kind: cmux_mobile_host::peer::PeerKind::Phone,
-    }
-}
-
-/// A paired phone that reconnects while the app's list is not the one it holds yet (the Mac app
-/// just started and its stored list is still loading, or it re-pairs its own tag's phone by
-/// itself): the phone hears only that it is held, then `ok`, never that the person is asked. The
-/// phone said "Approve this iPhone" for those seconds (2026-12-09).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_phone_the_app_lets_in_by_itself_is_never_told_it_is_asked() {
-    let fixture = fixture_with(FakeOptions::default(), true).await;
-    let keys = phone_keys();
-    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
-    assert!(matches!(
-        fixture.events.as_ref().unwrap().lock().await.recv().await,
-        Some(Event::PairRequest { .. })
-    ));
-    // Another phone's prompt comes and goes meanwhile: this phone hears nothing of it.
-    let other = phone_keys();
-    fixture.asking.as_ref().unwrap().send_replace(vec![
-        AskingRequest {
-            id: "another-phone".into(),
-            identity_key: other.identity_hex.clone(),
-            approval_key: other.approval_hex.clone(),
-            kind: cmux_mobile_host::peer::PeerKind::Phone,
-        },
-        // A machine's ask under this phone's id and keys is not this phone's.
-        AskingRequest { kind: cmux_mobile_host::peer::PeerKind::Mac, ..asking_about(&fixture, &keys) },
-    ]);
-    // hostd sees that set before the list comes: this phone hears nothing of it.
-    assert!(
-        tokio::time::timeout(Duration::from_millis(300), channel.recv()).await.is_err(),
-        "another device's ask told this phone something"
-    );
-    // The app's list is in, with this phone: served, and the next frame is `ok`.
-    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
-}
-
-/// A phone the Mac genuinely asks about (new, or removed and asking again): held at once, then
-/// asked once the app puts its request before the person, then `ok` after Allow.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_phone_the_app_asks_about_is_told_so_once() {
-    let fixture = fixture_with(FakeOptions::default(), true).await;
-    let keys = phone_keys();
-    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
-    let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
-    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &keys)]);
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true, "asked": true}));
-    // The same set again says nothing new; Allow lets it in.
-    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &keys)]);
-    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
-
-    // A link that opens while the person is already asked (the phone came back while the
-    // prompt is up) hears asked at once, without a held frame first.
-    // Its approval key is new (so the Mac asks again); `keys.identity` still signs.
-    let fresh = PhoneKeys {
-        identity: p256(),
-        identity_hex: keys.identity_hex.clone(),
-        approval_hex: phone_keys().approval_hex,
-    };
-    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &fresh)]);
-    let mut again = auth(&connected.link, &fixture, &fresh, &keys.identity, "pair").await;
-    assert_eq!(json_frame(again.recv().await), serde_json::json!({"pending": true, "asked": true}));
-}
-
 fn trusting(fixture: &Fixture, keys: &PhoneKeys) -> DeviceTrust {
     DeviceTrust {
         devices: vec![TrustedDevice {
@@ -1751,7 +1663,7 @@ async fn after_a_refusal_new_keys_for_that_phone_ask_nothing() {
     let keys = phone_keys();
     let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
     let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), held());
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![],

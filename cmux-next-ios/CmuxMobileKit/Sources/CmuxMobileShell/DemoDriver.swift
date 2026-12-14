@@ -495,7 +495,6 @@ struct DemoDriver {
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
-        case _ where Self.pairingLaunchNames.contains(name): await pairingLaunch(name)
         default: break
         }
     }
