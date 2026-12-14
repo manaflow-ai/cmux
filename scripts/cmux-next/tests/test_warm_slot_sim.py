@@ -59,6 +59,15 @@ class WarmSlotSim(unittest.TestCase):
         self.assertGreater(hot["evictions"], 0)
         self.assertEqual(cool["evictions"], 0)
 
+    def test_ci_disk_side_is_scored(self):
+        # At 9 GB/h of CI burn on the small-disk Macs, evict-coldest trades warm hits for CI jobs that would fail for
+        # disk; at 6 GB/h (measured) it frees disk no job needed. Both sides land in cost_min.
+        hot = {"burn": {"m6": 9.0}, "job_gb": 15.0}
+        self.assertGreater(self.sim.mean_of("nearest", self.before, "ci_failed", seeds=range(5), **hot),
+                           self.sim.mean_of("evict", self.before, "ci_failed", seeds=range(5), **hot))
+        self.assertLess(self.sim.mean_of("nearest", self.before, "cost_min", seeds=range(5)),
+                        self.sim.mean_of("evict", self.before, "cost_min", seeds=range(5)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,8 @@ STEP_S = 60
 KEEP_WARM_S = 600
 NEAR = 50
 DOWN = 0.4  # share of slots out of the pool all window (calibrated: see the docstring)
+JOB_GB = 15.0  # scratch one CI job writes (sweepable)
+RETRY_MIN = 30.0  # a disk-failed CI job: its rerun and the queue wait
 FAIL = 0.0  # share of keep-warm passes that leave the slot unbuilt (calibrated: see calibrate())
 
 # Mac classes (counts, disk, slots of a size, free GB with no slot and no CI scratch, CI burn GB/h).
@@ -88,7 +90,7 @@ def build_s(distance: int) -> float:
 
 def simulate(policy: str, leases: list[dict], *, fleet_floor: float = 30.0, disk_floor: float = 60.0,
              burn: dict | None = None, reclaim_h: float = 8.0, seed: int = 7, ask_lag: float = ASK_LAG_MEAN,
-             lease_s: float = LEASE_S, fail: float = FAIL, down: float = DOWN, horizon: float | None = None) -> dict:
+             lease_s: float = LEASE_S, fail: float = FAIL, job_gb: float = JOB_GB, down: float = DOWN, horizon: float | None = None) -> dict:
     rng = random.Random(seed)
     macs: list[Mac] = []
     for row in FLEET:
@@ -105,6 +107,8 @@ def simulate(policy: str, leases: list[dict], *, fleet_floor: float = 30.0, disk
     end = horizon or (max(l["t"] for l in leases) + STEP_S)
     queue = sorted(leases, key=lambda l: l["t"])
     qi, hits, total, ready_sum, ready_n, evictions = 0, 0, 0, 0, 0, 0
+    ci_jobs, ci_failed, setup_total = 0, 0, 0.0
+    next_job = [i * 431.0 for i in range(len(macs))]
     t = 0.0
     while t <= end:
         tip = int(COMMITS_PER_H * t / 3600)
@@ -112,6 +116,12 @@ def simulate(policy: str, leases: list[dict], *, fleet_floor: float = 30.0, disk
             m.scratch += m.burn * STEP_S / 3600
             if (t + i * 977) % (reclaim_h * 3600) < STEP_S:
                 m.scratch = 0.0
+            # The CI side: a job writes JOB_GB of scratch; one starts every JOB_GB / burn hours. It fails for disk when
+            # the Mac has less than that free at its start (the runner gate only warns under its floor, 2026-12-08 logs).
+            if m.burn and t >= next_job[i]:
+                next_job[i] = t + job_gb / m.burn * 3600
+                ci_jobs += 1
+                ci_failed += m.free() < job_gb
         if t % KEEP_WARM_S == 0:
             for m in macs:
                 idle = [s for s in m.slots if s.present and s.busy_until <= t]
@@ -148,11 +158,15 @@ def simulate(policy: str, leases: list[dict], *, fleet_floor: float = 30.0, disk
             if pick:
                 pick.busy_until, pick.built, pick.last_use = t + setup + lease_s, ask, t
             hits += setup <= HIT_S
+            setup_total += setup
             total += 1
             qi += 1
         t += STEP_S
     return {"policy": policy, "hits": hits, "leases": total, "rate": round(hits / max(total, 1), 3),
-            "ready_mean": round(ready_sum / max(ready_n, 1), 2), "evictions": evictions}
+            "ready_mean": round(ready_sum / max(ready_n, 1), 2), "evictions": evictions,
+            "ci_jobs": ci_jobs, "ci_failed": ci_failed,
+            # Minutes lost: agents waiting on lease setup, plus a CI retry (RETRY_MIN) per disk-failed job.
+            "cost_min": round(setup_total / 60 + ci_failed * RETRY_MIN, 1)}
 
 
 def load(path: Path = FIXTURE) -> dict:
@@ -161,6 +175,11 @@ def load(path: Path = FIXTURE) -> dict:
 
 def mean_rate(policy: str, leases: list[dict], seeds: range = range(20), **kw) -> float:
     rs = [simulate(policy, leases, seed=s, **kw)["rate"] for s in seeds]
+    return round(sum(rs) / len(rs), 3)
+
+
+def mean_of(policy: str, leases: list[dict], key: str, seeds: range = range(20), **kw) -> float:
+    rs = [simulate(policy, leases, seed=s, **kw)[key] for s in seeds]
     return round(sum(rs) / len(rs), 3)
 
 
@@ -179,10 +198,13 @@ def main() -> int:
     if a.sweep:
         rows = []
         for burn in (3.0, 6.0, 9.0):
-            for ff, df in ((30, 40), (30, 60), (40, 60), (20, 40)):
-                kw = {"fleet_floor": ff, "disk_floor": df, "burn": {"m6": burn}}
-                rows.append({"m6_burn": burn, "fleet_floor": ff, "disk_floor": df,
-                             "nearest": mean_rate("nearest", before, **kw), "evict": mean_rate("evict", before, **kw)})
+            for job in (10.0, 15.0, 25.0):
+                for ff, df in ((30, 40), (30, 60), (40, 60), (20, 40)):
+                    kw = {"fleet_floor": ff, "disk_floor": df, "burn": {"m6": burn}, "job_gb": job}
+                    row = {"m6_burn": burn, "job_gb": job, "fleet_floor": ff, "disk_floor": df}
+                    for p in ("nearest", "evict"):
+                        row[p] = {k: mean_of(p, before, k, **kw) for k in ("rate", "ci_failed", "cost_min")}
+                    rows.append(row)
         out["sweep"] = rows
     print(json.dumps(out, indent=1))
     return 0
