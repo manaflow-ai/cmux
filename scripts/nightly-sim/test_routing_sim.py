@@ -263,6 +263,93 @@ class JobPreemptionInterleavings(unittest.TestCase):
         self.assertEqual(new.jobs["cleanup"].result, "skipped")
 
 
+class JobDeadlineInterleavings(unittest.TestCase):
+    def test_execution_deadline_does_not_include_queue_wait(self):
+        from itertools import product
+        import sim
+
+        for ready, duration, limit, use_expression in product(
+                (0, 5, 30), (1, 3, 5, 12), (2, 5, 10), (False, True)):
+            with self.subTest(ready=ready, duration=duration, limit=limit,
+                              expression=use_expression):
+                workflow = {
+                    "jobs": {"nightly-next-one": {
+                        "runs-on": "mac-sign",
+                        "timeout-minutes": "${{ fromJSON(vars.LIMIT) }}" if use_expression else limit,
+                    }},
+                }
+                scenario = {
+                    "name": "job-deadline",
+                    "commits": ["a" * 40, "b" * 40],
+                    "vars": {"LIMIT": str(limit)},
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40,
+                         "at": ready + 1, "jobs": {"nightly-next-one": {"duration": 1}}},
+                    ],
+                    "jobs": {"nightly-next-one": {"result": "success",
+                             "duration": duration, "outputs": {"feed_written": "true"}}},
+                    "runners": {"hosts": [
+                        {"served_labels": ["mac-sign"], "slots": 1, "available_at": ready},
+                    ]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                finish = ready + min(duration, limit)
+                timed_out = duration > limit
+                self.assertEqual((old.start, old.end), (ready, finish))
+                self.assertEqual(old.result, "failure" if timed_out else "success")
+                if timed_out:
+                    self.assertIn("timeout-minutes", old.why)
+                    self.assertEqual(old.outputs, {})
+                self.assertEqual((new.start, new.end), (finish, finish + 1))
+                self.assertEqual(new.result, "success")
+                report = replay.report()
+                self.assertEqual([p["sha"] for p in report["publishes"]],
+                                 ["b" * 40] if timed_out else ["a" * 40, "b" * 40])
+                self.assertEqual(report["runs"][0]["conclusion"],
+                                 "failure" if timed_out else "success")
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+
+    def test_timeout_drives_failure_cleanup_and_discards_unfinished_outputs(self):
+        import sim
+
+        workflow = {"jobs": {
+            "build": {"runs-on": "linux", "timeout-minutes": 3},
+            "publish": {"needs": "build", "runs-on": "linux",
+                        "if": "${{ always() && needs.build.outputs.digest != '' }}"},
+            "cleanup": {"needs": "build", "runs-on": "linux", "if": "${{ failure() }}"},
+        }}
+        scenario = {
+            "name": "timeout-cleanup",
+            "runs": [{"id": "run", "event": "push", "sha": "a" * 40}],
+            "jobs": {"build": {"result": "success", "duration": 10,
+                               "outputs": {"digest": "unfinished"}}},
+            "runners": {"hosts": [{"served_labels": ["linux"], "slots": 1}]},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        jobs = replay.runs[0].jobs
+        self.assertEqual(jobs["build"].result, "failure")
+        self.assertEqual(jobs["build"].outputs, {})
+        self.assertEqual(jobs["publish"].result, "skipped")
+        self.assertEqual((jobs["cleanup"].start, jobs["cleanup"].result), (3, "success"))
+
+    def test_invalid_timeout_is_not_a_successful_replay(self):
+        import sim
+
+        for limit in (0, -1, False, float("inf"), float("nan"), "invalid"):
+            with self.subTest(limit=limit):
+                replay = sim.Sim(
+                    {"jobs": {"build": {"runs-on": "linux", "timeout-minutes": limit}}},
+                    {"runs": [{"id": "run", "event": "push", "sha": "a" * 40}]},
+                    HERE.parents[1])
+                with self.assertRaisesRegex(ValueError, "invalid timeout-minutes"):
+                    replay.simulate()
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
