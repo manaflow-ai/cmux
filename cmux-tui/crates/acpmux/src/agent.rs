@@ -689,16 +689,49 @@ struct CodexLink {
     active_turn: std::sync::Mutex<Option<(String, String)>>,
     /// The latest completion retained long enough for an interrupt response that races it.
     completed_turn: std::sync::Mutex<Option<(String, String)>>,
+    /// The methods of requests sent to the app-server, keyed by their JSON-RPC ids. A response
+    /// containing a `thread` result only restores a turn when it answers `thread/resume`.
+    requests: std::sync::Mutex<HashMap<String, String>>,
     completion: Notify,
 }
 
 impl CodexLink {
     fn observe(&self, raw: &Value) {
-        match raw.get("method").and_then(Value::as_str) {
-            Some("turn/started") => self.observe_started(raw),
-            Some("turn/completed") => self.observe_completed(raw),
-            _ => self.observe_resumed(raw),
+        if let Some(method) = raw.get("method").and_then(Value::as_str) {
+            match method {
+                "turn/started" => self.observe_started(raw),
+                "turn/completed" => self.observe_completed(raw),
+                _ => {}
+            }
+            return;
         }
+        if raw.get("result").is_none() && raw.get("error").is_none() {
+            return;
+        }
+        let Some(id) = raw.get("id") else { return };
+        let is_resume = self
+            .requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key(id))
+            .is_some_and(|method| method == "thread/resume");
+        if is_resume {
+            self.observe_resumed(raw);
+        }
+    }
+
+    fn register_request(&self, id: i64, method: &str) {
+        let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        if requests.len() >= 64 {
+            if let Some(oldest) = requests.keys().next().cloned() {
+                requests.remove(&oldest);
+            }
+        }
+        requests.insert(key(&Value::from(id)), method.to_owned());
+    }
+
+    fn forget_request(&self, id: i64) {
+        self.requests.lock().unwrap_or_else(|e| e.into_inner()).remove(&key(&Value::from(id)));
     }
 
     fn observe_started(&self, raw: &Value) {
@@ -1043,6 +1076,7 @@ impl ChildAgent {
             order: Mutex::new(()),
             active_turn: std::sync::Mutex::new(None),
             completed_turn: std::sync::Mutex::new(None),
+            requests: std::sync::Mutex::new(HashMap::new()),
             completion: Notify::new(),
         });
         // A delivery may have updated or removed the machine's secrets since

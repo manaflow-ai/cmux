@@ -124,6 +124,9 @@ impl ChildAgent {
             }
             p.map.insert(key(&Value::from(id)), tx);
         }
+        if let Some(codex) = &self.codex {
+            codex.register_request(id, method);
+        }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
             sink: self.cancel_sink(),
@@ -204,6 +207,9 @@ impl ChildAgent {
                 f.cut();
             }
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
+            if let Some(codex) = &self.codex {
+                codex.forget_request(id);
+            }
         }
         answer
     }
@@ -220,6 +226,9 @@ impl ChildAgent {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.map.insert(key(&Value::from(id)), tx);
+        if let Some(codex) = &self.codex {
+            codex.register_request(id, method);
+        }
         // Dropped before its answer (review F4 of #41285): its entry goes, and under its client's
         // cancel the agent hears it too, as for `request`.
         let mut abandoned = Abandoned {
@@ -234,6 +243,9 @@ impl ChildAgent {
         if let Err(e) = self.write(&msg).await {
             abandoned.armed = false;
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
+            if let Some(codex) = &self.codex {
+                codex.forget_request(id);
+            }
             return Some(Err(RpcError::internal(e.to_string())));
         }
         let answer = tokio::time::timeout(limit, rx).await;
@@ -245,6 +257,9 @@ impl ChildAgent {
             ),
             Err(_) => {
                 self.pending.lock().await.map.remove(&key(&Value::from(id)));
+                if let Some(codex) = &self.codex {
+                    codex.forget_request(id);
+                }
                 None
             }
         }

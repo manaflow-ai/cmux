@@ -11,6 +11,7 @@ fn link() -> CodexLink {
         order: Mutex::new(()),
         active_turn: std::sync::Mutex::new(None),
         completed_turn: std::sync::Mutex::new(None),
+        requests: std::sync::Mutex::new(std::collections::HashMap::new()),
         completion: Notify::new(),
     }
 }
@@ -78,6 +79,7 @@ async fn unrelated_completion_does_not_release_reconciliation() {
 #[test]
 fn resume_restores_an_in_progress_turn() {
     let link = link();
+    link.register_request(1, "thread/resume");
     link.observe(&json!({
         "id": 1,
         "result": {
@@ -92,6 +94,29 @@ fn resume_restores_an_in_progress_turn() {
     }));
 
     assert_eq!(link.active_turn(), Some(("thread".into(), "turn".into())));
+}
+
+#[test]
+fn unrelated_thread_result_does_not_restore_an_active_turn() {
+    let link = link();
+    link.observe(&json!({
+        "method": "turn/started",
+        "params": {"threadId": "thread", "turn": {"id": "turn"}}
+    }));
+    let expected = link.active_turn();
+    link.register_request(1, "thread/start");
+
+    link.observe(&json!({
+        "id": 1,
+        "result": {
+            "thread": {
+                "id": "thread",
+                "turns": [{"id": "replacement", "status": "in_progress"}]
+            }
+        }
+    }));
+
+    assert_eq!(link.active_turn(), expected);
 }
 
 #[tokio::test]
