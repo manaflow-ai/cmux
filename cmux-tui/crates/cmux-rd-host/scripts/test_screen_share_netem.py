@@ -299,14 +299,61 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
 
 
 class ScreenShareNetemSummaryTests(unittest.TestCase):
-    def summary_rows(self, records):
+    def summary_rows(self, records, include_header=False):
         script = PATH.with_name("screen-share-netem-summary.py")
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "attempts.jsonl"
             log.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
             output = subprocess.check_output([sys.executable, str(script), str(log)], text=True)
         return [[cell.strip() for cell in line.strip("|").split("|")]
-                for line in output.splitlines()[2:]]
+                for line in output.splitlines()[0 if include_header else 2:]]
+
+
+    def test_summary_pools_inputs_across_unequal_sessions(self):
+        rows = self.summary_rows([
+            {"g2g_ms": {"n": 100, "p50": 10, "p95": 10}, "input_sent": 100,
+             "lost": 0, "g2g_samples_ms": [10] * 100},
+            {"g2g_ms": {"n": 1, "p50": 1000, "p95": 1000}, "input_sent": 1,
+             "lost": 0, "g2g_samples_ms": [1000]},
+        ], include_header=True)
+        self.assertEqual(rows[0][7:10], [
+            "median session p50 / p95 of session p95 (ms)",
+            "pooled delivered input p50/p95/p99 ms", "complete sample attempts",
+        ])
+        self.assertEqual(rows[2][7:10], ["505/1000", "10/10/10", "2/2"])
+
+    def test_summary_mixed_legacy_and_new_attempts_suppresses_pool(self):
+        rows = self.summary_rows([
+            {"g2g_ms": {"n": 1, "p50": 10, "p95": 10}, "input_sent": 1,
+             "lost": 0, "g2g_samples_ms": [10]},
+            {"g2g_ms": {"n": 1, "p50": 50, "p95": 50}, "lost": 0},
+        ])
+        self.assertEqual(rows[0][7:10], ["30/50", "-/-/-", "1/2"])
+
+    def test_summary_all_lost_is_complete_without_delivered_percentiles(self):
+        rows = self.summary_rows([
+            {"g2g_ms": None, "input_sent": 3, "lost": 3, "g2g_samples_ms": []},
+        ])
+        self.assertEqual(rows[0][4], "0/3")
+        self.assertEqual(rows[0][8:10], ["-/-/-", "1/1"])
+
+    def test_summary_invalid_samples_or_incomplete_counts(self):
+        good = {"g2g_ms": {"n": 1, "p50": 10, "p95": 10},
+                "input_sent": 1, "lost": 0, "g2g_samples_ms": [10]}
+        for change in ({"g2g_samples_ms": []}, {"input_sent": 2},
+                       {"g2g_samples_ms": [float("nan")]},
+                       {"g2g_samples_ms": [True]}, {"g2g_samples_ms": [-1]}):
+            with self.subTest(change=change):
+                rows = self.summary_rows([dict(good, **change)])
+                self.assertEqual(rows[0][8:10], ["-/-/-", "0/1"])
+
+    def test_summary_failed_attempt_prevents_partial_pool(self):
+        rows = self.summary_rows([
+            {"g2g_ms": {"n": 1, "p50": 10, "p95": 10}, "input_sent": 1,
+             "lost": 0, "g2g_samples_ms": [10]},
+            {"ok": False, "error": "timeout"},
+        ])
+        self.assertEqual(rows[0][8:10], ["-/-/-", "1/2"])
 
     def test_summary_keeps_failed_rows_without_bandwidth(self):
         rows = self.summary_rows([
@@ -314,7 +361,7 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
             {"attempt": 2, "row": "drop-10s", "ok": False, "connect_ms": 50},
         ])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(len(rows[0]), 14)
         self.assertEqual(rows[0][1:4], ["drop-10s", "1/2", "0/2"])
         self.assertEqual(rows[0][-1], "-")
 
