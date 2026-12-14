@@ -1,5 +1,6 @@
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
 import { DEFAULT_MACHINE_SIZE_KEY } from "./defaultMachineSize";
+import { isSegmentedChoiceKey } from "./segmentedChoiceKeys";
 import type { EditorProps } from "./types";
 
 // Its own .ts file, not Editor.tsx's export: a component file that also exports a helper loses Fast
@@ -20,7 +21,8 @@ export function editorFace(row: EditorProps["row"]): "switch" | "menu" | null {
     return row.key === ACCENT_KEY ||
       row.key === MODE_KEY ||
       row.key === DEFAULT_MACHINE_SIZE_KEY ||
-      row.key === CLOUD_GITHUB_AUTH_MODE_KEY
+      row.key === CLOUD_GITHUB_AUTH_MODE_KEY ||
+      isSegmentedChoiceKey(row.key)
       ? null
       : "menu";
   return null;

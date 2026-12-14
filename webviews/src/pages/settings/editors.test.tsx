@@ -13,6 +13,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
+const { isSegmentedChoiceKey } = await import("./editors/segmentedChoiceKeys");
 const DISCRETE_NUMBER_KEYS: ReadonlySet<string> = new Set(["terminal.fontSize", "editor.fontSize", "editor.tabSize"]);
 const { ROW_LEVELS } = await import("./rowLevelsData");
 const { PHASE1_CARDS, PHASE1_PAGES } = await import("./phase1Overhaul");
@@ -38,6 +39,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "choice": {
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
+      if (isSegmentedChoiceKey(row.key))
+        return has("[data-segmented-choice]") && has('input[type="radio"]', choices) ? null : "no segmented control";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
       return has("select") && has("option", choices + unsetOption) ? null : "no menu";
     }

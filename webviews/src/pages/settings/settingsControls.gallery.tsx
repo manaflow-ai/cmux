@@ -11,6 +11,7 @@ export default settingsPageEntry({
     "pages/settings/editors/ToggleEditor.tsx",
     "pages/settings/editors/TextEditor.tsx",
     "pages/settings/editors/NumberField.tsx",
+    "pages/settings/editors/SegmentedChoiceEditor.tsx",
     "pages/settings/components/AgentHarnesses.tsx",
   ],
   variants: {
@@ -35,5 +36,10 @@ export default settingsPageEntry({
       note: "Intrinsic number field and slider retain their shared row.",
     },
     tabs: { section: "agents", focus: "agents.add", note: "Registry and Custom panels use shared Tabs." },
+    segmentedChoice: {
+      section: "notifications",
+      focus: "notifications.delivery.permissionRequest",
+      note: "Inline segmented pill selectors for crisp 2-3 option settings.",
+    },
   },
 });
