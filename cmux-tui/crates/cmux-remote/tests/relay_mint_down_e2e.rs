@@ -54,6 +54,7 @@ fn ticket(authority: &TicketAuthority) -> String {
             expires_at_unix: now + TICKET_SECONDS,
             grant: None,
             region: None,
+            home: None,
         })
         .unwrap()
 }
