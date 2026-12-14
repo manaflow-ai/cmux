@@ -458,7 +458,7 @@ type Answer<T> = {
   query: Query;
   typos: boolean;
   rows: Uint32Array;
-  held: Uint8Array;
+  held?: Uint8Array;
   scores?: Float64Array;
   hits?: readonly SearchHit<T>[];
 };
@@ -699,7 +699,7 @@ export class SearchIndex<T> {
     const count = from ? from.length : this.items.length;
     const rows = new Uint32Array(count);
     const scores = needScores ? new Float64Array(count) : undefined;
-    const held = new Uint8Array(count);
+    const held = needScores ? undefined : new Uint8Array(count);
     let found = 0;
     // Strict: every letter of every word. Typo pass: every letter of each word too short for a typo
     // (those match only as in the strict pass), so a typo pass is not a test of every row.
@@ -714,7 +714,6 @@ export class SearchIndex<T> {
         if (score <= 0) continue;
         rows[found] = index;
         scores![found] = boosts ? score + boosts[index]! : score;
-        held[found] = this.lastHeld ? 1 : 0;
         found += 1;
       }
     } else {
@@ -744,7 +743,7 @@ export class SearchIndex<T> {
         const wordsToCheck = fromHeld && fromHeld[at] === 1 ? deltaWords : query.words;
         if (!this.matchesWords(index, wordsToCheck, typos)) continue;
         rows[found] = index;
-        held[found] = this.lastHeld ? 1 : 0;
+        held![found] = this.lastHeld ? 1 : 0;
         found += 1;
       }
     }
@@ -752,7 +751,7 @@ export class SearchIndex<T> {
       query,
       typos,
       rows: rows.slice(0, found),
-      held: held.slice(0, found),
+      ...(held && { held: held.slice(0, found) }),
       ...(scores && { scores: scores.slice(0, found) }),
     };
     this.history.set(key, answer);
@@ -813,7 +812,6 @@ export class SearchIndex<T> {
     const mask = this.masks[index]!;
     const startMask = this.startMasks[index]!;
     const fieldCount = fields.length;
-    let allTyped = true;
     for (let w = 0; w < words.length; w += 1) {
       const word = words[w]!;
       const wordMask = word.mask;
@@ -881,7 +879,6 @@ export class SearchIndex<T> {
       // The fuzzy tiers only for a word no field holds as typed (the match set is the same: a word
       // found as typed matches anyway), and only when a word of the item starts with its first letter.
       if (best === 0) {
-        allTyped = false;
         if (word.first !== 0 && (startMask & word.first) !== 0) {
           for (let at = 0; at < fieldCount; at += 1) {
             const field = fields[at]!;
@@ -900,7 +897,6 @@ export class SearchIndex<T> {
           total += PHRASE_BONUS;
           break;
         }
-    this.lastHeld = allTyped;
     return total;
   }
 }
