@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "build": "4927879566101",
+  "notes": "notes/4927879566101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 83186,
+      "title": "ios-live: the pairs keeper copy follows the supervisor, so no pair stays on a frozen host.sh",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83190,
+      "title": "Sync the exact Nightly update dispatch input",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83072,
+      "title": "Batch Swift heavy-suite timeout discovery per test target",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82788,
+      "title": "perf(macos): incremental ChiefOwnershipIndex and single-lookup AgentLaneStore.setIfChanged",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82788/hv-e569fa937d2a-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83184,
+      "title": "perf(webviews): cache opened artifact version groups for unchanged history",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80724,
+      "title": "test(ci): verify updater gate and role state matrices and shared hold policy",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83174,
+      "title": "Nightly: skip the unused tree dispatch mint on the prebuilt signer",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83158,
+      "title": "ci: map release DerivedData into fleet cache",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83182,
+      "title": "Explain missing starting builds in exact Nightly replays",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83181,
+      "title": "Report forward Swift test build dependency closures",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81711,
+      "title": "cmux-next tests: Files model tests use a temp Trash and a per-test time limit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
