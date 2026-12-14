@@ -10322,11 +10322,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 103,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -10396,11 +10396,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 104,
+            "rank" : 201,
             "style" : "item"
           }
         ],
@@ -118870,9 +118870,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 100,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -118941,9 +118949,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 101,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119231,9 +119247,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "options",
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
