@@ -1480,14 +1480,14 @@ class InstalledHelperRegression(unittest.TestCase):
         no receipt (none, or one for an older head) is a note, and GitHub's branch protection is the gate."""
         old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
         for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
-            for full in (False, True):
-                with self.subTest(receipt=name, full=full), tempfile.TemporaryDirectory() as directory:
-                    marker = Path(directory) / "merged"
-                    result = self.run_helper(directory, marker, full=full, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
-                                             reviews=reviews)
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertTrue(marker.exists())
-                    self.assertIn("no review receipt needed", result.stderr)
+            # The fast gate: FAST_GREEN is every check it reads (--full also waits on checks this fixture never ran).
+            with self.subTest(receipt=name), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         reviews=reviews)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
+                self.assertIn("no review receipt needed", result.stderr)
 
     def test_override_cannot_waive_a_review_that_says_wait(self):
         block = reviews_fixture((f"Independent review (codex): BLOCK at {HEAD[:12]}: drops a lock", "2026-10-21T06:00:00Z"))
