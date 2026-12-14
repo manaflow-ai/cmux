@@ -526,6 +526,7 @@ pub(crate) fn lane_hosts_ledger(
                 let names = machine_names(name, m);
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
                 let why = held_at(registry, m, &names, now_ms)
+                    .or_else(|| ledger.and_then(|l| l.held(&names, now_ms)))
                     .or_else(|| hold::of(drains, &names).map(hold::why))
                     .or_else(|| pause.and_then(|p| placement_hold::host_held(p, name, now_ms)));
                 if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
