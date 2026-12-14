@@ -79,3 +79,32 @@ fn a_login_lands_only_on_the_owners_cloud_vm() {
     hub.set_vm_marker_root(vm.path().to_path_buf());
     assert!(hub.login_may_land(true).is_ok());
 }
+
+/// A Codex chat whose project config picks its own provider is not refused
+/// as signed out though this machine has no ChatGPT login: its folder is read. A folder that is
+/// not here answers nothing, and the move goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_provider_or_an_absent_folder_never_refuses_a_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("codex-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir_all(project.join(".codex")).unwrap();
+    std::fs::write(
+        project.join(".codex/config.toml"),
+        "model_provider = \"routed\"\n[model_providers.routed]\nname = \"routed\"\nbase_url = \"http://127.0.0.1:9\"\n",
+    )
+    .unwrap();
+    let hub = hub_with(
+        dir.path(),
+        json!({"harnesses": {"codex": {"argv": ["codex", "app-server"], "family": "codex",
+                                      "env": {"CODEX_HOME": home.display().to_string()}}},
+               "defaultHarness": "codex"}),
+    );
+    let none = tempfile::tempdir().unwrap();
+    hub.set_vm_marker_root(none.path().to_path_buf());
+    assert!(hub.signed_in_for_move("codex", Some(&project)).await.is_ok(), "project provider");
+    let gone = dir.path().join("not-here");
+    assert!(hub.signed_in_for_move("codex", Some(&gone)).await.is_ok(), "folder not here");
+    assert!(hub.signed_in_for_move("codex", None).await.is_ok(), "no folder named");
+}

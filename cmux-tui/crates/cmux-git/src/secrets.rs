@@ -9,35 +9,44 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
-/// Why the untracked file at `relative` (under `top`, git's raw bytes)
-/// stays where it is, or None when it goes. The raw path is what is read: a
-/// name that is not UTF-8 is never looked up by a lossy spelling.
 /// Agent CLI and tool logins, as paths ending in these components: they stay on their machine
 /// (RFD 0292). A chat moved to another Mac runs under that Mac's own login; a copied Claude or
 /// Codex refresh token is revoked as reuse there and reads as account sharing. The folder pack
 /// of `acpmux session move` leaves out the same list (`session_move_files.rs` `PACK_SCRIPT`).
+/// An entry ending in `/` is a whole folder of logins.
 pub const HARNESS_LOGIN_FILES: &[&str] = &[
     ".claude/.credentials.json",
     ".claude.json",
     ".codex/auth.json",
     ".gemini/oauth_creds.json",
     ".gemini/google_accounts.json",
+    ".gemini/antigravity-acp/acp_token.json",
+    ".gemini/antigravity-cli/antigravity-oauth-token",
     ".grok/auth.json",
     ".config/cursor/auth.json",
     ".local/share/opencode/auth.json",
+    ".local/share/amp/secrets.json",
     ".config/gh/hosts.yml",
     ".git-credentials",
+    ".copilot/",
+    ".config/github-copilot/",
 ];
 
 /// Whether `relative` (git's raw bytes, `/`-separated) is one of [`HARNESS_LOGIN_FILES`].
 pub fn is_harness_login(relative: &[u8]) -> bool {
     let path = String::from_utf8_lossy(relative);
     let path = path.trim_start_matches("./");
-    HARNESS_LOGIN_FILES.iter().any(|login| {
-        path == *login || path.strip_suffix(login).is_some_and(|head| head.ends_with('/'))
+    HARNESS_LOGIN_FILES.iter().any(|login| match login.strip_suffix('/') {
+        Some(folder) => {
+            path.starts_with(&format!("{folder}/")) || path.contains(&format!("/{folder}/"))
+        }
+        None => path == *login || path.strip_suffix(login).is_some_and(|head| head.ends_with('/')),
     }) || path.rsplit('/').next() == Some(".credentials.json")
 }
 
+/// Why the untracked file at `relative` (under `top`, git's raw bytes)
+/// stays where it is, or None when it goes. The raw path is what is read: a
+/// name that is not UTF-8 is never looked up by a lossy spelling.
 pub fn reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
     if is_harness_login(relative) {
         return Some("an agent login: it stays on its machine, which signs in on its own");

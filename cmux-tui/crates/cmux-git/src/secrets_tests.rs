@@ -110,7 +110,10 @@ fn tempfile_dir(name: &str) -> std::path::PathBuf {
 #[test]
 fn an_agent_login_stays_on_its_machine() {
     let dir = tempfile_dir("logins");
-    for login in super::HARNESS_LOGIN_FILES {
+    for entry in super::HARNESS_LOGIN_FILES {
+        let login =
+            if entry.ends_with('/') { format!("{entry}config.json") } else { entry.to_string() };
+        let login = login.as_str();
         assert!(reason(&dir, login.as_bytes()).is_some(), "{login}");
         let nested = format!("home/me/{login}");
         assert!(reason(&dir, nested.as_bytes()).is_some(), "{nested}");
@@ -119,5 +122,7 @@ fn an_agent_login_stays_on_its_machine() {
     assert_eq!(reason(&dir, b"src/auth.json"), None, "not a login store");
     assert_eq!(reason(&dir, b"my.codex/auth.json"), None, "only the .codex folder");
     assert_eq!(reason(&dir, b".claude/settings.json"), None, "project settings go");
+    assert_eq!(reason(&dir, b"docs/copilot/notes.md"), None, "only the .copilot folder");
+    assert_eq!(reason(&dir, b".npmrc"), None, "a registry file with no token goes");
     let _ = std::fs::remove_dir_all(&dir);
 }

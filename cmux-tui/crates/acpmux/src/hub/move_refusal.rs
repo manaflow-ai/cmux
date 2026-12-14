@@ -129,30 +129,42 @@ impl Hub {
         Ok(())
     }
 
-    /// The chat's harness `harness` has a login of this machine's own (module docs). The owner's
-    /// Cloud VM is asked nothing: its login comes with the finish (`moves::login`).
-    pub(super) async fn signed_in_for_move(&self, harness: &str) -> Result<(), RpcError> {
-        if self.cmux_vm() || recently_signed_in(harness) {
+    /// The chat's harness `harness` has a login of this machine's own (module docs), asked as
+    /// `_acpmux/session/auth` asks a target: the profile over its family's `defaults` env (which
+    /// may pin an account home), in the chat's folder `cwd`, so a project config that picks a
+    /// provider (a custom Codex provider) is read. A folder that is not here yet answers
+    /// nothing (Unknown): the move goes on and its start says so. The owner's Cloud VM is asked
+    /// nothing: its login comes with the finish (`moves::login`).
+    pub(super) async fn signed_in_for_move(
+        &self,
+        harness: &str,
+        cwd: Option<&Path>,
+    ) -> Result<(), RpcError> {
+        let Some(cwd) = cwd.filter(|c| c.is_absolute() && c.is_dir()) else { return Ok(()) };
+        let key = format!("{harness}\0{}", cwd.display());
+        if self.cmux_vm() || recently_signed_in(&key) {
             return Ok(());
         }
         let (profile, notes) = {
             let cfg = self.config.read().await;
-            let Ok(profile) = super::resolve::session_profile(&cfg, harness, Path::new("/"), false)
-            else {
+            let Ok(mut profile) = super::resolve::session_profile(&cfg, harness, cwd, false) else {
                 return Ok(());
             };
+            for (k, v) in cfg.defaults_for(harness).env {
+                profile.env.entry(k).or_insert(v);
+            }
             (profile, cfg.profile_meta.get(harness).and_then(|m| m.auth.clone()))
         };
-        let id = harness.to_owned();
+        let (id, dir) = (harness.to_owned(), cwd.to_path_buf());
         let auth = tokio::task::spawn_blocking(move || {
-            crate::harness_health::fresh_auth(&id, &profile, notes.as_ref())
+            crate::harness_health::fresh_auth_in(&id, &profile, notes.as_ref(), Some(&dir))
         })
         .await
         .ok()
         .and_then(Result::ok)
         .map(|(auth, _)| auth);
         if auth == Some(Auth::SignedIn) {
-            note_signed_in(harness);
+            note_signed_in(&key);
         }
         sign_in_verdict(auth, harness, crate::host_label::host_label()).map_err(|r| r.rpc())
     }

@@ -106,16 +106,18 @@ fn the_wt_mirrors_folder_stays_behind() {
 /// (RFD 0292): a home folder moved to another Mac takes no Claude or Codex token with it.
 #[test]
 fn the_pack_leaves_every_agent_login_here() {
-    for login in cmux_git::secrets::HARNESS_LOGIN_FILES {
-        let name = login.rsplit('/').next().unwrap();
-        let excluded = if *login == ".claude/.credentials.json" { name } else { login };
-        assert!(PACK_SCRIPT.contains(&format!("--exclude='{excluded}'")), "tar leaves {login} out");
-        let found = if login.contains('/') && *login != ".claude/.credentials.json" {
-            format!("-path '*/{login}'")
-        } else {
-            format!("-name {name}")
+    for entry in cmux_git::secrets::HARNESS_LOGIN_FILES.iter().chain(&[".npmrc"]) {
+        let pattern = match entry.trim_end_matches('/') {
+            ".claude/.credentials.json" => ".credentials.json",
+            other => other,
         };
-        assert!(PACK_SCRIPT.contains(&found), "the note names {login}");
+        assert!(PACK_SCRIPT.contains(&format!("--exclude='{pattern}'")), "tar leaves {entry} out");
+        let found = if pattern.contains('/') {
+            format!("-path '*/{pattern}'")
+        } else {
+            format!("-name {pattern}")
+        };
+        assert!(PACK_SCRIPT.contains(&found), "the note names {entry}");
     }
 }
 
@@ -126,7 +128,12 @@ fn a_moved_home_folder_takes_no_agent_login() {
     let src = base.path().join("home");
     write(&src.join("notes.md"), "kept");
     write(&src.join(".claude/settings.json"), "{}");
-    for login in cmux_git::secrets::HARNESS_LOGIN_FILES {
+    let logins: Vec<String> = cmux_git::secrets::HARNESS_LOGIN_FILES
+        .iter()
+        .map(|e| if e.ends_with('/') { format!("{e}config.json") } else { e.to_string() })
+        .chain([".npmrc".to_string()])
+        .collect();
+    for login in &logins {
         write(&src.join(login), "secret-login-value");
     }
     let Packed::Files(pack) = pack_folder(None, &src).unwrap() else { panic!("not packed") };
@@ -134,7 +141,7 @@ fn a_moved_home_folder_takes_no_agent_login() {
         PathBuf::from(unpack_folder("", &base.path().join("t").to_string_lossy(), &pack).unwrap());
     assert!(there.join("notes.md").is_file());
     assert!(there.join(".claude/settings.json").is_file(), "project settings go");
-    for login in cmux_git::secrets::HARNESS_LOGIN_FILES {
+    for login in &logins {
         assert!(!there.join(login).exists(), "{login} stayed on the source");
     }
 }

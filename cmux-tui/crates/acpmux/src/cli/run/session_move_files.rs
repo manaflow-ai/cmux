@@ -7,7 +7,8 @@
 //! empty, else into a new one beside it (never into anything already there).
 //!
 //! What stays on the source, named in a note: `.env` files, keys, credential folders, every agent
-//! login (`cmux_git::secrets::HARNESS_LOGIN_FILES`: the target signs in on its own) and the
+//! login (`cmux_git::secrets::HARNESS_LOGIN_FILES`: the target signs in on its own), `.npmrc`
+//! (a plain folder's has no token check here; a checkout's carry keeps its own rule) and the
 //! always-heavy folders (`node_modules`, `.venv`, `.next`, `__pycache__`, `.gradle`, caches),
 //! the same list `cmux link seed` leaves out. A folder over [`MAX_BYTES`] packed is not sent:
 //! the move names `--cwd` and `cmux link seed` instead of copying half of it.
@@ -36,14 +37,17 @@ trap 'rm -rf -- "$s"' EXIT
   --exclude='.gemini/oauth_creds.json' --exclude='.gemini/google_accounts.json' \
   --exclude='.grok/auth.json' --exclude='.config/cursor/auth.json' \
   --exclude='.local/share/opencode/auth.json' --exclude='.config/gh/hosts.yml' \
-  --exclude='.git-credentials' \
+  --exclude='.git-credentials' --exclude='.gemini/antigravity-acp/acp_token.json' \
+  --exclude='.gemini/antigravity-cli/antigravity-oauth-token' \
+  --exclude='.local/share/amp/secrets.json' --exclude='.copilot' \
+  --exclude='.config/github-copilot' --exclude='.npmrc' \
   --exclude='node_modules' --exclude='.venv' --exclude='.next' --exclude='__pycache__' \
   --exclude='.gradle' --exclude='.cache' --exclude='.wt-mirrors' \
   . 2>"$s/err"; echo $? >"$s/rc"; } | head -c $((max + 1)) >"$s/t"
 n=$(wc -c <"$s/t" | tr -d ' ')
 if [ "$n" -gt "$max" ]; then echo "big $n"; exit 0; fi
 read -r rc <"$s/rc" 2>/dev/null; if [ "${rc:-1}" != 0 ]; then cat -- "$s/err" >&2; exit 3; fi
-left=$(find . \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name 'id_ed25519*' -o -name .netrc -o -name .ssh -o -name .aws -o -name .gnupg -o -name .docker -o -name .credentials.json -o -name .claude.json -o -path '*/.codex/auth.json' -o -path '*/.gemini/oauth_creds.json' -o -path '*/.gemini/google_accounts.json' -o -path '*/.grok/auth.json' -o -path '*/.config/cursor/auth.json' -o -path '*/.local/share/opencode/auth.json' -o -path '*/.config/gh/hosts.yml' -o -name .git-credentials -o -name node_modules -o -name .venv -o -name .next -o -name __pycache__ -o -name .gradle -o -name .cache -o -name .wt-mirrors \) -prune -print 2>/dev/null | head -20 | tr '\n' ' ')
+left=$(find . \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name 'id_ed25519*' -o -name .netrc -o -name .ssh -o -name .aws -o -name .gnupg -o -name .docker -o -name .credentials.json -o -name .claude.json -o -path '*/.codex/auth.json' -o -path '*/.gemini/oauth_creds.json' -o -path '*/.gemini/google_accounts.json' -o -path '*/.grok/auth.json' -o -path '*/.config/cursor/auth.json' -o -path '*/.local/share/opencode/auth.json' -o -path '*/.config/gh/hosts.yml' -o -name .git-credentials -o -path '*/.gemini/antigravity-acp/acp_token.json' -o -path '*/.gemini/antigravity-cli/antigravity-oauth-token' -o -path '*/.local/share/amp/secrets.json' -o -name .copilot -o -path '*/.config/github-copilot' -o -name .npmrc -o -name node_modules -o -name .venv -o -name .next -o -name __pycache__ -o -name .gradle -o -name .cache -o -name .wt-mirrors \) -prune -print 2>/dev/null | head -20 | tr '\n' ' ')
 if [ -n "$left" ]; then echo "acpmux move: left on this machine: $left" >&2; fi
 echo "ok $n"
 base64 <"$s/t" | tr -d '\n'

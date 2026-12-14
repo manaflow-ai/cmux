@@ -511,7 +511,8 @@ impl Hub {
         }
         // The chat runs here under this machine's own login (RFD 0292): none, and the move is
         // refused before the source stops anything.
-        self.signed_in_for_move(lands.as_deref().unwrap_or(harness)).await?;
+        let cwd = manifest["session"]["cwd"].as_str().map(Path::new);
+        self.signed_in_for_move(lands.as_deref().unwrap_or(harness), cwd).await?;
         Ok(lands)
     }
 
