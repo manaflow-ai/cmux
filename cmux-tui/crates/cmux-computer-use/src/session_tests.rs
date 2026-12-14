@@ -79,3 +79,55 @@ fn a_failed_start_write_is_reported_and_can_be_retried_after_repair() {
     assert_eq!(Sessions::open(Some(&dir)).prior("a", "c1"), Prior::Interrupted);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_failed_result_write_keeps_the_start_receipt_across_restart() {
+    let dir = tmpdir("result-write");
+    let sessions = Sessions::open(Some(&dir));
+    sessions.begin("a", "c1").unwrap();
+    let temporary = dir.join("sessions").join(file_name("a")).with_extension("tmp");
+    std::fs::create_dir(&temporary).unwrap();
+
+    sessions.remember("a", "c1", "finished".into());
+    assert_eq!(sessions.prior("a", "c1"), Prior::Interrupted);
+    assert_eq!(Sessions::open(Some(&dir)).prior("a", "c1"), Prior::Interrupted);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn concurrent_grant_revocation_and_receipt_writes_agree_after_restart() {
+    let dir = tmpdir("concurrent-receipts");
+    let sessions = Sessions::open(Some(&dir));
+    let start = std::sync::Barrier::new(3);
+    let count = 24;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for i in 0..count {
+                let id = format!("call-{i}");
+                sessions.begin("a", &id).unwrap();
+                sessions.remember("a", &id, id.clone());
+            }
+        });
+        scope.spawn(|| {
+            start.wait();
+            for _ in 0..count {
+                sessions.grant("a", "fixture");
+            }
+        });
+        scope.spawn(|| {
+            start.wait();
+            for _ in 0..count {
+                sessions.revoke_all(None);
+            }
+        });
+    });
+    let reopened = Sessions::open(Some(&dir));
+    for i in 0..count {
+        let id = format!("call-{i}");
+        assert_eq!(reopened.prior("a", &id), Prior::Finished(id.clone()));
+    }
+    assert_eq!(reopened.has_grant("a", "fixture"), sessions.has_grant("a", "fixture"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

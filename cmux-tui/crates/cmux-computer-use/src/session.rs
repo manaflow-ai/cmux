@@ -155,9 +155,10 @@ impl Sessions {
         let mut state = self.lock();
         let session = self.session(&mut state, key);
         session.file.grants.insert(app_id.to_ascii_lowercase(), now());
-        let file = session.file.clone();
-        drop(state);
-        self.persist(key, &file);
+        // The grant and call journal share one file. Keep the state lock
+        // through the write so a stale grant snapshot cannot replace a
+        // newer action receipt or a revocation.
+        self.persist(key, &session.file);
     }
 
     /// Refreshes the grant's idle clock after a use.
@@ -175,27 +176,23 @@ impl Sessions {
             Some(k) => vec![k.to_string()],
             None => state.sessions.keys().cloned().collect(),
         };
-        let mut files = Vec::new();
         for k in &keys {
             let session = self.session(&mut state, k);
             session.file.grants.clear();
-            files.push((k.clone(), session.file.clone()));
+            self.persist(k, &session.file);
         }
-        drop(state);
-        for (k, file) in &files {
-            self.persist(k, file);
-        }
-        // Sessions this worker has not loaded: their grants go too (their call
-        // records stay, so a retried call still never acts twice).
+        // Keep the state lock through the disk sweep as well: an unloaded
+        // session must not be loaded and written while its old file is
+        // being revoked. Its action receipts must survive revocation.
         if key.is_none()
             && let Some(dir) = &self.dir
             && let Ok(entries) = std::fs::read_dir(dir.join("sessions"))
         {
             let loaded: std::collections::HashSet<String> =
-                files.iter().map(|(k, _)| file_name(k)).collect();
+                keys.iter().map(|k| file_name(k)).collect();
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if loaded.contains(&name) {
+                if loaded.contains(&name) || !name.ends_with(".json") {
                     continue;
                 }
                 let Ok(bytes) = std::fs::read(e.path()) else { continue };
