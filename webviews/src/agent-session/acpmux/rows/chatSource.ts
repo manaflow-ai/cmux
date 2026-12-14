@@ -163,6 +163,9 @@ export class ChatSource {
   drawKept(chat: string, capabilities: ReadonlySet<string> | undefined): boolean {
     const kept = this.kept.get(chat);
     if (!kept || !this.asks(capabilities)) return false;
+    // Saving the outgoing chat can evict the oldest entry. The preview just drawn is now the newest.
+    this.kept.delete(chat);
+    this.kept.set(chat, kept);
     this.drawing = { chat, kept };
     return true;
   }
