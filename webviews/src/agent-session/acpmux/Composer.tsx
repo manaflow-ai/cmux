@@ -217,14 +217,17 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  annotationFilesReading,
+  annotationReadsSettled,
+  filesTooLargeForMessage,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
-  trackSentAnnotations,
-  untrackSentAnnotations,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
+  trackSentAnnotations,
+  untrackSentAnnotations,
 } from "./annotations/annotationModel";
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
@@ -2352,6 +2355,15 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
+    // A file still being read for an annotation is not on its comment yet: this send waits for it, since the
+    // annotation goes with this send and the file would land on one already gone.
+    if (!isCommand && annotationFilesReading(sessionId) > 0 && sessionId) {
+      void annotationReadsSettled(sessionId).then((settled) => {
+        if (settled) resumeSend(() => submitNow.current(force, steer, kept));
+        else setAttachError(t("annotation.readTimedOut"));
+      });
+      return false;
+    }
     // Annotations go with a command's words never: they wait for the next prompt.
     const sentAnnotations = isCommand ? [] : annotationsNow();
     if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
@@ -2369,6 +2381,12 @@ function ComposerFrame({
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
     const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
+    // One message carries 31 MiB (acpmux): the annotations' files and the composer's together must fit, said
+    // here with the draft kept, not refused by the host.
+    if (sentAnnotations.length && filesTooLargeForMessage(sent)) {
+      setAttachError(t("annotation.sendTooLarge"));
+      return false;
+    }
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.

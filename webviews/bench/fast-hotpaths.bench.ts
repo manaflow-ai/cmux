@@ -1,4 +1,3 @@
-// l10n-allow-file: benchmark output, not shipped UI.
 // Ultra-fast repeatable faster-than-real-time micro-suite covering the main-thread hot paths that
 // fire on every fleet update, search keystroke, and live coordinator record:
 //   1. hover.remove.n3000        SessionHoverStore.set removing a chat from 3,000 fleet chats

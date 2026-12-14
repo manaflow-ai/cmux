@@ -183,8 +183,9 @@ impl HubCarrier {
     ) -> Option<KeptOpen> {
         // A private route first; else a punched connection (`hub_carrier_punch.rs`), which a
         // first dial never waits for: it starts one and rides the relay.
-        let path = match self.direct_address(daemon).await {
-            Some(address) => Path::Direct(address),
+        // A bulk dial may ride the calls lane's punched circuit (`PUNCHED_LANE`).
+        let (path, lane) = match self.direct_address(daemon).await {
+            Some(address) => (Path::Direct(address), lane),
             None => self.punch_path(daemon, lane)?,
         };
         let address = path;

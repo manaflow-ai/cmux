@@ -114,6 +114,155 @@ class PublicationOracleInterleavings(unittest.TestCase):
                 self.assertEqual([v["rule"] for v in result], expected)
 
 
+class VirtualTimeBoundaries(unittest.TestCase):
+    def test_horizon_never_claims_to_reach_an_unprocessed_event(self):
+        from itertools import product
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        for arrival, duration, horizon in product(
+                (0, 3, 10), (0, 1, 5, 20), (0, 1, 5, 10, 20)):
+            with self.subTest(arrival=arrival, duration=duration, horizon=horizon):
+                scenario = {
+                    "name": "virtual-boundary",
+                    "runs": [{"id": "release", "event": "push",
+                              "sha": "a" * 40, "at": arrival}],
+                    "jobs": {"nightly-next-one": {
+                        "result": "success", "duration": duration,
+                        "outputs": {"feed_written": "true"}}},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1], horizon=horizon)
+                replay.simulate()
+                report = replay.report()
+                completed = arrival + duration <= horizon
+                self.assertEqual(report["end_time"], min(horizon, arrival + duration))
+                self.assertEqual(report["stop_reason"],
+                                 "quiescent" if completed else "horizon")
+                self.assertEqual(len(report["publishes"]), int(completed))
+                self.assertEqual(report["runs"][0]["conclusion"],
+                                 "success" if completed else "in_progress")
+
+    def test_tick_budget_exhaustion_is_explicit(self):
+        from unittest.mock import patch
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"name": "loop", "runs": []}, HERE.parents[1])
+        for cap in (1, 2, 5, 100):
+            with self.subTest(cap=cap), patch.object(replay, "_tick", return_value=True) as tick:
+                with self.assertRaisesRegex(RuntimeError, "tick budget"):
+                    replay.simulate(max_ticks=cap)
+                self.assertEqual(tick.call_count, cap)
+                self.assertEqual(replay.stop_reason, "tick_budget")
+
+    def test_malformed_time_inputs_are_rejected(self):
+        import sim
+
+        for horizon in (-1, float("nan"), float("inf")):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1], horizon=horizon)
+            with self.subTest(horizon=horizon), self.assertRaisesRegex(ValueError, "horizon"):
+                replay.simulate()
+        for duration in (-1, float("nan"), float("inf")):
+            replay = sim.Sim(
+                {"jobs": {"build": {"runs-on": "cmux-linux"}}},
+                {"runs": [{"id": "build", "event": "push", "sha": "a" * 40}],
+                 "jobs": {"build": {"result": "success", "duration": duration}}},
+                HERE.parents[1])
+            with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, "duration"):
+                replay.simulate()
+        for budget in (0, -1, False, 1.5):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, "budget"):
+                replay.simulate(max_ticks=budget)
+
+
+class JobPreemptionInterleavings(unittest.TestCase):
+    def test_job_cancel_in_progress_preempts_even_when_runner_is_occupied(self):
+        from itertools import product
+        import sim
+
+        # A publishing job shares a concurrency group across two distinct
+        # workflow runs. It must cancel only the incumbent job, not the
+        # workflow or the next publication, even on a one-slot runner.
+        for cancel, slots, arrival, duration in product(
+                (False, True), (1, 2, 4), (1, 3, 5, 10), (5, 10, 30)):
+            with self.subTest(cancel=cancel, slots=slots, arrival=arrival, duration=duration):
+                workflow = {
+                    "jobs": {
+                        "nightly-next-one": {
+                            "runs-on": "mac-sign",
+                            "concurrency": {
+                                "group": "release",
+                                "cancel-in-progress": "${{ vars.PREEMPT == 'on' }}",
+                            },
+                        },
+                    },
+                }
+                scenario = {
+                    "name": "job-preemption",
+                    "commits": ["a" * 40, "b" * 40],
+                    "vars": {"PREEMPT": "on" if cancel else "off"},
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival,
+                         "jobs": {"nightly-next-one": {"duration": 2}}},
+                    ],
+                    "jobs": {"nightly-next-one": {"result": "success",
+                             "duration": duration, "outputs": {"feed_written": "true"}}},
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots}]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                preempted = cancel and arrival < duration
+                self.assertEqual(old.result, "cancelled" if preempted else "success")
+                self.assertEqual(old.end, arrival if preempted else duration)
+                self.assertEqual(new.start, arrival if preempted else max(arrival, duration))
+                self.assertEqual(new.result, "success")
+                self.assertFalse(replay.runs[0].cancelled, "job cancellation is scoped")
+                if preempted:
+                    self.assertEqual(old.outputs, {})
+                self.assertEqual([p["sha"] for p in replay.report()["publishes"]],
+                                 ["b" * 40] if preempted else ["a" * 40, "b" * 40])
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                self.assertIsNone(replay.groups["release"]["holder"])
+
+    def test_cancelled_job_exposes_only_cancelled_result_to_downstream(self):
+        import sim
+
+        workflow = {"jobs": {
+            "build": {"runs-on": "build", "concurrency": {"group": "compile",
+                                                        "cancel-in-progress": True}},
+            "publish": {"needs": "build", "runs-on": "publish",
+                        "if": "${{ needs.build.outputs.digest != '' }}"},
+            "cleanup": {"needs": "build", "runs-on": "cleanup",
+                        "if": "${{ always() && needs.build.result == 'cancelled' }}"},
+        }}
+        scenario = {
+            "name": "downstream",
+            "runs": [
+                {"id": "old", "event": "push", "sha": "a" * 40},
+                {"id": "new", "event": "push", "sha": "b" * 40, "at": 1},
+            ],
+            "jobs": {"build": {"result": "success", "duration": 10,
+                               "outputs": {"digest": "artifact"}}},
+            "runners": {"hosts": [
+                {"served_labels": ["build"], "slots": 1},
+                {"served_labels": ["publish"], "slots": 1},
+                {"served_labels": ["cleanup"], "slots": 1},
+            ]},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        old, new = replay.runs
+        self.assertEqual(old.jobs["build"].result, "cancelled")
+        self.assertEqual(old.jobs["publish"].result, "skipped")
+        self.assertEqual(old.jobs["cleanup"].result, "success")
+        self.assertEqual(new.jobs["build"].start, 1)
+        self.assertEqual(new.jobs["publish"].result, "success")
+        self.assertEqual(new.jobs["cleanup"].result, "skipped")
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

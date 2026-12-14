@@ -236,6 +236,27 @@ fn rules_and_quotes() {
 }
 
 #[test]
+fn nested_quote_lazy_continuation_preserves_the_deepest_paragraph() {
+    for (first, continuation) in [
+        ("> > first", "> > continuation"),
+        ("> >\tfirst", "> > continuation"),
+        ("> > > first", "> > > continuation"),
+    ] {
+        let lazy = format!("{first}\ncontinuation");
+        let explicit = format!("{first}\n{continuation}");
+        assert_eq!(kinds(&lazy), kinds(&explicit), "{first:?}");
+    }
+    assert!(matches!(
+        kinds("> > # Heading\noutside").as_slice(),
+        [Kind::Quote(_), Kind::Paragraph(t)] if t.string == "outside"
+    ));
+    assert!(matches!(
+        kinds("> >\noutside").as_slice(),
+        [Kind::Quote(_), Kind::Paragraph(t)] if t.string == "outside"
+    ));
+}
+
+#[test]
 fn lists() {
     match one("- a\n- b") {
         Kind::List(l) => {
