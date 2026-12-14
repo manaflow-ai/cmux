@@ -331,6 +331,7 @@ jobs:
     # No secrets: it only dispatches this workflow on feat-cmux-next.
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     # Long enough to wait out a whole hour's installation budget (GH_BUDGET_WAIT_MAX_SECONDS below): the job only
     # sleeps while it waits, two API calls in all.
     timeout-minutes: 75

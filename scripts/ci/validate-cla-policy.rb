@@ -105,6 +105,19 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
     ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
   ].freeze,
+  # The lanes-bot allowlist successor of the lander-bot allowlist cla.yml
+  # (2026-12-10, cmux#75674 failed CLA as opened by cmux-agents-lanes[bot]):
+  # the same action, steps, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218799, cmux-agents-lanes[bot], the sibling of
+  # cmux-agents-lander[bot], plus the comment that names it. Moving main to
+  # these bytes still needs a trusted exact-head review. Listed before the
+  # owned one-job pin so the transition matrix keeps reading the last two
+  # entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+  ].freeze,
   # The cmux-need-gate successor of the lander-bot allowlist cla.yml
   # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
   # have proper ones now that are provider agnostic and can simply add them to
@@ -421,7 +434,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "67045d2ef8970886c7ae5ea29c1cb118fff57bd3d476bf4c15615d8ea8cb5b6f"
+EXPECTED_GUARD_SCRIPT_DIGEST = "fd909445bf50d25bb545690a5fc793646e04a228e6598f3806b2a9569295c11d"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.

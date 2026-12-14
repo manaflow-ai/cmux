@@ -56,7 +56,10 @@ jobs:
     # secret-jit pool (each a second grade of a head already graded, and each cancelling the push's grade in
     # flight), while risk evidence waited p50 4.5 min (peak 7-12) in that pool's queue for a 0.3 min grade.
     # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
+    # The agent test reads names a fork chooses (its head branch, its login), so it holds only with the
+    # same-repository check in its own `&&`: a fork's pull request never starts this job on a name
+    # (tests/test_pr_target_trust_gate.py). Every other event and every label/edit skip keep running as before.
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
     name: ${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) && 'risk evidence label (ignored)' || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) && 'risk evidence title edit (ignored)' || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')) && 'risk evidence review bot edit (ignored)' || 'risk evidence' }}
     concurrency:
       group: risk-evidence-${{ github.event.pull_request.number }}${{ (((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) && format('-ignored-{0}', github.run_id) || '' }}
@@ -412,13 +415,17 @@ jobs:
             current=$(labels)
           fi
           # risk:medium is the old name for risk:normal.
+          # REST, not `gh pr edit`: the runners' gh reads repository.pullRequest.projectCards, which GitHub refuses
+          # ("Projects (classic) is being deprecated"), so every edit failed and fell into create_labels and a second
+          # failing edit: six GITHUB_TOKEN calls a run, and no label set.
+          add_label() { gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$1" --silent; }
           for old in $(grep -E '^risk:(low|medium|normal|high)$' <<<"$current" || true); do
-            [ "$old" = "$LABEL" ] || gh pr edit "$NUMBER" --repo "$REPO" --remove-label "$old"
+            [ "$old" = "$LABEL" ] || gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$old" --silent
           done
           if ! grep -qx "$LABEL" <<<"$current"; then
-            gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL" || {
+            add_label "$LABEL" || {
               create_labels
-              gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
+              add_label "$LABEL"
             }
           fi
 

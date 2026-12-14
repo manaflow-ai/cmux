@@ -239,7 +239,8 @@
     "community": "社区",
     "jobs": "招聘",
     "github": "GitHub",
-    "classicDocs": "经典版文档"
+    "classicDocs": "经典版文档",
+    "tryV2": "试用 cmux NEXT<description>，下一代 cmux</description>"
   },
   "footer": {
     "product": "产品",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "编程 agent",
     "typingMultitasking": "多任务",
     "subtitle": "基于 Ghostty 构建的免费开源原生 macOS 终端。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 <cliLink>CLI</cliLink>。",
-    "nextCallout": "新功能：试用 <link>cmux NEXT</link>，下一代 cmux 的预览版。",
+    "nextCallout": "新推出：试用 <link>cmux NEXT</link>，下一代 cmux。",
+    "tryV2Callout": "试用 <link>cmux v2</link>",
     "features": "功能特性",
     "faq": "常见问题",
     "communitySection": "社区",
@@ -3560,7 +3562,7 @@
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
-      "classicCallout": "试用 <link>cmux classic</link>",
+      "classicCallout": "旧版：<link>cmux classic</link>",
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更高版本",

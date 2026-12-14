@@ -787,7 +787,7 @@ jobs:
           IFS=: read -r -a dirs <<< "$PATH"
           for d in "${dirs[@]}"; do
             [ "$d" = "$self" ] && continue
-            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ]; then real="$d/$name"; break; fi
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ] && [ ! "$d/$name" -ef "$0" ]; then real="$d/$name"; break; fi
           done
           if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
           run=
@@ -1114,7 +1114,7 @@ jobs:
           IFS=: read -r -a dirs <<< "$PATH"
           for d in "${dirs[@]}"; do
             [ "$d" = "$self" ] && continue
-            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ]; then real="$d/$name"; break; fi
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ] && [ ! "$d/$name" -ef "$0" ]; then real="$d/$name"; break; fi
           done
           if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
           run=

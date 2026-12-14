@@ -126,21 +126,6 @@ concurrency:
   cancel-in-progress: ${{ !(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id) }}
 
 jobs:
-  # The overlay runs only when the rescue job will: the same `if` as `rescue`
-  # (tests/test_ci_owned_pool_rescue_overlay_gate.py keeps the two equal).
-  # Without it every cmux-next `requested` and `completed` event (the rescue
-  # job skips nearly all of them) still took a one-job cmux-need-secret runner
-  # for this overlay: 2026-12-10 07:00-08:15Z, 285 rescue runs, 266 of the
-  # ~750 jobs queued on cmux-need-secret, and the deploy guard (run
-  # 48492944145) waited 36 min behind them.
-  ci-infra-overlay:
-    if: ${{ vars.CI_PR_POOL_OWNED == '1' && (vars.CI_OWNED_POOL_RESCUE || '1') != '0' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.action == 'requested' && github.event.workflow_run.path != '.github/workflows/cmux-next.yml' && (github.event.workflow_run.path != '.github/workflows/ios-screenshots.yml' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event.workflow_run.event) && (startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light' || startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-') || vars.CI_LIGHT_LANE_RUNNER == 'mac-std' || vars.CI_LIGHT_LANE_RUNNER == 'mac-light') || github.event.workflow_run.path == '.github/workflows/ios-screenshots.yml' && github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.path == '.github/workflows/cmux-next-dev-daily.yml' && github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 || github.event.action == 'completed' && github.event.workflow_run.path == '.github/workflows/cmux-next.yml' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'workflow_dispatch' && (startsWith(github.event.workflow_run.display_title, 'cmux NEXT DEV daily') || startsWith(github.event.workflow_run.display_title, 'cmux-next tip Swift suite') || startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite')) || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'feat-cmux-next' || github.event.workflow_run.event == 'pull_request')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ci-owned-pool-rescue
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
-
   rescue:
     name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id) && 'Sweep runs on persistent pools' || 'Rescue a run stuck on a persistent pool' }}
     if: ${{ vars.CI_PR_POOL_OWNED == '1' && (vars.CI_OWNED_POOL_RESCUE || '1') != '0' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.action == 'requested' && github.event.workflow_run.path != '.github/workflows/cmux-next.yml' && (github.event.workflow_run.path != '.github/workflows/ios-screenshots.yml' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event.workflow_run.event) && (startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light' || startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-') || vars.CI_LIGHT_LANE_RUNNER == 'mac-std' || vars.CI_LIGHT_LANE_RUNNER == 'mac-light') || github.event.workflow_run.path == '.github/workflows/ios-screenshots.yml' && github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.path == '.github/workflows/cmux-next-dev-daily.yml' && github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 || github.event.action == 'completed' && github.event.workflow_run.path == '.github/workflows/cmux-next.yml' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'workflow_dispatch' && (startsWith(github.event.workflow_run.display_title, 'cmux NEXT DEV daily') || startsWith(github.event.workflow_run.display_title, 'cmux-next tip Swift suite') || startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite')) || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'feat-cmux-next' || github.event.workflow_run.event == 'pull_request')) }}
@@ -159,7 +144,6 @@ jobs:
       # The tailnet OIDC join (the owned stall move's build controller holds) mints a GitHub OIDC token.
       id-token: write
       pull-requests: read
-    needs: ci-infra-overlay
     env:
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
@@ -195,12 +179,6 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .rescue-workflows/scripts/ci
       # The cmux-bot installation's hour when this job starts (GET /rate_limit is free), as an
       # `app-spend-pool:` line HQ's spend publisher sums (scripts/ci/app_spend_mark.py).
       - name: Read the cmux-bot budget before this job

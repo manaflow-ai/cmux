@@ -431,6 +431,7 @@ jobs:
     if: ${{ !inputs.helper_first }}
     needs: [prep, sign-codesign, sign-rcodesign]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -867,7 +868,7 @@ jobs:
           PY
           )"
           echo "old: $old_url"
-          curl --fail --silent --show-error --location --retry 3 -o old.dmg "$old_url"
+          curl --fail --silent --show-error --location --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o old.dmg "$old_url"
           hdiutil attach -nobrowse -readonly -mountpoint /Volumes/old old.dmg
           ditto "/Volumes/old/$APP_NAME.app" "old/$APP_NAME.app"
           hdiutil detach /Volumes/old

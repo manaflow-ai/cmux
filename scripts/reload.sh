@@ -1026,6 +1026,25 @@ selected_xcode_version() {
   xcodebuild -version 2>/dev/null | awk 'NR == 1 && $1 == "Xcode" { print $2 }' || true
 }
 
+# The xcodebuild -jobs count for this reload, or nothing for xcodebuild's own
+# default (one task per host core). A CI build runs on a share of the host: the
+# fleet worker sets BUILD_JOBS to the cores it granted (a ci-step's grant, or a
+# build's grant beside the host's PR jobs), and CMUX_CI_CPU_GRANT or
+# CMUX_CI_CPU_BUDGET where only the grant is set. xcodebuild never read any of
+# them, so a build granted 7 cores of a 14-core mini compiled at 14 beside its
+# co-tenant jobs. The first positive integer wins; a dev reload sets none.
+reload_xcodebuild_jobs() {
+  local name value
+  for name in BUILD_JOBS CMUX_CI_CPU_GRANT CMUX_CI_CPU_BUDGET; do
+    value="${!name:-}"
+    if [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done
+  return 0
+}
+
 # Whether this reload skips the app's separate Swift module emission, given the
 # selected Xcode's version. CMUX_RELOAD_APP_EMIT_MODULE decides when it is set: 1
 # emits the module, 0 skips it. Unset, the module is skipped except on Xcode 26.2
@@ -1744,12 +1763,19 @@ fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
+XCODEBUILD_JOBS="$(reload_xcodebuild_jobs)"
+if [[ -n "$XCODEBUILD_JOBS" ]]; then
+  echo "==> xcodebuild -jobs $XCODEBUILD_JOBS (the CPU grant)"
+  XCODEBUILD_ARGS+=(-jobs "$XCODEBUILD_JOBS")
+fi
 XCODEBUILD_ARGS+=(build)
 
 if [[ -n "$BUILD_PRODUCTS_DEBUG_DIR" ]]; then
+  # Keep the last successful product in place. Xcode's build system updates the
+  # bundle incrementally; deleting it here forced every no-op reload to recopy
+  # resources and rerun packaging/signing work. The EXIT trap still removes the
+  # product when xcodebuild starts but does not finish with a valid bundle.
   mkdir -p "$BUILD_PRODUCTS_DEBUG_DIR"
-  cleanup_incomplete_xcodebuild_outputs
-  XCODEBUILD_CLEANED_OUTPUTS=0
 fi
 
 XCODEBUILD_LOCK_DIR="${TMPDIR:-/tmp}/cmux-xcodebuild-$(id -u).locks"
@@ -1906,7 +1932,6 @@ try:
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
 ' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" xcodebuild "${XCODEBUILD_ARGS[@]}"
-sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
   exit 65
@@ -2065,11 +2090,7 @@ fi
 
 CLI_PATH="$(dirname "$APP_PATH")/cmux"
 
-# Build cmuxd and ensure helper binaries are present (needed for both launch and no-launch).
-CMUXD_SRC="$PWD/cmuxd/zig-out/bin/cmuxd"
-if [[ -d "$PWD/cmuxd" ]]; then
-  (cd "$PWD/cmuxd" && zig build -Doptimize=ReleaseFast)
-fi
+# Ensure helper binaries are present (needed for both launch and no-launch).
 if [[ -d "$PWD/ghostty" ]]; then
   BIN_DIR="$APP_PATH/Contents/Resources/bin"
   GHOSTTY_HELPER_DEST="$BIN_DIR/ghostty"
@@ -2088,12 +2109,6 @@ if [[ -x "$CMUX_CUA_HELPER_APP/Contents/MacOS/cmux-cua" ]]; then
 else
   "$PWD/scripts/build-cmux-cua.sh" --output "$PWD/build/cmux-cua/cmux-cua" \
     --helper-app "$CMUX_CUA_HELPER_APP"
-fi
-if [[ -x "$CMUXD_SRC" ]]; then
-  BIN_DIR="$APP_PATH/Contents/Resources/bin"
-  mkdir -p "$BIN_DIR"
-  cp "$CMUXD_SRC" "$BIN_DIR/cmuxd"
-  chmod +x "$BIN_DIR/cmuxd"
 fi
 # The cmux-tui client the Machines panel uses for cloud sessions ships inside the
 # bundle like the Ghostty helper. Resolve its published inputs from this source

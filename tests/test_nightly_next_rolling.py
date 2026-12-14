@@ -781,6 +781,42 @@ class OverlapRuleTests(unittest.TestCase):
         self.assertTrue(go, reason)
         self.assertIn("0 of 3 nightly-next slots building", reason)
 
+    def test_the_off_signer_compile_holds_a_slot_and_prevents_self_starvation(self):
+        """2026-12-11: with nightly-next-build compiling off-signer (~19 min) before nightly-next-one exists,
+        _decide_overlap() saw slot_job()==None and reported 0 of 3 slots building, promoting every ~5-6 min
+        and piling 5+ concurrent builds onto the builder pool while every run yielded at nightly-next-one."""
+        prebuild_running = [job("decide", "completed", 20, "r"),
+                            job(rolling.BUILD_JOB, "in_progress", 12, "builder-mac")]
+        prebuild_handoff = [job("decide", "completed", 25, "r"),
+                            {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "success"},
+                            job("nightly-next-one", "queued", 0.5)]
+        prebuild_failed = [job("decide", "completed", 25, "r"),
+                           {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "failure"},
+                           job("nightly-next-one", "queued", 0.5)]
+        # Three runs compiling in nightly-next-build fill 3 slots and block further promotions.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # A completed nightly-next-build handing off to a queued nightly-next-one still holds its slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_handoff),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), ONE_BUILDING)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # Two compiling with 3 slots still allows one more overlapping build.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building", reason)
+        # A failed nightly-next-build whose fallback nightly-next-one has not started does not hold a slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_failed),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building, 1 not started", reason)
+
     def test_nothing_waiting_never_promotes(self):
         runs = [run(1, 20, head_sha=HEAD)]
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: ONE_BUILDING, promotions=[],
@@ -934,6 +970,19 @@ class SlotCapTests(unittest.TestCase):
             with self.subTest(slots=slots, beside="a run still building holds as before"):
                 go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
                 self.assertFalse(go, reason)
+
+    def test_a_run_that_built_nothing_is_no_split_jobs_run(self):
+        """Run 48981037488 (2026-12-12): nightly-next-build, nightly-next-one and build-nightly-app all skipped, its
+        App Store shelf still running. It builds nothing, so it must not hold the promotion as a split-jobs run."""
+        def skipped(name):
+            return {**job(name, "completed"), "conclusion": "skipped"}
+        jobs = [job("decide", "completed", 12, "r"), skipped("build-nightly-app"), skipped("nightly-next-build"),
+                skipped("nightly-next-one"), job("nightly App Store shelf", "in_progress", 10, "x")]
+        self.assertFalse(rolling.split_jobs(jobs))
+        self.assertTrue(rolling.split_jobs([*BUILDING, skipped("nightly-next-one")]))
+        go, reason = self.decide([(run(1, 20, head_sha="c" * 40), jobs)], 3)
+        self.assertNotIn("split jobs", reason)
+        self.assertTrue(go, reason)
 
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):
         jobs = [*BUILDING, {**job("nightly-next-one", "completed"), "conclusion": "skipped"}]
@@ -1349,6 +1398,82 @@ class DivergedPromotionTests(unittest.TestCase):
                 go, reason = self.tick(self.ahead, 30, "completed", conclusion)
                 self.assertFalse(go, reason)
                 self.assertRegex(reason, r"a build started [0-9]+ s ago")
+
+
+class HoldOnlyTests(unittest.TestCase):
+    """A tick dispatched for one commit (the feed watch's starvation backstop, or a person) gets the rule's hold
+    alone: a running or starting build holds it, the cadence and the window do not.
+
+    2026-11-29: tick 46249552481 promoted 98fdc253 at 09:53Z; the feed watch dispatched tick 46249658748 for one
+    commit, which skipped this rule and promoted 6e5f123e at 10:02 while 98fdc253's push run (46249701256) held the
+    group. That run left its slot unbuilt, 6e5f123e's run failed, and nothing published from 09:33Z to 11:00Z."""
+
+    def decide(self, *, starts=(), promotions=(), jobs=None):
+        return rolling.decide(NOW, head=HEAD, head_runs=[r for r in starts if r.get("head_sha") == HEAD],
+                              jobs_of=lambda r: BUILDING if jobs is None else jobs,
+                              promotions=list(promotions), oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)),
+                              starts=list(starts), hold_only=True)
+
+    def test_the_2026_11_29_dispatch_waits_for_the_promoted_run_holding_the_group(self):
+        holder = run(46249701256, 8, head_sha=HEAD)
+        go, reason = self.decide(starts=[holder])
+        self.assertFalse(go, reason)
+        self.assertIn("runs/46249701256", reason)
+        self.assertIn("superseded", reason)
+
+    def test_a_promotion_still_moving_nightly_next_holds_the_dispatch(self):
+        """The same morning one step earlier: the promotion ran and its push run was not listed yet."""
+        promo = run(46249552481, 1, status="in_progress", display_title="Promote nightly-next to " + WAITING)
+        go, reason = self.decide(promotions=[promo])
+        self.assertFalse(go, reason)
+
+    def test_the_cadence_does_not_hold_a_dispatch(self):
+        """The backstop fires after 20 min with nothing published; a finished start 6 min ago is not a build."""
+        done = run(30, 6, status="completed", head_sha=HEAD)
+        go, reason = self.decide(starts=[done])
+        self.assertTrue(go, reason)
+        # The same start holds a cron tick (even cadence).
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)), starts=[done])
+        self.assertFalse(go, reason)
+
+    def test_a_run_that_never_started_does_not_hold_a_dispatch(self):
+        stuck = run(31, 15, status="queued", head_sha=HEAD)
+        go, reason = self.decide(starts=[stuck], jobs=[job("decide", "queued", 15)])
+        self.assertTrue(go, reason)
+
+    def test_an_unreadable_head_or_run_listing_promotes_a_dispatch(self):
+        """The dispatch is the backstop those waits lean on, so it never waits on a failed read."""
+        api = api_for(compare("ahead", [(WAITING, 30)]), ref=OSError("HTTP 502"))
+        go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api, ls_remote=None, hold_only=True)
+        self.assertTrue(go, reason)
+        api = Api({"/git/ref/heads/nightly-next": {"object": {"sha": HEAD}},
+                   "branch=nightly-next": OSError("HTTP 403: API rate limit exceeded")})
+        go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api, hold_only=True,
+                                      local_gap=lambda head, tip: (WAITING, NOW - dt.timedelta(minutes=30)))
+        self.assertTrue(go, reason)
+        go, _ = rolling.evaluate(NOW, "o/r", TIP, api=api,
+                                 local_gap=lambda head, tip: (WAITING, NOW - dt.timedelta(minutes=30)))
+        self.assertFalse(go, "a cron tick still waits on that read")
+
+    def test_main_passes_hold_only_through(self):
+        seen = {}
+        original = rolling.evaluate
+        output = os.environ.pop("GITHUB_OUTPUT", None)
+        self.addCleanup(lambda: output is None or os.environ.__setitem__("GITHUB_OUTPUT", output))
+        try:
+            rolling.evaluate = lambda *a, **k: seen.update(k) or (False, "x")
+            rolling.main(["--repo", "o/r", "--tip", TIP, "--hold-only"])
+            self.assertTrue(seen["hold_only"])
+            rolling.main(["--repo", "o/r", "--tip", TIP])
+            self.assertFalse(seen["hold_only"])
+        finally:
+            rolling.evaluate = original
+
+    def test_the_rule_and_the_feed_watch_share_the_promotion_predicate(self):
+        self.assertIs(rolling.PROMOTION_MINUTES, rolling.watch.PROMOTION_MINUTES)
+        self.assertIs(rolling.PROMOTION_RACE_MINUTES, rolling.watch.PROMOTION_RACE_MINUTES)
+        self.assertIn("watch.promotion_may_start(", SCRIPT.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

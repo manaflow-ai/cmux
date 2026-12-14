@@ -370,7 +370,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 <div
                   key={layer.id}
                   className={`cm-art-layer${p.effectiveBackground === layer.id ? " on" : ""}`}
-                  style={{ backgroundImage: layer.id === "desktop" ? "var(--next-wall)" : `url(${layer.image})` }}
+                  style={{ backgroundImage: layer.backgroundImage }}
                   aria-hidden="true"
                 />
               ))}
@@ -643,6 +643,17 @@ export function LiveDemo({ label }: { label: string }) {
     setReasoning("Medium");
     setFastMode(false);
   }, []);
+
+  const closePalette = useCallback(() => {
+    setPaletteQuery(null);
+    setPaletteSubpage("root");
+    setPreviewBackgroundId(null);
+  }, []);
+
+  const selectBackground = useCallback((id: DemoBackgroundId) => {
+    setBackgroundId(id);
+    closePalette();
+  }, [closePalette]);
 
   const clearTourTransient = useCallback(() => {
     setTourNewTabInput(null);
@@ -931,11 +942,7 @@ export function LiveDemo({ label }: { label: string }) {
         setPreviewBackgroundId(id);
         if (selIdx !== undefined) setPaletteSel(selIdx);
       },
-      closePalette: () => {
-        setPaletteQuery(null);
-        setPaletteSubpage("root");
-        setPreviewBackgroundId(null);
-      },
+      selectBackground,
       completeAuditTurn: () => {
         const elapsedSec = auditStartRef.current
           ? Math.max(10, Math.min(14, Math.round((Date.now() - auditStartRef.current) / 1000)))
@@ -959,7 +966,7 @@ export function LiveDemo({ label }: { label: string }) {
         });
       },
     }),
-    [clearTourTransient, seedStateForChapter],
+    [clearTourTransient, seedStateForChapter, selectBackground],
   );
 
   const tour = useDemoTour(rigRef, tourDriver);
@@ -1457,10 +1464,7 @@ export function LiveDemo({ label }: { label: string }) {
           onRunCommand={(id) => runCommand(id)}
           onSelectBackground={(id) => {
             stopTourOnInteract();
-            setBackgroundId(id);
-            setPreviewBackgroundId(null);
-            setPaletteQuery(null);
-            setPaletteSubpage("root");
+            selectBackground(id);
           }}
           canGoBack={wsHistory.back.length > 0}
           canGoForward={wsHistory.forward.length > 0}
@@ -1469,11 +1473,7 @@ export function LiveDemo({ label }: { label: string }) {
           onReorderWorkspace={reorderWorkspace}
           chiefTryText={chiefTryText(tryPrompt)}
           onDismissTry={() => setTryPrompt(null)}
-          onClosePalette={() => {
-            setPaletteQuery(null);
-            setPaletteSubpage("root");
-            setPreviewBackgroundId(null);
-          }}
+          onClosePalette={closePalette}
         />
       </div>
 

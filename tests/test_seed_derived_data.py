@@ -1419,7 +1419,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(evaluate(admission["runs-on"], pull_request), "pool-pr")
         merge_group = github_context("merge_group", ref="refs/heads/gh-readonly-queue/main/x", CI_PAID_MACOS_OVERFLOW="1")
         self.assertEqual(evaluate(admission["runs-on"], merge_group), "pool-15-paid")
-        self.assertEqual(evaluate(admission["env"]["CMUX_CI_XCODE_APP"], merge_group), "/Applications/Xcode-15.app")
+        # No fixed Xcode on the default route: MACOS_RUNNER_15 may name a pool on
+        # any macOS, so select-ci-xcode.sh picks by the booted macOS.
+        self.assertEqual(evaluate(admission["env"]["CMUX_CI_XCODE_APP"], merge_group), "")
         branch_dispatch = github_context("workflow_dispatch", ref="refs/heads/topic")
         self.assertEqual(evaluate(admission["runs-on"], branch_dispatch), "pool-pr")
 
@@ -1545,7 +1547,7 @@ class Wiring(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             with self.subTest(workflow=path.name):
                 self.assertIsNone(re.search(r"run_attempt (?:<= ?[3-9]|== ?[2-9])", text))
-        self.assertIn("(github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]')",
+        self.assertIn("(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor))",
                       load("ci-macos.yml")["jobs"]["late-placement"]["if"])
         # The guard reaches owned jobs at all: attempts 1 and 2 of the main lanes take the fleet.
         owned = {(workflow, job) for workflow, job, on_fleet in checked if on_fleet}

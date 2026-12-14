@@ -99,6 +99,8 @@ jobs:
           CMUX_NODE_BIN="$(command -v node)"
           npm_config_prefix="$RUNNER_TEMP/npm-global"
           export npm_config_prefix
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
           npm install --global "create-dmg@8.0.0"
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
