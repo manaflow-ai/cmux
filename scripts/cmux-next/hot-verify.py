@@ -867,7 +867,6 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     h = hot()
     src = resolve_source(repo, source)
     head = src["head"]
-    rules = rules_for(repo)
     the_app = real_app(app)
     if base:
         base = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
@@ -892,6 +891,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             out["pr"] = src["pr"]
         out["fleet_app"] = can_build_swift_app(out)
         return out
+    rules = rules_for(repo)
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
@@ -1261,7 +1261,8 @@ class Side:
         try:
             self.run("stop", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
-            errors.append(str(error))
+            # The copy may still be running. Keep its checkout and cleanup record for a retry.
+            return [str(error)]
         if not errors and state.get("capture_kit"):
             try:
                 finish_kit_home(self, state["capture_kit"])
@@ -4636,7 +4637,8 @@ def command_run(args) -> int:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
         if sys.platform != "darwin":
             raise LookError("a run launches the app: it needs macOS")
-        rules = rules_for(repo)
+        # No layer is classified or applied when the requested app already has the revision.
+        rules = rules_for(repo) if planned["layers"] else repo
         src_tree = resolve_tree(planned, args.source)
         scratch = Path(tempfile.mkdtemp(prefix="hot-verify-run-"))
         if can_build_swift_app(planned):

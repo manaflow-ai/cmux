@@ -627,8 +627,8 @@ fn a_session_with_moved_work_outlives_its_turn_until_the_work_reports() {
 /// first). The runner decided at once and ended the session, killing the
 /// moved work and its report: 1 of 192 loaded runs of the test above failed
 /// so (cmux-ci fleet job c83af13da9008dc2c1cb75b6, 2026-12-14). The answer is
-/// held until the turn ended, not slept on: a 400 ms sleep let a slow turn end
-/// after the answer, and the run tested the early case instead.
+/// held until the agent answered the turn, not slept on: a 400 ms sleep let a
+/// slow turn end after the answer, and the run tested the early case instead.
 #[test]
 fn moved_work_survives_a_move_answer_that_comes_after_the_turn_ends() {
     moved_work_outlives_its_turn(true);
@@ -663,24 +663,26 @@ fn moved_work_outlives_its_turn(answer_late: bool) {
     h.agents.release();
     // Timers too (the re-armed steer deadline): settle alone steps inputs.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !h.brain.is_idle() {
-        assert!(std::time::Instant::now() < deadline, "the turn never ended");
-        tick(&mut h);
-    }
     if answer_late {
+        // The agent answered the turn: the runner now waits for the move's
+        // answer before it decides the session (6 s), and the brain is idle
+        // only after that decision. Holding the answer until the brain was
+        // idle outlasted the runner's wait, so the move counted as not made
+        // (cmux-ci fleet job ba7ed12a8d9368e05eabc182, 2026-12-14).
+        while h.agents.inner.lock().unwrap().answered_turns == 0 {
+            assert!(std::time::Instant::now() < deadline, "the turn never ended");
+            tick(&mut h);
+        }
         assert_eq!(
             h.agents.inner.lock().unwrap().background_answers,
             0,
             "the move answered before its turn ended"
         );
         h.agents.answer_background();
-        while h.agents.inner.lock().unwrap().background_answers == 0 || !h.brain.is_idle() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the move never answered"
-            );
-            tick(&mut h);
-        }
+    }
+    while !h.brain.is_idle() || h.agents.inner.lock().unwrap().background_answers == 0 {
+        assert!(std::time::Instant::now() < deadline, "the turn never ended");
+        tick(&mut h);
     }
     assert!(
         !h.agents

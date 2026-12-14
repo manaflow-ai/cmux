@@ -1844,6 +1844,8 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
+          # Cache transport is optional; the pinned installer and PATH check remain below.
+          CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
       - &x27
         name: Setup Node (cmux-next web bundles)
@@ -2582,7 +2584,7 @@ jobs:
     name: nightly webview checks
     needs: [decide, resolve-nightly-cmux-tui-client]
     if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.decide.outputs.one_job != 'true'
-    runs-on: &need-secret-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: &nightly-own-linux-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -2728,7 +2730,7 @@ jobs:
     name: nightly webview checks before the signer
     needs: [runner-preflight, decide]
     if: needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.head_sha != ''
-    runs-on: *need-secret-runner
+    runs-on: *nightly-own-linux-runner
     timeout-minutes: 15
     permissions:
       contents: read
@@ -4384,7 +4386,7 @@ jobs:
   await-nightly-tree-marker:
     needs: [decide, resolve-nightly-cmux-tui-client, build-nightly-app]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.build-nightly-app.result == 'success' && (needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' || inputs.nightly_next_unsigned_run != '') && needs.build-nightly-app.result == 'success'"
-    runs-on: *need-secret-runner
+    runs-on: &need-secret-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     permissions:
       contents: read
     timeout-minutes: ${{ 60 }}
@@ -6097,7 +6099,7 @@ jobs:
     name: nightly-next checks before the signer
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
     if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
-    runs-on: *need-secret-runner
+    runs-on: *nightly-own-linux-runner
     timeout-minutes: 20
     permissions:
       contents: read

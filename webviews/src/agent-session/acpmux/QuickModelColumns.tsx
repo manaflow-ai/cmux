@@ -1065,18 +1065,36 @@ function Columns({
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
+  // The size an opening first draws at is the size it keeps (cmux#83634: the menu resized itself while
+  // open). Names, levels and fonts that change while it is open (a pick the session answers with other
+  // levels, another harness's catalog landing, a web font loading, a first level row drawing after an
+  // opening on a model with none) are measured at the next opening, never under the pointer. Only the
+  // person's own Text Size, density or interface size (the names' font) measures an open menu again.
+  const sizedOpening = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
-    if (natural?.key === key) return;
+    if (!open) {
+      sizedOpening.current = undefined;
+      return;
+    }
+    const font = menuNameFont(modelsList.current);
+    if (sizedOpening.current !== undefined && sizedOpening.current === font) return;
+    const key = `${namesKey}\u0001${effortKey}\u0001${font}`;
+    if (natural?.key === key) {
+      sizedOpening.current = font;
+      return;
+    }
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
       ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    const effortWidth = effortColumnWidth(effortLabels, tune);
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
+    const measuredEffort = effortColumnWidth(effortLabels, tune);
     const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
+    const measuredHeight = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
+    // Settled only on this opening's own measures, so the next opening measures again what this one could not.
+    const settled = (measuredEffort !== undefined && measuredHeight !== undefined) || effortLabels.length === 0;
+    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's meanwhile.
+    const effortWidth = measuredEffort ?? natural?.effort;
+    const height = measuredHeight ?? natural?.height;
+    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
     const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
     const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
     // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
@@ -1087,7 +1105,19 @@ function Columns({
         ...(effortWidth ? { effort: effortWidth } : {}),
         ...(height ? { height } : {}),
       });
-  }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
+    if (width && em > 0) sizedOpening.current = font;
+  }, [
+    open,
+    names,
+    namesKey,
+    effortLabels,
+    effortKey,
+    natural?.key,
+    natural?.effort,
+    natural?.height,
+    popupNode,
+    tuneHasLevels,
+  ]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
   type Shown = {
@@ -1364,16 +1394,18 @@ function Columns({
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
+  /// Starts a launch-only route and closes. A refused launch (signed out, needs setup) leaves the menu open, never a closed menu with nothing started.
+  const launchRoute = (id: string): boolean => {
+    if (families.onLaunch?.(id) === false) return false;
+    close();
+    return true;
+  };
   /// A rail tab: a family whose one route only starts its harness starts it, as the old rail did.
   const showTab = (index: number) => {
     const entry = tabs[index];
     if (!entry) return;
     const family = leadRoute(entry, families.current);
-    if (entry.routes.length === 1 && family.launch && !family.note) {
-      close();
-      families.onLaunch?.(family.id);
-      return;
-    }
+    if (entry.routes.length === 1 && family.launch && !family.note && launchRoute(family.id)) return;
     setTab(family.id);
     setQuery("");
     setAccountView("closed");
@@ -1394,11 +1426,7 @@ function Columns({
   };
   // A pick in the card's Harness section stays on the card, which now shows that harness's accounts.
   const showRoute = (route: QuickFamily) => {
-    if (route.launch && !route.note) {
-      close();
-      families.onLaunch?.(route.id);
-      return;
-    }
+    if (route.launch && !route.note && launchRoute(route.id)) return;
     setTab(route.id);
     setQuery("");
     setModelHl(-1);
@@ -1448,8 +1476,7 @@ function Columns({
       // A launch-only tab reached by arrows starts its harness on Return, like a click.
       const launchOnly = shownTab?.routes.length === 1 && shown?.launch && !shown.note ? shown : undefined;
       if (launchOnly && (col === 0 || rows.length === 0)) {
-        onOpenChange(false);
-        families.onLaunch?.(launchOnly.id);
+        if (families.onLaunch?.(launchOnly.id) !== false) onOpenChange(false);
         return;
       }
       // Return commits: it lands the highlighted row and closes the menu.

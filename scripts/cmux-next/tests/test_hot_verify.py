@@ -120,6 +120,15 @@ class PlanTest(unittest.TestCase):
     def plan(self, head: str, base: str | None = None) -> dict:
         return hv.plan(self.fx.repo, f"sha:{head}", None, base or self.fx.base)
 
+    def test_exact_commit_plan_does_not_prepare_layer_rules(self):
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "rules_for",
+                                           side_effect=AssertionError("no layers need classification")):
+            planned = self.plan(self.fx.base)
+        self.assertEqual(planned["head"], self.fx.base)
+        self.assertEqual(planned["layers"], [])
+        self.assertFalse(planned["needs_build"])
+
     def test_web_only(self):
         planned = self.plan(self.fx.change({"webviews/src/app.tsx": "export const title = 'Home 2'\n"}))
         self.assertEqual(planned["layers"], ["web"])
@@ -1233,9 +1242,10 @@ class PlanTest(unittest.TestCase):
             scratch_paths.append(scratch)
             return {"how": "test overlay"}
 
-        with unittest.mock.patch.object(hv, "Side", FakeSide), \
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
-                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
                 unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
@@ -1245,6 +1255,10 @@ class PlanTest(unittest.TestCase):
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        if nothing:
+            rules_for.assert_not_called()
+        else:
+            rules_for.assert_called()
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
@@ -3506,6 +3520,24 @@ class IsolatedHarnessTest(unittest.TestCase):
             with unittest.mock.patch.object(hv, "load_kit", return_value=kit):
                 self.assertIn("keychain was not restored", hv.Side.stop(side)[0])
             self.assertNotIn(unittest.mock.call(capture_kit=None), side.remember.call_args_list)
+
+    def test_failed_native_stop_preserves_worktree_for_retry(self):
+        for failure in (hv.LookError("stop failed"), subprocess.TimeoutExpired("side-instance.sh stop", 120)):
+            with self.subTest(failure=type(failure).__name__):
+                side = unittest.mock.Mock()
+                side.exists.return_value = True
+                side.state.return_value = {"worktree": "/scratch/child", "repo": "/repo"}
+                side.run.side_effect = [failure, ""]
+                with unittest.mock.patch.object(hv, "pooled_web_tree", return_value=False), \
+                        unittest.mock.patch.object(hv, "git") as git:
+                    self.assertEqual(hv.Side.stop(side), [str(failure)])
+                    git.assert_not_called()
+                    side.remember.assert_not_called()
+
+                    self.assertEqual(hv.Side.stop(side), [])
+                    git.assert_called_once_with(Path("/repo"), "worktree", "remove", "--force",
+                                                "/scratch/child", check=False)
+                    self.assertIsNone(side.remember.call_args.kwargs["worktree"])
 
     def test_failed_stop_does_not_remove_the_copy_or_its_cleanup_state(self):
         from types import SimpleNamespace
