@@ -314,6 +314,23 @@ def main(out_dir: str | None = None) -> int:
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
 
+    # Correct fixture state alone is insufficient if the action reported an error.
+    # Each requested effect still occurs; the fake server changes only the receipt.
+    os.environ["CUEVAL_FAKE_FAULTS"] = "error_after_effect"
+    try:
+        rs = tooltier.run("fake", os.path.join(out, "tool-error-after-effect"), fake=True, settle=0.05)
+    finally:
+        del os.environ["CUEVAL_FAKE_FAULTS"]
+    expected = {"click_exactly_once": "reported_errors=3",
+                "type_into_field": "reported_errors=2",
+                "press_key_in_window": "reported_errors=1",
+                "scroll_list": "reported_errors=1"}
+    rows_by_case = {r["case"]: r for r in rs}
+    for name, marker in expected.items():
+        row = rows_by_case.get(name, {})
+        expect(row.get("ok") is False and marker in row.get("detail", ""),
+               f"effect with failed receipt: {name} ({row.get('detail', '')[:120]})")
+
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
                          split="all", prereg=_prereg(out), fake=True)
