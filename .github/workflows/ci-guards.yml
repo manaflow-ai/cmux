@@ -868,6 +868,7 @@ jobs:
         run: |
           python3 tests/test_ci_canonical_build_root.py
           python3 tests/test_ci_cache_restore_receipt.py
+          python3 tests/test_nightly_web_restore.py
 
       - name: Validate seeded macOS checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
