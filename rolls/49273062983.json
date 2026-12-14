@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49273062983",
+  "recorded_at": "2026-12-14T11:20:12Z",
+  "reason": "cmux-tui 6888cb76d435 changes the image's cmux-tui (pinned 36a60c64ce30)",
+  "dry_run": false,
+  "cmux_tui": "6888cb76d43534826af58b5b2d1f339c9fae028a",
+  "fixes": [
+    {
+      "sha": "88911a63dd021f9e1e16ed9f9df7712f0e377e52",
+      "mergedAt": "2026-12-14T10:50:11Z",
+      "subject": "[c-b262fe911f] Read chat permission requests during restart recovery (#83084)"
+    },
+    {
+      "sha": "d1ad0adae8171c843b6fe4afc39dd92c532f279c",
+      "mergedAt": "2026-12-14T10:49:10Z",
+      "subject": "perf(cmux-git): add zero-dependency binary .git/index v2/v3/v4 parser and use it in paused_clean (#82824)"
+    },
+    {
+      "sha": "3b711dda2ea3af11a63bd2b95847f556853ec60a",
+      "mergedAt": "2026-12-14T10:48:34Z",
+      "subject": "cmux-pty: the descriptor cleanup test forks from a process of its own (#83149)"
+    },
+    {
+      "sha": "a72095c6597cf9cfbfefb986abaac8689c0a3d41",
+      "mergedAt": "2026-12-14T10:46:14Z",
+      "subject": "acpmux: end idle wrapped chats, and count only working chats toward the cap (#81720)"
+    },
+    {
+      "sha": "caa32e257e78497f4efc5d86c08a2cdd6fe5c43c",
+      "mergedAt": "2026-12-14T10:45:21Z",
+      "subject": "acpmux: a circuit that joins a placed relay slot clears its fault count (#82136)"
+    },
+    {
+      "sha": "be992f68075625ff21fab292cebaa2de6fae4000",
+      "mergedAt": "2026-12-14T10:38:35Z",
+      "subject": "fix(render): persist large inline render HTML and fix Antigravity + gallery:card rendering (#82749)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T11:20:12Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49273062983#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
