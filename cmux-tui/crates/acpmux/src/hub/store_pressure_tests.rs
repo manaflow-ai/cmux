@@ -212,7 +212,7 @@ fn the_settings_default_to_a_quarter_of_the_disk_and_15_percent() {
 }
 
 #[tokio::test]
-async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open_ones() {
+async fn a_store_over_its_cap_archives_closed_chats_and_compacts_open_ones_in_place() {
     let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
     let mut cfg = Config::default();
     cfg.store.mode = StoreMode::Local;
@@ -282,11 +282,16 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
         clock.wait(later, true),
         super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
     );
-    // The open chat is left whole; both closed chats still read back their messages.
-    assert_eq!(
-        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),
-        open_bytes_before
-    );
+    // The open chat nothing uses is compacted in place once closed chats did not relieve the
+    // store (#78794): its raw lines go, and it stays open and out of the cold archive.
+    let open_bytes_after =
+        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap());
+    assert!(open_bytes_after < open_bytes_before, "{open_bytes_after} {open_bytes_before}");
+    assert_eq!(report["liveCompacted"]["chats"], json!(1), "{report}");
+    let open = hub.resolve("open").unwrap();
+    assert_eq!(open.meta().status, SessionStatus::Idle);
+    assert!(open.meta().cold.is_none() && !hub.store.is_cold("open"), "an open chat was archived");
+    // Both closed chats still read back their messages.
     for id in ["closed-a", "closed-b"] {
         let session = hub.resolve(id).unwrap();
         assert_eq!(session.meta().status, SessionStatus::Closed);
@@ -304,6 +309,62 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
         .unwrap()
         .is_none()
     );
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// cmux#65717 (2026-11-28): every chat that closes wakes the check, and each wake walked the whole
+/// store; a daemon taking over 646 chats spent most of a core on it. A wake now measures with one
+/// `statvfs` and no walk while the last walk is recent and bounds the store under its cap (a stuck
+/// store's backoff is [`PressureClock`]'s, `stuck_passes_back_off_to_an_hour_and_progress_starts_over`).
+#[tokio::test]
+async fn wakes_under_the_cap_walk_the_store_once() {
+    let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, &root).unwrap();
+    for i in 0..20 {
+        let id = format!("chat-{i}");
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": "claude",
+            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+        let record = crate::store::EventRecord {
+            seq: 1,
+            at: 2,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"text": "x".repeat(1000)}),
+            host_seq: None,
+        };
+        store.append(&id, &record).unwrap();
+        store.close_log(&id);
+    }
+    drop(store);
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    // A cap far over the store: the first wake walks, the next ones bound it from that walk. The
+    // floor is off so the disk plays no other part.
+    let mut roomy = cfg.store.clone();
+    roomy.max_bytes = Some(4 << 30);
+    roomy.min_free_percent = Some(0);
+    let mut archive = ArchivePressure::default();
+    const WAKES: usize = 50;
+    for _ in 0..WAKES {
+        let relieve = hub.clone();
+        let store = roomy.clone();
+        let (report, back) = tokio::task::spawn_blocking(move || {
+            let report = relieve.relieve_store_pressure(&store, &mut archive);
+            (report, archive)
+        })
+        .await
+        .unwrap();
+        archive = back;
+        assert!(report.is_none(), "a store under its cap ran a pass");
+    }
+    let walks = hub.store_pressure_memo.lock().unwrap().walks;
+    eprintln!("store-walks-per-wake: {walks} walks over {WAKES} wakes");
+    assert!(walks <= 1, "{WAKES} wakes walked the store {walks} times");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -125,6 +125,14 @@ where
                         broke = None;
                         backoff = Duration::from_millis(50);
                         match claim.run(transport, peer_received).await {
+                            // A pipe the far end closed before it sent one byte never carried:
+                            // ssh reads that as "Connection closed by remote host" and nothing
+                            // else, so the caller gets the cause.
+                            Ran::Finished if pipe.received() == 0 => {
+                                return Held::Failed(
+                                    "the far end closed the pipe before its first byte".into(),
+                                );
+                            }
                             Ran::Finished => return Held::Finished,
                             Ran::Failed(e) => return Held::Failed(e),
                             Ran::Broken(e) => e,

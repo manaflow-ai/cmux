@@ -201,28 +201,34 @@ pub fn registry(config: &Path) -> PathBuf {
 
 /// The entry `path` names, when it is a `<pid>.json` whose process still runs.
 fn read_entry(path: &Path) -> Option<Peer> {
-    let stem = path.file_stem()?.to_str()?;
-    if path.extension()?.to_str()? != "json" || !stem.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+    scan_entry(path).ok().flatten()
+}
+
+/// An unreadable or torn record of a running process may be mid-write. Invalid identities and
+/// stale entries are complete exclusions, so they never keep the discovery timer running.
+fn scan_entry(path: &Path) -> Result<Option<Peer>, ()> {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return Ok(None) };
+    if path.extension().and_then(|s| s.to_str()) != Some("json")
+        || !stem.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(None);
     }
-    // A stale entry (its pid gone) is skipped before it is read: a busy machine keeps thousands.
-    let pid: u32 = stem.parse().ok()?;
+    let Ok(pid) = stem.parse::<u32>() else { return Ok(None) };
     if !crate::adopt_live::registered_runs(pid, None) {
-        return None;
+        return Ok(None);
     }
-    if std::fs::metadata(path).ok()?.len() > MAX_FILE {
-        return None;
+    if std::fs::metadata(path).map_err(|_| ())?.len() > MAX_FILE {
+        return Ok(None);
     }
-    let record: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let peer = parse_entry(&record)?;
-    // The entry names a message's sender (hub/desktop_bridge.rs): only while its process is the
-    // one that wrote it, never a later process under a reused pid.
-    (peer.pid.to_string() == stem
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(path).map_err(|_| ())?).map_err(|_| ())?;
+    let Some(peer) = parse_entry(&record) else { return Ok(None) };
+    Ok((peer.pid.to_string() == stem
         && crate::adopt_live::registered_proven(
             peer.pid,
             record.get("startedAt").and_then(Value::as_u64),
         ))
-    .then_some(peer)
+    .then_some(peer))
 }
 
 /// A registry record's fields (no liveness check).
@@ -243,8 +249,22 @@ pub fn parse_entry(record: &Value) -> Option<Peer> {
 /// Every live session registered in the store at `config`. Only `<pid>.json` entries whose pid
 /// runs are read; a crashed session's stale entry is skipped.
 pub fn live(config: &Path) -> Vec<Peer> {
-    let Ok(dir) = std::fs::read_dir(registry(config)) else { return Vec::new() };
-    dir.flatten().filter_map(|e| read_entry(&e.path())).collect()
+    scan(config).0
+}
+
+/// Live peers and whether a running process's entry is still being written.
+pub(crate) fn scan(config: &Path) -> (Vec<Peer>, bool) {
+    let Ok(dir) = std::fs::read_dir(registry(config)) else { return (Vec::new(), false) };
+    let mut peers = Vec::new();
+    let mut pending = false;
+    for entry in dir {
+        match entry.map_err(|_| ()).and_then(|e| scan_entry(&e.path())) {
+            Ok(Some(peer)) => peers.push(peer),
+            Ok(None) => {}
+            Err(()) => pending = true,
+        }
+    }
+    (peers, pending)
 }
 
 /// The live session registered under `pid` (`<pid>.json`), checked as [`live`] checks each.

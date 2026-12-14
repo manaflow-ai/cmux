@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Download signed app (parallel ranges)",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the release signer scripts",
+  "note": "tests/test_fetch_run_artifact.py runs the ranged fetch against a fake artifact service and blob host"
+}

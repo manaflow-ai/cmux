@@ -777,8 +777,9 @@ def evaluate(expression, context):
             value = evaluate(part, context)
             out.append("" if value is None else ("true" if value is True else "false" if value is False else str(value)))
         return "".join(out)
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2]
+    match = gh_expressions.STRIPPED.fullmatch(text)
+    if match:
+        text = match.group(1)
     tokens, at = [], 0
     # Linear in the expression: re-slicing and stripping the rest per token made a 5 KB runs-on cost 0.1 s, and
     # the cascade's release-compile sweep (7,500 cases x 2 expressions) ran past 30 minutes.
