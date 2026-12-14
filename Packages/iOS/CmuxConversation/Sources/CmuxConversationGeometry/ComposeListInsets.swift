@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// Where New Message's list under To: starts and ends its rows. The list runs from the sheet's
 /// top to the keyboard, under the title, To: (and the refusal line under it) and the message bar,

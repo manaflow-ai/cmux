@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// The Send Later clock, from ChatKit's `clock-sendlater.ca` (shared by iOS

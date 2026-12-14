@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// The math of ChatKit's transcript dynamics (`CKTranscriptCompositionalLayout`,
