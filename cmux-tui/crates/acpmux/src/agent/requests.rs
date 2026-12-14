@@ -19,15 +19,28 @@ impl ChildAgent {
         if codex.completed(&expected) {
             return Ok(());
         }
-        self.notify("session/cancel", serde_json::json!({"sessionId": expected.0.clone()}))
-            .await
-            .map_err(|error| {
-                RpcError::internal(format!("Codex turn cancellation failed: {error}"))
-            })?;
+        // Written straight to the app-server, not through the translator: Codex only refuses a
+        // prompt as busy when the translator does not know the running turn (one it knows queues
+        // the prompt), and then the translator turns `session/cancel` into no `turn/interrupt`.
+        // The string id never collides with the translator's numeric ids, and the translator
+        // drops the answer to an id it did not send.
+        let interrupt = serde_json::json!({
+            "id": format!("acpmux-reconcile-{}", expected.1),
+            "method": "turn/interrupt",
+            "params": {"threadId": expected.0.clone(), "turnId": expected.1.clone()},
+        });
+        let order = codex.order.lock().await;
+        let written = self.codex_lines(vec![interrupt], None).await;
+        drop(order);
+        if !written {
+            return Err(RpcError::internal(
+                "Codex turn interrupt failed: the app-server's stdin is closed",
+            ));
+        }
         if codex.wait_for_completion_until(&expected, deadline).await {
             return Ok(());
         }
-        Err(RpcError::internal("timed out waiting for Codex turn completion after cancellation"))
+        Err(RpcError::internal("timed out waiting for Codex turn completion after interrupt"))
     }
 
     /// Send a request and wait for its response.
@@ -83,9 +96,6 @@ impl ChildAgent {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
             p.map.insert(key(&Value::from(id)), tx);
-        }
-        if let Some(codex) = &self.codex {
-            codex.register_request(id, method);
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -167,9 +177,6 @@ impl ChildAgent {
                 f.cut();
             }
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
-            if let Some(codex) = &self.codex {
-                codex.forget_request(id);
-            }
         }
         answer
     }
@@ -186,9 +193,6 @@ impl ChildAgent {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.map.insert(key(&Value::from(id)), tx);
-        if let Some(codex) = &self.codex {
-            codex.register_request(id, method);
-        }
         // Dropped before its answer (review F4 of #41285): its entry goes, and under its client's
         // cancel the agent hears it too, as for `request`.
         let mut abandoned = Abandoned {
@@ -203,9 +207,6 @@ impl ChildAgent {
         if let Err(e) = self.write(&msg).await {
             abandoned.armed = false;
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
-            if let Some(codex) = &self.codex {
-                codex.forget_request(id);
-            }
             return Some(Err(RpcError::internal(e.to_string())));
         }
         let answer = tokio::time::timeout(limit, rx).await;
@@ -217,9 +218,6 @@ impl ChildAgent {
             ),
             Err(_) => {
                 self.pending.lock().await.map.remove(&key(&Value::from(id)));
-                if let Some(codex) = &self.codex {
-                    codex.forget_request(id);
-                }
                 None
             }
         }

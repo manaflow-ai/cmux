@@ -693,8 +693,10 @@ struct CodexLink {
     active_turn: std::sync::Mutex<Option<(String, String)>>,
     /// The latest completion retained long enough for an interrupt response that races it.
     completed_turn: std::sync::Mutex<Option<(String, String)>>,
-    /// The methods of requests sent to the app-server, keyed by their JSON-RPC ids. A response
-    /// containing a `thread` result only restores a turn when it answers `thread/resume`.
+    /// The methods of requests written to the app-server's stdin, keyed by the JSON-RPC ids
+    /// the app-server sees (the translator numbers its own requests; acpmux's ACP ids never
+    /// reach the app-server). A `thread` result only restores a turn when it answers
+    /// `thread/resume`.
     requests: std::sync::Mutex<HashMap<String, String>>,
     completion: Notify,
 }
@@ -724,18 +726,23 @@ impl CodexLink {
         }
     }
 
-    fn register_request(&self, id: i64, method: &str) {
+    /// Remember the method of a line written to the app-server when it is a request.
+    fn register_line(&self, line: &Value) {
+        let (Some(id), Some(method)) = (line.get("id"), line.get("method").and_then(Value::as_str))
+        else {
+            return;
+        };
+        self.register_request(id, method);
+    }
+
+    fn register_request(&self, id: &Value, method: &str) {
         let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
         if requests.len() >= 64 {
             if let Some(oldest) = requests.keys().next().cloned() {
                 requests.remove(&oldest);
             }
         }
-        requests.insert(key(&Value::from(id)), method.to_owned());
-    }
-
-    fn forget_request(&self, id: i64) {
-        self.requests.lock().unwrap_or_else(|e| e.into_inner()).remove(&key(&Value::from(id)));
+        requests.insert(key(id), method.to_owned());
     }
 
     fn observe_started(&self, raw: &Value) {

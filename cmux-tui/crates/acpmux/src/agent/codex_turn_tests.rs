@@ -79,7 +79,7 @@ async fn unrelated_completion_does_not_release_reconciliation() {
 #[test]
 fn resume_restores_an_in_progress_turn() {
     let link = link();
-    link.register_request(1, "thread/resume");
+    link.register_line(&json!({"id": 1, "method": "thread/resume"}));
     link.observe(&json!({
         "id": 1,
         "result": {
@@ -104,7 +104,7 @@ fn unrelated_thread_result_does_not_restore_an_active_turn() {
         "params": {"threadId": "thread", "turn": {"id": "turn"}}
     }));
     let expected = link.active_turn();
-    link.register_request(1, "thread/start");
+    link.register_line(&json!({"id": 1, "method": "thread/start"}));
 
     link.observe(&json!({
         "id": 1,
@@ -137,4 +137,22 @@ async fn completion_wait_times_out_with_the_active_turn_visible() {
             .await
     );
     assert_eq!(link.active_turn(), Some(expected));
+}
+
+/// The translator numbers the app-server's requests itself: a response is matched to the
+/// request line written to the app-server, never to an ACP request that shares its id.
+#[test]
+fn resume_is_matched_by_the_app_server_request_id() {
+    let link = link();
+    link.register_line(&json!({"id": 3, "method": "session/load"}));
+    link.register_line(&json!({"id": 7, "method": "thread/resume"}));
+    let resumed = |id: i64| {
+        json!({"id": id, "result": {"thread": {
+            "id": "thread", "turns": [{"id": "turn", "status": "inProgress"}]
+        }}})
+    };
+    link.observe(&resumed(3));
+    assert_eq!(link.active_turn(), None);
+    link.observe(&resumed(7));
+    assert_eq!(link.active_turn(), Some(("thread".into(), "turn".into())));
 }
