@@ -6,7 +6,7 @@ import Testing
 /// The auth runtime's web API (the team API, the account routes) is the website's origin, never the
 /// Cloud API's: the Cloud API answers 404 for every `/api/teams` path, so Settings > Account showed
 /// "Role unknown" on every team and an empty Details.
-@Suite struct CloudAuthTeamsOriginTests {
+@MainActor @Suite struct CloudAuthTeamsOriginTests {
     @Test func theTeamAPIGoesToTheWebsiteOrigin() throws {
         var configuration = CloudConfiguration.unavailable
         configuration.apiBaseURL = try #require(URL(string: "https://cloud-api.fixture.invalid"))
