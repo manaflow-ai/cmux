@@ -315,12 +315,15 @@ fn concurrent_first_needs_start_a_parked_shell_once() {
     assert_eq!(respawn_count(&harness, lazy_id), 1, "the parked shell started more than once");
 }
 
+/// A first-need path: its name and the request that makes the need.
+type Need = (&'static str, fn(&RecoveryHarness, u64));
+
 /// Each first-need path starts a parked shell: attach, input, paste, the
 /// process query, a wait, and `select-workspace` (a show).
 #[test]
 fn every_first_need_path_starts_a_parked_shell() {
     let _exclusive = exclusive_process_test();
-    let needs: [(&str, fn(&RecoveryHarness, u64)); 6] = [
+    let needs: [Need; 6] = [
         ("send-key", |harness, surface| {
             request(
                 &harness.socket,

@@ -80,7 +80,7 @@ fn input_schema() -> Value {
 }
 
 /// Where and under which token a call reports progress.
-pub(super) struct Progress {
+pub(in crate::cli) struct Progress {
     output: watch::Output,
     token: Value,
 }

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Mint the routing token without the org permission",
+  "nightly_only": "mints the glaeda-route GitHub App token with repository administration read only, when the org-permission mint failed on a nightly-next push or dispatch"
+}

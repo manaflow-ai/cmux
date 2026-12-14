@@ -105,7 +105,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/RemoteBrowserPageEve
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestionViews.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestions.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefReplicaBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSettingsView.swift	5
@@ -141,7 +140,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/ScreenSharingService
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/DevicesPage.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift	5
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift	4
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift	4
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefCallToolbox.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/LiveCallText.swift	3

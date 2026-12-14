@@ -786,7 +786,7 @@ fn networks_per_daemon_are_bounded() {
         LastGoodRoute::open_on(Some(state.path()), Some(DAEMON), Some(format!("n{network:02}")))
             .unwrap()
             .connected(&route.endpoint);
-        std::thread::sleep(Duration::from_millis(2));
+        thread::sleep(Duration::from_millis(2));
     }
     let path = state.path().join(route_last_good::FILE_NAME);
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -898,7 +898,7 @@ fn a_dial_never_waits_on_a_slow_disk_and_its_writes_coalesce() {
     let routes = vec![test_route("wss://a.example/v1/link"), test_route("wss://b.example/v1/link")];
     let memory = LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap();
 
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     memory.connected_in(&routes[1].endpoint, Duration::from_millis(30));
     memory.leg(&routes[1].endpoint, cmux_braid_path::Outcome::Won);
     for _ in 0..4 {

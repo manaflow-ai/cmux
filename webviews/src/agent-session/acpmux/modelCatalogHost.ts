@@ -90,7 +90,10 @@ function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
  *  neon didn't automatically appear in model picker for us"). */
 export function loadModelCatalog(refresh = false): Promise<void> {
   if (pending) return refresh ? pending.then(() => loadModelCatalog(true)) : pending;
-  pending ??= postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {})
+  pending ??= withinTime(
+    postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {}),
+    refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS,
+  )
     .then(receiveModelCatalog, (error: unknown) => {
       const acpmux = window.cmuxAcpmuxActions?.["models.catalog"];
       // Any host refusal (unserved, not connected) still has acpmux's copy, which beats the bundle.
@@ -244,7 +247,10 @@ export function usePickerCatalog(
       const probe = window.cmuxAcpmuxActions?.["models.refresh"];
       await Promise.all([
         loadModelCatalog(true).catch(keepBundledWhenUnserved),
-        probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+        withinTime(
+          probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+          ACPMUX_REFRESH_WAIT_MS,
+        ),
       ]);
     },
   };

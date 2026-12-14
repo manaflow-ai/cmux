@@ -336,7 +336,8 @@ if SCRIPT.exists():
 else:
     failures.append("scripts/ci/nightly_published_build.py is missing")
 
-if failures:
-    print("FAIL: nightly-next tail off the push group after the GitHub release\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next tail off the push group after the GitHub release")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next tail off the push group after the GitHub release\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next tail off the push group after the GitHub release")
