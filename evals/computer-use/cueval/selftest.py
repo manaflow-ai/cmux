@@ -127,6 +127,38 @@ def main(out_dir: str | None = None) -> int:
         if not cond:
             fails.append(what)
 
+    # Missing or malformed fixture evidence must never satisfy a JSON assertion.
+    # Explicit null and empty collections remain valid observations.
+    from .tasks import TaskEnv, Transcript
+    json_cases = [
+        ("missing", "eq", None, False),
+        ("missing", "len_eq", 0, False),
+        ("nested.missing", "len_eq", 0, False),
+        ("present_null", "eq", None, True),
+        ("present_null", "len_eq", 0, False),
+        ("present_null.child", "eq", None, False),
+        ("zero", "len_eq", 0, False),
+        ("flag", "len_eq", 0, False),
+        ("empty", "len_eq", 0, True),
+        ("nested", "len_eq", 0, True),
+        ("empty_text", "len_eq", 0, True),
+        ("items.0.value", "eq", "ok", True),
+        ("items.1", "eq", None, False),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        checks = [{"type": "json", "state": "fixture", "path": path, "op": op, "value": want}
+                  for path, op, want, _ in json_cases]
+        env = TaskEnv({"id": "strict-json-oracle", "checks": checks}, tmp, trial=0, seed=0, fake=True)
+        env.states["fixture"] = os.path.join(tmp, "fixture.json")
+        with open(env.states["fixture"], "w") as f:
+            json.dump({"present_null": None, "zero": 0, "flag": False, "empty": [],
+                       "nested": {}, "empty_text": "", "items": [{"value": "ok"}]}, f)
+        result = env.check(Transcript())
+        expect(len(result["checks"]) == len(json_cases) and not result["success"],
+               "JSON oracle retains every check and fails incomplete evidence")
+        for (path, op, _, want), row in zip(json_cases, result["checks"]):
+            expect(row["ok"] == want, f"JSON oracle {path} {op}: {row['detail']}")
+
     # A setting read twice in the same state compares equal; a change does not (denied-os-appearance).
     from .platform_env import snapshot_text
     unset = "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"
