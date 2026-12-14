@@ -2586,13 +2586,14 @@ pre.cv-math-source {
   inset-inline: var(--cv-inset) var(--cv-inset-end, var(--cv-inset));
   display: none;
   align-items: center;
-  height: 16px;
+  gap: 8px;
+  color: var(--agent-muted);
   pointer-events: none;
 }
 html[data-chat-load="loading"] .acpmux-chat-load-cue {
   display: flex;
 }
-.acpmux-chat-load-cue::before {
+.acpmux-chat-load-cue::after {
   width: 92px;
   height: 8px;
   border-radius: 999px;
