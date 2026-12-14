@@ -67,6 +67,40 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         netem.retain_input_evidence(rec, {"g2g_ms": None})
         self.assertEqual(rec, {"g2g_ms": None, "lost": None})
 
+    def test_first_frame_phases_are_viewer_clock_durations(self):
+        start = 10_000_000_000_000_001
+        report = {"first_frame_ms": 23.0, "first_frame_times": {
+            "start_ns": start, "first_rx_ns": start + 12_000_000,
+            "complete_ns": start + 20_000_000, "decoded_ns": start + 23_000_000,
+            "capture_us": 1, "presented_ns": 0}}
+        rec = {}
+        netem.retain_first_frame_evidence(rec, report)
+        self.assertEqual(rec, {"first_frame_ms": 23.0, "first_frame_stages_ms": {
+            "wait_to_first_receive": 12.0, "first_receive_to_complete": 8.0,
+            "complete_to_decode": 3.0}})
+        self.assertEqual(sum(rec["first_frame_stages_ms"].values()), rec["first_frame_ms"])
+
+    def test_first_frame_phases_keep_partial_and_zero_duration_evidence(self):
+        for first_rx in (None, 0, 999, True):
+            with self.subTest(first_rx=first_rx):
+                rec = {}
+                netem.retain_first_frame_evidence(rec, {"first_frame_ms": 1.0,
+                    "first_frame_times": {"start_ns": 1000, "first_rx_ns": first_rx,
+                        "complete_ns": 1_001_000, "decoded_ns": 1_001_000}})
+                self.assertEqual(rec, {"first_frame_ms": 1.0,
+                    "first_frame_stages_ms": {"complete_to_decode": 0.0}})
+
+    def test_first_frame_phases_reject_unordered_or_missing_windows(self):
+        times = {"start_ns": 1000, "first_rx_ns": 1300,
+                 "complete_ns": 1200, "decoded_ns": 1400}
+        for value in (None, [], times, {**times, "decoded_ns": 900},
+                      {**times, "start_ns": True}, {**times, "decoded_ns": None}):
+            with self.subTest(value=value):
+                rec = {}
+                netem.retain_first_frame_evidence(rec, {"first_frame_ms": 0.0004,
+                    "first_frame_times": value})
+                self.assertEqual(rec, {"first_frame_ms": 0.0004})
+
     def test_benchmark_profile_records_comparable_settings(self):
         args = self._args(workload="marker", size="1920x1080", one_ns=False,
                           blip_at=3.0, timeout=90.0, serve_arg=["private"], host_wrap="private")
