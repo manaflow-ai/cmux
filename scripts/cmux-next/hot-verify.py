@@ -3441,12 +3441,45 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     return why
 
 
+def broken_flows(changed: list) -> list[str]:
+    """Each flow file in look_flow.FLOW_DIR that is not a flow (look_flow.problems, the file-name rule) and that
+    CHANGED touches, as its own path or through its paths globs: "NAME.json: what is wrong"."""
+    out, folder = [], Path(look_flow.FLOW_DIR)
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError) as error:
+            manifest, bad = None, [str(error)]
+        else:
+            bad = look_flow.problems(manifest)
+            if not bad and manifest["name"] != path.stem:
+                bad = [f"name {manifest['name']!r} is not the file's name"]
+        if not bad:
+            continue
+        globs = manifest.get("paths") if isinstance(manifest, dict) else None
+        picks = (isinstance(globs, list) and all(isinstance(g, str) and g for g in globs)
+                 and look_flow.matched({"paths": globs}, changed))
+        if picks or any(c.endswith(f"look-flows/{path.name}") for c in changed):
+            out.append(f"{path.name}: {'; '.join(bad)}")
+    return out
+
+
 def planned_flow(changed) -> str | None:
-    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk or a broken flow file
-    (choose_flow says that one in the receipt)."""
+    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk. A broken flow file
+    the change touches (broken_flows) fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13)
+    added look-flows/annotation-scroll.json with clicks no `look` step waited for or read back
+    (look_flow.click_problems); this returned None, the plan read flow:null with no reason, the client queued the
+    generic walk, and the PR merged at 05:40Z with its declared flow never run. A broken flow the change does not
+    touch stays the generic walk (choose_flow names it in the receipt), so one bad file does not stop every plan."""
+    changed = list(changed or [])
     try:
-        flow, _ = look_flow.select(look_flow.load_flows(), list(changed or []))
+        flow, _ = look_flow.select(look_flow.load_flows(), changed)
     except look_flow.FlowError:
+        mine = broken_flows(changed)
+        if mine:
+            raise Usage(f"the change's look flow is not one: {' | '.join(mine)}: fix the flow file "
+                        "(scripts/cmux-next/look_flow.py says what a flow needs); a broken flow is never dropped "
+                        "for the generic walk") from None
         return None
     return flow["name"] if flow else None
 
@@ -3676,10 +3709,37 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     return results
 
 
+FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse Code"}
+
+
+def fake_chat_state(steps: list, scratch: Path) -> str | None:
+    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+
+    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
+    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
+    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
+    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
+    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
+    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    """
+    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    if not chats:
+        return None
+    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+    for chat in chats:
+        chat["harness"] = named
+    path = scratch / "fake-chat-state.json"
+    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
+                                                "family": named}}))
+    return str(path)
+
+
 def look(args, repo, planned, side, the_app, out, receipt, phases, began, built: bool = False) -> int:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -3710,7 +3770,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, args.state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)

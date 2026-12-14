@@ -378,7 +378,7 @@ async fn a_refused_sign_in_is_written_once_with_its_team_and_reason() {
     while let Ok(event) = world.events.try_recv() {
         world.seen.push(event);
     }
-    assert_eq!(world.seen.iter().filter(|e| why(*e)).count(), 1, "{:?}", world.seen);
+    assert_eq!(world.seen.iter().filter(|e| why(e)).count(), 1, "{:?}", world.seen);
 
     world.other_team.store(true, Ordering::SeqCst);
     world.until(|e| matches!(e, KeeperEvent::Unstarted(w) if w.contains("team_2"))).await;

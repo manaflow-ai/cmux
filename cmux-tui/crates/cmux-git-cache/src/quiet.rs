@@ -138,7 +138,7 @@ fn free_memory_pct() -> Option<u32> {
     #[cfg(target_os = "macos")]
     {
         let mut level: libc::c_int = 0;
-        let mut len = std::mem::size_of::<libc::c_int>();
+        let mut len = size_of::<libc::c_int>();
         // SAFETY: the name is a NUL-terminated C string literal; `level` is a live, writable
         // `c_int` and `len` holds exactly its size, so the kernel writes at most `len` bytes into
         // it; no new value is passed (null, 0).
