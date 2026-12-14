@@ -105,11 +105,6 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         return !name.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" || $0 == "\n" || $0 == "\r" || $0 == "\0" })
     }
 
-    /// Validates an EdDSA signature string bound into newline-delimited canonical messages.
-    private static func isValidEdSignature(_ edSignature: String) -> Bool {
-        !edSignature.isEmpty && !edSignature.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" })
-    }
-
     /// Canonical domain-separated message signed by ML-DSA-87 in `<dmg>.signature.json`.
     /// Binds filename, byte length, SHA-256 digest, UTC Unix signing timestamp, and Ed25519 signature.
     public static func canonicalMessage(
@@ -178,7 +173,7 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         guard let length = signature.length, length >= 0, length == archiveData.count else {
             return "the download's length does not match the signed envelope"
         }
-        guard isValidEdSignature(signature.edSignature) else {
+        guard !signature.edSignature.isEmpty, !signature.edSignature.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
             return "the download's EdDSA signature contains invalid characters"
         }
         let actualSha = sha256Hex(archiveData)
@@ -225,7 +220,7 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         if let expectedLength, expectedLength > 0, length != expectedLength {
             return "update sidecar length \(length) disagrees with appcast length \(expectedLength)"
         }
-        guard isValidEdSignature(signature.edSignature) else {
+        guard !signature.edSignature.isEmpty, !signature.edSignature.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
             return "the update's EdDSA signature contains invalid characters"
         }
         if let expectedEdSignature, !expectedEdSignature.isEmpty, signature.edSignature != expectedEdSignature {
