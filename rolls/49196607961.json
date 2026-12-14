@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49196607961",
+  "recorded_at": "2026-12-14T03:13:53Z",
+  "reason": "cmux-tui d86397c303e8 changes the image's cmux-tui (pinned 5d383d247def)",
+  "dry_run": false,
+  "cmux_tui": "d86397c303e8fccea9b7238696a35ed47897ae04",
+  "fixes": [
+    {
+      "sha": "d86397c303e8fccea9b7238696a35ed47897ae04",
+      "mergedAt": "2026-12-13T17:54:16-08:00",
+      "subject": "fix(acpmux,webviews): recognize thinking_level and all effort option IDs uniformly (#82699)"
+    },
+    {
+      "sha": "ce0496bf6e4c6f868d858177da48bc6d60edd133",
+      "mergedAt": "2026-12-13T17:37:34-08:00",
+      "subject": "acpmux: only an explicit daemon start replaces a stalled holder from a client (#82643)"
+    },
+    {
+      "sha": "026e0d80510a9af156c6513814afce2892a30f0f",
+      "mergedAt": "2026-12-13T17:32:47-08:00",
+      "subject": "acpmux: the store-pressure test asserts the open-chat compaction #78794 made (#82671)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "cancelled",
+    "done_at": "2026-12-14T03:13:53Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
