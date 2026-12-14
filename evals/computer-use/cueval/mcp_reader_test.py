@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+"""Synthetic response streams for the eval client's readiness probes."""
+import io
+import queue
+import unittest
+from types import SimpleNamespace
+
+from . import mcp
+
+
+class BrokenStream:
+    def __iter__(self):
+        yield b'{"id": 1, "result": {"ready": true}}\n'
+        raise OSError("fixture read error")
+
+
+def client_for(stream):
+    client = mcp.McpClient.__new__(mcp.McpClient)
+    client.proc = SimpleNamespace(stdout=stream, poll=lambda: None)
+    client._responses = queue.Queue()
+    client._next_id = 1
+    client._send = lambda msg: None
+    return client
+
+
+class ReaderTests(unittest.TestCase):
+    def test_noisy_stdout_preserves_following_response(self):
+        for noise in (b'null', b'17', b'true', b'["id", "result"]',
+                      b'"id result"', b'\xff', b'ordinary log'):
+            with self.subTest(noise=noise):
+                client = client_for(io.BytesIO(noise + b'\n{"id": 1, "result": 42}\n'))
+                client._read()
+                self.assertEqual(client.request("status", timeout=0.1), 42)
+                with self.assertRaisesRegex(mcp.McpError, "server exited"):
+                    client.request("status", timeout=0.1)
+
+    def test_read_error_preserves_response_and_reports_terminal_failure(self):
+        client = client_for(BrokenStream())
+        client._read()
+        self.assertEqual(client.request("status", timeout=0.1), {"ready": True})
+        with self.assertRaisesRegex(mcp.McpError, "response reader failed.*OSError"):
+            client.request("status", timeout=0.1)
+
+    def test_normal_eof_remains_distinct_from_reader_failure(self):
+        client = client_for(io.BytesIO())
+        client._read()
+        with self.assertRaisesRegex(mcp.McpError, "server exited"):
+            client.request("status", timeout=0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()
