@@ -1,0 +1,20 @@
+{
+  "id": "relay-cache-catch-up-adapters",
+  "title": "Relay cached trees use the current workspace list lifecycle, reject replies from old connections, and leave refresh available after malformed replies; cached chat pages share the live attach parser",
+  "source": ["regression:68081"],
+  "kit": [
+    "CmuxMobileLiveTests/WorkspaceSyncKnownTests",
+    "CmuxMobileLiveTests/WorkspaceSyncListRunsTests",
+    "CmuxMobileLiveTests/ReattachCatchUpLiveTests",
+    "CmuxMobileLiveTests/TailFirstReattachLiveTests",
+    "CmuxMobileLiveTests/ChatOpenSnapshotLiveTests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ListRuns.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub+CatchUp.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+CatchUp.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+RelayColdOpen.swift"
+  ]
+}
