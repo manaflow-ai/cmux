@@ -253,7 +253,14 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
           modal={false}
           // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
           open={isOpen && !surfaceHidden}
-          onOpenChange={setMenuOpen}
+          onOpenChange={(next: boolean, details?: { reason?: string }) => {
+            // DIAG(session-menu-unify): revert before review.
+            if (!next)
+              console.warn(
+                `cmux-menu-diag close reason=${details?.reason} active=${document.activeElement?.className}`,
+              );
+            setMenuOpen(next);
+          }}
           onOpenChangeComplete={onOpenChangeComplete}
         >
           {children}
