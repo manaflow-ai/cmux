@@ -201,6 +201,7 @@ on:
       - "scripts/ci/**"
       - "scripts/ci/apt-retry.sh"
       - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   workflow_dispatch:
 
 concurrency:
