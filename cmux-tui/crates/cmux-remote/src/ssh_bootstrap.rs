@@ -332,14 +332,12 @@ impl SshBootstrapper {
         lock
     }
 
-    async fn install_local_binary(&self) -> Result<BootstrapOutcome, BootstrapError> {
-        let deadline = Instant::now() + self.config.timeout;
-        let source = self.config.local_binary.as_deref().ok_or_else(|| {
-            BootstrapError::PackageUnavailable(self.config.package_version.clone())
-        })?;
-        let remote = self.remote_platform().await?;
-        let local = Platform::local();
-        let artifact = match crate::ssh_artifacts::payload(
+    async fn local_payload(
+        &self,
+        source: &Path,
+        remote: &Platform,
+    ) -> Result<Option<crate::ssh_artifacts::Payload>, BootstrapError> {
+        crate::ssh_artifacts::payload(
             source,
             &self.config.build_identity,
             &remote.os,
@@ -349,7 +347,17 @@ impl SshBootstrapper {
                 cache: self.config.payload_cache.as_deref(),
                 proxy_pac: self.config.payload_proxy_pac.as_deref(),
             },
-        )? {
+        )
+    }
+
+    async fn install_local_binary(&self) -> Result<BootstrapOutcome, BootstrapError> {
+        let deadline = Instant::now() + self.config.timeout;
+        let source = self.config.local_binary.as_deref().ok_or_else(|| {
+            BootstrapError::PackageUnavailable(self.config.package_version.clone())
+        })?;
+        let remote = self.remote_platform().await?;
+        let local = Platform::local();
+        let artifact = match self.local_payload(source, &remote).await? {
             Some(
                 crate::ssh_artifacts::Payload::Bundled(path)
                 | crate::ssh_artifacts::Payload::Client(path),
@@ -1105,6 +1113,74 @@ mod tests {
         let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
         fifo.to_string_lossy().into_owned()
+    }
+
+    /// A slow local artifact read must yield to other work on the async executor.
+    /// The writer's watchdog also lets this test finish with the original inline
+    /// checksum implementation, which cannot poll the release future until EOF.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn bundled_payload_verification_yields_to_the_executor() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("cmux-tui-ssh");
+        std::fs::create_dir(&directory).unwrap();
+        let source = root.path().join("cmux-tui");
+        let bundled = directory.join("cmux-tui-x86_64-unknown-linux-musl");
+        let bytes = b"fixture bundle";
+        std::fs::write(
+            directory.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "commit": "fixture-build",
+                "binaries": {
+                    "cmux-tui-x86_64-unknown-linux-musl": format!("{:x}", Sha256::digest(bytes)),
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::rename(make_blocking_fifo(root.path()), &bundled).unwrap();
+        let mut config = SshBootstrapConfig::defaults("host");
+        config.build_identity = "fixture-build".into();
+        let bootstrapper = SshBootstrapper::new(config).unwrap();
+        let remote = Platform { os: "linux".into(), arch: "x86_64".into() };
+
+        let (release, ready) = std::sync::mpsc::channel();
+        let pipe = bundled.clone();
+        let writer = std::thread::spawn(move || {
+            let responsive = ready.recv_timeout(Duration::from_secs(3)).is_ok();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut file = loop {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&pipe)
+                {
+                    Ok(file) => break file,
+                    Err(error) if error.raw_os_error() == Some(libc::ENXIO)
+                        && Instant::now() < deadline =>
+                    {
+                        std::thread::park_timeout(Duration::from_millis(2));
+                    }
+                    Err(error) => panic!("could not open fixture pipe: {error}"),
+                }
+            };
+            file.write_all(bytes).unwrap();
+            responsive
+        });
+        let (artifact, ()) = tokio::join!(
+            biased;
+            bootstrapper.local_payload(&source, &remote),
+            async { let _ = release.send(()); },
+        );
+        assert!(writer.join().unwrap(), "verification blocked the async executor");
+        assert!(matches!(
+            artifact,
+            Ok(Some(crate::ssh_artifacts::Payload::Bundled(path))) if path == bundled
+        ));
     }
 
     /// Runs the real staging command in `sh` against a stand-in `npm` that
