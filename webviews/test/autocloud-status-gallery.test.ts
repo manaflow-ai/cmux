@@ -8,7 +8,16 @@ import fixtures from "../src/sidebar/autocloudStatus.fixtures.json";
 import { AUTO_CLOUD_MATRIX_DESIGNS, AUTO_CLOUD_MATRIX_STATES } from "../src/sidebar/autocloudStatusMatrix";
 
 test("each AutoCloud design exposes every matrix state with a unique fixture", () => {
-  expect(AUTO_CLOUD_MATRIX_STATES).toEqual(["off", "synced", "syncing", "offline", "warming", "active", "here", "crowd"]);
+  expect(AUTO_CLOUD_MATRIX_STATES).toEqual([
+    "off",
+    "synced",
+    "syncing",
+    "offline",
+    "warming",
+    "active",
+    "here",
+    "crowd",
+  ]);
   expect(AUTO_CLOUD_MATRIX_DESIGNS).toEqual(["glyph", "pill", "split", "strip"]);
   const ids = fixtures.map(({ id }) => id);
   expect(new Set(ids).size).toBe(ids.length);
