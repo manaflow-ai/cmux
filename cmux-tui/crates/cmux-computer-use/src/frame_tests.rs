@@ -162,3 +162,57 @@ fn profile_frame_stages() {
         }
     }
 }
+
+#[test]
+fn redaction_precedes_resampling_digest_and_encoding() {
+    let origin = Point { x: -40.0, y: 20.0 };
+    let rects = [Rect { x: -39.0, y: 21.0, width: 4.0, height: 3.0 }];
+    let fixture = |value: u8| {
+        let mut f = frame(12, 8, 1.5);
+        f.origin = origin;
+        for y in 2..6 {
+            for x in 2..7 {
+                let i = (y * 12 + x) * 4;
+                f.rgba[i..i + 3].fill(value);
+            }
+        }
+        f
+    };
+
+    for max_edge in [5, 12, 100] {
+        let a = process(fixture(17), &rects, max_edge, None, false).unwrap();
+        let b = process(fixture(231), &rects, max_edge, None, false).unwrap();
+        assert_eq!(a.redacted, 1);
+        assert_eq!(a.geometry, b.geometry);
+        assert_eq!(a.digest, b.digest);
+        assert_eq!(a.png_base64, b.png_base64);
+        let c = process(fixture(91), &rects, max_edge, Some(a.digest), false).unwrap();
+        assert!(c.unchanged);
+        assert!(c.png_base64.is_none());
+    }
+}
+
+#[test]
+fn observation_dedup_requires_identical_coordinate_mapping() {
+    let original = frame(12, 8, 1.0);
+    let first = process_observation(original.clone(), &[], 40, None, false).unwrap();
+    let previous = Some((first.geometry, first.digest));
+    let same = process_observation(original.clone(), &[], 40, previous, false).unwrap();
+    assert!(same.unchanged && same.png_base64.is_none());
+
+    let mut moved = original.clone();
+    moved.origin = Point { x: -200.0, y: 55.0 };
+    let mut scaled = original.clone();
+    scaled.scale = 1.25;
+    // Identical RGBA byte count and content, different image dimensions.
+    let resized = frame(8, 12, 1.0);
+    for raw in [moved, scaled, resized] {
+        let changed = process_observation(raw, &[], 40, previous, false).unwrap();
+        assert_eq!(changed.digest, first.digest);
+        assert_ne!(changed.geometry, first.geometry);
+        assert!(!changed.unchanged && changed.png_base64.is_some());
+    }
+
+    let forced = process_observation(original, &[], 40, previous, true).unwrap();
+    assert!(forced.unchanged && forced.png_base64.is_some());
+}
