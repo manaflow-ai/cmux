@@ -459,8 +459,9 @@ public final class MacHomeFeed {
             let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
             // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
-                                             movies: .over(files), bytesChannel: ChiefDaemonBackend.bytesChannel(on: link),
-                                             shown: .on(link))
+                                             movies: .over(files),
+                                             keptScope: ChiefAttachmentBytes.scope(accountID: accountID(), macID: macID),
+                                             bytesChannel: ChiefDaemonBackend.bytesChannel(on: link), shown: .on(link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.

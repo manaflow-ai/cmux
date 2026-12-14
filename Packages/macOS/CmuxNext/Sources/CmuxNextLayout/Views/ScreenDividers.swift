@@ -25,7 +25,7 @@ struct ScreenDividers {
     private func hoveredHandle(pointer: NSPoint?) -> DividerHandleView? {
         // During a drag only the dragged handle shows (its line is the drag's).
         if let drag = screen.activeDrag { return screen.dividerViews[drag.kind] }
-        guard let window = screen.window, !screen.isHiddenOrHasHiddenAncestor,
+        guard !screen.dividerViews.isEmpty, let window = screen.window, !screen.isHiddenOrHasHiddenAncestor,
               let pointer, case let point = screen.convert(pointer, from: nil),
               screen.bounds.intersection(screen.visibleRect).contains(point) else { return nil }
         // A floating pane's card and its resize band are above each divider: a press there is the floating pane's.
