@@ -4011,6 +4011,18 @@ jobs:
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
+      # Why: 2026-12-14-recover-nightly-next-off-signer.md
+      - *set-up-node
+      - name: Pack create-dmg for the signer
+        if: &recover-found steps.find.outputs.found == 'true'
+        run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
+      - name: Upload create-dmg for the signer
+        if: *recover-found
+        uses: *a-upload
+        with:
+          name: &recovery-kit recovery-create-dmg-kit
+          path: &recovery-kit-dir ${{ runner.temp }}/live-code-variant
+          retention-days: 1  # retention-class: handoff
   recover-nightly-next-notarization:
     environment: ${{ needs.decide.outputs.environment }}
     needs: [decide, find-nightly-next-recovery]
@@ -4031,8 +4043,6 @@ jobs:
       behind: ${{ steps.continue.outputs.behind }}
       behind_hours: ${{ steps.continue.outputs.behind_hours }}
     env:
-      CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
       CHANNEL: ${{ needs.decide.outputs.channel }}
       SIGN_CHANNEL: *sign-channel
       TRACK: *same-decide-track-4
@@ -4069,12 +4079,11 @@ jobs:
       - *legacy-route-shared-5
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
-      - *select-xcode
-      - *select-xcode-sdk
-      - *set-up-node
-      - &nightly-step-dup-7
-        name: Install create-dmg
-        run: bash scripts/ci/nightly-steps/install-create-dmg.sh
+      - name: Download create-dmg
+        uses: *a-download
+        with:
+          name: *recovery-kit
+          path: *recovery-kit-dir
       - name: Continue the newest accepted pending notarization
         id: continue
         env:
@@ -4090,7 +4099,7 @@ jobs:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
-        run: bash scripts/ci/nightly-steps/recover-continue-pending-notarization.sh
+        run: bash scripts/create-dmg-kit.sh run bash scripts/ci/nightly-steps/recover-continue-pending-notarization.sh
       - name: Delete the stapled-app DMG signing keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
@@ -8004,9 +8013,9 @@ jobs:
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
       - *set-up-node
-      - *nightly-step-dup-7
-      - name: Pack create-dmg for the signer
-        run: bash scripts/create-dmg-kit.sh pack
+      - &pack-create-dmg
+        name: Pack create-dmg for the signer
+        run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - name: Upload the grafted variant
         uses: *a-upload
         with:
