@@ -390,7 +390,8 @@ test("an AutoCloud upload failure resumes locally without leaving an auto policy
   const fetchBefore = globalThis.fetch;
   globalThis.fetch = ((input, init) => {
     const url = input instanceof Request ? new URL(input.url) : new URL(String(input));
-    if (url.pathname.startsWith("/v1/move/blobs/") && init?.method === "PUT") return Promise.resolve(new Response("upload failed", { status: 502 }));
+    const method = input instanceof Request ? input.method : init?.method;
+    if (url.pathname.startsWith("/v1/move/blobs/") && method === "PUT") return Promise.resolve(new Response("upload failed", { status: 502 }));
     return fetchBefore(input, init);
   }) as typeof fetch;
   try {
