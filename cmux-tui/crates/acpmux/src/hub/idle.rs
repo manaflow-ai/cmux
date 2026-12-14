@@ -425,8 +425,13 @@ impl Hub {
                 hub.settle_stalled_turns(stalled);
             }
             hub.stop_idle_children().await;
-            hub.evict_idle_chats();
-            hub.evict_over_cap();
+            // Eviction waits on each chat's store flush barrier (`meta_barrier`) and packs rows
+            // synchronously: run off the async runtime workers so `idle-reaper` never stalls RPCs.
+            let _ = tokio::task::spawn_blocking(move || {
+                hub.evict_idle_chats();
+                hub.evict_over_cap();
+            })
+            .await;
         }
     }
 

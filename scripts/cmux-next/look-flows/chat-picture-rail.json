@@ -1,0 +1,65 @@
+{
+  "name": "chat-picture-rail",
+  "why": "A change to the app's own pictures of a chat page (a reload's cover, a relaunch's last frame, a released page drawn again, a web-bundle swap's still). A chat with history (two turns, then 12 more in the same chat), so the scroll rail is drawn tall, then a pane reload: the cover is the app's picture of the chat up over the live page, so shots right after the reload show whether the picture carries a second, offset scroll rail next to the live one. The shots before the reload are the loaded chat; the shots right after it are its loading copy.",
+  "paths": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageStillOmissions.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/WebViewSwap.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+GracefulSwap.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+EngineNeutral.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ReloadCover.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+DocumentCover.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneLaunchImages*.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageHibernation*.swift"
+  ],
+  "steps": [
+    {
+      "chat": {
+        "prompt": "Read the launch path and say where the first frame comes from. The chat should come back as it was.",
+        "expect": "first frame",
+        "harness": "claude",
+        "show": true,
+        "turns": [
+          {
+            "prompt": "Now list every place the pane can go blank between the saved picture and the live transcript.",
+            "expect": "live transcript"
+          }
+        ],
+        "history": 12,
+        "timeout": 120
+      },
+      "name": "A chat with history: 14 turns in one chat, shown"
+    },
+    {
+      "wait": 4.0,
+      "name": "Quiet, so the rail settles"
+    },
+    {
+      "shot": "chat-live"
+    },
+    {
+      "action": "agentPaneReload",
+      "name": "Reload the pane: the app's picture of the chat covers it"
+    },
+    {
+      "shot": "reload-cover"
+    },
+    {
+      "wait": 0.2
+    },
+    {
+      "shot": "reload-cover-later"
+    },
+    {
+      "wait": 4.0
+    },
+    {
+      "shot": "chat-after-reload"
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the chat"
+    }
+  ]
+}

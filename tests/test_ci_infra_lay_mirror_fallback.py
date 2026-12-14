@@ -5,6 +5,10 @@ the checkout's own stale scripts/ci. Its build_result.py refused the dSYM link, 
 The host's git mirror holds ci-infra/stable, and the lay already reads that mirror for the tree.
 This test runs the action's real script with a git whose ls-remote fails. A mirror holds ci-infra/stable, and
 the test asserts the mirror's scripts/ci is laid.
+
+It runs the script the way Actions runs `shell: bash` (`bash --noprofile --norc -eo pipefail`). Under plain
+`bash -c` the no-mirror case passed here while the same path ended real steps with exit 1 and no message: the
+fallback's `ls` of an empty cache, piped under pipefail (cmux run 49208178621, Real keychain import).
 """
 from __future__ import annotations
 
@@ -18,6 +22,8 @@ from pathlib import Path
 
 ACTION = Path(__file__).resolve().parents[1] / ".github/actions/ci-infra-lay/action.yml"
 GIT = shutil.which("git")
+# What `shell: bash` runs a step with on GitHub Actions.
+ACTIONS_BASH = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
 
 
 def lay_script() -> str:
@@ -66,7 +72,7 @@ class LayMirrorFallback(unittest.TestCase):
                "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": str(self.mirrors),
                "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_OUTPUT": str(self.out)}
-        return subprocess.run(["bash", "-c", lay_script()], env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([*ACTIONS_BASH, lay_script()], env=env, capture_output=True, text=True, timeout=60)
 
     def test_a_silent_ls_remote_lays_the_mirrors_stable(self):
         r = self.run_lay()
