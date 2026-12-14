@@ -487,6 +487,61 @@ class BaseWorktreeTests(unittest.TestCase):
                 # Removing the sparse worktree must leave the main checkout's node_modules intact.
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "module.exports = 42;\n")
 
+    def test_webviews_base_prepares_its_own_inputs_and_dependencies(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            tracked = {
+                "scripts/cmux-next/web-bundle-key.py": 'print("webviews\\n:(glob)schemas/**/*.json")\n',
+                "docs/d.txt": "docs\n",
+                "webviews/package.json": '{"name":"fixture","scripts":{"postinstall":"generate"}}\n',
+                "webviews/bun.lock": "base lock\n",
+                "schemas/design/scale.json": '{"version":"base"}\n',
+            }
+            for name, value in tracked.items():
+                file = repo / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(value, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "base"], cwd=repo, check=True)
+            (repo / "webviews/bun.lock").write_text("head lock\n", encoding="utf-8")
+            (repo / "schemas/design/scale.json").write_text('{"version":"head"}\n', encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "head"], cwd=repo, check=True)
+            head_modules = repo / "webviews/node_modules"
+            head_modules.mkdir()
+            (head_modules / "sentinel").write_text("head", encoding="utf-8")
+            real_run = subprocess.run
+            installs = []
+
+            def run(args, *pos, **kwargs):
+                if args[:2] == ["bun", "install"]:
+                    cwd = Path(kwargs["cwd"])
+                    installs.append(cwd)
+                    self.assertEqual(args, ["bun", "install", "--frozen-lockfile"])
+                    self.assertEqual((cwd / "bun.lock").read_text(), "base lock\n")
+                    self.assertEqual((cwd.parent / "schemas/design/scale.json").read_text(), '{"version":"base"}\n')
+                    self.assertFalse((cwd / "node_modules").exists())
+                    (cwd / "node_modules").mkdir()
+                    (cwd / "generated.json").write_text("base", encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                return real_run(args, *pos, **kwargs)
+
+            with unittest.mock.patch.object(rel, "ROOT", repo), unittest.mock.patch.object(subprocess, "run", run):
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    base = Path(tmp)
+                    self.assertEqual(installs, [base / "webviews"])
+                    self.assertEqual((base / "webviews/generated.json").read_text(), "base")
+                    self.assertFalse((base / "webviews/node_modules").is_symlink())
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+            self.assertEqual((head_modules / "sentinel").read_text(), "head")
+
     def test_report_runs_surfaces_base_detail_when_base_run_failed(self):
         import contextlib
         import io
