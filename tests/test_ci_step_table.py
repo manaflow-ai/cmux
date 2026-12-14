@@ -741,7 +741,11 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("cmux-tui/crates/cmux-startup-timings/Cargo.toml",
                      "cmux-tui/crates/cmux-startup-timings/src/lib.rs",
                      "cmux-tui/crates/cmux-startup-timings/src/startup_timings_tests.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress_tests.rs",
                      "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress_tests.rs",
                      "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
                      "ci/steps.d/cmux-startup-timings-unit.toml"):
             with self.subTest(path=path):
