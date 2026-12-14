@@ -151,6 +151,29 @@ pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> 
     out
 }
 
+/// Convert only the clipped visible rectangle of a tightly packed BGRA image.
+/// The source stride remains the full image width; no full RGBA intermediate.
+pub fn bgra_crop_to_rgba(
+    bgra: &[u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) -> (Vec<u8>, usize, usize) {
+    let x = x.min(width);
+    let y = y.min(height);
+    let w = w.min(width - x);
+    let h = h.min(height - y);
+    if w == 0 || h == 0 {
+        return (Vec::new(), w, h);
+    }
+    let stride = width * 4;
+    let start = y * stride + x * 4;
+    (bgra_to_rgba(&bgra[start..], w, h, stride), w, h)
+}
+
 /// True when every pixel is black: what PrintWindow returns for a window
 /// that did not render (some GPU-composed apps), so capture falls back.
 pub fn all_black(rgba: &[u8]) -> bool {
