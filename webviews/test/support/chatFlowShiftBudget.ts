@@ -42,7 +42,13 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
 /// WebKit, typing: the same live "Thinking" row strays when the first reply chunk replaces it while keys
 /// land (19.6 px in 1 of 4 local runs on 2026-11-29, 0 px in the other 3; Chromium 0 px every run); the
 /// fix for the send row lowers this back to 1.
+///
+/// Chromium, send: the running turn's live line ("Thinking") rides down under the reply as each line
+/// streams in (about 0.0029 a line, 0.0139 over the reply). The seat that held it still at the foot of
+/// the sent turn's room (#79690) opened a blank band between the turn's rows and the line; Leo,
+/// 2026-12-13: "it needs to move closer up". The line follows the reply instead.
 export const KNOWN: Partial<Record<string, Partial<(typeof BUDGET)[FlowName]>>> = {
+  "chromium send": { cls: 0.015 },
   "webkit send": { stray: 12 },
   "webkit typing": { stray: 20 },
   "webkit compaction-steer": { stray: 40 },
