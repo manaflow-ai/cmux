@@ -46,9 +46,7 @@ nonisolated extension UpdateComponentManifest {
         hasher.update(data: Data("F\0\(relPath)\0\(size)\0".utf8))
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        while true {
-            let chunk = try handle.read(upToCount: 1 << 20) ?? Data()
-            if chunk.isEmpty { break }
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
     }
