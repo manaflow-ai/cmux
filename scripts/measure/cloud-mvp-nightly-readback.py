@@ -929,7 +929,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             fields = texts(item)
             if target.name in fields or f"Folder: {target.name}" in fields:
                 return True
-            if str(item.get("role", "")).lower() in ("button", "axbutton") and (
+            if str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton") and (
                 ("Folder" in fields and str(target) in fields) or f"Folder: {target}" in fields
             ):
                 return True
@@ -945,7 +945,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         shown = []
         for item in seen:
             fields = texts(item)
-            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            button = str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton")
             if (button and any(f.startswith("Folder") for f in fields)) or any(
                     "/" in f or target.name in f for f in fields):
                 shown.append([redact(f) for f in dict.fromkeys(fields)])
