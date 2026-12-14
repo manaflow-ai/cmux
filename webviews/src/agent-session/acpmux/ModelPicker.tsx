@@ -1595,8 +1595,7 @@ export function ModelPicker(given: ModelPickerProps) {
       const ownModelless = !missing && !signInNote && picksOwnModel(entry.family);
       // A failed local probe means stale models. A started chat keeps its working route; a named
       // launch setup can still start from its tab.
-      const unavailable =
-        blockedProbe(entry) && !signInNote && !(forkHarnesses && entry.ids.includes(harness ?? ""));
+      const unavailable = blockedProbe(entry) && !signInNote && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       // The status both pickers show (harnessStatus.ts): Not installed, Unavailable or Checking….
       const status = harnessStatus({
         ...(entry.checking ? { checking: true } : {}),
