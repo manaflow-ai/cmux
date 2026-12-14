@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: MIT
 """Fixture process teardown regressions without desktop interaction."""
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from . import tasks
+if __package__:
+    from . import tasks
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import tasks
 
 
 class FixtureReapTests(unittest.TestCase):
