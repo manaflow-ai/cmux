@@ -253,12 +253,15 @@
   flex: 0 1 auto;
   min-width: 0;
 }
-/* The value sits right against its chevron, as the reference has it, sized to its text. */
-.acpmux-task-option-select {
+/* The value sits right against its chevron, sized to its text, inheriting the shared Select
+   button chrome from ui/controls.css (.ui-button.ui-btn.ui-select-button). */
+.ui-button.ui-btn.ui-select-button.acpmux-task-option-select {
+  height: var(--cmux-button-height-sm, var(--ds-control-compact));
   min-width: 0;
   max-width: 100%;
+  padding-inline: var(--ds-space-2);
   justify-content: flex-end;
-  gap: var(--ds-space-1);
+  gap: var(--ds-space-2);
 }
 .acpmux-task-options-foot {
   display: flex;
