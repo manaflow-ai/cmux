@@ -353,11 +353,21 @@ test("the name index a run of changes leaves reads as one built from the last li
       list = list.slice();
       list[at] = make(list[at]!.sessionId);
       noteReplaced(from, list, [at]);
+      // Changed in place again before the store reads it: one id, two positions.
+      if (random(3) === 0) {
+        const again = list;
+        const other = list.findIndex((entry, index) => index !== at && entry.sessionId === list[at]!.sessionId);
+        if (other >= 0) {
+          list = list.slice();
+          list[other] = make(list[other]!.sessionId);
+          noteReplaced(again, list, [other, at]);
+        }
+      }
     } else if (kind === 3) list = [...list].reverse();
     else if (kind === 4 && random(4) === 0) list = [...list, make(list[random(list.length)]!.sessionId)];
     else list = list.map((entry) => (random(5) ? entry : make(entry.sessionId)));
-    // A copy listed twice leaves on the next step.
-    if (kind !== 4)
+    // A copy listed twice stays for a while (a moved chat is listed by both machines), then leaves.
+    if (kind !== 4 && random(8) === 0)
       list = list.filter((entry, at) => list.findIndex((other) => other.sessionId === entry.sessionId) === at);
     store.set(list);
     const fresh = new SubsessionStore();
@@ -395,4 +405,89 @@ test("a new chat listed among thousands costs its own names, not the list's", ()
   // The same chats again, as new objects with the same fields: no name reader is told.
   store.set(added.map((entry) => ({ ...entry })));
   expect(renamed).toBe(before + 1);
+});
+
+test("a chat listed twice answers to every copy's names, live or archived as each copy is, and the later copy's fields", () => {
+  const store = new SubsessionStore();
+  let renamed = 0;
+  store.subscribeNames(() => renamed++);
+  // A chat moved from one machine to another: the one it left lists its closed copy, archived.
+  const left = summary("moved", {
+    name: "ovh/coord",
+    peer: "ovh",
+    harness: "codex",
+    model: "sonnet",
+    tags: ["archived"],
+  });
+  const runs = summary("moved", { name: "gpu/coord", peer: "gpu", harness: "claude", model: "opus", cwd: "/work" });
+  const other = summary("other", { name: "aws/coord", peer: "aws", tags: ["archived"] });
+  store.set([left, other, runs]);
+  expect(store.find("gpu/coord")).toBe("moved");
+  expect(store.find("ovh/coord")).toBe("moved");
+  // "coord": live only in the moved chat's running copy, so it wins over the archived chat.
+  expect(store.find("coord")).toBe("moved");
+  expect(store.harness("moved")).toBe("claude");
+  expect(store.run("moved")).toEqual({ model: "opus" });
+  expect(store.sender("moved")).toBe(runs);
+  expect(store.has("moved")).toBe(true);
+  const told = renamed;
+  // The same copies again, and the copies reordered among other chats: nobody is told.
+  store.set([left, other, runs]);
+  store.set([other, left, runs]);
+  expect(renamed).toBe(told);
+  // The archived copy leaves: its names go, the running copy's stay.
+  store.set([other, runs]);
+  expect(store.find("ovh/coord")).toBeUndefined();
+  expect(store.find("gpu/coord")).toBe("moved");
+  expect(renamed).toBeGreaterThan(told);
+  // Each answer reads as a store given only that list.
+  for (const list of [
+    [left, other, runs],
+    [runs, left],
+    [left, left, other],
+  ]) {
+    store.set(list);
+    const fresh = new SubsessionStore();
+    fresh.set(list);
+    for (const label of ["coord", "gpu/coord", "ovh/coord", "aws/coord"])
+      expect(store.find(label)).toBe(fresh.find(label));
+    expect(store.harness("moved")).toBe(fresh.harness("moved"));
+    expect(store.sender("moved")).toBe(fresh.sender("moved"));
+  }
+});
+
+test("a list naming chats twice costs the changed chat, not the list (Leo, 2026-11-14: infinite chats with flat CPU)", () => {
+  // Leo's NIGHTLY, 2026-12-02: 11,046 listed chats, 1,084 of them listed twice (moved chats), so every list
+  // rebuilt the whole name index in every open chat page (setTwice, 2.3 s of 10 s on the renderer's main thread).
+  let reads = 0;
+  const counted = (entry: ReturnType<typeof summary>) =>
+    new Proxy(entry, {
+      get(target, key, receiver) {
+        reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const list = Array.from({ length: 3000 }, (_, at) =>
+    counted(summary(`s${at}`, { name: `lane-${at}`, harness: "claude" })),
+  );
+  for (let at = 0; at < 300; at++)
+    list.push(counted(summary(`s${at}`, { name: `ovh/lane-${at}`, peer: "ovh", tags: ["archived"] })));
+  const store = new SubsessionStore();
+  store.set(list);
+  expect(store.find("lane-7")).toBe("s7");
+  expect(store.find("ovh/lane-7")).toBe("s7");
+  // One copy of a listed-twice chat changes in place, as the pane's list does.
+  const next = list.slice();
+  next[3007] = counted(summary("s7", { name: "ovh/lane-7b", peer: "ovh", tags: ["archived"] }));
+  noteReplaced(list, next, [3007]);
+  reads = 0;
+  store.set(next);
+  expect(reads).toBeLessThan(200);
+  expect(store.find("ovh/lane-7b")).toBe("s7");
+  expect(store.find("ovh/lane-7")).toBeUndefined();
+  expect(store.find("lane-7")).toBe("s7");
+  // The same chats in a new list: one identity check each, no entry's fields read.
+  reads = 0;
+  store.set(next.slice());
+  expect(reads).toBeLessThan(3300 * 2);
 });

@@ -268,27 +268,34 @@ export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: 
 /// Every listed session's sub-session view by id, read by cards via ``useSubsessionInfo``.
 /// One listed chat as the name index holds it: what it added to each map, so a change removes exactly that.
 type NameRow = {
+  /// The chat's last copy in the list: what ``SubsessionStore.sender`` hands out.
   entry: AcpmuxSessionEntry;
-  /// What the index read of the entry (``nameFields``); the same value changes nothing.
+  /// Every copy of it in list order: one, or more when peers list the same session (a chat moved to another
+  /// machine is listed by the one it runs on and, closed, by the one it left).
+  copies: readonly AcpmuxSessionEntry[];
+  /// What the index read of the copies (``nameFields``); the same value changes nothing.
   sig: string;
-  /// Names it answers to (``nameLabels``), and whether it counts as archived for them.
+  /// Names it answers to (``nameLabels``) as a live chat, and as an archived one: each copy counts as it is.
   labels: readonly string[];
+  archivedLabels: readonly string[];
   /// Former names (acpmux `formerNames`, "fka"): each names it only where no chat has it now.
   formers: readonly string[];
-  archived: boolean;
+  archivedFormers: readonly string[];
   harness?: string;
   host?: string;
   run?: SenderRun;
   place?: SenderPlace;
-  /// Its line in its machine's menu, when it has one.
-  machine?: MachineChat;
+  /// Its lines in machines' menus: one per copy that has one.
+  machines: readonly MachineLine[];
   /// What readers see of it: an equal key tells no name reader.
   key: string;
 };
 
+/// A chat's line in machine `host`'s menu.
+type MachineLine = { host: string; chat: MachineChat };
+
 /// Names a listed chat answers to: its name, given name ("Mango", acpmux `displayName`, which signs its messages), short name, and a peer chat's bare name (listed `<peer>/<name>` but may sign bare).
-function nameLabels(entry: AcpmuxSessionEntry): string[] {
-  const labels: string[] = [];
+function nameLabels(entry: AcpmuxSessionEntry, labels: string[] = []): string[] {
   const add = (name: string | undefined) => {
     const label = name?.trim();
     if (label && !labels.includes(label)) labels.push(label);
@@ -302,8 +309,7 @@ function nameLabels(entry: AcpmuxSessionEntry): string[] {
 }
 
 /// A listed chat's former names, trimmed, each once.
-function formerLabels(entry: AcpmuxSessionEntry): string[] {
-  const labels: string[] = [];
+function formerLabels(entry: AcpmuxSessionEntry, labels: string[] = []): string[] {
   for (const former of entry.formerNames ?? []) {
     const label = former.trim();
     if (label && !labels.includes(label)) labels.push(label);
@@ -315,52 +321,88 @@ function formerLabels(entry: AcpmuxSessionEntry): string[] {
 const byMachineName = (a: MachineChat, b: MachineChat) =>
   a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
 
-function nameRow(entry: AcpmuxSessionEntry, sig: string, before: NameRow | undefined): NameRow {
+/// What the index reads of a chat's copies, as one string (``nameFields`` of each).
+function copiesSig(copies: readonly AcpmuxSessionEntry[]): string {
+  return copies.length === 1 ? nameFields(copies[0]!) : JSON.stringify(copies.map(nameFields));
+}
+
+/// Whether two lists of one chat's copies hold the same objects in the same order.
+function sameCopies(a: readonly AcpmuxSessionEntry[], b: readonly AcpmuxSessionEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) return false;
+  return true;
+}
+
+/// The index's row for one chat from its copies: every copy's names count, live or archived as that copy is;
+/// the last copy that has a harness, machine, model or folder gives it; each copy listed on a machine is a line in
+/// that machine's menu. One copy reads as that entry alone.
+function nameRow(copies: readonly AcpmuxSessionEntry[], sig: string, before: NameRow | undefined): NameRow {
+  const entry = copies[copies.length - 1]!;
   const id = entry.sessionId;
-  const host = cloudHost(entry);
-  const cwd = entry.cwd?.trim();
-  const run =
-    entry.model || entry.effort
-      ? { ...(entry.model && { model: entry.model }), ...(entry.effort && { effort: entry.effort }) }
-      : undefined;
-  const place = cwd || host ? { ...(cwd && { cwd }), ...(host && { host }) } : undefined;
-  let machine: MachineChat | undefined;
-  if (host && listed(entry)) {
-    // A peer's chat is listed `<machine>/<name>`; the machine menu already names the machine.
-    const full = entry.name?.trim() || entry.displayTitle?.trim() || id;
-    const name = full.startsWith(`${host}/`) && full.length > host.length + 1 ? full.slice(host.length + 1) : full;
-    machine = { sessionId: id, name };
+  const labels: string[] = [];
+  const archivedLabels: string[] = [];
+  const formers: string[] = [];
+  const archivedFormers: string[] = [];
+  const machines: MachineLine[] = [];
+  let harness: string | undefined;
+  let host: string | undefined;
+  let run: SenderRun | undefined;
+  let place: SenderPlace | undefined;
+  for (const copy of copies) {
+    nameLabels(copy, copy.archived ? archivedLabels : labels);
+    formerLabels(copy, copy.archived ? archivedFormers : formers);
+    if (copy.harness) harness = copy.harness;
+    const copyHost = cloudHost(copy);
+    if (copyHost) host = copyHost;
+    if (copy.model || copy.effort)
+      run = { ...(copy.model && { model: copy.model }), ...(copy.effort && { effort: copy.effort }) };
+    const cwd = copy.cwd?.trim();
+    if (cwd || copyHost) place = { ...(cwd && { cwd }), ...(copyHost && { host: copyHost }) };
+    if (copyHost && listed(copy)) {
+      // A peer's chat is listed `<machine>/<name>`; the machine menu already names the machine.
+      const full = copy.name?.trim() || copy.displayTitle?.trim() || id;
+      const name =
+        full.startsWith(`${copyHost}/`) && full.length > copyHost.length + 1 ? full.slice(copyHost.length + 1) : full;
+      const was = before?.machines[machines.length];
+      machines.push(
+        was?.host === copyHost && was.chat.name === name ? was : { host: copyHost, chat: { sessionId: id, name } },
+      );
+    }
   }
   const key = JSON.stringify([
-    entry.harness,
+    harness,
     host,
     run,
     place,
-    machine?.name,
-    entry.name,
-    entry.displayName,
-    entry.formerNames,
-    iconKey(entry.icon),
-    entry.shortName,
-    entry.peer,
-    entry.host,
-    entry.hostKind,
-    entry.startedBy,
-    entry.spawnedBy,
+    machines.map((line) => [line.host, line.chat.name]),
+    copies.map((copy) => [
+      copy.name,
+      copy.displayName,
+      copy.formerNames,
+      iconKey(copy.icon),
+      copy.shortName,
+      copy.peer,
+      copy.host,
+      copy.hostKind,
+      copy.startedBy,
+      copy.spawnedBy,
+    ]),
   ]);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   return {
     entry,
+    copies,
     sig,
-    labels: nameLabels(entry),
-    formers: formerLabels(entry),
-    archived: Boolean(entry.archived),
-    ...(entry.harness && { harness: entry.harness }),
+    labels,
+    archivedLabels,
+    formers,
+    archivedFormers,
+    ...(harness && { harness }),
     ...(host && { host }),
     // An unchanged value keeps its object, so readers don't redraw.
     ...(run && { run: before?.run && same(before.run, run) ? before.run : run }),
     ...(place && { place: before?.place && same(before.place, place) ? before.place : place }),
-    ...(machine && { machine: before?.machine?.name === machine.name ? before.machine : machine }),
+    machines,
     key,
   };
 }
@@ -386,18 +428,16 @@ export class SubsessionStore {
   private machines = new Map<string, readonly MachineChat[]>();
   private ids = new Set<string>();
   /// Name index by chat, and per name the live and archived chats answering to it: a session's change moves only its own names (Leo, 2026-11-22: "Why should
-  /// non visible thing even affect the renderer thread anyways?"; at 3,000 chats every new chat rebuilt the whole index on the main thread). Undefined while the list names a session twice (``setWhole``).
+  /// non visible thing even affect the renderer thread anyways?"; at 3,000 chats every new chat rebuilt the whole index on the main thread). A chat listed
+  /// more than once (peers' copies of one session) is one row of its copies, so such a list patches like any other. Undefined until the first list.
   private rows: Map<string, NameRow> | undefined;
   private candidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
   /// Chats each former name once belonged to; read only when no chat has it now.
   private formerCandidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
-  /// For a list naming a session twice (``setWhole``): what the index read of each entry, and its whole content, which says whether name readers are told.
-  private nameFrom = new Map<string, AcpmuxSessionEntry>();
-  private nameSigs = new Map<string, string>();
-  private nameCount = -1;
-  private namedKey = "";
   /// The list the last `set` got: one made from it in place (sessionIndex.ts `noteReplaced`) is patched at the replaced entries only.
   private last: readonly AcpmuxSessionEntry[] | undefined;
+  /// Where in `last` each chat listed more than once sits; in place changes keep ids at their positions, so it holds for them.
+  private copiesAt: ReadonlyMap<string, readonly number[]> | undefined;
   private readonly nameListeners = new Set<() => void>();
 
   senderEntries = (): ReadonlyMap<string, AcpmuxSessionEntry> => {
@@ -414,57 +454,64 @@ export class SubsessionStore {
     }
     const last = this.last;
     this.last = sessions;
-    const change = this.changeSince(last, sessions);
-    if (change) this.apply(change.removed, change.upserts);
-    else this.setWhole(sessions);
+    if (!this.rows) return this.setWhole(sessions);
+    const change = this.changeSince(last, sessions, this.rows);
+    this.copiesAt = change.copiesAt;
+    this.apply(change.removed, change.upserts);
   }
 
-  /// Removes `removed` from the index and puts in `upserts`, replacing what each put before: O(their names and fields). `renamed` tells every name reader even if no name moved (index rebuilt).
-  private apply(removed: readonly string[], upserts: readonly AcpmuxSessionEntry[], renamed = false): void {
+  /// Removes `removed` from the index and puts in `upserts` (each a chat's copies), replacing what each put before: O(their names and fields). `renamed` tells every name reader even if no name moved (index rebuilt).
+  private apply(
+    removed: readonly string[],
+    upserts: readonly (readonly AcpmuxSessionEntry[])[],
+    renamed = false,
+  ): void {
     let changed = false;
     const touched = new Set<string>();
     const rows = this.rows!;
+    const index = (
+      map: Map<string, { live: Set<string>; archived: Set<string> }>,
+      labels: readonly string[],
+      archived: boolean,
+      id: string,
+      add: boolean,
+    ) => {
+      for (const label of labels) {
+        let matches = map.get(label);
+        if (add) {
+          if (!matches) map.set(label, (matches = { live: new Set(), archived: new Set() }));
+          (archived ? matches.archived : matches.live).add(id);
+        } else {
+          if (!matches) continue;
+          (archived ? matches.archived : matches.live).delete(id);
+          if (!matches.live.size && !matches.archived.size) map.delete(label);
+        }
+        touched.add(label);
+      }
+    };
     const drop = (row: NameRow) => {
       const id = row.entry.sessionId;
-      for (const label of row.labels) {
-        const matches = this.candidates.get(label);
-        if (!matches) continue;
-        (row.archived ? matches.archived : matches.live).delete(id);
-        if (!matches.live.size && !matches.archived.size) this.candidates.delete(label);
-        touched.add(label);
-      }
-      for (const label of row.formers) {
-        const matches = this.formerCandidates.get(label);
-        if (!matches) continue;
-        (row.archived ? matches.archived : matches.live).delete(id);
-        if (!matches.live.size && !matches.archived.size) this.formerCandidates.delete(label);
-        touched.add(label);
-      }
+      index(this.candidates, row.labels, false, id, false);
+      index(this.candidates, row.archivedLabels, true, id, false);
+      index(this.formerCandidates, row.formers, false, id, false);
+      index(this.formerCandidates, row.archivedFormers, true, id, false);
       this.harnesses.delete(id);
       this.hosts.delete(id);
       this.runs.delete(id);
       this.places.delete(id);
-      if (row.machine) this.moveMachine(row.host!, row.machine, undefined);
+      for (const line of row.machines) this.moveMachine(line.host, line.chat, undefined);
     };
     const add = (row: NameRow) => {
       const id = row.entry.sessionId;
-      for (const label of row.labels) {
-        let matches = this.candidates.get(label);
-        if (!matches) this.candidates.set(label, (matches = { live: new Set(), archived: new Set() }));
-        (row.archived ? matches.archived : matches.live).add(id);
-        touched.add(label);
-      }
-      for (const label of row.formers) {
-        let matches = this.formerCandidates.get(label);
-        if (!matches) this.formerCandidates.set(label, (matches = { live: new Set(), archived: new Set() }));
-        (row.archived ? matches.archived : matches.live).add(id);
-        touched.add(label);
-      }
+      index(this.candidates, row.labels, false, id, true);
+      index(this.candidates, row.archivedLabels, true, id, true);
+      index(this.formerCandidates, row.formers, false, id, true);
+      index(this.formerCandidates, row.archivedFormers, true, id, true);
       if (row.harness) this.harnesses.set(id, row.harness);
       if (row.host) this.hosts.set(id, row.host);
       if (row.run) this.runs.set(id, row.run);
       if (row.place) this.places.set(id, row.place);
-      if (row.machine) this.moveMachine(row.host!, undefined, row.machine);
+      for (const line of row.machines) this.moveMachine(line.host, undefined, line.chat);
     };
     for (const id of removed) {
       const row = rows.get(id);
@@ -479,32 +526,38 @@ export class SubsessionStore {
       this.keys.delete(id);
       this.entries.delete(id);
     }
-    for (const entry of upserts) {
+    for (const copies of upserts) {
+      const entry = copies[copies.length - 1]!;
       const id = entry.sessionId;
       const before = rows.get(id);
-      if (before?.entry === entry) continue;
-      const sig = nameFields(entry);
-      if (before?.sig === sig) before.entry = entry;
-      else {
+      if (before && sameCopies(before.copies, copies)) continue;
+      const sig = copiesSig(copies);
+      if (before?.sig === sig) {
+        before.entry = entry;
+        before.copies = copies;
+      } else {
         // The senders map hands out entries only when names change.
         this.senders.set(id, entry);
-        const row = nameRow(entry, sig, before);
+        const row = nameRow(copies, sig, before);
         if (before) drop(before);
         else this.ids.add(id);
         add(row);
         rows.set(id, row);
         if (row.key !== before?.key) renamed = true;
       }
-      if (!entry.startedBy) {
+      // A sub-session's view is its last copy that a chat started.
+      let started: AcpmuxSessionEntry | undefined;
+      for (let at = copies.length - 1; at >= 0 && !started; at--) if (copies[at]!.startedBy) started = copies[at];
+      if (!started) {
         if (this.infos.delete(id)) changed = true;
         this.keys.delete(id);
         this.entries.delete(id);
         continue;
       }
-      if (this.entries.get(id) === entry && this.infos.has(id)) continue;
-      const next = subsessionInfo(entry);
+      if (this.entries.get(id) === started && this.infos.has(id)) continue;
+      const next = subsessionInfo(started);
       const key = JSON.stringify(next);
-      this.entries.set(id, entry);
+      this.entries.set(id, started);
       if (this.keys.get(id) === key) continue;
       this.infos.set(id, next);
       this.keys.set(id, key);
@@ -527,40 +580,73 @@ export class SubsessionStore {
     if (changed) this.notify(this.listeners);
   }
 
-  /// What changed from `last` to `sessions`: ids that left and entries new or not the indexed object. O(changed) for a list made in place from the last (`noteReplaced`), else identity checks only. Undefined (``setWhole`` reads it) before the first list, after one naming a session twice, and for one that does.
+  /// What changed from `last` to `sessions`: ids that left, and the copies of each chat new or not the indexed objects, with where `sessions` lists a chat more than once. O(changed) for a list made in place from the last (`noteReplaced`) or one adding new chats at the end, else one identity check per entry.
   private changeSince(
     last: readonly AcpmuxSessionEntry[] | undefined,
     sessions: readonly AcpmuxSessionEntry[],
-  ): { removed: readonly string[]; upserts: readonly AcpmuxSessionEntry[] } | undefined {
-    const rows = this.rows;
-    if (!rows) return undefined;
+    rows: ReadonlyMap<string, NameRow>,
+  ): {
+    removed: readonly string[];
+    upserts: readonly (readonly AcpmuxSessionEntry[])[];
+    copiesAt: ReadonlyMap<string, readonly number[]> | undefined;
+  } {
+    const copiesAt = this.copiesAt;
     const replaced = replacedSince(last, sessions);
-    if (replaced) return { removed: [], upserts: replaced.map((at) => sessions[at]!) };
-    // Chats listed after the last list (new ones): the earlier ones are the same objects.
-    if (last && sessions.length > last.length && rows.size === last.length) {
+    if (replaced) {
+      // Same ids at the same positions: a replaced chat's other copies are where they were.
+      const upserts: (readonly AcpmuxSessionEntry[])[] = [];
+      const seen = new Set<string>();
+      for (const at of replaced) {
+        const id = sessions[at]!.sessionId;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const positions = copiesAt?.get(id);
+        upserts.push(positions ? positions.map((position) => sessions[position]!) : [sessions[at]!]);
+      }
+      return { removed: [], upserts, copiesAt };
+    }
+    // Chats listed after the last list (new ones): the earlier ones are the same objects, each listed once.
+    if (last && !copiesAt && sessions.length > last.length && rows.size === last.length) {
       let at = 0;
       while (at < last.length && sessions[at] === last[at]) at++;
       if (at === last.length) {
         const added = sessions.slice(at);
         const ids = new Set(added.map((entry) => entry.sessionId));
         if (ids.size === added.length && added.every((entry) => !rows.has(entry.sessionId)))
-          return { removed: [], upserts: added };
+          return { removed: [], upserts: added.map((entry) => [entry]), copiesAt: undefined };
       }
     }
-    const upserts: AcpmuxSessionEntry[] = [];
-    const seen = new Set<string>();
+    const first = new Map<string, number>();
+    let copies: Map<string, number[]> | undefined;
+    for (let at = 0; at < sessions.length; at++) {
+      const id = sessions[at]!.sessionId;
+      const was = first.get(id);
+      if (was === undefined) {
+        first.set(id, at);
+        continue;
+      }
+      copies ??= new Map();
+      const positions = copies.get(id);
+      if (positions) positions.push(at);
+      else copies.set(id, [was, at]);
+    }
+    const upserts: (readonly AcpmuxSessionEntry[])[] = [];
     let added = 0;
-    for (const entry of sessions) {
-      const id = entry.sessionId;
-      if (seen.has(id)) return undefined;
-      seen.add(id);
+    for (const [id, at] of first) {
       const row = rows.get(id);
       if (!row) added += 1;
-      if (row?.entry !== entry) upserts.push(entry);
+      const positions = copies?.get(id);
+      if (positions) {
+        const listed = positions.map((position) => sessions[position]!);
+        if (!row || !sameCopies(row.copies, listed)) upserts.push(listed);
+      } else {
+        const entry = sessions[at]!;
+        if (row?.entry !== entry || row.copies.length !== 1) upserts.push([entry]);
+      }
     }
     const removed: string[] = [];
-    if (rows.size + added !== seen.size) for (const id of rows.keys()) if (!seen.has(id)) removed.push(id);
-    return { removed, upserts };
+    if (rows.size + added !== first.size) for (const id of rows.keys()) if (!first.has(id)) removed.push(id);
+    return { removed, upserts, copiesAt: copies };
   }
 
   /// Chat `from` leaves machine `host`'s menu and `to` takes its place in order (either may be absent); that menu is a new array, others keep theirs.
@@ -584,14 +670,10 @@ export class SubsessionStore {
     else this.machines.delete(host);
   }
 
-  /// Rereads the whole list: the first, the first after one naming a session twice, and one that does (``setTwice``). It builds the index from nothing by the change path, so they never disagree, and tells every name reader.
+  /// Reads the whole list: the first, and the first after the page showed again (``release``). It builds the index from nothing by the change path, so they never disagree, and tells every name reader.
   private setWhole(sessions: readonly AcpmuxSessionEntry[]): void {
-    const ids = new Set<string>();
-    for (const entry of sessions) {
-      if (ids.has(entry.sessionId)) return this.setTwice(sessions);
-      ids.add(entry.sessionId);
-    }
-    this.rows = new Map();
+    const rows = new Map<string, NameRow>();
+    this.rows = rows;
     this.candidates = new Map();
     this.formerCandidates = new Map();
     this.named = new Map();
@@ -602,176 +684,12 @@ export class SubsessionStore {
     this.machines = new Map();
     this.ids = new Set();
     this.senders = new Map();
-    this.nameFrom = new Map();
-    this.nameSigs = new Map();
-    this.nameCount = -1;
-    this.namedKey = "";
-    const gone = [...this.infos.keys()].filter((id) => !ids.has(id));
-    this.apply(gone, sessions, true);
-  }
-
-  /// A list naming a session twice (a peer's copy): every copy's names count and the later copy's fields win, which an id-keyed index can't say, so it is read whole. The next list without a copy rebuilds (``setWhole``).
-  private setTwice(sessions: readonly AcpmuxSessionEntry[]): void {
-    this.rows = undefined;
-    const infos = new Map<string, SubsessionInfo>();
-    const keys = new Map<string, string>();
-    const entries = new Map<string, AcpmuxSessionEntry>();
-    let changed = false;
-    // Rebuilt only when a chat changed what it reads (``nameFields``): status, unread, title or cost changes, most of what the pane sends, cost one entry's fields, not the list.
-    const nameFrom = new Map<string, AcpmuxSessionEntry>();
-    const nameSigs = new Map<string, string>();
-    let names = sessions.length !== this.nameCount;
-    for (const entry of sessions) {
-      const id = entry.sessionId;
-      const kept = this.nameFrom.get(id) === entry ? this.nameSigs.get(id) : undefined;
-      const sig = kept ?? nameFields(entry);
-      if (sig !== this.nameSigs.get(id)) names = true;
-      nameFrom.set(id, entry);
-      nameSigs.set(id, sig);
-    }
-    // A session replaced by another keeps the length; the ids' count shows it left.
-    if (nameFrom.size !== this.nameFrom.size) names = true;
-    // Listed twice, the later entry's names hide the earlier's: an alias can leave unseen.
-    if (nameFrom.size !== sessions.length) names = true;
-    this.nameFrom = nameFrom;
-    this.nameSigs = nameSigs;
-    this.nameCount = sessions.length;
-    if (names) {
-      const named = new Map<string, string>();
-      const harnesses = new Map<string, string>();
-      // A sender can arrive with only a name. Across peers two live chats can share it, and opening the first would show the wrong chat: a name resolves only for exactly one live session; archived chats are the fallback. Aliases of one session (full, short, peer's bare name) count once.
-      const candidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
-      const addName = (name: string | undefined, entry: AcpmuxSessionEntry) => {
-        const label = name?.trim();
-        if (!label) return;
-        let matches = candidates.get(label);
-        if (!matches) candidates.set(label, (matches = { live: new Set(), archived: new Set() }));
-        (entry.archived ? matches.archived : matches.live).add(entry.sessionId);
-      };
-      for (const entry of sessions) {
-        addName(entry.name, entry);
-        // The given name ("Mango", acpmux `displayName`) signs messages too.
-        addName(entry.displayName, entry);
-        addName(entry.shortName, entry);
-        // A peer chat is listed `<peer>/<name>` but may sign bare; the bare alias is safe only if unique.
-        const name = entry.name?.trim();
-        const bare = entry.peer && name?.startsWith(`${entry.peer}/`) ? name.slice(entry.peer.length + 1) : undefined;
-        addName(bare, entry);
-      }
-      // A former name (acpmux `formerNames`, "fka") names its chat where no chat has it now.
-      const current = new Set(candidates.keys());
-      for (const entry of sessions)
-        for (const former of entry.formerNames ?? []) if (!current.has(former.trim())) addName(former, entry);
-      for (const [name, matches] of candidates) {
-        const active = matches.live.size ? matches.live : matches.archived;
-        if (active.size === 1) named.set(name, active.values().next().value!);
-      }
-      const hosts = new Map<string, string>();
-      const places = new Map<string, SenderPlace>();
-      const runs = new Map<string, SenderRun>();
-      const machines = new Map<string, MachineChat[]>();
-      for (const entry of sessions) {
-        if (entry.harness) harnesses.set(entry.sessionId, entry.harness);
-        if (entry.model || entry.effort)
-          runs.set(entry.sessionId, {
-            ...(entry.model && { model: entry.model }),
-            ...(entry.effort && { effort: entry.effort }),
-          });
-        const host = cloudHost(entry);
-        if (host) hosts.set(entry.sessionId, host);
-        if (host && listed(entry)) {
-          // A peer's chat is listed `<machine>/<name>`; the machine menu already names the machine.
-          const full = entry.name?.trim() || entry.displayTitle?.trim() || entry.sessionId;
-          const name =
-            full.startsWith(`${host}/`) && full.length > host.length + 1 ? full.slice(host.length + 1) : full;
-          let chats = machines.get(host);
-          if (!chats) machines.set(host, (chats = []));
-          chats.push({ sessionId: entry.sessionId, name });
-        }
-        const cwd = entry.cwd?.trim();
-        if (cwd || host) places.set(entry.sessionId, { ...(cwd && { cwd }), ...(host && { host }) });
-      }
-      // Reordering the list with the same identities and metadata must not notify every sender card.
-      const sorted = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      const ids = new Set(sessions.map((entry) => entry.sessionId));
-      for (const chats of machines.values())
-        chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
-      const namedKey = JSON.stringify([
-        sorted(named),
-        sorted(harnesses),
-        sorted(places),
-        sorted(runs),
-        sorted(machines),
-        [...ids].sort(),
-        [...sessions]
-          .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))
-          .map(
-            ({
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              icon,
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            }) => [
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              iconKey(icon),
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            ],
-          ),
-      ]);
-      const renamed = namedKey !== this.namedKey;
-      this.named = named;
-      this.ids = ids;
-      this.harnesses = harnesses;
-      this.hosts = hosts;
-      if (renamed) this.senders = new Map(sessions.map((entry) => [entry.sessionId, entry]));
-      if (renamed) this.sendersView = undefined;
-      if (renamed) this.places = places;
-      if (renamed) this.runs = runs;
-      if (renamed) this.machines = machines;
-      this.namedKey = namedKey;
-      if (renamed) this.notify(this.nameListeners);
-    }
-    for (const entry of sessions) {
-      if (!entry.startedBy) continue;
-      const id = entry.sessionId;
-      const before = this.infos.get(id);
-      let info: SubsessionInfo;
-      let key: string;
-      if (before && this.entries.get(id) === entry) {
-        info = before;
-        key = this.keys.get(id)!;
-      } else {
-        const next = subsessionInfo(entry);
-        key = JSON.stringify(next);
-        info = before && this.keys.get(id) === key ? before : next;
-        if (info !== before) changed = true;
-      }
-      infos.set(id, info);
-      keys.set(id, key);
-      entries.set(id, entry);
-    }
-    if (infos.size !== this.infos.size) changed = true;
-    this.infos = infos;
-    this.keys = keys;
-    this.entries = entries;
-    if (changed) this.notify(this.listeners);
+    this.copiesAt = undefined;
+    const change = this.changeSince(undefined, sessions, rows);
+    this.copiesAt = change.copiesAt;
+    const listed = new Set(change.upserts.map((copies) => copies[0]!.sessionId));
+    const gone = [...this.infos.keys()].filter((id) => !listed.has(id));
+    this.apply(gone, change.upserts, true);
   }
 
   /// The page is hidden: every index made from the list goes, the list stays (the pane's snapshot
@@ -797,10 +715,7 @@ export class SubsessionStore {
     this.rows = undefined;
     this.candidates = new Map();
     this.formerCandidates = new Map();
-    this.namedKey = "";
-    this.nameFrom = new Map();
-    this.nameSigs = new Map();
-    this.nameCount = -1;
+    this.copiesAt = undefined;
     this.last = undefined;
   }
 
