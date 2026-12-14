@@ -65,6 +65,7 @@ import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
 import { type AcpmuxRow, type PlacedLayout, finalFooterId, isLineRow, restRoom, transcriptRowWidth } from "../model";
 import { acpmuxPerf } from "../perf";
+import { followTrace } from "../followTrace";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
 import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
@@ -955,6 +956,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const totalSize = virtualizer.totalSize;
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
+  // `debug.agent_pane action=chat_state` reads `follow` (followTrace.ts): this list, the chat's
+  // default since #75544, is the one it shows while drawn, as the shipped and anchored lists were.
+  useEffect(() => {
+    const view = () => ({
+      node: scroller.current,
+      totalHeight: virtualApi.getTotalSize(),
+      following: followingRef.current,
+    });
+    followTrace.watch(view);
+    return () => followTrace.unwatch(view);
+  }, [virtualApi]);
 
   // Native scroll anchoring already moved scrollTop when an offscreen row changed. Refresh only
   // that row's stale virtual size so TanStack's positions follow the browser without a second move.
@@ -1888,6 +1900,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       followingRef.current = true;
       setFollowingState(true);
+      followTrace.armed(isSend ? "send" : "jump", null, el?.scrollTop ?? null);
       behindRef.current = false;
       setBehind(false);
       onFollowingChange?.(true);
@@ -2166,6 +2179,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       ) {
         upwardWheelPxRef.current = 0;
         updateFollowing(true, true);
+        followTrace.armed("reader-scroll", null, el.scrollTop);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         updateFollowing(false, true);
