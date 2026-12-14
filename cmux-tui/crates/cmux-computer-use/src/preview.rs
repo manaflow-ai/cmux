@@ -350,13 +350,25 @@ impl PreviewHub {
     /// A frame from a particular source generation. Frames arriving after a
     /// handoff are ignored when their source has already been replaced.
     pub fn frame_for_generation(&self, window: &str, generation: u64, jpeg: &[u8]) {
+        self.frame_with_encoder(window, generation, jpeg, |bytes| {
+            Arc::from(format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
+        });
+    }
+
+    fn frame_with_encoder(
+        &self,
+        window: &str,
+        generation: u64,
+        jpeg: &[u8],
+        encode: impl FnOnce(&[u8]) -> Arc<str>,
+    ) {
         if jpeg.is_empty() {
             return;
         }
-        let url: Arc<str> = Arc::from(format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ));
+        let url = encode(jpeg);
         self.publish(|state, out| {
             if !state.enabled {
                 return;
