@@ -30,7 +30,7 @@ its own test: it can only match bytes cmux-infra already merged.
       diff. --pr defaults to $CMUX_PR_NUMBER or $PR_NUMBER.
   staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
-      (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N-HEAD8,
+      (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch lane/stage-cmux-N-HEAD8,
       pushes and opens the cmux-infra pull request. That PR is the review. The version is the file in GitHub's merge
       of the head onto the base branch (what the land gate runs) when that merge is current, else the head's bytes;
       either way the commit it was made against is recorded beside it (X.base).
@@ -54,7 +54,7 @@ Staged bytes went stale when the head moved, and changed-tests said nothing: cmu
 times on 2026-12-13 (cmux-infra #7200, #7242, #7292, #7338). After each push the changed-tests `keep` matched no staged
 copy, laid ci-stable's copy over the pull request's edit and ran that, as if it were the edit. `keep --changed-file`
 now fails that job, naming "staged copy stale, restage" and the one line; `stage --open` opens one cmux-infra pull
-request per head (stage/cmux-N-HEAD8), so a restage never collides with the merged one. Not done, by design: trusting
+request per head (lane/stage-cmux-N-HEAD8), so a restage never collides with the merged one. Not done, by design: trusting
 the head's own copy of a guarded test, or staging keyed on the pull request number, would let a later unreviewed push
 judge itself (RFD 0284; hq docs/handbook/overlaid-script-test-version-skew.md).
 
@@ -508,6 +508,12 @@ def promote(infra: Path, cmux: Path) -> list[str]:
     return done
 
 
+def open_branch(pr: int, head: str) -> str:
+    """The branch `stage --open` pushes: one per head, under lane/, the one prefix every agent host may push (the
+    lane push guard refused stage/cmux-N-HEAD8 on an agent host, 2026-12-14, cmux-infra#7945)."""
+    return f"lane/stage-cmux-{pr}-{head[:8]}"
+
+
 def run(cmd: list[str], cwd: Path) -> None:
     p = run_bounded(cmd, cwd=cwd, timeout=600)
     if p.returncode:
@@ -582,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
           f"(base {base[:12] if base else 'unrecorded'}): {wrote}")
     if a.open:
         # One branch per head: a restage after a push opens a fresh pull request, never collides with a merged one.
-        branch = f"stage/cmux-{a.pr}-{head[:8]}"
+        branch = open_branch(a.pr, head)
         run(["git", "switch", "-C", branch], infra)
         paths = [p for r in wrote for p in (f"cmux/{STAGED}/{r}", f"cmux/{STAGED}/{r}{BASE_SUFFIX}")
                  if (infra / p).is_file()]
