@@ -2726,6 +2726,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_pr_checks_base_only.py
 
+      - name: Validate optional feed links in PR comments
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_pr_review_link.py
+
       - name: Validate the advisory UI review section check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ui_review_advisory.py
