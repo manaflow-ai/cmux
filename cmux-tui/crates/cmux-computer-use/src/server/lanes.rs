@@ -23,8 +23,24 @@ struct State {
     /// Sessions with a job ready and none running.
     ready: VecDeque<String>,
     threads: usize,
+    // Workers reserved by submit but not yet inside run().
+    starting: usize,
     idle: usize,
     stopped: bool,
+}
+
+impl State {
+    /// Reserve a pool slot before spawning, under the admission lock.
+    fn reserve_worker(&mut self) -> bool {
+        // Idle threads and threads already starting each cover one ready
+        // session. A burst can arrive before any of them takes the lock.
+        if self.ready.len() <= self.idle + self.starting || self.threads >= MAX_THREADS {
+            return false;
+        }
+        self.threads += 1;
+        self.starting += 1;
+        true
+    }
 }
 
 #[derive(Default)]
@@ -58,13 +74,13 @@ impl Lanes {
         }
         state.queues.insert(session.to_string(), VecDeque::from([Box::new(job) as Job]));
         state.ready.push_back(session.to_string());
-        if state.idle == 0 && state.threads < MAX_THREADS {
-            state.threads += 1;
+        if state.reserve_worker() {
             let lanes = Arc::clone(self);
             let spawned =
                 std::thread::Builder::new().name(THREAD_NAME.into()).spawn(move || lanes.run());
             if spawned.is_err() {
                 state.threads -= 1;
+                state.starting -= 1;
             }
         }
         drop(state);
@@ -73,6 +89,7 @@ impl Lanes {
 
     fn run(self: Arc<Self>) {
         let mut state = self.lock();
+        state.starting -= 1;
         loop {
             while state.ready.is_empty() && !state.stopped {
                 state.idle += 1;

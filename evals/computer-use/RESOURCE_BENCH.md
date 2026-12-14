@@ -1,0 +1,19 @@
+# Resource accounting for owned Computer Use benchmarks
+
+On a dedicated macOS or Linux test machine, identify the exact worker/helper PIDs belonging to the installed test build. Supply each PID explicitly; the meter neither discovers other processes nor changes permissions. Run one concurrency level per invocation so the resource receipt matches the workload.
+
+From evals/computer-use, after the concurrent fixture benchmark is available:
+
+```sh
+python3 -m unittest cueval.resource_bench_test
+python3 -m cueval.resource_bench --owned-fixtures --pid WORKER_PID \
+  --out resource-32.json -- \
+  python3 -m cueval.concurrent_bench --owned-fixtures \
+    --manifest fixtures.json --revision INSTALLED_SHA --sessions 32
+```
+
+Add --pid for each additional owned worker to include. The child benchmark's output is unchanged; the resource receipt is a separate JSON file. The initial sample precedes child launch; the last sample follows child exit. The receipt covers setup, the workload, and teardown, not individual calls or just the steady-state phase. Use the same workload and interval for each base/head comparison.
+
+The meter reports cumulative CPU seconds over the interval, mean utilization expressed as a percentage of one CPU core (100% = one fully busy core; larger values are possible), per-process sampled peak RSS, and the maximum simultaneous sum of RSS across the explicitly selected processes. The sum may double count shared pages; sampling can miss short peaks. ps CPU time has platform-dependent precision, so use sufficiently long trials. GPU utilization is null until a supported platform-specific counter is added; Windows is outside this meter's current scope.
+
+Missing processes, changed start-time identity, decreasing CPU counters, sampling failures and timed-out benchmark children invalidate accounting. Start identity is limited to ps's reported precision. The deadline applies to the child benchmark and only that child may be terminated on timeout. The meter never signals sampled workers. A failed benchmark exits nonzero even when its resource samples are valid. Preserve the benchmark output and resource receipt with the installed revision and the selected process roles.
