@@ -255,7 +255,9 @@ test("a Steer whose answer was lost is not sent again as send_now", async () => 
   await act(async () => steer!.click());
   await settle();
   expect(edits).toEqual([{ op: "steer" }]);
-  expect(container.querySelector('[data-prompt-id="p-2"] .acpmux-queued-steer')?.dataset.pendingState).toBe("queued");
+  expect(
+    container.querySelector<HTMLElement>('[data-prompt-id="p-2"] .acpmux-queued-steer')?.dataset.pendingState,
+  ).toBe("queued");
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
