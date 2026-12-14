@@ -30,6 +30,7 @@ import {
   type DockState,
 } from "./dockState";
 import type { TurnFrame } from "./turnFrames";
+import { DockGesture } from "./dockGesture";
 import "./liveFrames.css";
 
 export type LatestFrame = (sinceSeq: number) => Promise<{ frame?: TurnFrame; seq: number }>;
@@ -117,31 +118,22 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     return () => clearInterval(timer);
   }, [working, visible, pull]);
 
-  const drag = useRef<{ x: number; y: number; kind: "move" | "resize" }>(null);
+  const drag = useRef(new DockGesture());
   const begin = (kind: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || dock.mode === "full") return;
     if (kind === "move" && (event.target as HTMLElement).closest("button")) return;
-    drag.current = { x: event.clientX, y: event.clientY, kind };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
+    if (drag.current.begin(kind, event)) event.preventDefault();
   };
   const track = (event: ReactPointerEvent<HTMLElement>) => {
-    const from = drag.current;
-    if (!from) return;
-    const dx = event.clientX - from.x;
-    const dy = event.clientY - from.y;
-    drag.current = { ...from, x: event.clientX, y: event.clientY };
+    const delta = drag.current.track(event);
+    if (!delta) return;
     dispatch(
-      from.kind === "move"
-        ? { type: "move", dx, dy, pane: bounds() }
-        : { type: "resize", dw: dx, dh: dy, pane: bounds() },
+      delta.kind === "move"
+        ? { type: "move", dx: delta.dx, dy: delta.dy, pane: bounds() }
+        : { type: "resize", dw: delta.dx, dh: delta.dy, pane: bounds() },
     );
   };
-  const end = (event: ReactPointerEvent<HTMLElement>) => {
-    drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-  };
+  const end = (event: ReactPointerEvent<HTMLElement>) => drag.current.end(event);
   const mode = (next: DockMode) => () => dispatch({ type: "mode", mode: next });
 
   if (!latest || !frame || dock.mode === "hidden") return null;
@@ -160,6 +152,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
           onPointerMove={track}
           onPointerUp={end}
           onPointerCancel={end}
+          onLostPointerCapture={end}
           onDoubleClick={mode(dock.mode === "pill" ? "open" : "pill")}
         >
           <span className="acpmux-frames-dock__title">{title}</span>
@@ -211,6 +204,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
             onPointerMove={track}
             onPointerUp={end}
             onPointerCancel={end}
+            onLostPointerCapture={end}
           />
         )}
       </section>
