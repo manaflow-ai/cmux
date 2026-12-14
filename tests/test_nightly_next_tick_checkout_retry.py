@@ -142,12 +142,22 @@ esac
             self.assertIn('workflow run nightly-next-train.yml', (base / 'dispatches').read_text())
             self.assertFalse((history / 'scripts').exists())
 
+            # The last promotion is in the mirror. The request walk only deepens
+            # when that object is absent, so the path to it must stay intact.
+            old_tip = env['TOOLS_SHA']
+            tree = git('rev-parse', 'HEAD^{tree}')
+            for _ in range(183):
+                old_tip = git('commit-tree', tree, '-p', old_tip, '-m', 'backlog')
+            git('update-ref', 'HEAD', old_tip)
+            git('fetch', '-q', str(remote), 'HEAD:refs/heads/feat-cmux-next', cwd=store)
             (remote / 'fix.swift').write_text('let answer = 42\n')
             git('add', '.')
             git('commit', '-qm', 'new tip outside the mirror')
             tip = git('rev-parse', 'HEAD')
             self.assertEqual(run(mirror), {'sha': tip, 'served': 'true'})
             self.assertEqual(git('rev-parse', 'HEAD', cwd=history), tip)
+            self.assertEqual(git('rev-list', '--count', '--ancestry-path',
+                                 env['TOOLS_SHA'] + '..HEAD', cwd=history), '184')
             self.assertEqual(git('diff', '--numstat', 'HEAD^', 'HEAD', cwd=history), '1\t0\tfix.swift')
             self.assertFalse((history / 'fix.swift').exists())
             self.assertEqual(run(rolling, history)['go'], 'true')
@@ -156,7 +166,7 @@ esac
             self.assertEqual((history / 'fix.swift').read_text(), 'let answer = 42\n')
             self.assertEqual(git('rev-parse', 'HEAD', cwd=history), tip)
             self.assertEqual(git('rev-parse', 'HEAD', cwd=ws / '.tick-tooling'), env['TOOLS_SHA'])
-            self.assertEqual(git('rev-parse', 'HEAD', cwd=store), env['TOOLS_SHA'])
+            self.assertEqual(git('rev-parse', 'HEAD', cwd=store), old_tip)
             fill = next(s for s in steps if 'parallel candidate' in s.get('name', ''))
             self.assertIn("steps.request.outputs.requested != 'true'", fill['if'])
             self.assertIn("steps.request.outcome == 'success'", fill['if'])

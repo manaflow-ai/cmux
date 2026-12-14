@@ -170,8 +170,10 @@ jobs:
           init_from_mirror "$src"
           if ! git -C "$src" cat-file -e "$sha^{commit}" 2>/dev/null; then
             echo "the host mirror lacks $sha; trying the pinned history with the mirror as a reference"
+            # A shallow boundary can hide ancestry even when the promoted object
+            # is present via alternates. Bound this fetch by time only.
             timeout -k 5 15 git -C "$src" -c core.alternateRefsPrefixes=refs/heads/feat-cmux-next \
-              fetch --no-tags --no-recurse-submodules --depth=150 origin "$sha"
+              fetch --no-tags --no-recurse-submodules origin "$sha"
           fi
           git -C "$src" update-ref --no-deref HEAD "$sha"
           # Git diff looks up attributes in the index if the files aren't on disk.
