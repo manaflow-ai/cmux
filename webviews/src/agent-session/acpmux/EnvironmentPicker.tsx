@@ -333,10 +333,13 @@ function EnvironmentPickerRows({
     setShowUnavailable(unavailableExpanded);
   };
   const press = usePopoverTrigger(open, (next) => {
+    if (next && nothingToPick) return;
     setOpen(next);
     if (!next) reset();
   });
-  useLocationOpener(menu, () => setOpen(true));
+  useLocationOpener(menu, () => {
+    if (!nothingToPick) setOpen(true);
+  });
   const shortcut = useLocationShortcut(menu);
   useEffect(() => {
     if (!closeOnTrustAsk || !open) return;
@@ -769,6 +772,13 @@ function EnvironmentPickerRows({
   const machineChoices = choicesGrouped.rows;
   const machines = machinesGrouped.rows;
   const unavailableCount = listRows === "machines" && list === "main" ? choicesGrouped.count : machinesGrouped.count;
+  const run = [...ordered.filter(isLocal).map((environment) => environment.id), ...autoRows, ...(cloudRow ? [cloudRow] : [])];
+  // The list a press opens: the rows of this control's `rows`.
+  const opened = listRows === "machines" ? machineChoices : listRows === "run" ? run : listRows === "where" ? where : main;
+  // Nothing to pick (cmux#82714): the list a press opens would hold only the row already picked (a started chat on This
+  // Mac with no move and no Cloud row), a one-row popover over the prompt that changes nothing. A press, ⌥⌘ or automation
+  // opens none, and the face drops its chevron; Machines… and setup stay on the right-click menu.
+  const nothingToPick = card === undefined && opened.every((value) => value === checkedRow);
   const suggestions =
     list === "moves"
       ? moveRows
@@ -776,15 +786,7 @@ function EnvironmentPickerRows({
         ? machineChoices
         : machineList
           ? machines
-          : listRows === "where" || listRows === "run"
-            ? listRows === "run"
-              ? [
-                  ...ordered.filter(isLocal).map((environment) => environment.id),
-                  ...autoRows,
-                  ...(cloudRow ? [cloudRow] : []),
-                ]
-              : where
-            : main;
+          : opened;
   // Rows as they settle while open (rowPresence.ts): it opens with final rows, and rows the data
   // adds or drops grow or shrink in place. Another list or a search replaces rows at once.
   const presence = useRowPresence(
@@ -1320,6 +1322,7 @@ function EnvironmentPickerRows({
       data-auto-look={autoPicked ? auto?.look : undefined}
       data-face={faceStyle}
       data-rows={listRows}
+      data-nothing-to-pick={nothingToPick ? "" : undefined}
       data-machine-card={card ? "" : undefined}
       title={label + ": " + value}
       data-tooltip-shortcut={shortcut}

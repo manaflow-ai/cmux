@@ -185,6 +185,10 @@
   inset: -3px 0;
 }
 .acpmux-location-button:active { background: var(--ds-color-pressed); }
+/* Nothing to pick (EnvironmentPicker `nothingToPick`, cmux#82714): a press opens no menu, so the
+   control draws no chevron and no press. */
+.acpmux-location-picker[data-nothing-to-pick] .acpmux-location-button > .ui-ghost-icon { display: none; }
+.acpmux-location-picker[data-nothing-to-pick] .acpmux-location-button:active { background: none; }
 .acpmux-location-button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 2px;
