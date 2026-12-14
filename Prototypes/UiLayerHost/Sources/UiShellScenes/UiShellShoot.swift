@@ -40,6 +40,7 @@ public enum UiShellShoot {
         let keycaps = CmuxKeycapPlaygroundWindow()
         let dialogs = CmuxDialogPlaygroundWindow()
         let chrome = WindowChromePlaygroundWindow()
+        let themedControls = UiShellThemedControlsWindow()
         let realSidebar = UiShellSidebarWindow()
         let updatedCard = UiShellSidebarWindow()
         let toasts = CmuxToastPlaygroundWindow(center: .shared, window: { nil })
@@ -57,6 +58,7 @@ public enum UiShellShoot {
             UiShellScene(name: "window-chrome", module: "CmuxNextWindowChrome", variants: ["expanded", "collapsed"]) { variant in
                 chrome.show(collapsed: variant == "collapsed")
             },
+            UiShellScene(name: "themed-controls", module: "CmuxNextDesign") { themedControls.show(themes: themes) },
             // The real SidebarView over a fixed model: Home, a pin, rows in each state, groups.
             UiShellScene(name: "sidebar", module: "CmuxNextSidebar", variants: ["rows", "expanded"]) { variant in
                 realSidebar.show(expanded: variant == "expanded")

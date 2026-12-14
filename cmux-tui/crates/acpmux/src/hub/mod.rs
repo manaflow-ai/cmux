@@ -12,10 +12,14 @@ mod account_usage;
 mod activity;
 pub(crate) mod additional_dirs;
 pub(crate) mod admission;
+pub(crate) mod admission_cost;
 mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
@@ -74,8 +78,12 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "indexed_kinds_tests.rs"]
+mod indexed_kinds_tests;
 mod resume_gate;
 mod shared_row;
+
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) use shared_row::MAX_HELD_ROWS;
 #[cfg(test)]
@@ -114,6 +122,8 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_chat;
+mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -231,6 +241,7 @@ pub mod ledger;
 mod ledger_hub_tests;
 mod lifecycle;
 pub mod lineage;
+pub(crate) mod list_flight;
 pub(crate) mod list_guard;
 mod list_order;
 pub(crate) mod list_tee;
@@ -271,9 +282,12 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod muse_effort;
 mod outside_hooks;
+mod probe_retry;
 mod turn_terminal;
 use message_key::message_key;
+mod fork_lineage;
 mod moved_forward;
 mod moved_prompt_fence;
 pub(crate) mod native_history;
@@ -309,6 +323,7 @@ pub(crate) mod peer_cache_disk;
 #[cfg(test)]
 mod peer_cache_disk_tests;
 mod peer_closed_bound;
+mod peer_cold;
 #[cfg(all(test, target_os = "linux"))]
 mod peer_flap_soak;
 mod peer_grace;
@@ -364,6 +379,7 @@ mod prompt_accept_tests;
 // The account's rate limit holds every turn of a chat until its reset.
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
+mod prompt_dedupe_index;
 pub(crate) mod prompt_images;
 mod prompt_ledger;
 mod prompt_line;
@@ -525,6 +541,7 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -591,6 +608,7 @@ mod workflow_activity;
 pub(crate) mod workflow_ci;
 pub(crate) mod workflow_index;
 mod workflow_runs;
+mod workspace_roster;
 pub(crate) mod worktree_care;
 mod wrap_up_offer;
 mod xai;
@@ -776,10 +794,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
 
-/// How long a session's harness may sit unused (no turn, nothing queued, no
-/// question waiting, no activity) before it hibernates: it exits and the
-/// session resumes on its next prompt (`idle.rs`).
-pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+pub use idle::IDLE_CHILD;
 
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
@@ -1076,6 +1091,10 @@ pub struct Hub {
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
     pub(super) live_session_ids: StdMutex<std::collections::HashSet<String>>,
+    /// Session ids whose agent is running or waiting for a permission (ready, running or waiting).
+    /// This is the bounded count peer health reports; closed and idle records stay in `sessions`
+    /// for history and are never walked for it.
+    pub(super) agent_session_ids: StdMutex<std::collections::HashSet<String>>,
     /// Serialized summaries for closed sessions (`closed_rows.rs`). Metadata commits replace the
     /// row before the next list, so no list rebuilds closed-session projections, and a list
     /// page copies their bytes unparsed.
@@ -1187,6 +1206,9 @@ pub struct Hub {
     /// a save writes only what changed. Entries are removed with the peer.
     pub(super) peer_cache_writers:
         StdMutex<HashMap<String, Arc<StdMutex<peer_cache_disk::OnDisk>>>>,
+    /// Peers whose rows are on disk only (`peer_cold.rs`): `None` while cold, `Some(at)` once a
+    /// list that named the peer read them back at `at`. A cold peer's cache is never saved over.
+    pub(super) cold_peers: StdMutex<HashMap<String, Option<std::time::Instant>>>,
     /// Bounds concurrent cache serialization/fsync work; notice application never waits on it.
     pub(super) cache_write_gate: Arc<StdMutex<()>>,
     #[cfg(test)]
@@ -1344,6 +1366,8 @@ pub struct Hub {
     pub(super) pending_forks: fork_cancel::PendingForks,
     /// A log retention pass runs (`hub/retention.rs`): one at a time per hub.
     pub(super) retention_running: Arc<AtomicBool>,
+    /// The store pressure check's last walk of the sessions folder (`hub/store_pressure.rs`).
+    pub(super) store_pressure_memo: StdMutex<store_pressure::Memo>,
     pub(super) handoffs: handoff::Handoffs,
     /// New agents run under agent hosts (`enable_agent_hosts`).
     pub(super) agent_hosts: AtomicBool,
@@ -1358,9 +1382,10 @@ pub struct Hub {
     pub(super) ends_moved: Notify,
     /// `npx -y PACKAGE` launches resolved to their bin: (npx, package) to path.
     pub(super) launchers: StdMutex<HashMap<(String, String), String>>,
-    /// Harnesses whose last model probe failed, with the reason; reported in
-    /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
-    pub probe_errors: StdMutex<HashMap<String, String>>,
+    /// Each harness's probe state behind one lock (`hub/probe_retry.rs`): failed probes retried
+    /// before the reason stands (`probeError` in `_acpmux/models` and `_acpmux/harnesses`), the
+    /// harness checking meanwhile, and chat-start refusals confirmed until an answer.
+    pub(super) probe_state: StdMutex<probe_retry::ProbeState>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
@@ -1612,6 +1637,9 @@ pub struct Hub {
     /// Active outbox attempts share a budget across replay, retries and reconnects. Waiters
     /// park before taking the journal lock or starting a blocking SSH carrier.
     pub(crate) outbox_attempts: tokio::sync::Semaphore,
+    /// The inbox reader's [`inbox::reader::SLOTS`] read slots (`inbox_reader.rs`): this hub's
+    /// alone, so two hubs (or two tests) never queue behind each other's reads.
+    pub(super) inbox_reads: tokio::sync::Semaphore,
     /// Per host, how long no ssh carry goes to it after one was not taken
     /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
@@ -1675,4 +1703,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;

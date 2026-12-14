@@ -101,7 +101,13 @@ describe("editors", () => {
   for (const category of shownCategories(true))
     test(`every schema row renders the editor for its kind: ${category.id}`, async () => {
       const failures: string[] = [];
-      page = await renderPage({ path: `/settings/${category.id}` });
+      // A card shown only while a setting has a value (Developer > Internal) is drawn with it set.
+      const shownWhen = Object.fromEntries(
+        (PHASE1_PAGES[category.id] ?? []).flatMap((section) =>
+          section.visibleWhen?.equals !== undefined ? [[section.visibleWhen.parent, section.visibleWhen.equals]] : [],
+        ),
+      );
+      page = await renderPage({ path: `/settings/${category.id}`, mock: { values: shownWhen } });
       const phase1 = PHASE1_PAGES[category.id];
       const phase1Cards = PHASE1_CARDS[category.id];
       const cards: readonly string[] = phase1Cards

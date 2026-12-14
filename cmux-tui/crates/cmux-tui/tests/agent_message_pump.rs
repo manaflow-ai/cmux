@@ -13,7 +13,7 @@
 use crate::harness;
 
 /// One module, so `cargo test agent_message_pump` selects these tests.
-mod agent_message_pump {
+mod tests {
     use super::harness::{Daemon, delivery, refusal};
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};

@@ -53,6 +53,9 @@ public final class UpdaterService {
     }
     /// A newer build already installed in this app's bundle on disk (``checkInstalledBuild()``).
     public internal(set) var installedNewerBuild: InstalledBuild?
+    /// Verified release notes for the newer build already on disk, loaded once when it is detected.
+    public internal(set) var installedBuildNotes: ReleaseNotes?
+    @ObservationIgnored var installedBuildNotesTask: (build: String, task: Task<Void, Never>)?
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
     @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }
@@ -388,7 +391,8 @@ public final class UpdaterService {
                 pausesAutomaticUpdates: Bool = false,
                 now: @escaping () -> Date = Date.init,
                 clock: any Clock<Duration> = ContinuousClock(),
-                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater")) {
+                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater"),
+                lastUpdateStore: WhatsNewLastUpdateStore? = nil) {
         self.now = now
         self.work = work
         self.pausesAutomaticUpdates = pausesAutomaticUpdates
@@ -405,7 +409,7 @@ public final class UpdaterService {
         self.prober = prober
         self.defaults = defaults
         self.switcher = switcher
-        let lastUpdates = recordsUpdates ? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier) : nil
+        let lastUpdates = recordsUpdates ? (lastUpdateStore ?? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier)) : nil
         self.lastUpdates = lastUpdates
         starPrompt = StarPromptCenter(defaults: defaults, now: now)
         whatsNew = WhatsNewCenter(currentVersion: identity.shortVersion, currentBuild: identity.build, defaults: defaults,
@@ -499,7 +503,6 @@ public final class UpdaterService {
         killSwitchReader = reader
         reader.follow()
     }
-
     /// Why Sparkle does not run right now, or nil.
     public var disabledReason: UpdateDisabledReason? {
         if controller == nil, let reason = identity.sparkleDisabledReason(managedPolicyDisablesUpdates: policy.disablesUpdates) {

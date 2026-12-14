@@ -76,9 +76,9 @@ import Testing
         let link = Self.link(mac)
         let hub = AcpmuxHub()
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
-        // The link is up with no chat open: the Mac hears that, so it paces every chat.
-        await settle { !mac.told.isEmpty }
-        #expect(mac.told == [[]])
+        // The link is up with no chat on it: nothing to say (the Mac holds none open).
+        for _ in 0..<300 { await Task.yield() }
+        #expect(mac.told.isEmpty)
 
         // A chat opens: named at once.
         let one = Reader(hub, "s1")
@@ -104,11 +104,27 @@ import Testing
 
         // Back on the list: none.
         two.close()
-        await settle { mac.told.last == [] && mac.told.count >= 5 }
+        await settle { mac.told.last == [] && mac.told.count >= 4 }
         #expect(mac.told.last == [])
         // Each change once, in order, and nothing told twice in a row.
-        #expect(mac.told == [[], ["s1"], ["s1", "s2"], ["s2"], []], "\(mac.told)")
+        #expect(mac.told == [["s1"], ["s1", "s2"], ["s2"], []], "\(mac.told)")
         withExtendedLifetime((hub, one, two, again)) {}
+    }
+
+    /// A link that comes up again with a chat on it (a reconnect): the new channel hears which
+    /// chats are open, since the Mac's side starts over with each channel.
+    @Test func aNewLinkWithAnOpenChatHearsItAgain() async throws {
+        let mac = Mac()
+        let link = Self.link(mac)
+        let hub = AcpmuxHub()
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        let one = Reader(hub, "s1")
+        await settle { mac.told.last == ["s1"] }
+        #expect(mac.told == [["s1"]])
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { mac.told.count >= 2 }
+        #expect(mac.told == [["s1"], ["s1"]])
+        withExtendedLifetime((hub, one)) {}
     }
 
     @Test func aMacThatDoesNotKnowTheMethodChangesNothing() async throws {

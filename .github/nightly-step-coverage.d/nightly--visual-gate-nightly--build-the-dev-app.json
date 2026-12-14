@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Build the DEV app",
+  "nightly_only": "builds the DEV app of the nightly's build sha on an owned session runner; the PR build compiles the same app"
+}

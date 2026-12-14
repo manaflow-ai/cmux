@@ -18,260 +18,30 @@ import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
 import { useSettingsState, useStore } from "../context";
-import { Switch } from "../editors/ToggleEditor";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
 import {
   SETTINGS_SENTENCES,
   type HarnessesRun,
-  type ModelConnection,
   type ModelsState,
   type ProviderAccount,
 } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
-import type { SettingsStore } from "../store";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm } from "./ClaudeSetupTokenForm";
 import { ConnectionError, ConnectionFooter, ConnectionRegion } from "./ModelConnectionFields";
 import { ModelConnectionRow, type RowAction } from "./ModelConnectionRow";
+import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
+import { AccountUsageCells } from "./AccountUsageLine";
+import { usageOut } from "../../shared/accountUsage";
 import { ModelKeyForm } from "./ModelKeyForm";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
 import type { ProviderStack, StackItem, StackLoginMethod } from "./modelStacks";
 import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
-
-/** Refreshes both Settings > Models and Swift's cached Harnesses accounts from acpmux. */
-export async function refreshModelsAndHarnesses(store: SettingsStore): Promise<void> {
-  await Promise.all([
-    store.refreshModels(),
-    store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
-  ]);
-}
-
-function isNotFoundText(text: string | undefined): boolean {
-  if (!text) return false;
-  const lower = text.toLowerCase();
-  return (
-    lower === "not_found" ||
-    lower === "unknown_account" ||
-    lower === "unknown_route" ||
-    lower.includes("not found") ||
-    lower.includes("unknown connection") ||
-    lower.includes("unknown account") ||
-    lower.includes("must be a listed account") ||
-    lower.includes("needs a listed account")
-  );
-}
-
-function isNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return isNotFoundText(typeof err === "string" ? err : undefined);
-  const value = err as { code?: unknown; reason?: unknown; message?: unknown };
-  return (
-    isNotFoundText(typeof value.code === "string" ? value.code : undefined) ||
-    isNotFoundText(typeof value.reason === "string" ? value.reason : undefined) ||
-    isNotFoundText(typeof value.message === "string" ? value.message : undefined)
-  );
-}
-
-function collectMemberIds(members: readonly StackItem[]): string[] {
-  const ids = new Set<string>();
-  for (const member of members) {
-    if (member.kind === "connection") {
-      ids.add(member.connection.id);
-      if (member.harnessAccount) ids.add(member.harnessAccount.id);
-    } else {
-      ids.add(member.account.id);
-    }
-  }
-  return [...ids];
-}
-
-function familyForSubscription(conn: ModelConnection, harnessAccount?: ProviderAccount): "claude" | "codex" | null {
-  if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
-  if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
-  return null;
-}
-
-/**
- * Nightly-safe, anti-hydra disconnect across every underlying member of a stack row.
- * Uses `ACCOUNT_ACTIONS.remove` first for non-builtin subscription/harness accounts so removal
- * never fails when Nightly omits `credentialInstance`, disables signed-out built-ins when other
- * accounts remain or a merged group is disconnected, clears local labels/emails, and refreshes
- * both models and harnesses.
- */
-export async function disconnectStackMembers({
-  store,
-  run,
-  members,
-  hasOtherStackAccounts,
-  cloud,
-}: {
-  store: SettingsStore;
-  run: Run;
-  members: readonly StackItem[];
-  hasOtherStackAccounts: boolean;
-  cloud: boolean;
-}): Promise<{ ok: boolean; error?: string }> {
-  const inPlace = Array.isArray(store.getSnapshot().accounts?.signInAccounts);
-  const isMultiMember = members.length > 1;
-  const disableSignedOutBuiltin = isMultiMember || hasOtherStackAccounts;
-  const allIds = collectMemberIds(members);
-
-  for (const member of members) {
-    if (member.kind === "connection") {
-      const conn = member.connection;
-      if (conn.kind === "native-login") continue;
-      const live = store.getSnapshot().models?.personal.connections.find((c) => c.id === conn.id);
-      const instance = conn.credentialInstance ?? live?.credentialInstance ?? null;
-
-      if (conn.kind === "claude-login" || conn.kind === "codex-login") {
-        if (conn.signedIn) {
-          if (conn.kind === "claude-login") {
-            const ok = await run({ action: "signOutClaude", cloud });
-            if (!ok && !isMultiMember) return { ok: false };
-            if (!cloud && disableSignedOutBuiltin) {
-              await run({ action: "enable", id: conn.id, on: false });
-            }
-          } else {
-            let signedOut = false;
-            if (inPlace) {
-              const reply = await store.runAccountSignIn({
-                action: ACCOUNT_ACTIONS.signOut,
-                account: conn.id,
-                provider: "codex",
-              });
-              if (reply.ok && !reply.value.reason && !reply.value.error) signedOut = true;
-            }
-            if (!signedOut) {
-              await store.runHarnesses({ action: "accountSignOut", account: conn.id });
-            }
-            if (!cloud && disableSignedOutBuiltin) {
-              await run({ action: "enable", id: conn.id, on: false });
-            }
-          }
-        } else if (conn.enabled) {
-          await run({ action: "enable", id: conn.id, on: false });
-        }
-        continue;
-      }
-
-      if (conn.kind === "subscription") {
-        const family = familyForSubscription(conn, member.harnessAccount);
-        let removed = false;
-        if (inPlace && family) {
-          const reply = await store.runAccountSignIn({
-            action: ACCOUNT_ACTIONS.remove,
-            account: conn.id,
-            provider: family,
-          });
-          if (reply.ok && !reply.value.error && (!reply.value.reason || isNotFoundText(reply.value.reason))) {
-            removed = true;
-          }
-        }
-        if (!removed) {
-          const hReply = await store.runHarnesses({ action: "accountRemove", account: conn.id });
-          if (hReply.ok) {
-            removed = true;
-          } else if (isNotFoundError(hReply.error)) {
-            if (instance !== null && live) {
-              const ok = await run({ action: "remove", id: conn.id, instance });
-              if (!ok) return { ok: false };
-            }
-            removed = true;
-          } else if (instance !== null) {
-            const ok = await run({ action: "remove", id: conn.id, instance });
-            if (!ok) return { ok: false };
-            removed = true;
-          } else {
-            return { ok: false, error: userMessage(hReply.error, SETTINGS_SENTENCES) };
-          }
-        }
-        continue;
-      }
-
-      if (conn.endpoint) {
-        const reply = await store.runAgents({
-          action: "remove",
-          id: conn.provider,
-          endpointRevision: conn.endpoint.revision,
-        });
-        if (!reply.ok) {
-          if (isMultiMember && isNotFoundError(reply.error)) continue;
-          return { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
-        }
-        continue;
-      }
-
-      const ok = await run({ action: "remove", id: conn.id, instance });
-      if (!ok) return { ok: false };
-      continue;
-    }
-
-    // Harness-only ProviderAccount member.
-    const account = member.account;
-    const family = account.family === "claude" || account.family === "codex" ? account.family : null;
-    if (account.builtin) {
-      if (account.signedIn && !account.key) {
-        if (account.family === "claude") {
-          await run({ action: "signOutClaude", cloud: false });
-        } else if (account.family === "codex" && inPlace) {
-          const reply = await store.runAccountSignIn({
-            action: ACCOUNT_ACTIONS.signOut,
-            account: account.id,
-            provider: "codex",
-          });
-          if (!reply.ok || reply.value.reason || reply.value.error) {
-            await store.runHarnesses({ action: "accountSignOut", account: account.id });
-          }
-        } else {
-          await store.runHarnesses({ action: "accountSignOut", account: account.id });
-        }
-        if (disableSignedOutBuiltin) {
-          await store.runHarnesses({ action: "accountEnable", account: account.id, on: false });
-        }
-      } else if (!account.signedIn && account.enabled) {
-        await store.runHarnesses({ action: "accountEnable", account: account.id, on: false });
-      }
-      continue;
-    }
-
-    let removed = false;
-    if (inPlace && family) {
-      const reply = await store.runAccountSignIn({
-        action: ACCOUNT_ACTIONS.remove,
-        account: account.id,
-        provider: family,
-      });
-      if (reply.ok && !reply.value.error && (!reply.value.reason || isNotFoundText(reply.value.reason))) {
-        removed = true;
-      }
-    }
-    if (!removed) {
-      const hReply = await store.runHarnesses({ action: "accountRemove", account: account.id });
-      if (!hReply.ok && !isNotFoundError(hReply.error)) {
-        return { ok: false, error: userMessage(hReply.error, SETTINGS_SENTENCES) };
-      }
-    }
-  }
-
-  if (allIds.length > 0) {
-    const clearedEmails: Record<string, null> = {};
-    for (const id of allIds) {
-      setAccountLabel(id, null);
-      clearedEmails[id] = null;
-    }
-    rememberAccountEmails(clearedEmails);
-  }
-
-  if (cloud) {
-    await store.refreshModels();
-  } else {
-    await refreshModelsAndHarnesses(store);
-  }
-  return { ok: true };
-}
+import { collectMemberIds, refreshModelsAndHarnesses } from "./modelStackActions";
 
 export function ModelProviderStack({
   stack,
@@ -333,8 +103,6 @@ export function ModelProviderStack({
   }, [itemIdsKey, adding]);
 
   const count = stack.items.length;
-  const countLabel = count === 1 ? "1 account" : `${count} accounts`;
-  const defaultItem = findDefaultItem(stack.items);
   const rowBusy = busy || harnessBusy;
 
   useEffect(() => {
@@ -409,37 +177,6 @@ export function ModelProviderStack({
         }
       }
       await refreshModelsAndHarnesses(store);
-    } finally {
-      setHarnessBusy(false);
-    }
-  };
-
-  const setDefaultForItem = async (target: DefaultTarget) => {
-    setHarnessBusy(true);
-    setHarnessError(null);
-    try {
-      const inPlace = Array.isArray(store.getSnapshot().accounts?.signInAccounts);
-      if (target.kind === "chatgpt-plan") {
-        let switched = false;
-        if (inPlace) {
-          const reply = await store.runAccountSignIn({
-            action: ACCOUNT_ACTIONS.switch,
-            account: target.id,
-            provider: "codex",
-          });
-          if (reply.ok && !reply.value.reason && !reply.value.error) switched = true;
-        }
-        if (!switched) {
-          const reply = await store.runHarnesses({ action: "accountDefault", account: target.id });
-          if (!reply.ok) setHarnessError(userMessage(reply.error, SETTINGS_SENTENCES));
-        }
-      } else {
-        const reply = await store.runHarnesses({ action: "accountDefault", account: target.id });
-        if (!reply.ok) setHarnessError(userMessage(reply.error, SETTINGS_SENTENCES));
-      }
-      await refreshModelsAndHarnesses(store);
-    } catch (failure) {
-      setHarnessError(userMessage(failure, SETTINGS_SENTENCES));
     } finally {
       setHarnessBusy(false);
     }
@@ -563,7 +300,6 @@ export function ModelProviderStack({
           <div className="row-label">
             <div className="models-title-line">
               <span className="row-title">{stack.name}</span>
-              <span className="models-stack-count">{countLabel}</span>
             </div>
           </div>
         </div>
@@ -571,8 +307,6 @@ export function ModelProviderStack({
 
       <div className="models-stack-children">
         {stack.items.map((item, idx) => {
-          const isDefault = count > 1 && defaultItem === item;
-          const defaultTarget = count > 1 && !isDefault ? defaultTargetForItem(item) : undefined;
           if (item.kind === "connection") {
             const connection = item.connection;
             const matched = item.harnessAccount;
@@ -597,7 +331,6 @@ export function ModelProviderStack({
                 onAction={onAction}
                 stackChild
                 harnessAccount={matched}
-                isDefault={isDefault}
                 members={item.members}
                 mergedPlan={item.mergedPlan}
                 mergedEnabled={item.mergedEnabled}
@@ -605,7 +338,7 @@ export function ModelProviderStack({
                 hasOtherStackAccounts={count > 1}
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
-                onSetDefault={defaultTarget ? () => void setDefaultForItem(defaultTarget) : undefined}
+                usage={item.usage}
               />
             );
           }
@@ -618,16 +351,15 @@ export function ModelProviderStack({
               mergedEnabled={item.mergedEnabled}
               mergedSignedIn={item.mergedSignedIn}
               hasOtherStackAccounts={count > 1}
-              isDefault={isDefault}
-              canMakeDefault={Boolean(defaultTarget)}
               busy={rowBusy}
               menuOpen={openMenuKey === `account:${item.account.id}`}
               onMenuOpenChange={(isOpen) => onMenuOpenChange(`account:${item.account.id}`, isOpen)}
               runHarness={runHarness}
-              onSetDefault={defaultTarget ? () => void setDefaultForItem(defaultTarget) : undefined}
               onToggle={(on) => void toggleMembers(item, on)}
               onRename={(name) => renameMembers(item, name)}
               onAction={onAction}
+              usage={item.usage}
+              now={now}
             />
           );
         })}
@@ -688,16 +420,15 @@ function HarnessStackChildRow({
   mergedEnabled,
   mergedSignedIn,
   hasOtherStackAccounts,
-  isDefault,
-  canMakeDefault,
   busy,
   menuOpen,
   onMenuOpenChange,
   runHarness,
-  onSetDefault,
   onToggle,
   onRename,
   onAction,
+  usage,
+  now,
 }: {
   account: ProviderAccount;
   members?: StackItem[];
@@ -705,16 +436,15 @@ function HarnessStackChildRow({
   mergedEnabled?: boolean;
   mergedSignedIn?: boolean;
   hasOtherStackAccounts: boolean;
-  isDefault: boolean;
-  canMakeDefault: boolean;
   busy: boolean;
   menuOpen: boolean;
   onMenuOpenChange(open: boolean): void;
   runHarness(gesture: HarnessesRun): Promise<boolean>;
-  onSetDefault?(): void;
   onToggle(on: boolean): void;
   onRename(name: string): Promise<string | null>;
   onAction(action: RowAction, trigger: HTMLElement): void;
+  usage?: AcpmuxUsageLimits | null;
+  now: number;
 }) {
   const store = useStore();
   const accountLabels = useAccountLabels();
@@ -734,7 +464,8 @@ function HarnessStackChildRow({
   const rowBusy = busy || renameSaving || signingOut || Boolean(signIn.running);
   const loading = signingOut || Boolean(signIn.running);
   const plan = planName(account.family, mergedPlan ?? account.plan);
-  const tierTag = account.key ? "API key" : (plan ?? "Subscription");
+  // A plan Settings does not know names nothing, not "Subscription" (the model picker does the same).
+  const tierTag = account.key ? "API key" : plan;
   const cardFamily = account.family === "claude" || account.family === "codex" ? account.family : null;
   const allowEmptyRename =
     account.id === "claude-login" ||
@@ -749,6 +480,9 @@ function HarnessStackChildRow({
   const showEmailMeta = Boolean(account.email && account.email.toLowerCase() !== displayName.toLowerCase());
   const warning = effectiveEnabled && !effectiveSignedIn ? t("settingsWindow.models.status.signInNeeded") : undefined;
   const status = !effectiveEnabled ? t("settingsWindow.models.status.turnedOff") : (renameError ?? warning);
+  // Usage numbers show once the account is signed in and the row has nothing else to say.
+  const usageShown = !status && effectiveSignedIn;
+  const out = usageShown && usageOut(usage, now);
   const statusWarning = renameError ?? warning;
   const canDisconnectDialog = isMergedMulti || !account.builtin;
   const canDisconnectBuiltin = !isMergedMulti && account.builtin && !account.key && effectiveSignedIn;
@@ -862,18 +596,12 @@ function HarnessStackChildRow({
               <div className="row-title models-connection-name" id={nameId}>
                 {displayName}
               </div>
-              {isDefault && (
-                <>
-                  <span className="models-row-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="models-stack-role">{t("settingsWindow.harnesses.accounts.default")}</span>
-                </>
-              )}
-              <span className="models-row-sep" aria-hidden="true">
-                ·
-              </span>
-              <span className="models-stack-role">{tierTag}</span>
+            </div>
+          )}
+          {/* The plan on its own line, no middot; out of usage takes its place. */}
+          {renaming === null && (out || tierTag) && (
+            <div className="row-help models-row-plan" data-out={out ? "" : undefined}>
+              {out ? t("settingsWindow.models.usage.exhaustedNoTime") : tierTag}
             </div>
           )}
           {showEmailMeta && (
@@ -898,6 +626,7 @@ function HarnessStackChildRow({
               {loading ? <Spinner size={16} loading /> : statusWarning ? <Icon name="warning" /> : null}
             </span>
           </Tooltip>
+          {usageShown && <AccountUsageCells usage={usage} nowMs={now} />}
           {!account.key && !effectiveSignedIn && (
             <Button type="button" variant="solid" size="sm" disabled={rowBusy} onClick={beginSignIn}>
               {t("settingsWindow.harnesses.signIn")}
@@ -922,12 +651,6 @@ function HarnessStackChildRow({
               <Icon name="ellipsis" />
             </MenuButton>
             <MenuPopup align="end" className="models-row-menu">
-              {canMakeDefault && onSetDefault && (
-                <MenuItem data-value="default" onSelect={onSetDefault}>
-                  <Icon name="checkmark" />
-                  {t("settingsWindow.harnesses.accounts.makeDefault")}
-                </MenuItem>
-              )}
               {!account.key && (
                 <MenuItem data-value="signInAgain" onSelect={beginSignIn}>
                   <Icon name="reset" />
@@ -993,7 +716,20 @@ function HarnessStackChildRow({
               )}
             </MenuPopup>
           </Menu>
-          <Switch checked={effectiveEnabled} disabled={rowBusy} labelId={nameId} onToggle={onToggle} />
+          {/* No on/off switch (see ModelConnectionRow): only an account that is off offers Turn On. */}
+          {!effectiveEnabled && effectiveSignedIn && (
+            <Button
+              type="button"
+              variant="solid"
+              size="sm"
+              disabled={rowBusy}
+              aria-describedby={nameId}
+              data-turn-on=""
+              onClick={() => onToggle(true)}
+            >
+              {t("settingsWindow.connections.enable")}
+            </Button>
+          )}
         </div>
       </div>
       {signIn.running && (
@@ -1467,59 +1203,4 @@ export function InlineAddAccountDrawer({
       </div>
     </div>
   );
-}
-
-type DefaultTarget = { kind: "harness"; id: string } | { kind: "chatgpt-plan"; id: string };
-
-function defaultTargetForItem(item: StackItem): DefaultTarget | undefined {
-  if (!isDefaultEligible(item)) return undefined;
-  const members = item.members ?? [item];
-  for (const member of members) {
-    if (member.kind === "connection" && member.harnessAccount?.signedIn && member.harnessAccount.enabled) {
-      return { kind: "harness", id: member.harnessAccount.id };
-    }
-    if (member.kind === "harness-account" && member.account.signedIn && member.account.enabled) {
-      return { kind: "harness", id: member.account.id };
-    }
-  }
-  for (const member of members) {
-    if (member.kind === "connection" && member.harnessAccount?.enabled) {
-      return { kind: "harness", id: member.harnessAccount.id };
-    }
-    if (member.kind === "harness-account" && member.account.enabled) {
-      return { kind: "harness", id: member.account.id };
-    }
-  }
-  if (
-    item.kind === "connection" &&
-    item.connection.kind === "chatgpt-plan" &&
-    item.connection.enabled &&
-    item.connection.signedIn
-  ) {
-    return { kind: "chatgpt-plan", id: item.connection.id };
-  }
-  return undefined;
-}
-
-function isDefaultEligible(item: StackItem): boolean {
-  if (item.kind === "connection") {
-    if (item.connection.kind === "endpoint" || item.connection.kind === "native-login") return false;
-  }
-  const enabled =
-    item.mergedEnabled ?? (item.kind === "harness-account" ? item.account.enabled : item.connection.enabled);
-  const signedIn =
-    item.mergedSignedIn ?? (item.kind === "harness-account" ? item.account.signedIn : item.connection.signedIn);
-  return enabled && signedIn;
-}
-
-function isExplicitDefault(item: StackItem): boolean {
-  if (item.mergedDefault !== undefined) return item.mergedDefault;
-  return item.kind === "harness-account"
-    ? Boolean(item.account.default)
-    : Boolean(item.harnessAccount?.default || item.connection.defaultFor.length > 0);
-}
-
-function findDefaultItem(items: readonly StackItem[]): StackItem | undefined {
-  const eligible = items.filter(isDefaultEligible);
-  return eligible.find(isExplicitDefault) ?? eligible[0];
 }

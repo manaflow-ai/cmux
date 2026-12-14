@@ -82,7 +82,7 @@ struct AutomationFormView: View {
                 }
                 HStack(spacing: 8) {
                     Button(page.saving ? strings.formSaving : (draft.editing == nil ? strings.formCreate : strings.formSave), action: save)
-                        .buttonStyle(.borderedProminent).disabled(page.saving)
+                        .buttonStyle(.cmuxPrimary).disabled(page.saving)
                     CmuxDialogActionButton(strings.cancel, hint: .escape) { page.actionError = nil; page.draft = nil }
                 }
                 .controlSize(.small)
