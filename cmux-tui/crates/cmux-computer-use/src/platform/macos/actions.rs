@@ -1036,8 +1036,7 @@ fn ax_scroll(
         .flatten())
 }
 
-/// A scroll bar to move: the bar, its value before, the value wanted and
-/// the way it moves (+1 toward the end).
+/// A scroll bar to move: the bar, its value before, and its destination.
 type ScrollPlan = Vec<(Ax, readback::Known<f64>, readback::ScrollDestination)>;
 
 /// The bars an AX scroll would move; `None`: the events instead.
@@ -1081,7 +1080,11 @@ fn ax_scroll_plan(d: &MacDesktop, t: &Target, at: Point, dx: f64, dy: f64) -> Op
         }
         let before = readback::Known::number(&bar, "AXValue")?;
         let wanted = (before.get() + lines * LINE_POINTS / span).clamp(0.0, 1.0);
-        plan.push((bar, before, readback::ScrollDestination { value: wanted, tolerance: 1.0 / span }));
+        plan.push((
+            bar,
+            before,
+            readback::ScrollDestination { value: wanted, tolerance: 1.0 / span },
+        ));
     }
     (!plan.is_empty()).then_some(plan)
 }
@@ -1098,7 +1101,7 @@ fn ax_scroll_run(
     let written = gated(d, t, || {
         let mut failed = false;
         for (bar, before, wanted) in &plan {
-            if (wanted.value - before.get()).abs() < 1e-9 {
+            if (wanted.value - *before.get()).abs() < 1e-9 {
                 continue;
             }
             if Cf::number_f64(wanted.value).is_none_or(|cf| bar.set("AXValue", &cf).is_err()) {
