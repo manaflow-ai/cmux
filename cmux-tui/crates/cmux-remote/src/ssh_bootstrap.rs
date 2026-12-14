@@ -1603,6 +1603,48 @@ mod tests {
         assert!(!sent, "an abandoned producer cannot complete an upload");
     }
 
+    #[test]
+    fn compression_backpressure_leaves_blocking_pool_available() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("binary");
+        // A deterministic, poorly compressible fixture that exceeds the
+        // four-chunk queue. Repeated text would fit in one compressed chunk.
+        let mut bytes = vec![0_u8; 8 * UPLOAD_CHUNK_BYTES];
+        let mut state = 0x0123_4567_89ab_cdef_u64;
+        for chunk in bytes.chunks_exact_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        std::fs::write(&source, bytes).unwrap();
+
+        runtime.block_on(async {
+            let chunks = compress_upload(&source);
+            let filled = tokio::time::timeout(Duration::from_secs(10), async {
+                while chunks.len() < 4 && !chunks.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(filled.is_ok() && chunks.len() == 4, "fixture must fill the queue");
+            // Leave the upload unconsumed. An unrelated blocking operation
+            // must finish even though the compressor has more bytes to produce.
+            let other = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| 42),
+            )
+            .await;
+            drop(chunks);
+            assert!(matches!(other, Ok(Ok(42))), "compression occupied the only blocking worker");
+        });
+    }
+
     /// A first connect uploads tens of megabytes over the user's own link, so
     /// the payload must travel compressed when the remote can decompress it,
     /// and the install must not spend a round trip per shell step.
