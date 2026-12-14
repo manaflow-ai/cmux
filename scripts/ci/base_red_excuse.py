@@ -8493,7 +8493,10 @@ PACKAGE_JOBS = {
                   # a crate the kit's manifests now reach, and the vectors its tests include_str! (2026-12-06:
                   # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
                   "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/vectors.json",
-                  "schemas/focus-state-rules/vectors.json")
+                  "schemas/focus-state-rules/vectors.json",
+                  # cmux-mobile-host's and cmux-mobile-link's tests include_str! the timeline_event catalog (#80359;
+                  # 2026-12-14: test_the_declared_reads_cover_the_tree failed on it at feat-cmux-next)
+                  "cmux-next-ios/contract/telemetry/timeline_event.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')

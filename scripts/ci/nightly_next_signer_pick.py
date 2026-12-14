@@ -74,6 +74,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 import gh_http  # noqa: E402
+import glaeda_log  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
 
@@ -656,6 +657,9 @@ LOG_MAX_BYTES = 4_000_000
 def api_log(repo: str, tokens: Sequence[str]) -> Callable[[int], str]:
     """A reader of one job's log text (GitHub answers with a redirect to the log blob; the token stays on api.github.com)."""
     def log(job_id: int) -> str:
+        kept = glaeda_log.cached_job_log(repo, job_id)  # the host's job-log cache kept it: no API call
+        if kept is not None:
+            return kept
         last: Exception | None = None
         for token in [token for token in tokens if token]:
             request = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/jobs/{int(job_id)}/logs",
