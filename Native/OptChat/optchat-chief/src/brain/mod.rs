@@ -962,8 +962,8 @@ pub struct Brain {
     length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
-    /// of the turn names them.
-    turn_landed: Vec<(String, String)>,
+    /// of the turn names them or their work (`wakes::Landed`).
+    turn_landed: Vec<(String, wakes::Landed)>,
     /// The words the turn posted (`send`, `reply`), to see whom it named.
     turn_posts: String,
     /// This turn was refused once for a landed report it had not told.

@@ -158,7 +158,7 @@ fn the_kin_read_fits_the_attach_workers_stack() {
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let daemon = runtime.block_on(list_daemon::serve(Serves::List, fixture)).unwrap();
-    let path = daemon.path.clone();
+    let path = daemon.path;
     let worker = std::thread::Builder::new()
         .name("mux-agent-attach".into())
         .stack_size(super::WORKER_STACK_BYTES)
