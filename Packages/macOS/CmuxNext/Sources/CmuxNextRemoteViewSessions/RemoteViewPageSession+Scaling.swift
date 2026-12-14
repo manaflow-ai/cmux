@@ -7,6 +7,10 @@ extension RemoteViewPageSession {
     /// device pixel, waiting for a resize that never comes) showed it as a small box in the middle
     /// of the tab, half size on Retina (https://github.com/manaflow-ai/cmux/issues/66865).
     static func scaling(_ record: RemoteViewTabRecord) -> RemoteViewGeometry.Scaling {
-        record.cloudDesktop ? .fit : .native
+        if record.cloudDesktop { return .fit }
+        // A captured window keeps its own pixel size. Fit the entire window, including
+        // its edges, until the owner explicitly resizes the real child window.
+        if case .window = record.target { return .fit }
+        return .native
     }
 }
