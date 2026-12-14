@@ -426,13 +426,21 @@ case "first":
     var marks: [String: Double] = [:]
     let fifo = marksFIFO(homeRoot) { name, ms in marks[name] = ms; if name == "main_start" { mainAt = ms } }
     let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
     configuration.activates = true
     configuration.addsToRecentItems = false
     configuration.environment = environment(homeRoot, fifo: fifo)
     configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
     let requested = now()
+    func isNewInstance(_ candidate: NSRunningApplication) -> Bool {
+        guard candidate.processIdentifier > 0, let started = processStart(candidate.processIdentifier) else { return false }
+        return started >= requested - 1000
+    }
     NSWorkspace.shared.openApplication(at: app, configuration: configuration) { app, error in
-        DispatchQueue.main.async { if let error { failure = "open: \(error.localizedDescription)" }; if running == nil { running = app } }
+        DispatchQueue.main.async {
+            if let error { failure = "open: \(error.localizedDescription)" }
+            if running == nil, let app, isNewInstance(app) { running = app }
+        }
     }
     var start: Double?, window: Double?, prompt: Double?, promptGone: Double?
     var pressing: Process?
@@ -461,26 +469,55 @@ case "first":
         let task = Process(), pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
         task.arguments = ["-c", """
-            state="$("$0" call get_window_state "{\\"pid\\":$1,\\"window_id\\":$2,\\"include_accessibility_tree\\":true}" 2>&1)"
-            token="$(printf '%s' "$state" | /usr/bin/python3 -I -c '
-            import json, sys
-            a = json.load(sys.stdin); s = a.get("structuredContent") if isinstance(a.get("structuredContent"), dict) else a
-            for e in s.get("elements") or []:
-                if e.get("role") == "AXButton" and "Open" in (str(e.get("title")), str(e.get("label"))) and e.get("element_token"):
-                    print(e["element_token"]); break
-            ' 2>/dev/null)"
+            state=""
+            token=""
+            attempt=0
+            while [ "$attempt" -lt 8 ]; do
+                state="$("$0" call get_window_state "{\\"pid\\":$1,\\"window_id\\":$2,\\"include_accessibility_tree\\":true,\\"timeout_ms\\":4000,\\"max_depth\\":40,\\"max_elements\\":4000}" 2>&1)"
+                token="$(printf '%s' "$state" | /usr/bin/python3 -I -c '
+                import json, sys
+                try:
+                    answer = json.load(sys.stdin)
+                except ValueError:
+                    answer = {}
+                def walk(value):
+                    if isinstance(value, dict):
+                        if value.get("role") == "AXButton" and "Open" in (str(value.get("title")), str(value.get("label"))) \
+                                and value.get("element_token"):
+                            print(value["element_token"])
+                            raise SystemExit
+                        for child in value.values():
+                            walk(child)
+                    elif isinstance(value, list):
+                        for child in value:
+                            walk(child)
+                walk(answer)
+                ' 2>/dev/null)"
+                [ -n "$token" ] && break
+                attempt=$((attempt + 1))
+                [ "$attempt" -lt 8 ] && /bin/sleep 0.25
+            done
             [ -n "$token" ] || { echo "no Open button: $(printf '%s' "$state" | head -c 300)"; exit 1; }
-            "$0" call click "{\\"pid\\":$1,\\"window_id\\":$2,\\"element_token\\":\\"$token\\",\\"action\\":\\"press\\"}" >/dev/null 2>&1 && echo pressed
+            click="$("$0" call click "{\\"pid\\":$1,\\"window_id\\":$2,\\"element_token\\":\\"$token\\",\\"action\\":\\"press\\"}" 2>&1)"
+            if [ "$?" -eq 0 ]; then
+                echo pressed
+            else
+                echo "click failed: $(printf '%s' "$click" | head -c 300)"
+                exit 1
+            fi
             """, cua, String(pid), String(id)]
         task.standardOutput = pipe; task.standardError = pipe
         task.terminationHandler = { _ in
             let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { press = String(text.prefix(300)); pressed = now() }
+            DispatchQueue.main.async {
+                press = String(text.prefix(300))
+                if text.split(separator: "\n").contains(where: { $0 == "pressed" }) { pressed = now() }
+            }
         }
         do { try task.run(); pressing = task } catch { press = "run: \(error)" }
     }
     spin {
-        if running == nil { running = runningCopy(app) ?? NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == Bundle(url: app)?.bundleIdentifier && $0.processIdentifier > 0 && $0.launchDate.map { $0.timeIntervalSince1970 * 1000 >= requested - 1000 } == true } }
+        if running == nil { running = runningCopy(app) ?? NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == Bundle(url: app)?.bundleIdentifier && isNewInstance($0) } }
         if start == nil, let pid = running?.processIdentifier, pid > 0 { start = processStart(pid) }
         let list = onScreen()
         for info in list where !ownersBefore.contains(owner(info)) && newOwners[owner(info)] == nil { newOwners[owner(info)] = round1(now() - requested) }
