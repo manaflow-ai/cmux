@@ -777,9 +777,12 @@ where
             fields.insert("after".into(), json!(delivery));
         }
         let status = row.get("status").and_then(Value::as_str).unwrap_or_default();
-        before = (!matches!(status, "delivered" | "failed" | "held"))
-            .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
-            .filter(|id| !id.is_empty());
+        // A refused middle send does not settle the earlier delivery it was waiting behind.
+        if !matches!(status, "failed" | "held") {
+            before = (status != "delivered")
+                .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
+                .filter(|id| !id.is_empty());
+        }
         rows.push((seat, row));
     }
     rows
