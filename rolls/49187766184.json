@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49187766184",
+  "recorded_at": "2026-12-14T01:11:58Z",
+  "reason": "cmux-tui f506dcb07792 changes the image's cmux-tui (pinned ef7bb6398c9a)",
+  "dry_run": false,
+  "cmux_tui": "f506dcb07792eb855b834d7e0fa9a514455ceac6",
+  "fixes": [
+    {
+      "sha": "f506dcb07792eb855b834d7e0fa9a514455ceac6",
+      "mergedAt": "2026-12-13T16:33:55-08:00",
+      "subject": "Fix harness sign-in, installation and update checks in NEXT (#81187)"
+    },
+    {
+      "sha": "3d6de213a0b28af25ff843fee7c7b5e382efd9c9",
+      "mergedAt": "2026-12-14T00:32:35Z",
+      "subject": "perf(cmux-git): avoid leaking /tmp/cmux-repo-sync-*.lock files on non-retaining waits and probes (#82673)"
+    },
+    {
+      "sha": "8a82bc4606bdf32929a223a80892ebba141b0afb",
+      "mergedAt": "2026-12-14T00:31:25Z",
+      "subject": "perf(acpmux): zero-clone chat-index serialization and off-lock coalesced v1.json saves (#82663)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T01:11:58Z",
+    "snapshot_id": "sh-42ef031aadb74f629447d4ab1e702b59",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49187766184): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9a386f22ed1ba232653e33a0118b82a326e51ee6",
+    "image": "cloud-native-auto-f506dcb0-49187766184-1",
+    "revision": "ci-49187766184-1",
+    "at": "2026-12-14T01:11:58Z"
+  },
+  "rolled_back": false
+}
