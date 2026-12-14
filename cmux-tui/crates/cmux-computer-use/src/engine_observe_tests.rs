@@ -706,11 +706,12 @@ fn fresh_capture_tracks_simulated_window_movement_and_resize() {
         &json!({"window_id": "1", "x": 100.0, "y": 100.0, "observe": false}),
     );
     assert!(!out.is_error, "{}", out.body);
-    assert!(matches!(
-        d.events().as_slice(),
-        [Event::Move { window, point: Some(p), .. }]
-            if window == "1" && *p == Point { x: moved.x + 50.0, y: moved.y + 50.0 }
-    ), "{:?}", d.events());
+    let events = d.events();
+    let [Event::Move { window, point: Some(p), .. }] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(window, "1");
+    assert_eq!(*p, Point { x: moved.x + 50.0, y: moved.y + 50.0 });
 }
 
 #[test]
