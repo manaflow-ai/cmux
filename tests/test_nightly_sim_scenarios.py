@@ -20,8 +20,8 @@ count on the overlay, which falls back to that same checkout when it fails.
 """
 from __future__ import annotations
 
+import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -46,12 +46,20 @@ def output_tail(value, limit):
 class NightlySimScenarios(unittest.TestCase):
     def test_every_scenario_keeps_its_expectation(self):
         try:
-            done = subprocess.run([sys.executable, str(SIM)], cwd=ROOT, capture_output=True, text=True,
+            done = subprocess.run([sys.executable, str(SIM), "--json"], cwd=ROOT, capture_output=True, text=True,
                                   timeout=SCENARIO_BUDGET_SECONDS, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
             self.fail(f"nightly scenarios exceeded {SCENARIO_BUDGET_SECONDS}s; a driven script sleeps or reads the network"
                       + "\n" + output_tail(exc.stdout, 6000) + "\n" + output_tail(exc.stderr, 3000))
         self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        self.assert_signing_paths_ran(json.loads(done.stdout))
+
+    def assert_signing_paths_ran(self, results):
+        normal = [result for result in results if result["scenario"] == "normal-publish"]
+        self.assertEqual(len(normal), 1, "the all-scenarios run must include normal-publish exactly once")
+        calls = [call for run in normal[0]["runs"] for call in run["calls"]]
+        self.assertTrue(any(call.startswith("nightly-next-one: step 'Point the signing steps at the build products' ran its real script in ")
+                            and call.endswith(", exit 0") for call in calls), calls)
 
     def test_a_hung_scenario_has_a_named_bounded_failure(self):
         timeout = subprocess.TimeoutExpired("sim", SCENARIO_BUDGET_SECONDS, output=b"partial stdout",
@@ -68,12 +76,20 @@ class NightlySimScenarios(unittest.TestCase):
                               timeout=300, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
 
-    def test_the_signing_paths_step_runs_its_real_script(self):
-        done = subprocess.run([sys.executable, str(SIM), "--json", str(SIM.parent / "scenarios" / "normal-publish.json")],
-                              cwd=ROOT, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
-        ran = re.findall(r"(nightly-next-\w+): step 'Point the signing steps at the build products' ran its real script",
-                         done.stdout)
-        self.assertIn("nightly-next-one", ran, done.stdout[-3000:] + done.stderr[-2000:])
+    def test_the_signing_paths_receipt_must_come_from_the_real_normal_publish_step(self):
+        receipt = "nightly-next-one: step 'Point the signing steps at the build products' ran its real script in 0.1s, exit 0"
+
+        def report(name, calls):
+            return {"scenario": name, "runs": [{"calls": calls}]}
+
+        self.assert_signing_paths_ran([report("normal-publish", [receipt])])
+        for bad in ([],
+                    [report("other-scenario", [receipt])],
+                    [report("normal-publish", []), report("other-scenario", [receipt])],
+                    [report("normal-publish", [receipt.replace("exit 0", "exit 1")])],
+                    [report("normal-publish", [receipt.replace("nightly-next-one:", "nightly-next-other:")])]):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                self.assert_signing_paths_ran(bad)
 
     def test_the_decide_feed_read_fails_fast(self):
         # decide reads the nightly-next feed through nightly_version.py (cmux#79982 brought that read here), which

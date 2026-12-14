@@ -3,7 +3,8 @@
 # nightly.yml under GitHub's workflow file size limit; the step's env: still sets every input. It lives outside
 # scripts/ci (cmux-infra's copy) in cmux's own scripts/nightly, which the publication tooling checkout holds.
 set -euo pipefail
-read -ra variants <<< "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])))' "$VARIANTS")"
+variant_words="$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])))' "$VARIANTS")"
+read -ra variants < <(printf '%s\n' "$variant_words")
 publish=() feeds=" $NIGHTLY_FEEDS "
 for variant in "${variants[@]}"; do
   if [[ " $OPTIONAL_VARIANTS " != *" $variant "* ]]; then
@@ -23,7 +24,7 @@ for variant in "${variants[@]}"; do
     "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.delta "nightly-out/appcast-${variant}.xml"
   feeds="${feeds// appcast-${variant}.xml / }"
 done
-read -ra feeds <<< "$feeds"
+read -ra feeds < <(printf '%s\n' "$feeds")
 echo "Publishing variants: ${publish[*]}; feeds: ${feeds[*]}"
 {
   echo "NIGHTLY_PUBLISH_VARIANTS=${publish[*]}"

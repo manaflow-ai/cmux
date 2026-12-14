@@ -14,6 +14,7 @@ set -o pipefail
 k=${KACHE:-$(command -v kache || echo /opt/kache/kache)}
 pkg=${PKG:-acpmux}; target=${TARGET:---lib}
 src=$(git rev-parse --show-toplevel 2>/dev/null || pwd); work=$(mktemp -d "${TMPDIR:-/tmp}/kache-new-path.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 store=shared
 if [ ! -w /run/kache/daemon.sock ]; then
   store=private; mkdir -p "$work/k/store" "$work/k/run"

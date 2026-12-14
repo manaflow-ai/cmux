@@ -17,6 +17,7 @@ mod route;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
 
+use cmux_remote_protocol::api;
 use cmux_remote_protocol::{
     ComputerUseCapability, ComputerUseFeature, RemoteCapability, RequestId, RouteId, RpcError,
     RpcRequest, RpcResponse, SessionId, WorkspaceId, WorkspaceRequest, WorkspaceResponse,
@@ -451,6 +452,7 @@ impl WorkspaceService {
                     RemoteCapability::ProcessHandlesV2,
                     RemoteCapability::ProcessCatalogV1,
                     RemoteCapability::RequestControlV1,
+                    RemoteCapability::ApiDescribeV1,
                 ];
                 #[cfg(unix)]
                 let capabilities = {
@@ -461,6 +463,21 @@ impl WorkspaceService {
                     capabilities
                 };
                 Ok(WorkspaceResponse::Capabilities { capabilities })
+            }
+            WorkspaceRequest::ApiList {} => {
+                Ok(WorkspaceResponse::ApiList { manifest: api::manifest().clone() })
+            }
+            WorkspaceRequest::ApiDescribe { method } => {
+                let method = api::describe(&method).cloned().ok_or_else(|| {
+                    RpcError::new(
+                        "method-not-found",
+                        format!("unknown workspace API method {method}"),
+                    )
+                })?;
+                Ok(WorkspaceResponse::ApiDescription { method })
+            }
+            WorkspaceRequest::ApiLlms {} => {
+                Ok(WorkspaceResponse::ApiLlms { text: api::llms_txt() })
             }
             WorkspaceRequest::OpenWorkspace { root } => self.open_workspace(scope, &root).await,
             WorkspaceRequest::ListWorkspaces => self.list_workspaces(scope).await,
@@ -943,6 +960,9 @@ pub(crate) fn request_supports_cancellation(request: &WorkspaceRequest) -> bool 
     matches!(
         request,
         WorkspaceRequest::Capabilities
+            | WorkspaceRequest::ApiList {}
+            | WorkspaceRequest::ApiDescribe { .. }
+            | WorkspaceRequest::ApiLlms {}
             | WorkspaceRequest::ListWorkspaces
             | WorkspaceRequest::Stat { .. }
             | WorkspaceRequest::ReadFile { .. }

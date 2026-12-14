@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Check RC DMG aliases before deduplicating upload",
+  "plumbing": true
+}

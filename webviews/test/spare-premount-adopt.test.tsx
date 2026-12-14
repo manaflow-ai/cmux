@@ -102,7 +102,10 @@ const newTab = { template: "default", cwd: "/tmp/spare-project", projects: ["/tm
 
 /// The pane on a host that answers with the in-page mock daemon: a spare New Tab page (`spare`),
 /// the mock's chat opened directly (`direct`), or a new chat's page with no New Tab context (`new`).
-async function mount(kind: "spare" | "direct" | "new") {
+async function mount(
+  kind: "spare" | "direct" | "new",
+  onNative?: (message: { method: string; params?: Record<string, unknown> }) => void,
+) {
   const { WORKED_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
   if (kind === "spare") Object.assign(dom.window, { __cmuxNewTabContext: newTab });
   const ready =
@@ -115,8 +118,9 @@ async function mount(kind: "spare" | "direct" | "new") {
     webkit: {
       messageHandlers: {
         agentSession: {
-          postMessage: (message: { method: string }) =>
-            Promise.resolve({
+          postMessage: (message: { method: string; params?: Record<string, unknown> }) => {
+            onNative?.(message);
+            return Promise.resolve({
               ok: true,
               value:
                 message.method === "ready"
@@ -127,7 +131,8 @@ async function mount(kind: "spare" | "direct" | "new") {
                       message.method === "chat.scrollAnchor.get"
                       ? null
                       : undefined,
-            }),
+            });
+          },
         },
       },
     },
@@ -278,4 +283,81 @@ test("a spare's parked chat view has run its effects before the adopt, and its m
   expect(shown(stage()), "the adopt shows the parked stage").toBe(true);
   expect(stage()?.hasAttribute("inert")).toBe(false);
   expect(host.querySelector(".acpmux-composer-prompt [contenteditable]"), "the same editor").toBe(editor);
+}, 60_000);
+
+test("a spare adopted for a subagent shows the subagent with its pinned parent tone, never the parent chat", async () => {
+  const { SUBAGENT_NAMES_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
+  const { AGENT_TONES, hashTone, resetAgentTones } = await import("../src/agent-session/acpmux/subagents/agentTones");
+  const { SESSION_ADOPT_EVENT } = await import("../src/agent-session/acpmux/newtab/adoption");
+  resetAgentTones();
+  const subagentId = `${SUBAGENT_NAMES_SESSION}/toolu_ci_watch`;
+  const pinnedTone = (hashTone(subagentId) + 2) % AGENT_TONES;
+  const shownCalls: Array<Record<string, unknown>> = [];
+  await mount("spare", (message) => {
+    if (message.method === "chat.subagentShown" && message.params) shownCalls.push(message.params);
+  });
+  await until(() => host.querySelector(".nt-field") !== null, "the spare draws its New Tab page");
+  await until(() => dock() !== null && stage() !== null, "the spare built the chat view");
+
+  await act(async () =>
+    dom.window.dispatchEvent(
+      new dom.window.CustomEvent(SESSION_ADOPT_EVENT, {
+        detail: {
+          sessionId: SUBAGENT_NAMES_SESSION,
+          revealTurn: `subagent:${subagentId}`,
+          subagentTone: pinnedTone,
+          scrollAnchor: null,
+        },
+      }),
+    ),
+  );
+  await until(
+    () => host.querySelector(".acpmux-composer[data-composer-relay]") !== null,
+    "the subagent pane draws the subagent relay composer, not the parent chat's",
+  );
+  expect(host.querySelector(".acpmux-composer:not([data-composer-relay])")).toBeNull();
+  await until(
+    () => shownCalls.some((params) => params.subagent === subagentId && params.tone === pinnedTone),
+    "chat.subagentShown reports the pinned parent tone",
+  );
+  resetAgentTones();
+}, 60_000);
+
+test("a live revealTurn delivered after adopt switches an open parent view onto the subagent with its pinned tone", async () => {
+  const { SUBAGENT_NAMES_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
+  const { AGENT_TONES, hashTone, resetAgentTones } = await import("../src/agent-session/acpmux/subagents/agentTones");
+  const { SESSION_ADOPT_EVENT } = await import("../src/agent-session/acpmux/newtab/adoption");
+  resetAgentTones();
+  const subagentId = `${SUBAGENT_NAMES_SESSION}/toolu_ci_watch`;
+  const pinnedTone = (hashTone(subagentId) + 1) % AGENT_TONES;
+  const shownCalls: Array<Record<string, unknown>> = [];
+  await mount("spare", (message) => {
+    if (message.method === "chat.subagentShown" && message.params) shownCalls.push(message.params);
+  });
+  await until(() => host.querySelector(".nt-field") !== null, "the spare draws its New Tab page");
+  await until(() => dock() !== null && stage() !== null, "the spare built the chat view");
+
+  // Simulate a view that adopted the session before rekey delivered the pending subagent reveal.
+  await act(async () =>
+    dom.window.dispatchEvent(
+      new dom.window.CustomEvent(SESSION_ADOPT_EVENT, {
+        detail: { sessionId: SUBAGENT_NAMES_SESSION, scrollAnchor: null },
+      }),
+    ),
+  );
+  await until(() => rows() > 0, "the parent chat drew first");
+  await act(async () => {
+    (
+      dom.window as unknown as { cmuxAcpmuxBridge?: { revealTurn?(id: string, tone?: number): void } }
+    ).cmuxAcpmuxBridge?.revealTurn?.(`subagent:${subagentId}`, pinnedTone);
+  });
+  await until(
+    () => host.querySelector(".acpmux-composer[data-composer-relay]") !== null,
+    "the live revealTurn switched the pane to the subagent's view",
+  );
+  await until(
+    () => shownCalls.some((params) => params.subagent === subagentId && params.tone === pinnedTone),
+    "chat.subagentShown reports the pinned parent tone after live revealTurn",
+  );
+  resetAgentTones();
 }, 60_000);
