@@ -612,8 +612,7 @@ impl Desktop for MacDesktop {
     }
 
     fn peek_back(&self, expect: &Expect) -> Option<bool> {
-        let checks = self.checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        checks.get(expect.token)?.holds()
+        readback::Checks::peek_with(&self.checks, expect.token, readback::Check::holds)
     }
 
     fn read_back(&self, expect: &Expect) -> Option<bool> {

@@ -12,6 +12,49 @@ fn delivered(accepted: Value) -> Value {
     json!({"status": "delivered", "accepted": accepted})
 }
 
+#[tokio::test(start_paused = true)]
+async fn quick_status_keeps_a_queued_receipt_when_the_read_stalls() {
+    let start = tokio::time::Instant::now();
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let status = quick_status(&queued, None, std::future::pending::<Result<Value>>()).await;
+    assert_eq!(status, queued);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        start + std::time::Duration::from_millis(QUICK_STATUS_REPLY_MS)
+    );
+    let handoff = handed_off("lane", &queued, &status);
+    assert_eq!(exit_of(&handoff), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_status_respects_the_remaining_caller_deadline() {
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(25);
+    let status = quick_status(&queued, Some(deadline), std::future::pending::<Result<Value>>())
+        .await;
+    assert_eq!(status, queued);
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    let polled = std::cell::Cell::new(false);
+    let status = quick_status(&queued, Some(deadline), async {
+        polled.set(true);
+        Ok(Value::Null)
+    })
+    .await;
+    assert_eq!(status, queued);
+    assert!(!polled.get());
+}
+
+#[tokio::test]
+async fn quick_status_preserves_a_completed_status_and_falls_back_on_read_error() {
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let done = delivered(json!({"steer": true}));
+    let status = quick_status(&queued, None, std::future::ready(Ok(done.clone()))).await;
+    assert_eq!(status, done);
+    let status =
+        quick_status(&queued, None, std::future::ready(Err(anyhow::anyhow!("read failed")))).await;
+    assert_eq!(status, queued);
+}
+
 /// Every hand-off exits 0 and opens with `sent STATE id=ID to=TARGET`, in text and as
 /// `--json`'s `ok`, `state` and `id`: queued in the outbox (the target busy or its machine
 /// down), held in an idle receiver's inbox, delivered, or steered into a running turn.
