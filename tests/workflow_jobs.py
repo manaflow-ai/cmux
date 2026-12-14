@@ -265,20 +265,14 @@ def document(source: str | Path) -> dict[str, Any]:
     return inheriting(loaded)
 
 
-# RFD 0284 step 2: each workflow's ci-infra-overlay job (a bare call of ci-infra-overlay.yml, the one holder of
-# CI_INFRA_DEPLOY_KEY, a read-only deploy key) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
-# both; a guard of a job's own shape or secrets reads the workflow without them.
-CI_INFRA_OVERLAY_JOB = "ci-infra-overlay"
+# RFD 0284: the step that lays ci-stable scripts/ci over a checkout (.github/actions/ci-infra-lay). A guard of a
+# job's own steps reads them without it.
 CI_INFRA_LAY_STEP = "Lay ci-stable scripts/ci (RFD 0284)"
 
 
-def without_ci_infra_overlay(source: Any) -> Any:
-    """A step list without its lay steps, or a workflow (path, text or document) without its ci-infra-overlay job."""
-    if isinstance(source, list):
-        return [s for s in source if not (isinstance(s, Mapping) and s.get("name") == CI_INFRA_LAY_STEP)]
-    loaded = dict(source) if isinstance(source, Mapping) else document(source)
-    loaded["jobs"] = {k: j for k, j in (loaded.get("jobs") or {}).items() if k != CI_INFRA_OVERLAY_JOB}
-    return loaded
+def without_ci_infra_overlay(steps: list[Any]) -> list[Any]:
+    """A step list without its ci-stable lay steps."""
+    return [s for s in steps if not (isinstance(s, Mapping) and s.get("name") == CI_INFRA_LAY_STEP)]
 
 
 def jobs(source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -380,7 +374,7 @@ def holds_secret(job: Mapping[str, Any]) -> bool:
 
 # The generated ci-stable overlay step (`- &ci-infra-scripts`, cmux-infra cmux/live_ref_steps.py; cmux#78727,
 # cmux#78732) follows every warm checkout and lays cmux-infra's scripts/ci over it. Since cmux#79189 it reads no
-# secret (the ci-infra-overlay job fetches with the deploy key and hands the tree over), so a guard about a job's own steps (their order, the last one before X, which secrets the
+# secret, so a guard about a job's own steps (their order, the last one before X, which secrets the
 # job's work reads) reads them without it. tests/test_nightly_overlay_after_warm_checkout.py pins where it goes.
 CI_STABLE_OVERLAY_NAME = "Run cmux-infra's CI scripts at ci-stable"
 CI_STABLE_OVERLAY_SECRETS: frozenset[str] = frozenset()

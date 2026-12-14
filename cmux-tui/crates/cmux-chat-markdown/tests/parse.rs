@@ -400,3 +400,39 @@ fn hostile_inputs_finish() {
     let _ = doc(&ticks);
     let _ = doc("\u{0}\u{FFFF}\r\n\t\u{2028}");
 }
+
+#[test]
+fn stream_tail_skips_prefix_with_mixed_line_endings() {
+    let text = "é\r\n😀\r\r\n\n# tail\r\none\n";
+    let suffixes = [
+        text,
+        "😀\r\r\n\n# tail\r\none\n",
+        "\r\n\n# tail\r\none\n",
+        "\n# tail\r\none\n",
+        "# tail\r\none\n",
+        "one\n",
+        "",
+    ];
+    for (from, suffix) in suffixes.into_iter().enumerate() {
+        let mut expected = parse_tail(suffix, 0, &DefaultPolicy);
+        for block in &mut expected {
+            block.lines = (block.lines.0 + from, block.lines.1 + from);
+        }
+        assert_eq!(parse_tail(text, from, &DefaultPolicy), expected, "from={from}");
+    }
+    assert!(parse_tail(text, usize::MAX, &DefaultPolicy).is_empty());
+    assert!(parse_tail("", 1, &DefaultPolicy).is_empty());
+}
+
+#[test]
+fn stream_tail_preserves_absolute_offsets_after_long_prefix() {
+    let prefix = "unchanged 😀\r\n".repeat(4096);
+    let suffix = "# heading\n\n**changed**\n";
+    let text = format!("{prefix}{suffix}");
+    let mut expected = parse_tail(suffix, 0, &DefaultPolicy);
+    for block in &mut expected {
+        block.lines = (block.lines.0 + 4096, block.lines.1 + 4096);
+    }
+    assert_eq!(parse_tail(&text, 4096, &DefaultPolicy), expected);
+    assert!(parse_tail("last line", 1, &DefaultPolicy).is_empty());
+}

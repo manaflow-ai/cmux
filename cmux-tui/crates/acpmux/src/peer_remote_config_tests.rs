@@ -87,13 +87,13 @@ fn only_a_loopback_listener_with_a_port_is_dialed() {
 fn the_tunnel_forwards_to_the_recorded_listener_unless_the_url_names_a_port() {
     let moved: SocketAddr = "127.0.0.1:62698".parse().unwrap();
     let url_port = |url: &str| ssh_target(url).unwrap().port;
-    assert_eq!(tunnel_target(url_port("ssh://cosmic-gray"), Some(moved)), moved);
+    assert_eq!(tunnel_target(url_port("ssh://box"), Some(moved), false), moved);
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray"), None),
+        tunnel_target(url_port("ssh://box"), None, false),
         SocketAddr::from(([127, 0, 0, 1], SSH_PEER_PORT))
     );
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray:5000"), Some(moved)),
+        tunnel_target(url_port("ssh://box:5000"), Some(moved), false),
         SocketAddr::from(([127, 0, 0, 1], 5000))
     );
     let argv = tunnel_argv_to("cosmic-gray", moved, 5);
@@ -144,4 +144,16 @@ fn the_remote_commands_print_the_recorded_address_and_not_the_key() {
     assert_eq!(split_remote_read(&read).1, Some("c".repeat(64)));
     assert!(!String::from_utf8_lossy(&read).contains(&key), "the key stays on the machine");
     assert_eq!(read_listener_argv("box", 5).last().map(String::as_str), Some(LISTENER_COMMAND));
+}
+
+/// Peers pinned by hand to their daemons'
+/// ports (`ssh://box:49254`). When such a daemon starts on another port, the pinned port is
+/// refused; from then on the tunnel forwards to the machine's record, not the dead port.
+#[test]
+fn a_pinned_port_that_was_refused_yields_to_the_recorded_listener() {
+    let moved: SocketAddr = "127.0.0.1:56580".parse().unwrap();
+    let pinned = SocketAddr::from(([127, 0, 0, 1], 49254));
+    assert_eq!(tunnel_target(49254, Some(moved), true), moved);
+    assert_eq!(tunnel_target(49254, Some(moved), false), pinned);
+    assert_eq!(tunnel_target(49254, None, true), pinned);
 }
