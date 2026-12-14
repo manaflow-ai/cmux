@@ -75,33 +75,6 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
       // A loaded fleet VM can take over 30 s to serve the page cold (two runs timed out here with no assertion).
       await frames.page.waitForFunction(() => "__sendStream" in window, undefined, { timeout: 120_000 });
       await frames.page.getByText("History answer 6.").waitFor();
-      if (process.env.CMUX_SEGDUMP)
-        await frames.page.evaluate(() => {
-          const w = window as unknown as { __w: unknown[] };
-          w.__w = [];
-          const d = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
-          Object.defineProperty(Element.prototype, "scrollTop", {
-            configurable: true,
-            get: d.get,
-            set(this: Element, v: number) {
-              const before = this.scrollTop;
-              d.set!.call(this, v);
-              const after = this.scrollTop;
-              if (Math.abs(after - before) > 8)
-                w.__w.push([
-                  (window as unknown as { __r?: string }).__r,
-                  Math.round(performance.now()),
-                  Math.round(before),
-                  Math.round(after),
-                  new Error()
-                    .stack!.split("\n")
-                    .slice(2, 4)
-                    .map((l) => l.trim().replace(/\(.*\/src\//, "("))
-                    .join(" | "),
-                ]);
-            },
-          });
-        });
       frames.start();
       const samples = (await frames.page.evaluate(
         (scenario) =>
@@ -116,45 +89,6 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
           `${process.env.CMUX_SEND_STREAM_DUMP}-${query || "default"}-${scenario}.json`,
           JSON.stringify(samples),
         );
-      if (process.env.CMUX_SEGDUMP) {
-        const lines: string[] = [];
-        for (let i = 1; i < samples.length; i++)
-          if (samples[i]!.phase === "segment" && Math.abs(samples[i]!.top - samples[i - 1]!.top) > 8)
-            for (let j = i - 3; j <= i + 2; j++) {
-              const x = samples[j]!;
-              lines.push(
-                [
-                  j,
-                  x.phase,
-                  "top",
-                  x.top.toFixed(1),
-                  "sc",
-                  x.scrollTop.toFixed(1),
-                  "fromEnd",
-                  x.fromEnd.toFixed(1),
-                  "lag",
-                  x.lag.toFixed(1),
-                  "len",
-                  x.length,
-                  "gap",
-                  x.liveGap,
-                  "t",
-                  Math.round(x.t),
-                ].join(" "),
-              );
-            }
-        console.log("SEGDUMP\n" + lines.slice(0, 80).join("\n"));
-        const writes = (await frames.page.evaluate(
-          () => (window as unknown as { __w: unknown[][] }).__w,
-        )) as unknown[][];
-        console.log(
-          "WRITES\n" +
-            writes
-              .slice(0, 60)
-              .map((x) => x.join(" "))
-              .join("\n"),
-        );
-      }
       return analyze(samples, pacing.frameMs, pacing.dropped, MAX_TRAIL_PX, LINE_PX);
     } finally {
       await frames.close();

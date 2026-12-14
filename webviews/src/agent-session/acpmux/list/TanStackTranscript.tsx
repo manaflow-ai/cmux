@@ -675,7 +675,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const chaseWantedRef = useRef(false);
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
-      (window as unknown as { __r?: string }).__r = reason;
       if (reason === "follow" && chaseActiveRef.current && chaseWantedRef.current && target > node.scrollTop)
         return node.scrollTop;
       writeScrollTop(node, target, reason);
@@ -995,6 +994,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => {
     placeThinkingRef.current();
   });
+  // The chase also owns the follow while a sent turn holds its room: a steer segment otherwise pinned the
+  // live edge a whole content step (28 px) in one frame.
   chaseWantedRef.current = following && !pendingScroll && !canLoadNewer;
   const chaseWorkingRef = useRef(working);
   chaseWorkingRef.current = working;
