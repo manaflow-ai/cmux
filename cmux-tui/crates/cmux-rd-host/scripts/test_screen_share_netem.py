@@ -339,5 +339,34 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
         self.assertEqual(rows[0][-1], "1.25")
 
 
+    def test_summary_separates_rtt_and_loss(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "rtt_ms": 2, "loss_pct": 0, "ok": True, "connect_ms": 10},
+            {"row": "baseline", "rtt_ms": 2, "loss_pct": 0, "ok": True, "connect_ms": 20},
+            {"row": "baseline", "rtt_ms": 80, "loss_pct": 0, "ok": True, "connect_ms": 90},
+            {"row": "baseline", "rtt_ms": 80, "loss_pct": 5, "ok": False},
+        ])
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline (RTT 2 ms, loss 0%)", "2/2", "2/2"],
+            ["baseline (RTT 80 ms, loss 0%)", "1/1", "1/1"],
+            ["baseline (RTT 80 ms, loss 5%)", "0/1", "0/1"],
+        ])
+        self.assertEqual([row[5] for row in rows], ["10/20", "90/90", "-/-"])
+
+    def test_summary_does_not_treat_unknown_conditions_as_zero(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "rtt_ms": 0, "loss_pct": 0, "ok": True, "connect_ms": 10},
+            {"row": "baseline", "rtt_ms": 0, "ok": False},
+            {"row": "baseline", "loss_pct": 0, "ok": False},
+            {"row": "baseline", "ok": False},
+        ])
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline (RTT 0 ms, loss 0%)", "1/1", "1/1"],
+            ["baseline (RTT 0 ms, loss unknown)", "0/1", "0/1"],
+            ["baseline (RTT unknown, loss 0%)", "0/1", "0/1"],
+            ["baseline", "0/1", "0/1"],
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
