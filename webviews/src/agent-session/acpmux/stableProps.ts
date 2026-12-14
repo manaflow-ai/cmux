@@ -162,12 +162,12 @@ export class Stabilizer {
     return made;
   }
 
-  /// `next` at the place `step` into `place`. A value with no parts makes no place: it holds nothing,
-  /// and a place it had before (held when it was an object) stays, as it is still read.
+  /// `next` at the place `step` into `place`. A primitive has no parts to keep: detach any
+  /// old object or caller at that place, just as when a field leaves its parent's props.
   private read(next: unknown, place: Place, step: string | number, depth: number, inside: Set<Place>): unknown {
     if (typeof next !== "function" && (next === null || typeof next !== "object")) {
       const kid = place.kids?.get(step);
-      if (kid) inside.add(kid);
+      if (kid) this.drop(kid);
       return next;
     }
     return this.value(next, this.kid(place, step), depth, inside);

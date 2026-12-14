@@ -139,6 +139,51 @@ fn refuses_a_tool_call_without_a_result() {
 }
 
 #[test]
+fn rollover_preflight_refuses_unusable_tails_without_writing_a_copy() {
+    let d = dir("preflight");
+    for parts in [
+        vec![prompt("p0", "no boundary")],
+        vec![boundary("b0"), summary("s0"), call("a0", "t0")],
+        vec![boundary("b0"), summary("s0"), "malformed record\n".to_owned()],
+    ] {
+        let f = write(&d, &parts);
+        let before = std::fs::read(&f).unwrap();
+        assert!(preflight_claude(&f, TAIL_MAX_BYTES).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn rollover_preflight_is_read_only_and_final_copy_includes_late_records() {
+    let d = dir("preflight-final");
+    let f = write(&d, &[boundary("b0"), summary("s0"), prompt("p0", "before shutdown")]);
+    let before = std::fs::read(&f).unwrap();
+    preflight_claude(&f, TAIL_MAX_BYTES).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), before);
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+
+    // Simulate a final write between preflight and harness exit. A newly outstanding
+    // call must cause the final copy to fail, even though the preflight passed.
+    let mut append = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    append.write_all(call("a0", "t0").as_bytes()).unwrap();
+    assert!(continuation_claude(&f, NEW, TAIL_MAX_BYTES).is_err());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    append.write_all(result("r0", "t0").as_bytes()).unwrap();
+    drop(append);
+
+    let final_bytes = std::fs::read(&f).unwrap();
+    let c = continuation_claude(&f, NEW, TAIL_MAX_BYTES).unwrap();
+    assert_eq!(c.from_bytes, final_bytes.len() as u64);
+    let ids: Vec<String> =
+        records(&c.path).iter().map(|r| r["uuid"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(ids, ["b0", "s0", "p0", "a0", "r0"]);
+    assert_eq!(std::fs::read(&f).unwrap(), final_bytes);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn never_writes_over_a_file() {
     let d = dir("over");
     let f = write(&d, &[boundary("b0"), summary("s0"), prompt("p1", "go")]);
