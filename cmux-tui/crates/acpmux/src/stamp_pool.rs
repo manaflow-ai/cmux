@@ -47,8 +47,23 @@ fn sender() -> &'static mpsc::Sender<Job> {
 /// Run `work` on the dedicated threads. `None` when it panicked or the pool could not run it.
 pub async fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (done, answer) = tokio::sync::oneshot::channel();
+    let queued = std::time::Instant::now();
     let job: Job = Box::new(move || {
-        let _ = done.send(work());
+        let waited = queued.elapsed();
+        let began = std::time::Instant::now();
+        let out = work();
+        let ran = began.elapsed();
+        if waited.as_millis() > 500 || ran.as_millis() > 500 {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "STAMP-PROBE waited_ms={} ran_ms={} type={}",
+                waited.as_millis(),
+                ran.as_millis(),
+                std::any::type_name::<T>()
+            );
+        }
+        let _ = done.send(out);
     });
     if sender().send(job).is_err() {
         return None;
