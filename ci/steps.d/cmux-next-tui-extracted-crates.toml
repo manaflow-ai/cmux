@@ -4,6 +4,8 @@
 job = "linux"
 tier = "push"
 land_gate = true
+# Give the two-crate build its own 600 s wave within the Linux job ceiling.
+alone = true
 timeout = 600
 title = "Extracted TUI filesystem and git seed unit tests"
 about = "run the extracted crates' own unit tests before landing, without building cmux-tui-core"

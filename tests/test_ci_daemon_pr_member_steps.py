@@ -158,6 +158,7 @@ class ExtractedCrateTests(unittest.TestCase):
         name = "cmux-next-tui-extracted-crates"
         table = ci_steps.load()
         step = table.steps[name]
+        self.assertTrue(step.alone)
         self.assertTrue(step.land_gate and step.blocks)
         self.assertEqual(step.job, "linux")
         self.assertEqual(set(step.needs), {"rust"})
