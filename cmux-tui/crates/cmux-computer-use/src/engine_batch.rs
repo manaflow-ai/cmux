@@ -984,6 +984,14 @@ impl Engine {
                 find_all(&tree.root, m, &mut hits);
                 match hits.as_slice() {
                     [] => None,
+                    [_] if tree.truncated && w.until != Until::Disappears => {
+                        return Ok((
+                            Probe::Not(
+                                "the window has more elements than one read covers, so it cannot establish a unique match".into(),
+                            ),
+                            tree,
+                        ));
+                    }
                     [one] => Some((*one).clone()),
                     many if w.until == Until::Disappears => {
                         let line = many.first().map(|e| element_line(e)).unwrap_or_default();
