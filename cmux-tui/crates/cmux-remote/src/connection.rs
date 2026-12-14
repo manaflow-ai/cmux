@@ -1156,6 +1156,12 @@ impl ClientConnection {
         drop(shutdown_gate);
         drop(active_session);
         drop(active_group);
+        // For the carrier's log: a lane wait or a late reply reads against the carrier changes.
+        tracing::info!(
+            generation,
+            links = physical_link_count,
+            "the session moved to a new carrier"
+        );
         // Publishing the replacement first lets blocked readers recover onto
         // it when closing the prior carrier wakes them. The provider group may
         // be reused across generations, so close the old session link even

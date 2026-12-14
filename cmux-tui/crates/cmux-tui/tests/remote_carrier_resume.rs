@@ -332,6 +332,8 @@ impl Remote {
                 ends.host.env().map(|(name, value)| format!("{name}={value}")).join(" "),
             )
             .env("CARRIER_PID_LOG", &pid_log)
+            // The carrier's `tracing` lines at `info`, so its log shows each carrier change.
+            .env("CMUX_REMOTE_LOG", "info")
             .env("CARRIER_ONE_WAY_MS", (link.rtt_ms as f64 / 2.0).to_string())
             .env("CARRIER_RATE", link.rate.to_string())
             .env("CARRIER_QUEUE", link.queue().to_string())
@@ -891,6 +893,10 @@ struct Report {
     silent_download_ms: f64,
     /// That download's bytes arrived once, in order (length and SHA-256).
     silent_download_ok: bool,
+    /// Carrier changes the carrier's client log (`--state-dir`) took as its own lines.
+    carrier_log_moves: usize,
+    /// A carrier log line also reached the carrier's stdout or stderr.
+    carrier_log_on_stdio: bool,
 }
 
 impl Report {
@@ -901,7 +907,8 @@ impl Report {
              echo_p95={:.1}ms (n={}) pause={:.0}ms killed={} break_keys_echoed={} \
              usable_after_return={:.0}ms websocket_ok={} ({}) chat_ok={} ticks={} \
              (at kill {}) silent_detect={:.0}ms silent_typed={:.0}ms (echoed {}) \
-             silent_chat={:.0}ms (answered {}) silent_download={:.0}ms (ok {}){}",
+             silent_chat={:.0}ms (answered {}) silent_download={:.0}ms (ok {}) \
+             carrier_log_moves={} carrier_log_on_stdio={}{}",
             self.mode,
             self.ends,
             self.lanes,
@@ -934,6 +941,8 @@ impl Report {
             self.silent_chat_answered,
             self.silent_download_ms,
             self.silent_download_ok,
+            self.carrier_log_moves,
+            self.carrier_log_on_stdio,
             if self.chat_detail.is_empty() {
                 String::new()
             } else {
@@ -1436,6 +1445,11 @@ fn run_pair(lanes: &str, link: Link, download: usize, mode: Mode, ends: Ends) ->
         report.silent_download_ms = silent;
         report.silent_download_ok = download.join().is_ok_and(|result| result.is_ok());
     }
+    // The carrier's log lines go to its client log, never to its events or its stderr.
+    const MOVED: &str = "the session moved to a new carrier";
+    let read = |name: &str| fs::read_to_string(remote.dir.join(name)).unwrap_or_default();
+    report.carrier_log_moves = read("client/client.log").matches(MOVED).count();
+    report.carrier_log_on_stdio = read("connect.log").contains(MOVED);
     eprintln!("remote_carrier_resume: {}", report.line());
     report
 }
@@ -1561,6 +1575,9 @@ fn survives_a_carrier_kill() {
         report.line()
     );
     assert!(report.silent_download_ok, "{}", report.line());
+    // Each kill and each silent carrier moved the session, and the carrier's log took the line.
+    assert!(report.carrier_log_moves > 0, "no carrier change in the client log: {}", report.line());
+    assert!(!report.carrier_log_on_stdio, "a log line reached stdout or stderr: {}", report.line());
 }
 
 /// A mixed pair: one end turns `link-probe-v1` or `tunnel-resume-v1` off, as an older peer has

@@ -220,6 +220,76 @@ async fn control_request_leaves_while_an_interactive_send_is_held() {
     .await;
 }
 
+/// The lines the carrier's log took, as `LEVEL target: text`.
+type Logged = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The carrier's subscriber (`log_lines.rs`) at its default level, writing into a list.
+fn carrier_log() -> (crate::log_lines::LogLines, Logged) {
+    let logged = Logged::default();
+    let write = logged.clone();
+    let lines = crate::log_lines::LogLines::new(
+        tracing::level_filters::LevelFilter::WARN,
+        Arc::new(move |level, target, line| {
+            write.lock().unwrap().push(format!("{level} {target}: {line}"));
+        }),
+    );
+    (lines, logged)
+}
+
+/// The first logged line with `needle`, waiting for it on the paused clock.
+async fn logged_line(logged: &Logged, needle: &str) -> String {
+    tokio::time::timeout(STEP, async {
+        loop {
+            if let Some(line) = logged.lock().unwrap().iter().find(|line| line.contains(needle)) {
+                return line.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the carrier log never took {needle:?}: {logged:?}"))
+}
+
+/// A lane send that waits past its mark (2 s) writes a line to the carrier's log with its lane
+/// and what waits behind it, and another when it ends.
+#[tokio::test(start_paused = true)]
+async fn a_held_lane_send_writes_its_lane_and_backlog_to_the_carrier_log() {
+    let (lines, logged) = carrier_log();
+    let _log = tracing::subscriber::set_default(lines);
+    let mut session = Session::holding(Some(Lane::Bulk));
+    let client = ServiceMultiplexer::new(session.endpoint.clone(), EndpointRole::Client);
+    let stream = client.open(Service::MuxControl, mux_control_open_metadata()).await.unwrap();
+    let (mut app, bridge_side) = tokio::io::duplex(64 * 1024);
+    let (reader, writer) = tokio::io::split(bridge_side);
+    let bridge = tokio::spawn(pump_mux_client_buffered(
+        Arc::new(stream),
+        reader,
+        writer,
+        ServiceOpenFeatures::default(),
+        VecDeque::new(),
+        None,
+    ));
+    for id in 1..=3 {
+        let line = format!("{{\"id\":{id},\"cmd\":\"read-scrollback\",\"surface\":\"s\"}}\n");
+        app.write_all(line.as_bytes()).await.unwrap();
+    }
+    assert_eq!(session.entered.recv().await, Some(Lane::Bulk), "the bulk send never started");
+
+    let waited = logged_line(&logged, "a mux lane send has waited 2000 ms").await;
+    assert!(waited.starts_with("WARN cmux_remote::bridge::bridge_lanes: "), "{waited}");
+    // The held line's send, then two lines queued behind it, each charged 1 KiB.
+    for field in ["lane=Bulk", "queued_lines=2", "queued_bytes=3072"] {
+        assert!(waited.contains(field), "no {field} in {waited:?}");
+    }
+    session.endpoint.release();
+    let ended = logged_line(&logged, "a slow mux lane send ended").await;
+    for field in ["lane=Bulk", "ok=true", "waited_ms="] {
+        assert!(ended.contains(field), "no {field} in {ended:?}");
+    }
+    drop(app);
+    bridge.abort();
+}
+
 /// Lines of one lane keep their order, and a local end sends every queued line before the close.
 #[tokio::test(start_paused = true)]
 async fn lines_of_one_lane_keep_their_order_and_leave_before_the_close() {
