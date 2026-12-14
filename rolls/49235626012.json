@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49235626012",
+  "recorded_at": "2026-12-14T07:48:39Z",
+  "reason": "cmux-tui eb26ea327f11 changes the image's cmux-tui (pinned 38ce87a72aa4)",
+  "dry_run": false,
+  "cmux_tui": "eb26ea327f112ca31358ca726e58c3c9e10c1dc7",
+  "fixes": [
+    {
+      "sha": "eb26ea327f112ca31358ca726e58c3c9e10c1dc7",
+      "mergedAt": "2026-12-14T07:04:34Z",
+      "subject": "perf(palette): select only requested recent frecency keys (#82992)"
+    },
+    {
+      "sha": "9008d943bb1ae4f83034e8f035aa5d31db217151",
+      "mergedAt": "2026-12-14T07:04:24Z",
+      "subject": "fix(cmux-tui): guard app_identity::app_owner_state_dir with #[cfg(unix)] in cli/lifecycle.rs (#82991)"
+    },
+    {
+      "sha": "1dbf29b0b3e8ea09b56e39a66479f98637622b65",
+      "mergedAt": "2026-12-13T22:52:04-08:00",
+      "subject": "acpmux: a daemon exits when its install folder is gone (#82913)"
+    },
+    {
+      "sha": "9de21eec46714665f054f5bd1fa7e465f9d7672a",
+      "mergedAt": "2026-12-14T06:01:47Z",
+      "subject": "fix(suggest-tasks): inherit suggesting session harness and model instead of defaulting to Claude Code (#82806)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T07:48:39Z",
+    "snapshot_id": "sh-72ada1436cde4a1b9f33af8b024e97b7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49235626012): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ec61534adb859977313a9f256febf9a891b160f8",
+    "image": "cloud-native-auto-eb26ea32-49235626012-1",
+    "revision": "ci-49235626012-1",
+    "at": "2026-12-14T07:48:39Z"
+  },
+  "rolled_back": false
+}
