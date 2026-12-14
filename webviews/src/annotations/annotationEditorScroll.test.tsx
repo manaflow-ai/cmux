@@ -63,6 +63,10 @@ beforeEach(() => {
   });
   Object.defineProperty(dom.window, "innerHeight", { value: 600, configurable: true });
   Object.defineProperty(dom.window, "innerWidth", { value: 800, configurable: true });
+  Object.defineProperty(dom.window.Range.prototype, "getClientRects", {
+    value: () => [{ left: 100, right: 220, top: 300, bottom: 320, width: 120, height: 20 } as DOMRect],
+    configurable: true,
+  });
   const raf = (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number;
   const caf = (id: number) => clearTimeout(id);
   Object.defineProperty(dom.window, "requestAnimationFrame", { value: raf, configurable: true });
