@@ -1639,7 +1639,7 @@ extension LiveCoordinator {
         // tree is whole by its read (`WorkspaceSync.bind`'s "whole list" line names which); this
         // line names the step, so a part ever published as the list is found in one log.
         if session.showsFirstRows || store.macListPartial.contains(macID) {
-            log.notice("list whole after part: mac=\(macID, privacy: .public) rows=\(tree.workspaces.count, privacy: .public) phase=\(String(describing: session.workspaces.phase), privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) resume_rows=\(session.workspaces.listResume?.count ?? 0, privacy: .public)")
+            log.notice("list whole after part: mac=\(macID, privacy: .public) rows=\(tree.workspaces.count, privacy: .public) phase=\(String(describing: self.store.macDataPhase(macID)), privacy: .public) line=\(session.workspaces.daemon != nil, privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) resume_rows=\(session.workspaces.listResume?.count ?? 0, privacy: .public)")
         }
         session.showsFirstRows = false
         store.setMacListPartial(false, macID: macID)

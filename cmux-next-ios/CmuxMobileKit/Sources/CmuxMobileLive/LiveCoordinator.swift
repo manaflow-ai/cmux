@@ -1192,7 +1192,7 @@ public final class LiveCoordinator {
         // Both marks clear with the session: its Mac goes (`forgetMac`), or every Mac's rows do
         // (`closeAllSessions`: another team, sign-out, stop). A part on screen here is named.
         if session.showsFirstRows || store.macListPartial.contains(id) {
-            log.notice("session closed on a part: mac=\(id, privacy: .public) rows=\(self.store.workspaces.filter { $0.macID == id }.count, privacy: .public) phase=\(String(describing: session.workspaces.phase), privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) stopped=\(self.stopped, privacy: .public)")
+            log.notice("session closed on a part: mac=\(id, privacy: .public) rows=\(self.store.workspaces.filter { $0.macID == id }.count, privacy: .public) phase=\(String(describing: self.store.macDataPhase(id)), privacy: .public) line=\(session.workspaces.daemon != nil, privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) stopped=\(self.stopped, privacy: .public)")
         }
         store.setMacListReading(false, macID: id)
         store.setMacListPartial(false, macID: id)
