@@ -497,6 +497,70 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertIn("not fixed after its tested base", said)
 
 
+class LostRunnerAtTestedBaseGitHub(FixedAfterTestedBaseGitHub):
+    """hq#54736 at 825d3551, 2026-12-14: the head's run merged it into main 43d312d3, whose own push run 48949148038
+    (attempt 1, its only one) has job 150551955706 concluded `failure` with no step failed: its runner went away
+    mid-step, and GitHub stored no log for it (HTTP 404). Here the tested base's run 31 completed `failure` with such a
+    job (5); its log read raises the 404 as a read that never happened."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2].update(status="in_progress", conclusion=None)
+        self.jobs[5] = lost
+
+    def json(self, route, *, paginate=False):
+        said = super().json(route, paginate=paginate)
+        if isinstance(said, dict) and "/actions/workflows/7/runs?" in route:
+            for run in said.get("workflow_runs") or []:
+                if run.get("id") == 31:
+                    run.update(conclusion="failure", check_suite_id=None)
+        return said
+
+    def log(self, repo, job):
+        if job.get("id") == 5:
+            raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/5/logs: HTTP 404: Not Found")
+        return super().log(repo, job)
+
+
+class LostRunnerAtTestedBaseIsNoVerdict(unittest.TestCase):
+    """A base job its runner lost (failed, no step failed) is no verdict on every path that picks a base verdict, the
+    tested base's (fixed_after_tested_base) included: it is passed over, so its log (a 404) is never read and never
+    turns the judgement into a read that never happened (exit 3, retried forever by the land queue). Detector for
+    hq#54736's page (2026-12-14 03:08Z)."""
+
+    def test_a_lost_runner_job_at_the_tested_base_is_passed_over_for_an_older_verdict(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        said = excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it", "\n".join(said))
+
+    def test_main_never_exits_3_on_the_lost_runner_jobs_404(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        with unittest.mock.patch.object(excuse, "GitHub", return_value=gh), \
+                unittest.mock.patch.object(excuse.test_reds, "load_flake_state", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = excuse.main(["--repo", REPO, "--base", "feat-cmux-next", "--sha", HEAD, "--run", "10"])
+        self.assertEqual(code, 0, err.getvalue())
+
+    def test_a_404_on_the_heads_own_red_job_log_stays_loud(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        log = gh.log
+
+        def gone(repo, job):
+            if job.get("id") == 1:
+                raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/1/logs: HTTP 404: Not Found")
+            return log(repo, job)
+        gh.log = gone
+        with self.assertRaises(excuse.unread_classes()):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+
+    def test_runner_lost_jobs_are_no_base_verdict(self):
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2]["conclusion"] = None
+        self.assertFalse(excuse.base_verdict(lost))
+        self.assertTrue(excuse.base_verdict(failed_job(3, 30, STALE_TESTED_BASE)))
+
+
 class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
     """hq#48560 and hq#48604, 2026-12-05: main's go workflow was red at 'go vet' for minutes at the PRs' tested bases
     and at 'go test' ever since, so the newest base verdict and the first one after the tested base were red, at a step

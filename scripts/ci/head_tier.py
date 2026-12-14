@@ -169,6 +169,16 @@ gets it: a later push (`synchronize`) falls back to the usual rule (cheap until 
 landing tier at open, the same minutes as asking to land at open (lane-9's CI-minutes goal: a push after open must not
 pay the tier again). About 12 ask PRs a day. A draft stays cheap. CI_ASK_LANDING=0 turns it off.
 
+Small-fix rule (Leo, 2026-12-14, on cmux#82704, a 145-line composer fix that took 12 min from open to merge:
+"shouldn't take this fucking long to merge a strict fix"): a ready pull request whose payload counts at most
+CI_SMALL_FIX_LINES changed lines (300 by default) is handed off to land from its first head, exactly as the ask rule
+hands off an ask PR: the affected landing tier runs at open and `cmux/land-tier` is `success` at once, so the land
+tier is done by the time it is reviewed. Over the 55 small feat-cmux-next PRs merged 12-13 20Z..12-14 00:45Z,
+`cmux/land-tier` went success a median 29 min after open, waiting on `ready-to-land`. Only the head at open or ready
+(ASK_ACTIONS) gets it; a later push falls back to the usual rule. The same checks run, earlier: no red is skipped.
+A draft stays cheap. CI_SMALL_FIX_LINES=0 turns it off. Detector: tests/test_head_tier.py
+test_a_small_fix_is_handed_off_to_land_from_its_first_head.
+
 Land pulse rule (goal ci-runner-min-per-day-50k): land-judge on a lane VM cannot take `ready-to-land` off (the
 lane-gh broker refuses it), so it asks for the land tier with a `full-ci` pulse instead (tools/land_judge/engine.py
 label_lane_pulse: added, then taken off a second later). Into feat-cmux-next that `labeled` event is the land's own
@@ -231,6 +241,9 @@ LAND_BASE = "feat-cmux-next"
 ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
 # The pull_request actions whose head the ask rule hands off: the head at open or at ready, never a later push.
 ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
+# The small-fix rule: a pull request of at most this many changed lines is handed off to land from its first head.
+SMALL_FIX_LINES = 300
+SMALL_FIX_VAR = "CI_SMALL_FIX_LINES"  # 0: the small-fix rule is off
 LAND_STATUS = "cmux/land-tier"  # the commit status the land rule's heads carry (pr-router.yml posts it)
 ONE_SHOT_VAR = "CI_FULL_CI_ONE_SHOT"  # 0: full-ci is sticky again (the one-shot full-ci rule above)
 LAND_PULSE_VAR = "CI_FULL_CI_LAND_PULSE"  # 0: land's full-ci pulse gets the full tier again (the land pulse rule above)
@@ -575,6 +588,24 @@ def labels_of(event: dict) -> set[str]:
         if added:
             labels.add(added)
     return labels
+
+
+def small_fix(event: dict, switch: str | None = None) -> bool:
+    """Small-fix rule: whether EVENT is the head at open or ready (ASK_ACTIONS) of a pull request whose payload counts
+    at most $CI_SMALL_FIX_LINES changed lines (additions plus deletions, SMALL_FIX_LINES by default; 0 turns it off),
+    with at least one. Such a head is handed off to land from its first head, as the ask rule's is."""
+    raw = (os.environ.get(SMALL_FIX_VAR, str(SMALL_FIX_LINES)) if switch is None else switch) or ""
+    try:
+        limit = int(raw.strip())
+    except ValueError:
+        limit = SMALL_FIX_LINES
+    if limit <= 0 or event.get("action") not in ASK_ACTIONS:
+        return False
+    pr = event.get("pull_request") or {}
+    adds, dels = pr.get("additions"), pr.get("deletions")
+    if type(adds) is not int or type(dels) is not int:
+        return False
+    return 0 < adds + dels <= limit
 
 
 def for_ask(event: dict, switch: str | None = None) -> bool:
@@ -964,7 +995,8 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
     # A merge-train PR is landing (TRAIN_LABEL): its base merge is the land's merge run, never idle or a plain sync.
-    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or eager_pulse(event))
+    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or small_fix(event)
+                or eager_pulse(event))
                and pr.get("draft") is not True)
     if (idle_switch or "1").strip() != "0" and not landing and event.get("action") == "synchronize" and idle(
             facts, time.time() if now is None else now):
@@ -1024,7 +1056,9 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
                          f"CI_LAND_FULL_PER_PR=1 restores it for every landing head; {LAND_STATUS} is success, so "
                          f"land waits on this tier's checks")
     if landing:
-        return "full", (f"{LAND_LABEL} label" if LAND_LABEL in labels else "names a Leo ask: handed off to land")
+        return "full", (f"{LAND_LABEL} label" if LAND_LABEL in labels else
+                        "names a Leo ask: handed off to land" if for_ask(event) else
+                        "a small fix: handed off to land" if small_fix(event) else "handed off to land")
     return "full", "ready for review"
 
 

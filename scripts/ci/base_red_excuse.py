@@ -7781,7 +7781,7 @@ def tip_suite_verdicts(repo: str, workflow, name: str, github, base_jobs: dict[i
                 return  # runs left unread (search_cut)
             base_jobs[run["id"]] = listed
         found = next((found for found in base_jobs[run["id"]] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             yield run, found
 
 
@@ -7965,6 +7965,19 @@ def runner_lost(job: dict) -> bool:
             and not any(step.get("conclusion") in ("failure", "cancelled", "timed_out") for step in steps))
 
 
+# Every path that picks a base verdict asks this one predicate (2026-12-14, hq#54736 at 825d3551): base_verdicts and
+# merge_base_commit_verdict passed a lost runner's job over, but fixed_after_tested_base's verdict did not. main's
+# push run 48949148038 at the PR's tested base 43d312d3 (attempt 1, its only one) has job 150551955706 failed with no
+# step failed and no stored log (HTTP 404); it was taken as the red at the tested base, its log read 404'd, and the
+# judgement exited 3 on every retry, so the land queue retried from 02:45Z and paged at 03:08Z. A lost runner's job is
+# no verdict on any path, so its log is never read; a 404 on the head's own red job's log still fails loud.
+# Detector: tests/test_base_red_excuse.py LostRunnerAtTestedBaseIsNoVerdict.
+def base_verdict(job: dict | None) -> bool:
+    """Whether base JOB is a verdict: it concluded (VERDICTS), was not refused at setup and its runner was not lost."""
+    return (job is not None and job.get("conclusion") in VERDICTS and not refused_at_setup(job)
+            and not runner_lost(job))
+
+
 # A base verdict at the merge-base commit itself (2026-12-09). The window (BASE_RUNS_PAGE newest base runs) misses a
 # workflow the base runs rarely or path-filtered: its run at the PR's merge-base can be older than the window. Before
 # refusing with "no BASE run of its workflow has a verdict", the base's own runs of the workflow at the merge-base
@@ -7999,8 +8012,7 @@ def merge_base_commit_verdict(sha: str, name: str, workflow, github, evidence: "
                 break  # the judgement's job-list budget is spent: the refusal below says so (search_cut)
             base_jobs[run["id"]] = listed
         found = joined_legs(base_jobs[run["id"]], name)
-        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
-                and not runner_lost(found)):
+        if base_verdict(found):
             return run, found
     return None, None
 
@@ -8039,8 +8051,7 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
         if found is not None and replaced_while_waiting(repo, base_jobs[candidate_run["id"]], found, github,
                                                         REPLACED_READS):
             continue
-        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
-                and not runner_lost(found)):
+        if base_verdict(found):
             seen.add(candidate_run["id"])
             yield candidate_run, found
     if name in SUITE_JOBS:
@@ -9164,7 +9175,7 @@ def first_base_verdict(repo: str, runs: list[dict], name: str, github, base_jobs
             reads[0] += 1
             base_jobs[run["id"]] = base_run_jobs(repo, run, github)
         found = next((found for found in base_jobs[run["id"]] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             return run, found
     return None
 
@@ -11039,7 +11050,7 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
             reads[0] += 1
             base_jobs[run["id"]] = base_run_jobs(vrepo, run, github)
         found = next((found for found in base_jobs[run["id"]] or [] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             return found
         return None
 
