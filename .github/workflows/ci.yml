@@ -534,7 +534,11 @@ jobs:
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml
-            if ! git diff --no-renames --name-only "$BASE_SHA" "$MERGE_SHA" > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
+            # The overlay restores the ci-stable copies of deleted scripts/ci files (RFD 0284).
+            # Sending these deletions to the helper walk can exhaust the routing job's budget.
+            if ! { git diff --no-renames --name-only --diff-filter=d "$BASE_SHA" "$MERGE_SHA" \
+                   && git diff --no-renames --name-only --diff-filter=D "$BASE_SHA" "$MERGE_SHA" -- . ':!scripts/ci/**'; } \
+                   > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
               # Absence means unavailable; an existing empty file means a known empty diff.
               rm -f ${RUNNER_TEMP}/cmux-ci-changed-files.txt
               echo "Could not compute PR diff; running all CI areas." >&2
