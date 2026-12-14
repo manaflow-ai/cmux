@@ -62,3 +62,34 @@ async fn status_peek_does_not_wait_for_delivery_and_can_refresh_receipt() {
     .await;
     assert_eq!(status, delivered);
 }
+
+#[tokio::test(start_paused = true)]
+async fn recipient_resolution_is_capped_by_the_remaining_call_budget() {
+    let start = tokio::time::Instant::now();
+    let call_end = start + CALL_BUDGET;
+    assert_eq!(resolve_deadline(call_end), start + RESOLVE_WAIT);
+    tokio::time::advance(CALL_BUDGET - Duration::from_secs(3)).await;
+    assert_eq!(resolve_deadline(call_end), call_end);
+}
+
+#[tokio::test(start_paused = true)]
+async fn preparation_times_out_with_the_phase_and_skips_expired_work() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let error = prepare_before(
+        deadline,
+        "tag expansion",
+        std::future::pending::<Result<(), String>>(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error, "send budget expired during tag expansion");
+    let polled = std::cell::Cell::new(false);
+    let error = prepare_before(deadline, "message preparation", async {
+        polled.set(true);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(!polled.get());
+    assert_eq!(error, "send budget expired before message preparation");
+}

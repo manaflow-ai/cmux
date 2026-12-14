@@ -458,6 +458,24 @@ fn read_message_file_once(path: &str) -> Result<(String, Option<Arc<MessageFile>
     Ok((text, None))
 }
 
+/// Preparation has no send receipt yet. Report the phase that used the remaining budget,
+/// without starting any new asynchronous work after the deadline.
+async fn prepare_before<T, F>(
+    deadline: tokio::time::Instant,
+    phase: &str,
+    work: F,
+) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    if tokio::time::Instant::now() >= deadline {
+        return Err(format!("send budget expired before {phase}"));
+    }
+    tokio::time::timeout_at(deadline, work)
+        .await
+        .map_err(|_| format!("send budget expired during {phase}"))?
+}
+
 /// `send` with one session (the first shape): its result fields, text and errors are the ones
 /// this tool always gave; only `file` and `supersede` are new.
 async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Value {
@@ -473,7 +491,7 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
         Ok(item) => item,
         Err(e) => return error_result(e),
     };
-    let (text, file) = match body(&mut item).await {
+    let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await {
         Ok(body) => body,
         Err(e) => return error_result(e),
     };
@@ -549,7 +567,7 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         };
         let (to, tag) = (item.to.clone().unwrap_or_default(), item.tag.clone());
-        let (text, file) = match body(&mut item).await {
+        let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await {
             Ok(body) => body,
             Err(e) => {
                 rows.insert((index, 0), failed(&to, tag.as_deref(), e));
@@ -560,7 +578,10 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             None => crate::cli::orchestrate::expand_session_key(&to)
                 .map(|key| vec![(key, to.clone())])
                 .map_err(|e| format!("{e:#}")),
-            Some(tag) => tag_recipients(daemon, &mut sessions, tag).await,
+            Some(tag) => {
+                prepare_before(call_end, "tag expansion", tag_recipients(daemon, &mut sessions, tag))
+                    .await
+            }
         };
         match recipients {
             Ok(list) => targets.extend(list.into_iter().map(|(key, name)| Target {
@@ -577,7 +598,7 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         }
     }
-    let chains = same_session(&aliases(daemon, &targets).await);
+    let chains = same_session(&aliases(daemon, &targets, call_end).await);
     let now = tokio::time::Instant::now();
     let deadline = now.checked_add(STATUS_WAIT).unwrap_or(now).min(call_end);
     let targets: Arc<[Target]> = targets.into();
@@ -660,18 +681,26 @@ pub(super) fn same_session(aliases: &[Vec<String>]) -> Vec<Vec<usize>> {
     chains.into_values().collect()
 }
 
+fn resolve_deadline(call_end: tokio::time::Instant) -> tokio::time::Instant {
+    (tokio::time::Instant::now() + RESOLVE_WAIT).min(call_end)
+}
+
 /// Every name each target may go by, so a session named two ways (its name, its id,
 /// `host/name`, a tag's `peer/id`) is one chain: its key and name, and for a named target its
 /// session id, resolved (each distinct name once, in bounded windows within [`RESOLVE_WAIT`]) to the
 /// form a tag's target has (`peer/id` on a peer, as [`crate::session_identity::routed_id`] gives).
 /// A name that resolves to nothing cannot be told apart from any session it might be: all such
 /// names are one chain, and one on a peer (`host/...`) also joins every target on that host.
-pub(super) async fn aliases(daemon: &Arc<Client>, targets: &[Target]) -> Vec<Vec<String>> {
+pub(super) async fn aliases(
+    daemon: &Arc<Client>,
+    targets: &[Target],
+    call_end: tokio::time::Instant,
+) -> Vec<Vec<String>> {
     let mut names: Vec<String> =
         targets.iter().filter(|t| t.tag.is_none()).map(|t| t.key.clone()).collect();
     names.sort_unstable();
     names.dedup();
-    let deadline = tokio::time::Instant::now() + RESOLVE_WAIT;
+    let deadline = resolve_deadline(call_end);
     let lookups: Vec<_> = names
         .into_iter()
         .map(|name| {
@@ -900,6 +929,9 @@ async fn queue(
     after: Option<&str>,
     call_end: tokio::time::Instant,
 ) -> Result<(Arc<Client>, PromptId, Value)> {
+    if tokio::time::Instant::now() >= call_end {
+        anyhow::bail!("send budget expired before queueing");
+    }
     let mut prompt = PromptId::new(None);
     prompt.subagent = sub.cloned();
     // Outside an acpmux session, where this server's MCP client or harness says it came from
