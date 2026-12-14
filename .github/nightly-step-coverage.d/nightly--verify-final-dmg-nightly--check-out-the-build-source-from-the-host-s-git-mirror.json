@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-final-dmg-nightly",
+  "step": "Check out the build source from the host's git mirror",
+  "plumbing": true
+}

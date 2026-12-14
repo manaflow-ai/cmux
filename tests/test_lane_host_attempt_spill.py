@@ -3,7 +3,7 @@
 
 Migrated credential-free jobs use the gate/overflow switch. The legacy status
 job keeps its rerun switch, and the credentialed Hot Verify jobs keep the owned
-lane hosts on every attempt for first-party runs.
+agent hosts on every attempt for first-party runs.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-LABEL = "'cmux-lane-host-linux'"
-SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}"
+LABEL = "'cmux-agent-host-linux'"
+SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}"
 SWITCH = "|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 OWNED_ROUTE = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' "

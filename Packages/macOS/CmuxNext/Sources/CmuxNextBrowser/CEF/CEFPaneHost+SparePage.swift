@@ -85,6 +85,9 @@ extension CEFPaneHost {
                 return
             }
             self.runtime.shim?.loadURL(browser, targetURL)
+            // A user navigation deferred while the placeholder was frozen is already the user's
+            // own load. Do not let the generic safety net replay it after thaw.
+            if let deferredURL, !deferredURL.isEmpty { return }
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its

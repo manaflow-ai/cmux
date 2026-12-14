@@ -318,13 +318,15 @@ class Workflow(unittest.TestCase):
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
             "pr-media": ("41 6 * * 1", "pr-media"),
         }
-        # RFD 0284's overlay caller lays cmux-infra's scripts/ci for the routes; it is no task of its own, and its shape
-        # is tests/test_ci_infra_overlay_steps.py's.
-        self.assertEqual(set(workflow["jobs"]), set(routes) | {"ci-infra-overlay"})
-        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
+        # Every job is a route: since #82199 (RFD 0284, batch 11 of #81601) each lays ci-stable scripts/ci itself
+        # through .github/actions/ci-infra-lay, so no ci-infra-overlay job runs ahead of them.
+        self.assertEqual(set(workflow["jobs"]), set(routes))
         for name, (cron, task) in routes.items():
             with self.subTest(job=name):
                 job = workflow["jobs"][name]
+                self.assertNotIn("needs", job)
+                lays = [step for step in job["steps"] if step.get("uses") == "./.github/actions/ci-infra-lay"]
+                self.assertEqual([step["with"]["path"] for step in lays], ["scripts/ci"])
                 guard = "github.ref == 'refs/heads/main'"
                 if name == "pr-media":
                     guard = "github.repository_owner == 'manaflow-ai' && " + guard

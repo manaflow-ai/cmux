@@ -285,3 +285,36 @@ describe("olderReserve", () => {
     expect(step.reserve).toBe(7321);
   });
 });
+
+describe("olderReserve, bounded window", () => {
+  test("holds room for the next window of prompts, not the whole chat", () => {
+    const rows = turns(990, 1000);
+    const whole = pass(undefined, rows, { earlier: 990 });
+    const windowed = olderReserve(undefined, {
+      sessionId: "s",
+      rows,
+      rowTop: (index) => index * 100,
+      rowsHeight: rows.length * 100,
+      canLoadOlder: true,
+      earlier: 990,
+      windowPrompts: 24,
+    });
+    // 200 px a loaded prompt, 24 prompts, 1.02 lean.
+    expect(windowed.reserve).toBe(Math.round(24 * 200 * 1.02));
+    expect(whole.reserve).toBeGreaterThan(windowed.reserve * 30);
+  });
+
+  test("a chat with fewer prompts left than the window holds room for those alone", () => {
+    const rows = turns(5, 15);
+    const windowed = olderReserve(undefined, {
+      sessionId: "s",
+      rows,
+      rowTop: (index) => index * 100,
+      rowsHeight: rows.length * 100,
+      canLoadOlder: true,
+      earlier: 5,
+      windowPrompts: 24,
+    });
+    expect(windowed.reserve).toBe(Math.round(5 * 200 * 1.02));
+  });
+});
