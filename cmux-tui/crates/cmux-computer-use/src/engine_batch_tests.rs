@@ -430,11 +430,13 @@ fn a_watched_wait_for_rechecks_less_often() {
     // counted below are one walk each.
     assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
     slept.lock().unwrap().clear();
-    let later = walks(&d) + 2;
+    // Initial probe, registration-gap probe, then the next polling read.
+    let later = walks(&d) + 3;
     d.trees_from_walk.lock().unwrap().push((later, doc(true, "", "Save")));
     let out = batch(&e, json!([{"action": "wait_for", "target": {"role": "sheet"}}]));
     assert_eq!(step(&out, 0)["watched"], true, "{}", out.body);
-    assert_eq!(step(&out, 0)["reads"], 2, "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 3, "{}", out.body);
+    assert_eq!(step(&out, 0)["waited_ms"], 500, "{}", out.body);
     // The one sleep before the batch's own state: a recheck of 500 ms.
     assert_eq!(slept.lock().unwrap()[0], Duration::from_millis(500));
 }
@@ -481,9 +483,9 @@ impl Watch for ScheduledWatch {
 fn wait_for_reads_on_signal_without_waiting_for_quiet() {
     for (ready_at, events, expected_ms, expected_reads) in [
         (0, vec![], 0, 1),
-        (40, vec![40, 50, 60, 80, 100, 120, 140, 160, 180, 200], 40, 2),
-        (320, vec![20, 320], 320, 3),
-        (320, vec![], 500, 2),
+        (40, vec![40, 50, 60, 80, 100, 120, 140, 160, 180, 200], 40, 3),
+        (320, vec![20, 320], 320, 4),
+        (320, vec![], 500, 3),
     ] {
         let d = desktop_with(doc(ready_at == 0, "", "Save"));
         let now = Arc::new(AtomicU64::new(0));
@@ -547,6 +549,35 @@ fn adaptive_settle_uses_an_already_quiet_action_signal() {
     assert_eq!(settled, Some(0), "{}", out.body);
     assert_eq!(out.body["state"]["captures"], 1, "{}", out.body);
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
+}
+
+/// A large window remains truncated even after widening. The first probe
+/// widens once; later probes use the remembered limit without a second
+/// identical walk. An incomplete tree still cannot prove disappearance.
+#[test]
+fn a_truncated_wide_wait_walks_once_per_subsequent_probe() {
+    let mut tree = doc(false, "", "Save");
+    tree.children
+        .extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([{
+            "action": "wait_for",
+            "target": {"role": "sheet"},
+            "until": "disappears",
+            "timeout_ms": 300
+        }]),
+    );
+    let result = step(&out, 0);
+    assert_eq!(result["code"], "wait_timeout", "{}", out.body);
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains("reading the window 3 times"), "{message}");
+    assert!(message.contains("could not be read as gone"), "{message}");
+    assert_eq!(*d.last_max_nodes.lock().unwrap(), 5000);
+    assert_eq!(walks(&d), 4, "two initial walks, one per later probe");
 }
 
 #[test]
@@ -618,6 +649,37 @@ fn wait_for_disappears_and_values() {
     );
 }
 
+/// A single visible match in an incomplete tree may have another match
+/// beyond the read limit. No following step may run on that evidence.
+#[test]
+fn a_truncated_tree_cannot_prove_a_unique_wait_target() {
+    let mut tree = doc(true, "notes.txt", "Save");
+    tree.children.extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_contains": "notes", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        let message = step(&out, 0)["message"].as_str().unwrap_or_default();
+        assert!(message.contains("cannot establish a unique match"), "{message}");
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    // A later complete observation can establish the same condition.
+    *d.tree.lock().unwrap() = Some(doc(true, "notes.txt", "Save"));
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
 /// A value read cut short says so when the wait times out: text past the cut
 /// can never match.
 #[test]
@@ -632,6 +694,42 @@ fn a_wait_on_a_clipped_value_says_it_is_clipped() {
     );
     let message = step(&out, 0)["message"].as_str().unwrap();
     assert!(message.contains("read cut short"), "{message}");
+}
+
+/// The display ellipsis in a clipped value is not part of the document.
+#[test]
+fn clipped_value_waits_verify_only_observed_text() {
+    let mut tree = doc(false, "", "Save");
+    let clipped = format!("{}…", "x".repeat(2000));
+    tree.children[0].value = clipped.clone();
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": clipped, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "x…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "xxx", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // An actual ellipsis in a short, complete value remains meaningful.
+    let mut tree = doc(false, "", "Save");
+    tree.children[0].value = "Loading…".into();
+    *d.tree.lock().unwrap() = Some(tree);
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": "Loading…", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition]));
+        assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    }
 }
 
 /// A met value condition shows the value short, not a whole document.
@@ -1146,4 +1244,57 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
     assert_eq!(step(&out, 0)["code"], "app_denied", "{}", out.body);
     assert_eq!(walks(&d), before);
     assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+/// A satisfied predicate or a zero-timeout probe needs no observer at all.
+/// A failed probe with no budget still reports the actual observed state.
+#[test]
+fn wait_for_avoids_observer_registration_when_no_retry_is_needed() {
+    for (present, timeout_ms, status) in [
+        (true, 1000, "done"),
+        (true, 0, "done"),
+        (false, 0, "failed"),
+    ] {
+        let d = desktop_with(doc(present, "", "Save"));
+        *d.signals.lock().unwrap() = Some(Signals::default());
+        let (e, slept) = rig_with(d.clone(), |_, _| {});
+        let out = batch(
+            &e,
+            json!([{
+                "action": "wait_for",
+                "target": {"role": "sheet"},
+                "timeout_ms": timeout_ms
+            }]),
+        );
+        assert_eq!(step(&out, 0)["status"], status, "{}", out.body);
+        assert_eq!(*d.watch_starts.lock().unwrap(), 0);
+        assert!(slept.lock().unwrap().is_empty());
+        if present {
+            assert_eq!(step(&out, 0)["reads"], 1);
+            assert_eq!(step(&out, 0)["watched"], false);
+        } else {
+            assert_eq!(step(&out, 0)["code"], "wait_timeout");
+        }
+    }
+}
+
+/// The first probe failed, but the effect arrived during registration
+/// without a notification. Re-read before waiting on the newly installed watch.
+#[test]
+fn wait_for_rechecks_a_change_during_observer_registration() {
+    let d = desktop_with(doc(false, "", "Save"));
+    *d.signals.lock().unwrap() = Some(Signals::default());
+    *d.tree_on_watch.lock().unwrap() = Some(doc(true, "", "Save"));
+    let (e, slept) = rig_with(d.clone(), |_, _| {});
+    assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 2);
+    assert_eq!(step(&out, 0)["watched"], true);
+    assert_eq!(step(&out, 0)["waited_ms"], 0);
+    assert_eq!(*d.watch_starts.lock().unwrap(), 1);
+    assert!(slept.lock().unwrap().is_empty());
 }

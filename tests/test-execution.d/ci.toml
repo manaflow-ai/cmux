@@ -1901,6 +1901,10 @@ lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_webviews_affected.py"
 
 [[test]]
+path = "tests/test_ci_windows_computer_use_native.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_workflow_apt_mirror_sync.py"
 lane = "linux-guard"
 
