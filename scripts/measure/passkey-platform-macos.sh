@@ -45,7 +45,7 @@ fi
 [[ -f "$app/Contents/Info.plist" ]] || { echo "passkey-platform: no app bundle" >&2; exit 3; }
 "$side" make "$name" --from "$app" --label "passkey platform" >&2 || exit 3
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
-sock="$($side socket "$name")"
+sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
 [[ -S "$sock" ]] || { echo "passkey-platform: app socket did not appear" >&2; exit 3; }
 sleep 5
