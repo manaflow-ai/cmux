@@ -6,7 +6,8 @@ Builds need the Zig version that `ghostty-next/build.zig.zon` names (`minimum_zi
 
 ## Local session
 
-A normal run starts an in-process mux, opens the TUI, and serves the control socket.
+A normal interactive run starts or reuses a detached headless session owner and
+opens the TUI as a client.
 
 ```bash
 cd cmux-tui
@@ -14,7 +15,9 @@ cargo run -p cmux-tui
 cargo run -p cmux-tui -- --session agents
 ```
 
-The default session is `main`. Quitting a local TUI shuts down that in-process session and removes its socket.
+The default session is `main`. With the default configuration, the owner and
+its terminals keep running after the TUI detaches. To reconnect, run the same
+command again. To stop the owner explicitly, use `cmux daemon stop --session main`.
 
 Use one command for the common interactive case. The owner lifecycle stays
 explicit when you split it across terminals:
@@ -23,15 +26,15 @@ explicit when you split it across terminals:
 | --- | --- |
 | `cmux` | Create or attach the interactive default `main` session. |
 | `cmux --session NAME` | Create or attach the named interactive session. |
-| `cmux daemon start --session NAME` | Start a headless owner only. |
+| `cmux daemon ensure --session NAME` | Start or reuse a detached headless owner without opening a TUI. |
+| `cmux daemon start --session NAME` | Run a headless owner in the foreground. |
 | `cmux attach --session NAME` | Attach an existing owner; it does not create one. |
 
-This differs from tmux or Zellij attach-or-create shortcuts by keeping server
-ownership and stop behavior explicit. Use the first two forms unless another
-terminal must own the server lifecycle.
+Use the first two forms for interactive work, `daemon ensure` for unattended
+start-or-reuse, or `daemon start` when an external supervisor must own the
+process lifecycle.
 
-When migrating a script that used an attach-or-create command, keep one owner
-and one client. Run the owner in one terminal:
+To run a foreground owner, start it in one terminal:
 
 ```bash
 cmux daemon start --session agents
@@ -43,9 +46,8 @@ Then attach from another terminal:
 cmux attach --session agents
 ```
 
-The owner must stay supervised by the caller. Do not replace this with a blind
-`attach` retry, because a retry cannot distinguish a missing owner from an
-owner that is still becoming ready.
+The foreground owner must stay supervised by the caller. Wait for its readiness
+before attaching; `attach` alone does not start an owner.
 
 Press `Ctrl-b` to reveal the active prefix commands in the bottom bar. Press `Ctrl-b ?` for the full scrollable shortcut list. Right-click a pane for pane actions, or anywhere in the sidebar for sidebar actions; hold Shift while right-clicking when an inner terminal app owns mouse input.
 
@@ -53,16 +55,17 @@ Use `--term <value>` to set `TERM` for child PTYs. Without it, children get `xte
 
 ## Durable server and attach
 
-A plain `cmux` run starts (or reuses) a detached headless owner for the
-session and attaches to it as a client, so several `cmux` runs for the same
-session share one live session and detaching never ends it. `daemon ensure`
-does the same start-or-reuse without attaching. Set
-`{"server":{"detached_owner":false}}` to host the session inside the first
-TUI process instead.
+Several ordinary `cmux` runs for the same session share one detached owner.
+Set `{"server":{"detached_owner":false}}` in the [configuration](configuration.md)
+to host the session inside the first TUI process instead. In that mode the
+session ends when its owning process exits. Ephemeral state and modes that
+require an in-process owner also use the in-process path.
 
 `daemon start` starts only the mux backend and control socket, in the
 foreground. `daemon status` checks it, `daemon stop` stops it, and `attach`
-opens a TUI on the session.
+opens a TUI on the session. The `cmux-tui` source binary also accepts the
+`server` spelling for these lifecycle commands; use `daemon` with packaged
+`cmux`, where `server` manages machines.
 
 ```bash
 cd cmux-tui

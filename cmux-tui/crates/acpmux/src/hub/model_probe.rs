@@ -881,8 +881,11 @@ impl Hub {
                         agents = ?changed,
                         "an ACP harness binary or sign-in changed; probing again"
                     );
-                    // Spare pooled sessions may still run the previous binary or account.
-                    hub.drain_pool();
+                    // Evict pooled entries and advance invalidation epochs only for changed
+                    // harnesses, keeping unrelated harnesses' warm spares intact.
+                    for harness in &changed {
+                        hub.pool_evict_harness(harness);
+                    }
                 }
                 due.extend(changed);
             }
