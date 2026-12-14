@@ -60,11 +60,6 @@ def push(ref: str) -> dict:
     return {"event_name": "push", "base_ref": "", "ref": ref, "event": {}}
 
 
-def merge_group(base: str) -> dict:
-    return {"event_name": "merge_group", "base_ref": "", "ref": f"refs/heads/gh-readonly-queue/{base}/pr-1-abc",
-            "event": {"merge_group": {"base_ref": f"refs/heads/{base}"}}}
-
-
 CASES = [
     ("pull request onto feat-cmux-next", pull_request("feat-cmux-next"), "warn"),
     ("stacked pull request onto a lane branch (#54185)", pull_request("lane/design-tokens"), "warn"),
@@ -72,8 +67,6 @@ CASES = [
     ("push to feat-cmux-next", push("refs/heads/feat-cmux-next"), "warn"),
     ("push to main", push("refs/heads/main"), "fail"),
     ("release tag", push("refs/tags/v1.2.3"), "fail"),
-    ("merge group onto feat-cmux-next", merge_group("feat-cmux-next"), "warn"),
-    ("merge group onto main", merge_group("main"), "fail"),
 ]
 
 

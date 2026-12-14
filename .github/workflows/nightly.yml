@@ -493,6 +493,7 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
+            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
@@ -1191,7 +1192,7 @@ jobs:
       - name: Set up Bun
         uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - &legacy-route-shared-6
@@ -7773,8 +7774,8 @@ jobs:
   # Why: 2026-11-29-nightly-next-prebuild.md
   # Why: nightly-next-prebuild.md
   nightly-next-prebuild:
-    environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
+    environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    needs: &build-needs [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: 2026-12-03-nightly-next-prebuild-runs-on.md
     runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
@@ -7783,7 +7784,7 @@ jobs:
       contents: read
       actions: read
     outputs: &prebuild-outputs
-      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
+      app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
       manifest: ${{ steps.prebuild-pack.outputs.manifest }}
@@ -7905,7 +7906,7 @@ jobs:
       - name: Expect this job's digest
         if: ${{ !env.LEFT_SLOT }}
         env:
-          DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
+          DIGEST: *app-sha
         run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly build::the digest is not a sha256"; exit 1; }'
       # Why: 2026-12-12-nightly-next-prebuild.md
       - name: Seed the direct LAN handoff
@@ -7913,8 +7914,8 @@ jobs:
         continue-on-error: true
         env:
           ARTIFACT_ID: '1'
-          ARTIFACT_PROVIDER_DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
-          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          ARTIFACT_PROVIDER_DIGEST: *app-sha
+          EXPECTED_SHA256: *app-sha
           CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
           CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
@@ -7977,7 +7978,7 @@ jobs:
   # Why: 2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:
     environment: *routing-agent-environment
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
+    needs: *build-needs
     if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     continue-on-error: true
     runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
