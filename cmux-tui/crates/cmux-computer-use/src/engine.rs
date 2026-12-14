@@ -97,7 +97,7 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
 }
 
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
-const BATCHABLE: &[&str] =
+pub(crate) const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {

@@ -11,6 +11,8 @@
 //!
 //! [`Geometry`] maps the agent's screenshot pixels back to desktop points.
 
+use std::borrow::Cow;
+
 use base64::Engine as _;
 
 use crate::desktop::{Point, RawFrame, Rect};
@@ -90,10 +92,16 @@ pub fn redact(frame: &mut RawFrame, rects: &[Rect]) -> usize {
 
 /// Area-average downscale so the long edge is at most `max_edge`.
 pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
+    let (w, h, pixels) = downscale_pixels(frame, max_edge);
+    (w, h, pixels.into_owned())
+}
+
+/// Borrow native-size pixels; allocate only when resizing is required.
+fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let (w, h) = (frame.width.max(1), frame.height.max(1));
     let long = w.max(h);
     if long <= max_edge {
-        return (w, h, frame.rgba.clone());
+        return (w, h, Cow::Borrowed(&frame.rgba));
     }
     let k = max_edge as f64 / long as f64;
     let nw = ((w as f64 * k).round() as u32).max(1);
@@ -129,7 +137,7 @@ pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
             }
         }
     }
-    (nw, nh, out)
+    (nw, nh, Cow::Owned(out))
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -172,7 +180,7 @@ pub fn process(
         ));
     }
     let redacted = redact(&mut frame, redact_rects);
-    let (w, h, pixels) = downscale(&frame, max_edge);
+    let (w, h, pixels) = downscale_pixels(&frame, max_edge);
     let digest = fnv(&pixels);
     let points_per_pixel = (frame.width as f64 / w as f64) / frame.scale.max(0.01);
     let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
