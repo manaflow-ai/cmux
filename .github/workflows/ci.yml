@@ -310,15 +310,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # pr-red-checks (below) runs on a label event only when the web checks went red here or the status comment's
       # checks line already names a red to recompute: a green call with no red line changed nothing (2026-11-25:
       # ~800 comment jobs an hour, most "own checks green, no red line; action=none"). One GraphQL read; any
@@ -343,16 +337,6 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
-        with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The facts head_tier.py reads about a fixed commit (its runs, check runs, statuses and land status, once settled)
       # are kept per head between jobs: a rerun, the next workflow's `changes` job and the next head of this pull
       # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
@@ -538,12 +522,7 @@ jobs:
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml
-            # A scripts/ci file the change deletes is cmux-infra's (RFD 0284 step 3): the overlay lays its ci-stable copy
-            # back, so it routes nothing here. #80161 deleted 1,700 of them, and walking each as an unowned helper ran
-            # past this job's 5 minutes (313 s, then fail-open).
-            if ! { git diff --no-renames --name-only --diff-filter=d "$BASE_SHA" "$MERGE_SHA" \
-                   && git diff --no-renames --name-only --diff-filter=D "$BASE_SHA" "$MERGE_SHA" -- . ':!scripts/ci/**'; } \
-                   > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
+            if ! git diff --no-renames --name-only "$BASE_SHA" "$MERGE_SHA" > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
               # Absence means unavailable; an existing empty file means a known empty diff.
               rm -f ${RUNNER_TEMP}/cmux-ci-changed-files.txt
               echo "Could not compute PR diff; running all CI areas." >&2
@@ -689,9 +668,6 @@ jobs:
               mkdir -p "$trusted_root"
               trusted_ok=true
               for trusted_path in \
-                scripts/ci/ci_package_closure.py \
-                scripts/ci/ci_process_tree.py \
-                scripts/ci/ci_source_refs.py \
                 scripts/ci/detect_ci_change_areas.py \
                 scripts/ci/select_package_tests.py \
                 scripts/ci/workloads/ci-guard.sh \
@@ -701,11 +677,6 @@ jobs:
                 .github/workflows/ci-macos.yml
               do
                 mkdir -p "$trusted_root/$(dirname "$trusted_path")"
-                # scripts/ci is the laid ci-stable overlay, never the change's (RFD 0284 step 3: no commit carries it).
-                if [[ "$trusted_path" == scripts/ci/* ]]; then
-                  cp "$GITHUB_WORKSPACE/$trusted_path" "$trusted_root/$trusted_path" || { trusted_ok=false; break; }
-                  continue
-                fi
                 if [ -z "$trusted_base" ] || ! git show "$trusted_base:$trusted_path" > "$trusted_root/$trusted_path"; then
                   trusted_ok=false
                   break
@@ -734,6 +705,31 @@ jobs:
                 git show "$trusted_base:scripts/cmux-next/web-bundle-key.py" \
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
+              fi
+              # The router imports its scripts/ci siblings at top level
+              # (ci_process_tree, ci_source_refs, ci_package_closure, and
+              # whatever the base adds next). Copy each sibling module the
+              # copied files import, walking their imports too, so a split of
+              # the router never leaves the trusted copy failing on import.
+              # A name with no scripts/ci file (stdlib) is skipped.
+              if [ "$trusted_ok" = true ]; then
+                trusted_pending=(detect_ci_change_areas select_package_tests)
+                trusted_seen=" detect_ci_change_areas select_package_tests "
+                while [ "${#trusted_pending[@]}" -gt 0 ]; do
+                  trusted_module="${trusted_pending[0]}"
+                  trusted_pending=(${trusted_pending[@]+"${trusted_pending[@]:1}"})
+                  for trusted_sibling in $(sed -nE 's/^(from|import)[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+                    "$trusted_root/scripts/ci/$trusted_module.py" | sort -u); do
+                    case "$trusted_seen" in *" $trusted_sibling "*) continue ;; esac
+                    trusted_seen="$trusted_seen$trusted_sibling "
+                    if git show "$trusted_base:scripts/ci/$trusted_sibling.py" \
+                      > "$trusted_root/scripts/ci/$trusted_sibling.py" 2>/dev/null; then
+                      trusted_pending+=("$trusted_sibling")
+                    else
+                      rm -f "$trusted_root/scripts/ci/$trusted_sibling.py"
+                    fi
+                  done
+                done
               fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2
@@ -1371,14 +1367,9 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1418,14 +1409,9 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1777,16 +1763,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
-        with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -2047,14 +2023,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Write the timing readout
         env:
           GH_TOKEN: ${{ github.token }}
