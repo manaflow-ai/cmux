@@ -24,7 +24,7 @@
 //! really two accounts of one provider does a name carry more: the plan when the plans differ,
 //! else a number in list order. A name the person typed stays.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Connection;
 
@@ -72,10 +72,6 @@ fn absorb(kept: &mut Connection, other: Connection) {
 }
 
 /// `list` (already in the person's order) with one row per account.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "the map stores indices at out.len() and out is only appended, never shortened"
-)]
 pub(super) fn merge(list: Vec<Connection>) -> Vec<Connection> {
     let mut out: Vec<Connection> = Vec::with_capacity(list.len());
     let mut at: HashMap<(String, String), usize> = HashMap::new();
@@ -84,12 +80,11 @@ pub(super) fn merge(list: Vec<Connection>) -> Vec<Connection> {
             out.push(row);
             continue;
         };
-        let Some(&index) = at.get(&key) else {
+        let Some(kept) = at.get(&key).and_then(|&index| out.get_mut(index)) else {
             at.insert(key, out.len());
             out.push(row);
             continue;
         };
-        let kept = &mut out[index];
         if rank(&row) > rank(kept) {
             // The better credential leads the row; it keeps the first one's place.
             let first = std::mem::replace(kept, row);
@@ -129,34 +124,27 @@ fn title(plan: &str) -> String {
 }
 
 /// Names account rows for their provider, telling two accounts of one provider apart.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "row indices come from rows.enumerate and plan indices come from plans.enumerate"
-)]
 fn name(rows: &mut [Connection]) {
-    let mut by_provider: HashMap<&'static str, Vec<usize>> = HashMap::new();
-    for (index, row) in rows.iter().enumerate() {
+    let mut by_provider: HashMap<&'static str, Vec<&mut Connection>> = HashMap::new();
+    for row in rows {
         if row.account.is_none() {
             continue;
         }
         if let Some(brand) = brand(&row.provider, &row.label) {
-            by_provider.entry(brand).or_default().push(index);
+            by_provider.entry(brand).or_default().push(row);
         }
     }
-    for (brand, indexes) in by_provider {
-        if let [only] = indexes.as_slice() {
-            rows[*only].label = brand.to_owned();
-            continue;
-        }
-        let plans: Vec<Option<String>> =
-            indexes.iter().map(|&i| rows[i].plan.clone().filter(|p| !p.is_empty())).collect();
-        let distinct = plans.iter().all(Option::is_some)
-            && plans.iter().enumerate().all(|(i, p)| !plans[..i].contains(p));
-        for (n, &index) in indexes.iter().enumerate() {
-            rows[index].label = match (&plans[n], distinct) {
-                (Some(plan), true) => format!("{brand} {}", title(plan)),
-                _ if n == 0 => brand.to_owned(),
-                _ => format!("{brand} {}", n + 1),
+    for (brand, group) in by_provider {
+        let mut plans = HashSet::new();
+        let distinct = group.len() > 1
+            && group.iter().all(|row| {
+                row.plan.as_deref().is_some_and(|plan| !plan.is_empty() && plans.insert(plan))
+            });
+        for (number, row) in (1..).zip(group) {
+            row.label = match row.plan.as_deref() {
+                Some(plan) if distinct => format!("{brand} {}", title(plan)),
+                _ if number == 1 => brand.to_owned(),
+                _ => format!("{brand} {number}"),
             };
         }
     }
@@ -164,34 +152,18 @@ fn name(rows: &mut [Connection]) {
 
 #[cfg(all(test, acpmux_tests_server))]
 mod tests {
+    use super::super::tests::conn;
     use super::*;
 
     fn row(id: &str, kind: &'static str, provider: &str, account: Option<&str>) -> Connection {
         Connection {
-            id: id.into(),
-            credential_instance: None,
-            key_revision: None,
-            kind,
             provider: provider.into(),
             families: vec![if provider == "anthropic" { "claude" } else { "codex" }.into()],
-            label: id.into(),
-            email: None,
-            plan: None,
-            signed_in: true,
-            sign_in_reason: None,
-            enabled: true,
-            default_for: vec![],
             serves_cloud: false,
             can_serve_cloud: false,
             can_check_access: false,
-            can_replace_key: None,
-            endpoint: None,
-            expires_at: None,
-            endpoint_credentials: None,
-            cloud_families: None,
-            launch_harness: None,
             account: account.map(str::to_owned),
-            merged_ids: vec![],
+            ..conn(id, kind, true, &[])
         }
     }
 
@@ -262,12 +234,15 @@ mod tests {
         assert_eq!(labels(&rows), ["ChatGPT Plus", "ChatGPT Pro"]);
         assert!(rows.iter().all(|c| c.merged_ids.is_empty()));
 
-        // One plan for both: numbered in list order.
-        let rows = merge(vec![
-            labelled(row("a", "chatgpt-plan", "openai", Some(ONE)), "ChatGPT"),
-            labelled(row("b", "chatgpt-plan", "openai", Some(TWO)), "ChatGPT"),
-        ]);
-        assert_eq!(labels(&rows), ["ChatGPT", "ChatGPT 2"]);
+        // Missing or identical plans cannot distinguish accounts. Number them in list order.
+        for plan in [None, Some("plus")] {
+            let mut a = labelled(row("a", "chatgpt-plan", "openai", Some(ONE)), "ChatGPT");
+            let mut b = labelled(row("b", "chatgpt-plan", "openai", Some(TWO)), "ChatGPT");
+            a.plan = plan.map(str::to_owned);
+            b.plan.clone_from(&a.plan);
+            let rows = merge(vec![a, b]);
+            assert_eq!(labels(&rows), ["ChatGPT", "ChatGPT 2"]);
+        }
     }
 
     /// A one-workspace Team: two users of one ChatGPT account id are two accounts.

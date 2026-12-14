@@ -1,6 +1,11 @@
 use super::*;
 
-fn conn(id: &str, kind: &'static str, signed_in: bool, default_for: &[&str]) -> Connection {
+pub(super) fn conn(
+    id: &str,
+    kind: &'static str,
+    signed_in: bool,
+    default_for: &[&str],
+) -> Connection {
     Connection {
         id: id.into(),
         credential_instance: None,
