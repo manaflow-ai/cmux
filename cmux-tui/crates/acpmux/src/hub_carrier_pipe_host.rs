@@ -441,7 +441,11 @@ async fn forward(
         if !entry.file_name().to_string_lossy().starts_with(&prefix) {
             continue;
         }
-        let Ok(mut drainer) = UnixStream::connect(entry.path()).await else {
+        // A draining host whose backlog is full would hold this dial: one that does not
+        // take it in time is passed over like one that refused.
+        let Ok(Ok(mut drainer)) =
+            tokio::time::timeout(HEADER_WAIT, UnixStream::connect(entry.path())).await
+        else {
             continue;
         };
         let asked = async {
