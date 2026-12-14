@@ -1,19 +1,15 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextSidebar
 import Observation
 
-/// The sidebar's profile control (SIDEBAR-FOOTER-AND-SPACE-MENU amendment
-/// 2): the current profile's avatar on the footer's account item
-/// (`SidebarModel.profileAvatar`), and the one profile menu its click opens.
-/// The current profile is the browser profile new tabs of the selected
-/// workspace get (workspace, then space, then Default); real profile
-/// switching and creating are a later lane. Signed in, the control shows the
-/// cmux user instead and the menu says who it is, with Sign Out (#17601).
+/// Footer controls for the workspace's effective browser profile (workspace, room, default).
+/// The signed-in account takes precedence over the browser avatar and supplies Sign Out.
 @MainActor struct SidebarProfileControl {
     let services: AppServices
     /// The sidebar's window: its room (`profileID`, observed) gives the avatar's room default.
@@ -24,10 +20,14 @@ import Observation
         sidebar.profileMenuProvider = { [weak model] in model.map { menu(workspace: $0.activeWorkspaceID?.rawValue) } }
         // The footer's spaces strip marks the spaces other windows show (design/spaces.md "The switcher (PR 3)").
         sidebar.spaceWindowMarks.install(source: services.windows) { [weak state] in state?.id }
-        let control = self; sidebar.bindLive(settings: { [services] in services.settings }, team: { [services] in services.home.contacts().filter { $0.source == .team }.map { ($0.id.rawValue, $0.name) } }, open: { [services] in _ = services.registry.perform("home.messageTo", invocation: ActionInvocation(arguments: ["to": .string($0)])) })
-        // The first value now, so the window's first frame draws the avatar at its size, never the account glyph it
-        // replaced a turn later (the relaunch bench's `SidebarAvatarView shown` in every window). The window's shown
-        // workspace stands in for the sidebar's active one, which the selection pass sets later in this turn.
+        let control = self
+        sidebar.bindLive(settings: { [services] in services.settings }, team: { [services] in
+            services.home.contacts().filter { $0.source == .team }.map { ($0.id.rawValue, $0.name) }
+        }, readStatus: { [services] in
+            guard let summary = try await QuitAgents.warm(services).value?.here().summary else { return nil }
+            return .init(phase: .init(rawValue: summary.sync.rawValue), pendingEdits: summary.pendingEdits, others: summary.others, agents: summary.agents)
+        }, open: { [services] in _ = services.registry.perform("home.messageTo", invocation: ActionInvocation(arguments: ["to": .string($0)])) })
+        // Seed the first frame from the window's workspace before the selection pass runs.
         let first = shown(workspace: model.activeWorkspaceID?.rawValue ?? state?.workspaceID)
         AccountAvatarImages.shared.load(first.picture)
         if model.profileAvatar != first.avatar { model.profileAvatar = first.avatar }
