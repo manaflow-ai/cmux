@@ -45,6 +45,16 @@ public struct NewTerminalFolderPolicy {
         cwd.flatMap { AgentHome.isHomeOrAbove($0) || agentHomes?.contains($0) == true ? nil : $0 }
     }
 
+    /// The folder a New Tab page opened beside a live New Tab page starts with (Cmd-D, Cmd-Shift-D, Cmd-T beside
+    /// it; cmux#82720): the source page's exact folder (`exact`, its ``AgentPaneModel/terminalFolder``), else the
+    /// folder its own context names (`pageCwd`), home included, so both pages name the same project and a
+    /// folderless page gives a folderless one that starts on the same default. Never the window's trail: a
+    /// workspace holding only New Tab pages holds no work, so the trail reached another workspace's folder.
+    /// An agent-home pick (`pickedAgentHome`) gives no folder.
+    public nonisolated static func besidePage(exact: String?, pickedAgentHome: Bool, pageCwd: String?) -> String? {
+        exact ?? (pickedAgentHome ? nil : pageCwd)
+    }
+
     /// The start folder for a terminal opened via a new workspace's first New Tab page handler:
     /// an explicit request folder wins, an explicit agent-home pick returns `nil`, otherwise
     /// `pageCwd` -> `uninherited` -> `inherited` -> `tabCwd`.

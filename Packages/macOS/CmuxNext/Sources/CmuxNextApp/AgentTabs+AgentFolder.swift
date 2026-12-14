@@ -47,6 +47,7 @@ extension AgentTabStore {
         return folder
     }
 
+    func pageFolder(of tab: TabModel) -> String?? { let s = tabKey(of: tab); return newTabPages[s].map { NewTerminalFolderPolicy.besidePage(exact: terminalFolder(of: s.key, machine: s.machine), pickedAgentHome: views[s]?.model.pickedAgentHome == true, pageCwd: views[s]?.model.newTab?.cwd ?? $0.page.cwd) } } // a page beside New Tab page `tab` starts here (NewTerminalFolderPolicy.besidePage); .none: no New Tab page
     /// Whether the user explicitly picked an agent-home folder on tab `key`.
     func pickedAgentHome(of key: String, machine: String? = nil) -> Bool { views[resolvedKey(tabKey(key, machine: machine))]?.model.pickedAgentHome == true }
 
