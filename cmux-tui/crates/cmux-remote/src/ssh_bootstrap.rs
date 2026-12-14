@@ -868,39 +868,49 @@ enum UploadChunk {
 
 type UploadChunks = mpsc::Receiver<std::io::Result<UploadChunk>>;
 
-/// Compresses `source` on a blocking thread into bounded chunks. Dropping the
-/// receiver stops the compressor at its next chunk.
+/// Compresses source in bounded chunks on the blocking pool. Wait for output
+/// capacity asynchronously so slow uploads cannot occupy blocking workers.
 fn compress_upload(source: &Path) -> UploadChunks {
     let (sender, receiver) = mpsc::channel(4);
     let source = source.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    tokio::spawn(async move {
         use std::io::Read;
 
-        let file = match std::fs::File::open(&source) {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = sender.blocking_send(Err(error));
+        let mut encoder = match tokio::task::spawn_blocking(move || {
+            std::fs::File::open(source).map(|file| {
+                GzEncoder::new(std::io::BufReader::new(file), Compression::default())
+            })
+        })
+        .await
+        {
+            Ok(Ok(encoder)) => encoder,
+            Ok(Err(error)) => {
+                let _ = sender.send(Err(error)).await;
                 return;
             }
+            Err(_) => return,
         };
-        let mut encoder = GzEncoder::new(std::io::BufReader::new(file), Compression::default());
-        loop {
-            if sender.is_closed() {
+        while let Ok(permit) = sender.reserve().await {
+            // Reserve before computing: each upload keeps at most four
+            // queued or in-progress output chunks.
+            let Ok((next_encoder, result, chunk)) = tokio::task::spawn_blocking(move || {
+                let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
+                let result = (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk);
+                (encoder, result, chunk)
+            })
+            .await
+            else {
                 return;
-            }
-            let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
-            match (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk) {
+            };
+            encoder = next_encoder;
+            match result {
                 Ok(0) => {
-                    let _ = sender.blocking_send(Ok(UploadChunk::Finished));
+                    permit.send(Ok(UploadChunk::Finished));
                     return;
                 }
-                Ok(_) => {
-                    if sender.blocking_send(Ok(UploadChunk::Bytes(chunk))).is_err() {
-                        return;
-                    }
-                }
+                Ok(_) => permit.send(Ok(UploadChunk::Bytes(chunk))),
                 Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
+                    permit.send(Err(error));
                     return;
                 }
             }
@@ -1601,6 +1611,69 @@ mod tests {
             .unwrap();
         assert!(status.success());
         assert!(!sent, "an abandoned producer cannot complete an upload");
+    }
+
+    #[test]
+    fn compression_backpressure_leaves_blocking_pool_available() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("binary");
+        // A deterministic, poorly compressible fixture that exceeds the
+        // four-chunk queue. Repeated text would fit in one compressed chunk.
+        let mut bytes = vec![0_u8; 8 * UPLOAD_CHUNK_BYTES];
+        let mut state = 0x0123_4567_89ab_cdef_u64;
+        for chunk in bytes.chunks_exact_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        std::fs::write(&source, &bytes).unwrap();
+
+        runtime.block_on(async {
+            let mut chunks = compress_upload(&source);
+            let filled = tokio::time::timeout(Duration::from_secs(10), async {
+                while chunks.len() < 4 && !chunks.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(filled.is_ok() && chunks.len() == 4, "fixture must fill the queue");
+            // Leave the upload unconsumed. An unrelated blocking operation
+            // must finish even though the compressor has more bytes to produce.
+            let other = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| 42),
+            )
+            .await;
+            assert!(matches!(other, Ok(Ok(42))), "compression occupied the only blocking worker");
+
+            // After backpressure clears, the same compressor must resume
+            // and deliver a complete gzip stream, byte for byte.
+            let compressed = tokio::time::timeout(Duration::from_secs(10), async {
+                let mut output = Vec::new();
+                while let Some(chunk) = chunks.recv().await {
+                    match chunk.unwrap() {
+                        UploadChunk::Bytes(bytes) => output.extend(bytes),
+                        UploadChunk::Finished => return output,
+                    }
+                }
+                panic!("compressor stopped without completing");
+            })
+            .await
+            .unwrap();
+            let mut decoded = Vec::new();
+            std::io::Read::read_to_end(
+                &mut flate2::read::GzDecoder::new(compressed.as_slice()),
+                &mut decoded,
+            )
+            .unwrap();
+            assert_eq!(decoded, bytes);
+        });
     }
 
     /// A first connect uploads tens of megabytes over the user's own link, so
