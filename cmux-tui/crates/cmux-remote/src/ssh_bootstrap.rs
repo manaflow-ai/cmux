@@ -1564,6 +1564,29 @@ mod tests {
         assert_eq!(fs::read(installed).unwrap(), b"exact unpublished build");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn compressed_upload_requires_producer_completion() {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (sender, chunks) = mpsc::channel(1);
+        // The local compressor stopped without completing its stream.
+        drop(sender);
+
+        let sent = write_upload(Some((child.stdin.take(), chunks))).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        assert!(!sent, "an abandoned producer cannot complete an upload");
+    }
+
     /// A first connect uploads tens of megabytes over the user's own link, so
     /// the payload must travel compressed when the remote can decompress it,
     /// and the install must not spend a round trip per shell step.
