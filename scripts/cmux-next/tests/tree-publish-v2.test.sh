@@ -133,18 +133,21 @@ STUB
 chmod +x "$TMP/bin/curl"
 
 # The workflow runs the publish step once for the v2 key and, when the legacy key differs, once more for it
-# (b82d8b48: "Publish the v2-legacy tree" reuses the step with TREE_KEY_VERSION=v2-legacy).
-publish_both() {
-  TREE_KEY="$v2" TREE_KEY_VERSION=v2 bash "$TMP/publish.sh" || return
-  if [[ -n "$legacy" && "$legacy" != "$v2" ]]; then
-    TREE_KEY="$legacy" TREE_KEY_VERSION=v2-legacy bash "$TMP/publish.sh" || return
-  fi
-}
+# (b82d8b48: "Publish the v2-legacy tree" reuses the step with TREE_KEY_VERSION=v2-legacy). A script, not a function,
+# so the calls below can run it under `env`.
+cat > "$TMP/publish-both.sh" <<SH
+#!/usr/bin/env bash
+TREE_KEY="$v2" TREE_KEY_VERSION=v2 bash "$TMP/publish.sh" || exit
+if [[ -n "$legacy" && "$legacy" != "$v2" ]]; then
+  TREE_KEY="$legacy" TREE_KEY_VERSION=v2-legacy bash "$TMP/publish.sh" || exit
+fi
+SH
+chmod +x "$TMP/publish-both.sh"
 
 status=0
 out=$(cd "$src" && env PATH="$TMP/bin:$PATH" GITHUB_SHA="$run_sha" GITHUB_RUN_ID=1 \
   GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_REF=refs/heads/feat-cmux-next R2_ENDPOINT=https://r2.test \
-  publish_both 2>&1) || status=$?
+  bash "$TMP/publish-both.sh" 2>&1) || status=$?
 [[ "$status" == 0 ]] || fail "the publication failed (exit $status):" "$out"
 for n in "${names[@]}"; do
   [[ "$(cat "$cdn/tree/$v2/$n")" == "other build $n" ]] || fail "v2 $n is not the other commit's build it was started with"
@@ -167,7 +170,7 @@ done
 cp "$src"/assets/run/* "$cdn/$run_sha/"
 out=$(cd "$src" && rm -rf assets/tree tree && mkdir -p assets/tree && cp "$src"/assets/run/* assets/tree/ && env PATH="$TMP/bin:$PATH" GITHUB_SHA="$run_sha" GITHUB_RUN_ID=2 \
   GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_REF=refs/heads/feat-cmux-next R2_ENDPOINT=https://r2.test \
-  publish_both 2>&1) || fail "the second publication failed:" "$out"
+  bash "$TMP/publish-both.sh" 2>&1) || fail "the second publication failed:" "$out"
 
 # The Windows build is optional: a run that built none (no cmux-tui-windows/<sha>/)
 # publishes the macOS and Linux tree without Windows objects.
@@ -177,7 +180,7 @@ printf '{"key": "%s", "commit": "%s"}\n' "$v2" "$other" > "$cdn/tree/$v2/source.
 for n in "${windows_names[@]}"; do rm -f "$src/assets/run/$n"; done
 out=$(cd "$src" && rm -rf assets/tree tree && mkdir -p assets/tree && cp assets/run/* assets/tree/ && env PATH="$TMP/bin:$PATH" GITHUB_SHA="$run_sha" GITHUB_RUN_ID=3 \
   GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_REF=refs/heads/feat-cmux-next R2_ENDPOINT=https://r2.test \
-  publish_both 2>&1) || fail "a run without a Windows build failed:" "$out"
+  bash "$TMP/publish-both.sh" 2>&1) || fail "a run without a Windows build failed:" "$out"
 for key in "$v2" "$legacy"; do
   [[ -f "$cdn/tree/$key/completion.json" ]] || fail "$key: no completion.json without Windows"
   [[ ! -e "$cdn/tree/$key/completion-windows.json" ]] || fail "$key: completion-windows.json without a Windows build"
@@ -195,7 +198,7 @@ rm -rf "$cdn/tree" "$cdn/windows"
 publish_pass() { # <pass> <run id>
   (cd "$src" && rm -rf assets/tree tree && mkdir -p assets/tree && cp assets/run/* assets/tree/ && env PATH="$TMP/bin:$PATH" GITHUB_SHA="$run_sha" GITHUB_RUN_ID="$2" \
     GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_REF=refs/heads/feat-cmux-next R2_ENDPOINT=https://r2.test \
-    CMUX_TUI_PUBLISH_PASS="$1" publish_both 2>&1)
+    CMUX_TUI_PUBLISH_PASS="$1" bash "$TMP/publish-both.sh" 2>&1)
 }
 out=$(publish_pass unix 4) || fail "the first pass failed:" "$out"
 for key in "$v2" "$legacy"; do
