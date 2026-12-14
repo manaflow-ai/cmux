@@ -43,6 +43,8 @@ KEYWISE_DRIVERS = {
     "cmux-cargo-lock-v1": "scripts/merge-cargo-lock.py",
     # The Mac-only exports (settings schema, docs/mdm): a three-way merge, never one side.
     "cmux-export-v1": "scripts/merge-insertions.py",
+    # Workflows: the generated ci-infra-overlay `if` set aside (scripts/merge-workflow-overlay-if.py, cmux#81295).
+    "cmux-overlay-if-v1": "scripts/merge-workflow-overlay-if.py",
     # Generated files: three-way when clean, else this branch's copy for the rebuild (never `true`).
     "cmux-generated-v1": "scripts/merge-insertions.py",
 }

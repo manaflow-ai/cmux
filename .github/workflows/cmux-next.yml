@@ -1800,6 +1800,12 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      # The guard tests from the same ci-stable commit as the scripts/ci they test (RFD 0284, as cmux-next-guards.yml).
+      - name: Lay ci-stable tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       # Why: note-133
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh

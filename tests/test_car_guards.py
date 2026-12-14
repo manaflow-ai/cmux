@@ -77,10 +77,11 @@ def repo(tmp: str, files: dict[str, str]) -> Path:
 
 
 def plan(root: Path, *files: str, env: dict | None = None) -> dict:
-    out = subprocess.run([sys.executable, "-I", str(root / "scripts/ci/focused_tests.py"), "--root", str(root),
-                          "--files", *files], check=True, capture_output=True, text=True,
-                         env={**os.environ, **(env or {})}).stdout
-    return json.loads(out)
+    proc = subprocess.run([sys.executable, "-I", str(root / "scripts/ci/focused_tests.py"), "--root", str(root),
+                           "--files", *files], capture_output=True, text=True, env={**os.environ, **(env or {})})
+    # The map's own error, not a bare CalledProcessError (cmux-next checks, Companion workflows, 2026-12-14).
+    assert proc.returncode == 0, f"focused_tests.py exited {proc.returncode}:\n{proc.stderr[-4000:]}"
+    return json.loads(proc.stdout)
 
 
 SWIFT_TREE = {
@@ -260,6 +261,8 @@ class CarGuards(unittest.TestCase):
                                    "--where", "linux", "--base", base, "--head", "HEAD", "--car", "pr-1",
                                    "--receipt", str(receipt)], capture_output=True, text=True, timeout=120)
             self.assertEqual(git(root, "worktree", "list").count("\n"), 0, "the base worktree is removed")
+            # car_guards.py's own error when it wrote no receipt, not a bare FileNotFoundError.
+            self.assertTrue(receipt.exists(), f"no receipt; exit {proc.returncode}:\n{proc.stderr[-4000:]}")
             return proc.returncode, json.loads(receipt.read_text())
 
     @staticmethod
