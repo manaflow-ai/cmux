@@ -114,8 +114,7 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
     sink.set_replay_until(end);
     sink.prologue(100, b"pro\x1b[c\r\n");
     sink.data(100, historical);
-    // Live output arriving right behind the replay in the same read must
-    // still be answered.
+    // Live output queued right behind the replay must still be answered.
     sink.data(end, b"\x1b[c");
 
     let mut parser = local_output::LocalOutput::new(
@@ -126,9 +125,16 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
         None,
         Some(sink.clone()),
     );
-    parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
-    let pending = parser.take_pending();
-    parser.publisher().publish(&surface, pending);
+    let mut publish_read = || {
+        let count = parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
+        let pending = parser.take_pending();
+        parser.publisher().publish(&surface, pending);
+        count
+    };
+    assert!(publish_read() > 0);
+    assert_eq!(sink.confirmed(), end);
+    assert!(writer.0.lock().unwrap().is_empty());
+    assert_eq!(publish_read(), 3);
 
     let written = writer.0.lock().unwrap().clone();
     assert_eq!(

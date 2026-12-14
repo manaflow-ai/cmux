@@ -34,10 +34,8 @@ struct SinkState {
     /// Exclusive holder offset up to which numbered bytes are historical
     /// replay produced before this daemon attached (`HolderService::reattach`).
     replay_until: u64,
-    /// How many leading bytes of `in_flight` are historical replay (unnumbered
-    /// bytes like a reopen seed or holder prologue, plus numbered bytes
-    /// strictly below `replay_until`).
-    in_flight_replay: usize,
+    /// A read contains either replay or live output, never both.
+    in_flight_replay: bool,
     /// Offset after the newest byte received (the holder's numbering).
     received: u64,
     /// Offset after the last holder byte the parser finished parsing: the
@@ -172,7 +170,7 @@ impl SinkState {
     /// and move the confirmed offset past its last holder byte.
     fn confirm(&mut self) {
         let mut left = std::mem::take(&mut self.in_flight);
-        self.in_flight_replay = 0;
+        self.in_flight_replay = false;
         self.bytes.drain(..left.min(self.bytes.len()));
         while left > 0 {
             let Some(run) = self.runs.front_mut() else { break };
@@ -238,9 +236,12 @@ impl SinkState {
     /// How many leading bytes of `self.bytes` are historical replay:
     /// unnumbered runs (a reopen seed, a holder prologue, a gap CAN) plus
     /// numbered ring bytes strictly below `self.replay_until`.
-    fn leading_replay_bytes(&self) -> usize {
+    fn leading_replay_bytes(&self, limit: usize) -> usize {
         let mut total = 0usize;
         for run in &self.runs {
+            if total >= limit {
+                break;
+            }
             match run.offset {
                 None => total += run.len,
                 Some(start) if start < self.replay_until => {
@@ -382,8 +383,8 @@ impl HolderSink {
         state.replay_until = state.replay_until.max(end);
     }
 
-    /// How many leading bytes of the in-flight read are historical replay.
-    pub(crate) fn in_flight_replay(&self) -> usize {
+    /// Whether the in-flight read contains historical replay.
+    pub(crate) fn in_flight_replay(&self) -> bool {
         self.state.lock().recover_poison().in_flight_replay
     }
 
@@ -520,10 +521,15 @@ impl HolderSink {
         }
         // Taken, not parsed: the bytes stay queued (and in `pending`) until
         // the reader confirms them.
+        // A hand-off snapshots the screen and the unconfirmed bytes together.
+        // Stop at the replay boundary so each read has one terminal lock,
+        // journal reservation and confirmation, even with live bytes queued.
+        let replay = state.leading_replay_bytes(buf.len());
+        let limit = if replay == 0 { buf.len() } else { replay.min(buf.len()) };
         let (head, tail) = state.bytes.as_slices();
         let mut n = 0;
         for part in [head, tail] {
-            let Some(room) = buf.get_mut(n..) else { break };
+            let Some(room) = buf.get_mut(n..limit) else { break };
             let take = room.len().min(part.len());
             if let (Some(to), Some(from)) = (room.get_mut(..take), part.get(..take)) {
                 to.copy_from_slice(from);
@@ -531,7 +537,7 @@ impl HolderSink {
             n += take;
         }
         state.in_flight = n;
-        state.in_flight_replay = state.leading_replay_bytes().min(n);
+        state.in_flight_replay = replay > 0;
         let unnumbered: usize =
             state.runs.iter().take_while(|run| run.offset.is_none()).map(|run| run.len).sum();
         (n, unnumbered.min(n))
