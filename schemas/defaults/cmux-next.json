@@ -1167,7 +1167,7 @@
     "setting.sidebar.workspaceRow.terminal.tabCount": null,
     "setting.sidebar.workspaceRow.terminal.working": null,
     "setting.sidebar.workspaceRow.working": true,
-    "setting.sidebar.workspacesAsTabs": false,
+    "setting.sidebar.workspacesAsTabs": true,
     "setting.ssh.linkAllowedHosts": [],
     "setting.status.inferCommandBusy": false,
     "setting.status.inferCommandBusyAfter": 3,

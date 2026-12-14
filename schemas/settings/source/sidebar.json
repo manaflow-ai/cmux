@@ -642,7 +642,7 @@
             "text": "Each workspace is one line in the sidebar, which stays a list (not a tab strip), and Cmd-Shift-[ and ] switch workspaces as they switch tabs."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "sidebar",
             "compact",
