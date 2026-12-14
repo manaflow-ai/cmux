@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.chiefDock" : {
+      "comment" : "Settings > Advanced > Experiments row title: the Chief Dock and its card actions.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief Dock"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

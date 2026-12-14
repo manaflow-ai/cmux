@@ -557,14 +557,14 @@
         },
         {
           "key": "experiments.chiefDock",
-          "note": "Chief Dock prototype: Quick Composer cards show their move-to-tab and collapse actions while the pointer hovers a card, while keyboard focus and an open card menu keep the actions available. Off by default; off keeps the current card action visibility.",
+          "note": "Chief Dock prototype: Quick Composer cards show their move-to-tab and collapse actions while the pointer hovers a card, while keyboard focus and an open card menu keep the actions available. Off by default; off keeps the Chief Dock unavailable.",
           "title": {
             "key": "settings.experiments.chiefDock",
-            "text": "Chief Dock Hover Actions"
+            "text": "Chief Dock"
           },
           "help": {
             "key": "settings.experiments.chiefDock.help",
-            "text": "Show Quick Composer card actions while the pointer hovers a card."
+            "text": "Show the Chief Dock, including card actions on hover, keyboard focus, and open menus."
           },
           "kind": "toggle",
           "default": false,

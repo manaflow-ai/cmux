@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.chiefDock.help" : {
+      "comment" : "Settings > Advanced > Experiments row help: what the Chief Dock switch turns on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the Chief Dock, including card actions on hover, keyboard focus, and open menus."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

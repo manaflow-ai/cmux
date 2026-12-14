@@ -3,6 +3,8 @@
 // stop; every control says what it does; Escape folds it; the badge counts every chat that
 // waits, not only the four it draws.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -120,6 +122,22 @@ test("a remote session card puts the session name before its secondary machine",
 });
 
 const label = (button: Element) => button.getAttribute("aria-label");
+
+const chiefDockCss = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
+
+test("card actions stay hidden until hover, focus, or an open card menu", () => {
+  expect(chiefDockCss).toMatch(/\.acpmux-chief-card-actions\{[^}]*opacity:0;pointer-events:none;/);
+  for (const selector of [
+    ".acpmux-chief-card:hover .acpmux-chief-card-actions",
+    ".acpmux-chief-card:focus-within .acpmux-chief-card-actions",
+    ".acpmux-chief-card:has([data-popup-open]) .acpmux-chief-card-actions",
+    ".acpmux-chief-card:hover .acpmux-chief-card-dismiss",
+    ".acpmux-chief-card:focus-within .acpmux-chief-card-dismiss",
+    ".acpmux-chief-card:has([data-popup-open]) .acpmux-chief-card-dismiss",
+  ]) {
+    expect(chiefDockCss).toContain(selector);
+  }
+});
 
 test("folded, the cards behind the rail take no Tab stop", async () => {
   const dock = await render([chat("a", { indicator: "working" }), chat("b"), chat("c")]);
