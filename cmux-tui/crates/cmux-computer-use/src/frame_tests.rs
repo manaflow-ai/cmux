@@ -47,3 +47,32 @@ fn rejects_short_buffers() {
     f.rgba.truncate(10);
     assert!(process(f, &[], 100, None, false).is_err());
 }
+
+#[test]
+fn redaction_precedes_resampling_digest_and_encoding() {
+    let origin = Point { x: -40.0, y: 20.0 };
+    let rects = [Rect { x: -39.0, y: 21.0, width: 4.0, height: 3.0 }];
+    let fixture = |value: u8| {
+        let mut f = frame(12, 8, 1.5);
+        f.origin = origin;
+        for y in 2..6 {
+            for x in 2..7 {
+                let i = (y * 12 + x) * 4;
+                f.rgba[i..i + 3].fill(value);
+            }
+        }
+        f
+    };
+
+    for max_edge in [5, 12, 100] {
+        let a = process(fixture(17), &rects, max_edge, None, false).unwrap();
+        let b = process(fixture(231), &rects, max_edge, None, false).unwrap();
+        assert_eq!(a.redacted, 1);
+        assert_eq!(a.geometry, b.geometry);
+        assert_eq!(a.digest, b.digest);
+        assert_eq!(a.png_base64, b.png_base64);
+        let c = process(fixture(91), &rects, max_edge, Some(a.digest), false).unwrap();
+        assert!(c.unchanged);
+        assert!(c.png_base64.is_none());
+    }
+}
