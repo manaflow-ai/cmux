@@ -300,7 +300,7 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(!session2.holdsResources)
     }
 
-    @Test func cancelDuringAudioStartStopsCaptureSoMicNeverLeaks() async throws {
+    @Test @MainActor func cancelDuringAudioStartStopsCaptureSoMicNeverLeaks() async throws {
         let capture = SuspendingStartCapture()
         let transcriber = CloudDictationTranscriber(
             credential: CloudDictationCredential(provider: .openAI, apiKey: "sk-reentrant-test-123456789"),
@@ -310,8 +310,8 @@ nonisolated struct CloudDictationTranscriberTests {
                 return (Data(#"{"text":""}"#.utf8), try Self.httpResponse(url: url, status: 200))
             }
         )
-        let startTask = Task {
-            try await transcriber.transcribe(locale: Locale(identifier: "en_US"))
+        let startTask = Task<Void, any Error> {
+            _ = try await transcriber.transcribe(locale: Locale(identifier: "en_US"))
         }
         try await waitUntil { await capture.startEntered }
         await transcriber.cancelTranscribing()
@@ -396,7 +396,7 @@ nonisolated struct CloudDictationTranscriberTests {
         #expect(!session.holdsResources)
     }
 
-    private func waitUntil(_ condition: () async -> Bool) async throws {
+    @MainActor private func waitUntil(_ condition: () async -> Bool) async throws {
         for _ in 0..<300 {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
