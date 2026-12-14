@@ -89,12 +89,13 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
               const after = this.scrollTop;
               if (Math.abs(after - before) > 8)
                 w.__w.push([
+                  (window as unknown as { __r?: string }).__r,
                   Math.round(performance.now()),
                   Math.round(before),
                   Math.round(after),
                   new Error()
                     .stack!.split("\n")
-                    .slice(3, 4)
+                    .slice(2, 4)
                     .map((l) => l.trim().replace(/\(.*\/src\//, "("))
                     .join(" | "),
                 ]);
