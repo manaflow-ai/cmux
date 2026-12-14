@@ -17,8 +17,10 @@
 //! - `workspaces`: the change set of the reply's `workspaces`
 //!   (`cmux_layout_reducer::personal_rows`). It is left out when the change is not one of their
 //!   order alone: a session, profile, pin, group, terminal or browser profile record changed, or a
-//!   workspace row that stays changed its group or theme. The client reads `list-personal` then,
-//!   as it did.
+//!   workspace row that stays changed its group or theme. It is also left out when the client's
+//!   rows are not numbered by their place (`index` 0, 1, 2, ...) before and after: a remote device
+//!   that may not see an incognito workspace gets the rows after it with the places they have on
+//!   the Mac, and a change set says no `index`. The client reads `list-personal` then, as it did.
 //!
 //! Nothing here trusts a commit path to say what it wrote: the change set is the difference
 //! between the reply this subscription was last told and the one `list-personal` answers this
@@ -42,6 +44,9 @@ pub(crate) const PERSONAL_DELTAS_CAPABILITY: &str = "personal-deltas-v1";
 struct View {
     revision: u64,
     workspaces: Vec<Value>,
+    /// Each row's `index` is its place in `workspaces`: what a client that applies a change set
+    /// numbers them (`personal_rows::apply`).
+    numbered_by_place: bool,
     rest: Value,
 }
 
@@ -52,7 +57,10 @@ impl View {
         let parts = reply.as_object_mut()?;
         let revision = parts.remove("personal_revision")?.as_u64()?;
         let Value::Array(workspaces) = parts.remove("workspaces")? else { return None };
-        Some(Self { revision, workspaces, rest: reply })
+        let numbered_by_place = workspaces.iter().enumerate().all(|(place, row)| {
+            row.get("index").and_then(Value::as_u64) == u64::try_from(place).ok()
+        });
+        Some(Self { revision, workspaces, numbered_by_place, rest: reply })
     }
 }
 
@@ -79,7 +87,9 @@ impl Follower {
         };
         let previous = self.held.as_ref().map(|held| held.revision);
         let changes = match &self.held {
-            Some(held) if held.rest == now.rest => {
+            Some(held)
+                if held.rest == now.rest && held.numbered_by_place && now.numbered_by_place =>
+            {
                 personal_rows::changes(&held.workspaces, &now.workspaces)
             }
             _ => None,

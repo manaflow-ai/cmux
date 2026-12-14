@@ -439,9 +439,10 @@ what it answered when this subscription was last told.
 `workspaces` is left out when the change is not one of the workspace rows'
 order alone (a session, profile, pin, group, terminal or browser profile record
 changed, or a workspace row that stays changed its group or theme), and both
-fields when the daemon could not read the state it last told. A remote
-device's change set leaves out the rows of a workspace it may not see, as its
-`list-personal` does.
+fields when the daemon could not read the state it last told. A remote device
+is told nothing of a workspace it may not see, as its `list-personal` tells it
+nothing; while its rows are not numbered by their place for that reason (a
+hidden workspace comes before them), `workspaces` is left out too.
 
 ```text
 object{event:"personal-changed",personal_revision:uint64,previous_revision?:uint64,workspaces?:object{removed:[object{session_id:string,workspace_key:string}],placed:[object{after:object{session_id:string,workspace_key:string}|null,row:object}],count:uint64,order:string}}

@@ -202,7 +202,9 @@ fn adds_a_move_and_a_close_chain_by_revision_and_end_at_a_fresh_read() {
     assert_eq!(moved["ok"], true, "{moved}");
     step(&mux, &mut phone, "chain-marker-3");
 
-    let closed = actor.command(&mux, json!({"cmd": "close-workspace", "workspace": third}));
+    // (The third is the first row now; a workspace is closed by its key.)
+    let key = phone.held["workspaces"][0]["workspace_key"].clone();
+    let closed = actor.command(&mux, json!({"cmd": "close-workspace", "key": key}));
     assert_eq!(closed["ok"], true, "{closed}");
     step(&mux, &mut phone, "chain-marker-4");
 
@@ -284,8 +286,10 @@ fn a_change_of_another_table_carries_no_change_set() {
     mux.shutdown();
 }
 
-/// A remote device's change sets leave out an incognito workspace, as its `list-personal` does:
-/// what it holds is what its own read answers, and no event names anything hidden.
+/// A remote device is told nothing of an incognito workspace, as its `list-personal` tells it
+/// nothing: no event names anything hidden, and what it holds is what its own read answers. Its
+/// rows after the hidden one keep the places they have on the Mac (`index` 1, 2 with no 0), which
+/// a change set cannot say: those events carry none, and the phone reads the reply.
 #[test]
 fn a_remote_devices_change_set_leaves_out_an_incognito_workspace() {
     let mux = test_mux();
@@ -308,6 +312,16 @@ fn a_remote_devices_change_set_leaves_out_an_incognito_workspace() {
     let (held, fresh) = phone.held_and_fresh(&mux);
     assert_eq!(held, fresh, "the phone's rows are not what its own read answers: {events:?}");
     assert!(!held.to_string().contains(&private), "{held}");
+    let places: Vec<u64> = fresh["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["index"].as_u64().unwrap())
+        .collect();
+    if places.iter().copied().ne(0..places.len() as u64) {
+        assert_eq!(phone.applied, 0, "a change set was applied to rows not numbered by place");
+        assert!(phone.whole_reads >= 1);
+    }
     mux.shutdown();
 }
 
@@ -338,8 +352,6 @@ fn a_burst_of_adds_costs_a_following_phone_the_added_rows_not_the_whole_replies(
         before.take(&mux, &events);
     }
 
-    let (held, fresh) = phone.held_and_fresh(&mux);
-    assert_eq!(held, fresh, "the rows held are not the Mac's after the burst");
     let now = &phone.line.traffic;
     let was = &before.line.traffic;
     let events = now.wire("event:personal-changed");
@@ -397,6 +409,9 @@ fn a_burst_of_adds_costs_a_following_phone_the_added_rows_not_the_whole_replies(
         "the events ({events} bytes) are not a fifth of the whole replies ({} bytes)",
         was.wire("list-personal")
     );
+    // Last, so the read it takes is not counted above.
+    let (held, fresh) = phone.held_and_fresh(&mux);
+    assert_eq!(held, fresh, "the rows held are not the Mac's after the burst");
     mux.shutdown();
 }
 
