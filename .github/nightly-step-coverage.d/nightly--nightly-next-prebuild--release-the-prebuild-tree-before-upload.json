@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Release the prebuild tree before upload",
+  "plumbing": true,
+  "note": "Releases the producer's build tree lease after packing and seeding. tests/test_nightly_direct_lan_seed_order.py checks ordering and lease ownership."
+}

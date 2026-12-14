@@ -139,7 +139,7 @@ fn run(fake: &Fake, options: &Options) -> (Result<Minted, Failure>, Vec<String>)
     let mut notices = Vec::new();
     let env = fake.env();
     let result = execute(options, &env, Some("devbox"), Duration::from_millis(1), &mut |line| {
-        notices.push(line.to_owned())
+        notices.push(line.to_owned());
     });
     (result, notices)
 }
