@@ -130,9 +130,23 @@ public struct WorkspaceHostLabel: Hashable, Sendable {
                 adjacent = title.index(after: index)
                 guard adjacent != title.endIndex else { return false }
             }
-            let next = title[adjacent]
-            return next == ":" || next.isHexDigit
+            if title[adjacent] == ":" { return true }
+            // Inspect the whole component, not just the first character:
+            // "build:" is title punctuation even though it ends in a hex digit.
+            let component = beforeMatch
+                ? String(title[...adjacent].reversed().prefix(16).prefix(while: isHostCharacter).reversed())
+                : String(title[adjacent...].prefix(16).prefix(while: isHostCharacter))
+            if !component.isEmpty && component.count <= 4 && component.allSatisfy(\.isHexDigit) {
+                return true
+            }
+            // An IPv4 tail is also a possible IPv6 address continuation.
+            let octets = component.split(separator: ".", omittingEmptySubsequences: false)
+            return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
         }
-        return character.isLetter || character.isNumber || character == "-" || character == "_" || character == "."
+        return isHostCharacter(character)
+    }
+
+    private static func isHostCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "-" || character == "_" || character == "."
     }
 }
