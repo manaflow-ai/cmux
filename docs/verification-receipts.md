@@ -253,6 +253,29 @@ record all of these). The comparison is descriptive evidence, with no
 statistical significance, verification or merge authority. Keep the sample
 counts and ranges alongside any reported improvement.
 
+### Find the largest observed preflight bottlenecks
+
+```sh
+python3 scripts/compare-preflight-receipts.py --profile /tmp/preflight-runs/*.json
+```
+
+Profile mode ranks the six stages by accumulated wall time across all supplied
+receipts and separately for each recorded outcome. Each stage reports its
+median, share of accounted stage time, and an illustrative saving if its
+duration were halved. First-check and actionable-feedback medians include
+their observed sample counts. Zero accounted time produces null shares.
+
+Unlike the controlled comparison, profiling accepts mixed workloads, source
+revisions and machines to describe the supplied population. The observed
+sample mix determines the ranking. Accumulated run time may overlap across
+agents; it is neither calendar time nor CPU time. The hypothetical saving
+is not a forecast. Small rounding differences between total run and summed
+stage durations remain visible in separate fields.
+
+Invalid receipts fail the command with their input index; none are silently
+dropped. Supply each actual run once (duplicate resolved paths are rejected).
+Profile output is advisory evidence only.
+
 ## Existing CI result import
 
 The original narrow docs-auth recipe adapter remains available for compatibility:
