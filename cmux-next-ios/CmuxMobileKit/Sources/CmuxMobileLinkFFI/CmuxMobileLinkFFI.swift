@@ -2204,11 +2204,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func warmMedia() 
     
     /**
-     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
-     */
-    func repairNotes()  -> RepairNotes?
-    
-    /**
      * Open the `acpmux` channel with `args_json` as two connections behind one handle: the
      * shared one now, and a second for the chats on screen, opened in the background on the
      * `chat` lane. `second_on_main`: keep the second connection when the link has no `chat`
@@ -2747,17 +2742,6 @@ open func warmMedia()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
-}
-    
-    /**
-     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
-     */
-open func repairNotes() -> RepairNotes?  {
-    return try!  FfiConverterOptionTypeRepairNotes.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_repair_notes(
-            self.uniffiCloneHandle(),$0
-    )
-})
 }
     
     /**
@@ -11032,9 +11016,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_warm_media() != 33318) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_repair_notes() != 17885) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_acpmux_split() != 6069) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11075,9 +11056,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserstream_stats() != 19072) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_repairnotes_next() != 33909) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_body_on_body_lane() != 44402) {
