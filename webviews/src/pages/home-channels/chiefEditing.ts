@@ -198,7 +198,7 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
       // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
       // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
       // person has shows, as in the model picker (#79893).
-      if (!isPickerHarness(entry)) return false;
+      if (!isPickerHarness(entry, id)) return false;
       if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) return false;
       if (entry.family === "chief") return false;
       if (entry.pickable === false) return false;
