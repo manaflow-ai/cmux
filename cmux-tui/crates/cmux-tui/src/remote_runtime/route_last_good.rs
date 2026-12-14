@@ -160,7 +160,7 @@ impl LastGoodRoute {
             }
         });
         let broken = cmux_braid_path::LastGood::new(STALE_AFTER);
-        let writer = path.clone().map(|path| {
+        let writer = path.map(|path| {
             let (daemon, network) = (daemon.clone(), network.clone());
             acpmux::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
                 write_ops(&path, &daemon, network.as_deref(), ops);
@@ -320,10 +320,10 @@ fn apply(entry: &mut Entry, network: Option<&str>, change: Change) {
             entry.latest = Some(route);
         }
         Change::Failed(hash) => {
-            if let Some(network) = network {
-                if entry.networks.get(network).is_some_and(|route| route.route == hash) {
-                    entry.networks.remove(network);
-                }
+            if let Some(network) = network
+                && entry.networks.get(network).is_some_and(|route| route.route == hash)
+            {
+                entry.networks.remove(network);
             }
             if entry.latest.as_ref().is_some_and(|route| route.route == hash) {
                 entry.latest = None;
