@@ -122,6 +122,48 @@ class AdapterTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "schema"):
                 a.assess(value)
 
+    def test_observe_hashes_binary_diff_without_buffering_it_in_check_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "binary"
+            target.write_bytes(b"\0" + bytes(range(256)) * 1024)
+            for argv in (["init", "-q"], ["add", "."],
+                         ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                          "commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", tmp, *argv], check=True, capture_output=True)
+            target.write_bytes(b"\0" + bytes(reversed(range(256))) * 1024)
+            command = ["git", "-C", tmp, "diff", "HEAD", "--binary"]
+            expected = a.digest(subprocess.check_output(command))
+            with patch.object(a.subprocess, "check_output", wraps=subprocess.check_output) as buffered:
+                result = a.observe(repo)
+            self.assertEqual(result["tracked_diff_sha256"], expected)
+            self.assertFalse(result["clean"])
+            self.assertNotIn(command, [call.args[0] for call in buffered.call_args_list])
+            revisions = [call.args[0] for call in buffered.call_args_list if "rev-parse" in call.args[0]]
+            self.assertEqual(len(revisions), 1)
+            self.assertEqual(result["commit"], subprocess.check_output(
+                ["git", "-C", tmp, "rev-parse", "HEAD"], text=True).strip())
+            self.assertEqual(result["tree"], subprocess.check_output(
+                ["git", "-C", tmp, "rev-parse", "HEAD^{tree}"], text=True).strip())
+
+    def test_observe_rejects_partial_diff_from_failed_git_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit",
+                            "--allow-empty", "-qm", "fixture"], check=True)
+            original = subprocess.Popen
+
+            def fail_diff(argv, *args, **kwargs):
+                if "diff" in argv and "--binary" in argv:
+                    argv = ["python3", "-c", "print('partial diff'); raise SystemExit(2)"]
+                return original(argv, *args, **kwargs)
+
+            with patch.object(a.subprocess, "Popen", side_effect=fail_diff):
+                result = a.observe(repo)
+            self.assertEqual(result, {"commit": None, "tree": None, "clean": None})
+
     def test_git_startup_failure_is_unknown_source(self):
         with patch.object(a.subprocess, "check_output", side_effect=FileNotFoundError("git")):
             self.assertEqual(a.observe(Path(".")), {"commit": None, "tree": None, "clean": None})
