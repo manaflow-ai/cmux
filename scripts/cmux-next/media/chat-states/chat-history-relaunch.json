@@ -1,0 +1,52 @@
+{
+ "title": "A chat with 40 turns of history, opened, then quit and reopened (release acpmux: no hold; the video shows the in-between)",
+ "history": {
+  "turns": 40
+ },
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Open the saved chat in a tab",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "agent.openSessionTab",
+     "focus": true,
+     "args": {
+      "session": "{history}"
+     }
+    }
+   },
+   "wait": 0.3,
+   "shot": {
+    "name": "opening"
+   }
+  },
+  {
+   "title": "Loaded",
+   "wait": 4,
+   "shot": {
+    "name": "loaded"
+   }
+  },
+  {
+   "title": "Quit and reopen: the reopened chat early",
+   "relaunch": true,
+   "wait": 0.3,
+   "shot": {
+    "name": "reopened-early"
+   }
+  },
+  {
+   "title": "Reopened, loaded",
+   "wait": 4,
+   "shot": {
+    "name": "reopened-loaded"
+   }
+  }
+ ]
+}

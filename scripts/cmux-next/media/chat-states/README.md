@@ -14,5 +14,12 @@ again (the reopened chat before it loads) and let in. `composer-motion.json`:
 the loaded chat's composer gains and loses lines and an attachment, recorded
 frame by frame. Each run writes `shots/` and `capture.mov` or `frames/`.
 
+Two run with the app's own release acpmux (no `--acpmux`, no hold):
+`chat-history-relaunch.json` opens the 40-turn chat, quits and reopens it, and
+`chat-history-grown.json` grows the saved chat to 80 turns while the app is
+closed (`grow`), so the reopened app shows its saved copy at 40 turns before the
+live chat at 80. Chats open with `agent.openSessionTab`: a session link
+(`link.open`) asks the person first, and synthetic input may only cancel that.
+
 These are not in `tours/`: the media job runs those with the app's release
 acpmux, which has no hold.

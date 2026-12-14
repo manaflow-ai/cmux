@@ -10,13 +10,16 @@
    "shot": false
   },
   {
-   "title": "Open the saved chat while its history is held: loading",
+   "title": "Open the saved chat in a tab",
    "hold": true,
    "rpc": {
     "method": "action.run",
     "params": {
-     "action": "link.open",
-     "url": "{history_link}"
+     "action": "agent.openSessionTab",
+     "focus": true,
+     "args": {
+      "session": "{history}"
+     }
     }
    },
    "wait": 2,

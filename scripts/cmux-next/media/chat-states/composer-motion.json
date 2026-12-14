@@ -10,12 +10,15 @@
    "shot": false
   },
   {
-   "title": "Open the saved chat: loaded",
+   "title": "Open the saved chat in a tab",
    "rpc": {
     "method": "action.run",
     "params": {
-     "action": "link.open",
-     "url": "{history_link}"
+     "action": "agent.openSessionTab",
+     "focus": true,
+     "args": {
+      "session": "{history}"
+     }
     }
    },
    "wait": 4,

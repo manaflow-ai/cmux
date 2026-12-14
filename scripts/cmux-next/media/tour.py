@@ -61,6 +61,9 @@ and optionally:
               history not yet arrived), set before the step's relaunch, `cmux` and `rpc`; the step's
               shot waits until an attach is held. false: let them load (the loaded state). Needs a
               debug acpmux (`--acpmux`): release builds have no hold (ACPMUX_TEST_HOLD_ATTACH)
+    grow      on a `relaunch` step of a tour with `history`: while the app is closed, the saved chat
+              is rewritten with this many turns, so the reopened app's saved copy shows the old
+              length and its live page the new one (a chat that grew since the copy was saved)
     collect   a file name (`sidebar-order.png`) for an image the step's `rpc`
               writes itself, as debug.palette.capture does for the palette panel
               the window shot leaves out: `{collect}` in the rpc's params is its
@@ -71,7 +74,8 @@ and optionally:
 before the app opens (webviews/scripts/agent-pane/chat-load/fixture.ts: {"turns": N, "noise":
 K, "harness": name}), so a tour shows a chat with N turns, loading and loaded, the same on
 every run and on base and head. `{history}` in a step's `cmux` words or `rpc` params is the
-chat's session id, `{history_link}` this build's link to it (`link.open`). With `--acpmux BIN`
+chat's session id (`agent.openSessionTab` opens it in a tab), `{history_link}` this build's
+link to it (a `link.open` of it asks the person first; synthetic input cannot answer). With `--acpmux BIN`
 the app runs that acpmux (a `cargo build -p acpmux` debug binary, CMUX_NEXT_ACPMUX_BIN; DEBUG
 apps only), which `hold` needs. The tours in chat-states/ use them; they need that binary, so
 they are not in tours/, which the media job runs with a release acpmux.
@@ -130,7 +134,7 @@ except ImportError:  # a copy of this script outside scripts/: the same helper (
 
 MAX_SECONDS = 300
 
-STEP_KEYS = {"title", "relaunch", "hold", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
+STEP_KEYS = {"title", "relaunch", "hold", "grow", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
              "collect",
              # Read by `cmux-ci capture` only (whats-new-clips.py CAPTURE_ONLY_STEP_KEYS): where a clip's
              # steps are and where its video starts. A tour run takes them and does nothing with them.
@@ -352,6 +356,10 @@ def load_tour(path: Path) -> dict[str, Any]:
                 and all(isinstance(shot.get(key, False), bool) for key in ("with_popups", "dismiss"))):
             raise TourError(f"{where}: `shot` is true, false or a capture shot object "
                             "{\"name\": lowercase-slug, \"with_popups\": bool, \"dismiss\": bool}")
+        if "grow" in step and (type(step["grow"]) is not int or not 1 <= step["grow"] <= HISTORY_MAX_TURNS
+                               or not step.get("relaunch") or data.get("history") is None):
+            raise TourError(f"{where}: `grow` is the saved chat's new turn count (1 to {HISTORY_MAX_TURNS}), "
+                            "on a `relaunch` step of a tour with `history`")
         if "hold" in step and not isinstance(step["hold"], bool):
             raise TourError(f"{where}: `hold` must be true (attaches wait) or false (they load)")
         if "optional" in step and (not isinstance(step["optional"], str) or not step["optional"].strip()):
@@ -843,6 +851,7 @@ class App:
         # The acpmux the app runs and the home it was seeded in (`history`), so cleanup ends that daemon.
         self.acpmux_bin: Path | None = None
         self.acpmux_env: dict[str, str] = {}
+        self.history: dict[str, Any] = {}
 
     def hold_attach(self, on: bool) -> None:
         """`hold: true` makes every chat attach wait; false lets them load."""
@@ -933,8 +942,10 @@ class App:
         self.clear_state()
         self.start()
 
-    def relaunch(self) -> None:
-        """Quit the app alone and open it again: its daemon and state stay, as a person's quit and reopen."""
+    def relaunch(self, grow: int | None = None) -> None:
+        """Quit the app alone and open it again: its daemon and state stay, as a person's quit and reopen.
+        `grow`: while the app is closed, the saved chat is rewritten with that many turns (its daemon ended
+        first, so the reopened app's copy shows the old length and its live page the new one)."""
         pid = self.pid()
         if isinstance(pid, int):
             self.session.run(["kill", str(pid)])
@@ -948,6 +959,12 @@ class App:
             except subprocess.TimeoutExpired:
                 pass
         self.identity = {}
+        if grow is not None:
+            held = self.hold_path is not None and self.hold_path.exists()
+            self.stop_acpmux()
+            seed_history(self.session, Path(self.acpmux_env["ACPMUX_HOME"]), {**self.history, "turns": grow})
+            if held:
+                self.hold_attach(True)
         self.start()
 
     def start(self) -> None:
@@ -1308,7 +1325,7 @@ def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: 
     if step.get("relaunch") and result["status"] == "ok":
         result["command"] = "relaunch"
         try:
-            app.relaunch()
+            app.relaunch(step.get("grow"))
             if screen.pid is not None:
                 screen.pid = app.pid()
         except TourError as problem:
@@ -1493,6 +1510,7 @@ def run_tour(app_path: Path, tour: dict[str, Any], out: Path, session: Session, 
     app = App(app_path, session, workdir, fresh_state=fresh_state, settings=tour.get("settings"),
               launch_env=launch_env, launch_args=tour.get("launch_args"))
     app.hold_path, app.acpmux_bin, app.acpmux_env = hold_path, acpmux, acpmux_env
+    app.history = tour.get("history") or {}
     screen = Screen(session, session.shareable(workdir / "raw"), app)
     recorder = Recorder(screen, frames)
     video = WindowVideo(session, None, session.shareable(directory), screen.scratch, menus=bool(tour.get("menus")))
