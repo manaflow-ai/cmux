@@ -25,7 +25,13 @@ fn kinds(hub: &Hub, id: &str) -> Vec<String> {
 }
 
 /// Waits (up to 20 s) until `pred` holds.
-async fn until(hub: &Hub, id: &str, what: &str, pred: impl Fn() -> bool) {
+async fn until(
+    hub: &Hub,
+    id: &str,
+    what: &str,
+    trace: Option<&std::path::Path>,
+    pred: impl Fn() -> bool,
+) {
     for _ in 0..400 {
         if pred() {
             return;
@@ -38,6 +44,7 @@ async fn until(hub: &Hub, id: &str, what: &str, pred: impl Fn() -> bool) {
         records(hub, id, "turn_error"),
         records(hub, id, "turn_result"),
         hub.session_summary(&hub.resolve(id).unwrap()),
+        trace.and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default(),
     );
 }
 
@@ -97,7 +104,7 @@ async fn a_codex_turn_whose_app_server_is_terminated_goes_on_by_itself() {
     assert_eq!(unsafe { libc::kill(first[0], libc::SIGTERM) }, 0);
 
     // Nobody sends anything: the chat goes on by itself, on a new app-server.
-    until(&hub, &id, "the cut turn's continuation ran", || {
+    until(&hub, &id, "the cut turn's continuation ran", None, || {
         records(&hub, &id, "turn_result").len() == 2
     })
     .await;
@@ -135,10 +142,12 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
     std::fs::create_dir_all(&scratch).unwrap();
     let active_turns = scratch.join("active-turns");
     let interrupts = scratch.join("interrupts");
+    let trace = scratch.join("trace");
     let (hub, mut c, root) = codex_hub_env(&[
         ("FAKE_CODEX_APPROVALS", "1"),
         ("FAKE_CODEX_ACTIVE_TURNS", active_turns.to_str().unwrap()),
         ("FAKE_CODEX_INTERRUPTS", interrupts.to_str().unwrap()),
+        ("FAKE_CODEX_TRACE", trace.to_str().unwrap()),
         ("FAKE_CODEX_STUCK_EXIT", "1"),
     ])
     .await;
@@ -149,7 +158,7 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
     for (prompt_id, expected_results) in [("p-stuck-1", 2), ("p-stuck-2", 4)] {
         c.send(method::SESSION_PROMPT, prompt(&id, "codex-stuck-turn", Some(prompt_id))).await;
         active_turn_was_recorded(&active_turns).await;
-        until(&hub, &id, "the stuck turn was reconciled and retried", || {
+        until(&hub, &id, "the stuck turn was reconciled and retried", Some(&trace), || {
             records(&hub, &id, "turn_result").len() == expected_results
         })
         .await;

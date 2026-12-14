@@ -220,7 +220,17 @@ def background_turn(thread, turn, cwd, text):
 out_lock = threading.Lock()
 
 
+def trace(kind, **fields):
+    path = os.environ.get("FAKE_CODEX_TRACE")
+    if not path:
+        return
+    with out_lock:
+        with open(path, "a") as f:
+            f.write(json.dumps({"kind": kind, **fields}, sort_keys=True) + "\n")
+
+
 def reply(message):
+    trace("response", message=message)
     delay = float(os.environ.get("FAKE_DELAY", "0"))
     if delay:
         time.sleep(delay)
@@ -249,6 +259,7 @@ for line in sys.stdin:
     if "id" not in message or mode == "hang":
         continue
     method, rid = message.get("method"), message["id"]
+    trace("request", id=rid, method=method, params=message.get("params"))
     # FAKE_CODEX_APPROVALS: the answer to a "perm-probe" approval ends that turn.
     if APPROVALS and method is None and rid in asked:
         thread, turn = asked.pop(rid)
@@ -325,6 +336,7 @@ for line in sys.stdin:
             with open(os.environ["FAKE_CODEX_PROMPTS"], "a") as f:
                 f.write(json.dumps(text) + "\n")
         if thread in active_turns:
+            trace("busy", thread=thread, requestedTurn=turn, activeTurn=active_turns.get(thread))
             reply({"id": rid, "error": {"code": -32603,
                                          "message": "a turn is already running in this session"}})
             continue
@@ -386,6 +398,7 @@ for line in sys.stdin:
         params = message.get("params", {})
         thread, turn = params.get("threadId"), params.get("turnId")
         active = active_turns.get(thread)
+        trace("interrupt", thread=thread, requestedTurn=turn, activeTurn=active)
         record_interrupt(thread, turn, active)
         completion = os.environ.get("FAKE_CODEX_INTERRUPT_COMPLETION", "matching")
         reply({"id": rid, "result": {}})
@@ -400,6 +413,7 @@ for line in sys.stdin:
         if active == turn:
             active_turns.pop(thread, None)
             save_active_turns()
+            trace("interrupt_cleared", thread=thread, turn=turn, activeTurns=active_turns)
             reply({"method": "turn/completed", "params": {
                 "threadId": thread,
                 "turn": {"id": turn, "status": "interrupted", "items": []},
