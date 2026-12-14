@@ -246,6 +246,21 @@ def judge_drop(drop: dict) -> dict:
         result["drop_ms_send"] = round(max(0.0, shown - float(drop["up_send_s"])) * 1000, 2)
     final = maps[-1]
     result["panes_after"] = len(final)
+    # Geometry change proves motion onset, not that a split or join happened.
+    # The benchmark splits a tab out of a multi-tab pane, then joins a
+    # single-tab pane back. The initial and final pane sets must therefore
+    # differ by exactly one identity in the requested direction.
+    before = set(maps[pre])
+    after = set(final)
+    if drop.get("gesture") == "tab" and drop.get("what") in ("split", "join"):
+        if drop["what"] == "split":
+            matches = before < after and len(after) == len(before) + 1
+        else:
+            matches = after < before and len(before) == len(after) + 1
+        result["topology_matches"] = matches
+        if not matches:
+            result["landed"] = False
+            result["note"] = "final pane topology does not match the requested " + drop["what"]
     last_change = max((i for i in range(commit, len(samples)) if i == commit or changed(i, i - 1)), default=commit)
     result["settle_ms"] = round((at[last_change] - up) * 1000, 1)
 
