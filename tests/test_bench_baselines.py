@@ -213,6 +213,29 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("unreachable", res.stderr)
 
+    def test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner(self):
+        """cmux#81588: a TOML-only change was red at 0.39-0.50 s against a 0.22 s nightly baseline while the base
+        measured 0.33-0.54 s on one fleet host. Over the nightly baseline, the bench runs at --base-ref on the same
+        runner: as slow as base is a notice and exits 0; more than 15% slower than base stays red."""
+        self.record("1.0,1.0,1.0")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        # Head repeats come first, then the base's.
+        slow_runner = self.cli(*args, values="1.5,1.5,1.5,1.45,1.5,1.55", stdin="fake/x.py\n")
+        self.assertEqual(slow_runner.returncode, 0, slow_runner.stdout + slow_runner.stderr)
+        self.assertIn("over-nightly-base-too", slow_runner.stdout)
+        self.assertIn("this runner is slow, not the change", slow_runner.stderr)
+        slow_change = self.cli(*args, values="1.5,1.5,1.5,1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(slow_change.returncode, 1, slow_change.stdout + slow_change.stderr)
+        self.assertIn("regressed", slow_change.stdout)
+        # Without --base-ref, over the nightly baseline is red as before.
+        bare = self.cli(*args[:-2], values="1.5,1.5,1.5", stdin="fake/x.py\n")
+        self.assertEqual(bare.returncode, 1, bare.stdout + bare.stderr)
+        # Inside the baseline, no base is checked out.
+        fast = self.cli(*args, values="1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+        self.assertNotIn("compare with HEAD on this runner", fast.stderr)
+
     def test_other_machine_class_compares_with_base_on_this_runner(self):
         """cmux#65157: a baseline from another CPU in the same pool is never the yardstick. A pull request on a
         machine class the nightly did not record finds no baseline, runs the bench at --base-ref on its own runner
@@ -414,6 +437,80 @@ class MacFleetDetached(unittest.TestCase):
             self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
             self.assertIn("--detach", calls)
             self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
+
+
+class BaseWorktreeTests(unittest.TestCase):
+    """cmux#79375: JS/TS benches run `cd webviews && bun ...` in a sparse HEAD^1 worktree that lacked node_modules."""
+
+    def _load_cli(self):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+
+        loader = SourceFileLoader("cmux_bench_cli", str(CLI))
+        mod = module_from_spec(spec_from_loader("cmux_bench_cli", loader))
+        loader.exec_module(mod)
+        return mod
+
+    def test_base_dirs_includes_cd_target_and_base_worktree_links_node_modules(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            (repo / "webviews" / "bench").mkdir(parents=True)
+            (repo / "scripts").mkdir()
+            (repo / "docs").mkdir()
+            (repo / "webviews" / "bench" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "scripts" / "s.txt").write_text("s\n", encoding="utf-8")
+            (repo / "docs" / "d.txt").write_text("d\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+            # Untracked node_modules in main checkout (not committed).
+            nm = repo / "webviews" / "node_modules" / "pkg"
+            nm.mkdir(parents=True)
+            sentinel = nm / "index.js"
+            sentinel.write_text("module.exports = 42;\n", encoding="utf-8")
+
+            plan = {"areas": [{"paths": ["Packages/Foo.swift"], "run": ["cd webviews && bun bench/a.ts"]}]}
+            with unittest.mock.patch.object(rel, "ROOT", repo):
+                dirs = cli._base_dirs(plan)
+                self.assertIn("webviews", dirs)
+                tmp, why = cli._base_worktree("HEAD", dirs)
+                self.assertIsNotNone(tmp, why)
+                try:
+                    linked = Path(tmp) / "webviews" / "node_modules"
+                    self.assertTrue(linked.is_symlink())
+                    self.assertEqual((linked / "pkg" / "index.js").read_text(encoding="utf-8"), "module.exports = 42;\n")
+                finally:
+                    subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+                # Removing the sparse worktree must leave the main checkout's node_modules intact.
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "module.exports = 42;\n")
+
+    def test_report_runs_surfaces_base_detail_when_base_run_failed(self):
+        import contextlib
+        import io
+
+        cli = self._load_cli()
+        out, err = io.StringIO(), io.StringIO()
+        results = [{
+            "cmd": "cd webviews && bun bench/x.ts",
+            "areas": ["New Tab (web)"],
+            "status": rel.REGRESSED,
+            "seconds": 47.0,
+            "budget_s": None,
+            "baseline_s": 39.9,
+            "baseline_area": "New Tab (web)",
+            "verdict": bl.REGRESSED,
+            "repeats_s": [50.0, 46.0, 47.0],
+            "detail": "",
+            "base_detail": "base run error missing module",
+        }]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli._report_runs(results, markdown=True, as_json=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("base run error missing module", out.getvalue())
+        self.assertIn("base run error missing module", err.getvalue())
 
 
 if __name__ == "__main__":

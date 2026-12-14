@@ -1112,7 +1112,7 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
 /// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
 /// stamped it (its daemon key, and its host when the stamp names one), the shape
 /// `transfer_hub {resolve}` answers.
-fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
+pub(crate) fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
     let mut machine = serde_json::json!({"daemonId": key});
     if let Some(host) = host.filter(|h| !h.is_empty()) {
         machine["host"] = serde_json::Value::String(host.to_owned());
@@ -1630,7 +1630,7 @@ pub(crate) fn acceptance(accepted: &serde_json::Value) -> String {
     let flag = |k: &str| accepted.get(k) == Some(&serde_json::Value::Bool(true));
     let state = accepted.get("state").and_then(serde_json::Value::as_str);
     let mut kind = if flag(crate::rpc::HELD_IN_INBOX) {
-        "inbox, held: the idle chat does not wake for it".to_owned()
+        HELD_DETAIL.to_owned()
     } else if flag("inbox") {
         "inbox".to_owned()
     } else if let Some(hold) = ["surgeHeld", "sessionHeld", "held"].into_iter().find(|k| flag(k)) {
@@ -1650,6 +1650,12 @@ pub(crate) fn acceptance(accepted: &serde_json::Value) -> String {
     }
     kind
 }
+
+/// The ack detail [`acceptance`] gives a prompt an idle receiver's inbox took without waking it.
+/// The sender's daemon reads it back from the hub's receipt (`mesh_send.rs` `status_of`) as
+/// `heldInInbox`, so `acpmux send --status` of a hub-relayed send says it sits unread instead of
+/// "delivered".
+pub(crate) const HELD_DETAIL: &str = "inbox, held: the idle chat does not wake for it";
 
 /// How many leases a relayed prompt whose attempt failed for a reason that may pass (a timeout,
 /// a busy agent, a session made again) is tried on before the relay refuses it with that reason.

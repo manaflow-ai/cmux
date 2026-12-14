@@ -150,14 +150,14 @@ cd -- "$d" && pwd -P"#;
 /// chat's folder; exit 4 when the repository is not at the commit after it.
 const UPDATE_BUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2
 case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
+case "$branch" in -*) exit 2;; esac
 top=$(git -C "$d" rev-parse --show-toplevel) || exit 1
 b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git -C "$top" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$top" symbolic-ref HEAD "refs/heads/$branch" || exit 1
-git -C "$top" reset -q --hard || exit 1
+if [ -n "$branch" ]; then git -C "$top" symbolic-ref HEAD "refs/heads/$branch" && git -C "$top" reset -q --hard || exit 1
+else git -C "$top" fetch -q "$b" HEAD && git -C "$top" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 [ "$(git -C "$top" rev-parse HEAD)" = "$at" ] || exit 4
 cd -- "$d" && pwd -P"#;
 

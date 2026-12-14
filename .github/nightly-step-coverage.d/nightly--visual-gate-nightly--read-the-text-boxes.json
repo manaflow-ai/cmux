@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Read the text boxes",
+  "nightly_only": "runs macOS Vision OCR on the captured stills; the overlap check is tested on fixtures in tests/test_cmux_next_visual_gate.py"
+}

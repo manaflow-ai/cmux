@@ -698,11 +698,26 @@ class SwiftPullTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             web = FakeWorker(Path(tmp))
             web.swift_on, web.swift_peer = False, w.PULL
-            started = time.monotonic()
-            receipt = web.look(request())
-            self.assertLess(time.monotonic() - started, 5)
+            # Pin startup before the patched clock so the no-peer case is past the grace period.
+            web.pulls.started_at = 0.0
+            with mock.patch.object(w.time, "monotonic", return_value=w.PULL_STALE_S + 1):
+                started = time.monotonic()
+                receipt = web.look(request())
+                self.assertLess(time.monotonic() - started, 5)
             self.assertIsNone(receipt["posted_at"])
             self.assertIn("no display Mac has pulled a Swift job", receipt["error"])
+
+    def test_a_never_polled_mac_is_fresh_only_during_startup_grace(self):
+        with mock.patch.object(w.time, "monotonic", return_value=5.0):
+            pulls = w.SwiftPulls()
+        with mock.patch.object(w.time, "monotonic", return_value=94.0):
+            self.assertTrue(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "did not answer in 0 s"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
+        with mock.patch.object(w.time, "monotonic", return_value=95.1):
+            self.assertFalse(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "no display Mac has pulled a Swift job"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
 
     def test_a_result_is_taken_only_for_a_job_still_waiting(self):
         pulls = w.SwiftPulls()
@@ -1902,6 +1917,18 @@ class ErrorNoteTests(unittest.TestCase):
             [row] = json.loads(worker.receipts_path.read_text())["receipts"]
             self.assertIsNotNone(row["error_posted_at"])
 
+    def test_a_long_pusher_error_keeps_the_trailing_stderr_in_the_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stderr_tail = "galleryHost.ts:143:26 at hostStylesheets at touchedEntries Bun v1.4.4"
+            why = f"touched.ts exited 1: {'module detail ' * 80}{stderr_tail}"
+            worker = self.worker(tmp, why)
+            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
+            [sent] = list((Path(tmp) / "outbox").iterdir())
+            notice = sent.read_text()
+            self.assertLessEqual(len(receipt["error"]), 500)
+            self.assertIn("touched.ts exited 1", notice)
+            self.assertIn(stderr_tail, notice)
+
     def test_a_workers_own_failure_is_not_posted(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = self.worker(tmp, "gallery:dev did not answer in 90 s")
@@ -1931,6 +1958,15 @@ class StringsTests(unittest.TestCase):
                 if argv[0] == "git":
                     return real(argv, *a, **k)
                 calls.append(argv[1])
+                if argv[1] in ("install", w.STRINGS_GENERATOR):
+                    for path in w.GALLERY_GENERATED_ARTIFACTS:
+                        output = tree / path
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_text("generated\n")
+                if argv[1] in ("install", w.GITHUB_REFS_GENERATOR):
+                    output = tree / w.GITHUB_REFS_ARTIFACT
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_text("generated\n")
                 return ""
 
             w.run = fake_run
@@ -1945,7 +1981,57 @@ class StringsTests(unittest.TestCase):
                 self.assertFalse(g.install())  # a new catalog, same lockfile: gen-strings only
             finally:
                 w.run = real
-            self.assertEqual(calls, ["install", w.STRINGS_GENERATOR])
+            self.assertEqual(calls, ["install", w.GITHUB_REFS_GENERATOR, w.GITHUB_REFS_GENERATOR,
+                                     w.STRINGS_GENERATOR, w.GITHUB_REFS_GENERATOR])
+
+
+class RolldownThreadTests(unittest.TestCase):
+    """2026-12-13: rolldown's one-thread-per-core in each bundle.mjs and vite filled the unit's 600-task cap on a
+    128-core host and every web look failed in touched.ts's hostStylesheets."""
+
+    def cgroup(self, tmp: Path, caps: dict[str, str]) -> tuple[str, str]:
+        root = tmp / "cg"
+        unit = "user.slice/user-1000.slice/app.slice/ui-preview-web.service"
+        for rel, value in caps.items():
+            (root / rel).mkdir(parents=True, exist_ok=True)
+            (root / rel / "pids.max").write_text(value + "\n")
+        (root / unit).mkdir(parents=True, exist_ok=True)
+        proc = tmp / "cgroup"
+        proc.write_text(f"0::/{unit}\n")
+        return str(proc), str(root)
+
+    def test_the_cap_is_the_smallest_on_the_path_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc, root = self.cgroup(Path(d), {"user.slice/user-1000.slice": "4000",
+                                               "user.slice/user-1000.slice/app.slice/ui-preview-web.service": "600",
+                                               "user.slice": "max"})
+            self.assertEqual(w.cgroup_pids_max(proc, root), 600)
+            proc, root = self.cgroup(Path(d) / "none", {"user.slice": "max"})
+            self.assertIsNone(w.cgroup_pids_max(proc, root))
+        self.assertIsNone(w.cgroup_pids_max("/nonexistent/cgroup", "/nonexistent"))
+
+    def test_a_600_task_unit_on_128_cores_keeps_rolldown_well_under_its_cap(self):
+        n = w.rolldown_threads(128, 600)
+        # eight rolldown processes at once, plus their own JS threads, fit the cap
+        self.assertLessEqual(8 * (n + 12), 600)
+        self.assertGreaterEqual(n, 2)
+        self.assertEqual(w.rolldown_threads(4, 600), 4)  # never more than the cores
+        self.assertIsNone(w.rolldown_threads(128, None))  # no cap: rolldown's own default
+
+    def test_every_command_bounds_rolldown_for_its_children_and_a_set_value_wins(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            for key in w.ROLLDOWN_THREAD_ENV:
+                os.environ.pop(key, None)
+            with mock.patch.object(w, "cgroup_pids_max", return_value=600), \
+                    mock.patch.object(w.os, "cpu_count", return_value=128), \
+                    mock.patch.object(w, "command_warm", return_value=0) as warm:
+                self.assertEqual(w.main(["warm", "--state", "/nonexistent"]), 0)
+            warm.assert_called_once()
+            for key in w.ROLLDOWN_THREAD_ENV:
+                self.assertEqual(os.environ.get(key), str(w.rolldown_threads(128, 600)))
+            os.environ["ROLLDOWN_WORKER_THREADS"] = "3"
+            w.bound_rolldown_threads(cpus=128, pids_max=600)
+            self.assertEqual(os.environ["ROLLDOWN_WORKER_THREADS"], "3")
 
 
 if __name__ == "__main__":

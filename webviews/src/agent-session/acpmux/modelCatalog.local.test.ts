@@ -341,6 +341,28 @@ test("saved endpoints retain their own models beside the base harness", async ()
   ]);
 });
 
+test("an older feed keeps every bundled CLI installable without inventing models", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
+  const { harnessRows } = await import("./harnesses/harnessRows");
+  const older = structuredClone(BUNDLED_MODEL_CATALOG);
+  older.harnesses = older.harnesses.filter(({ id }) => !["kiro", "pi", "openclaw", "deepseek"].includes(id));
+  const picker = buildPickerCatalog({ catalog: readModelCatalog(older)!, acpmux: [] });
+  const rows = harnessRows(picker, [], {});
+  for (const harness of BUNDLED_MODEL_CATALOG.harnesses) {
+    const row = rows.find((candidate) => candidate.harness === harness.id)!;
+    expect(row.status).toBe("notInstalled");
+    if (harness.id === "vercel-ai-gateway") {
+      expect(row.install).toBeUndefined();
+      expect(row.docsUrl).toBeTruthy();
+    } else {
+      expect({ id: harness.id, install: !!row.install }).toEqual({ id: harness.id, install: true });
+    }
+  }
+  for (const id of ["kiro", "pi", "openclaw", "deepseek"]) {
+    expect(picker.harnesses.find((entry) => entry.id === id)?.models).toEqual([]);
+  }
+});
+
 test("Grok, Copilot and OpenRouter have picker models without a local installation", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
   const older = structuredClone(BUNDLED_MODEL_CATALOG);
@@ -385,6 +407,17 @@ test("Codex release additions stay disabled until the running provider reports t
   expect(picker(preview, model)?.unavailable).toBeUndefined();
   expect(picker({ id: model })).toMatchObject({ id: model });
   expect(picker({ id: model })?.unavailable).toBeUndefined();
+
+  // A greyed-out unavailable release preview must not fold the user's working model into "More models".
+  const { olderInMenu } = await import("./relevantModels");
+  const working = { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", family: "Astra" };
+  const greyedOut = {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    family: "Astra",
+    unavailable: "Included in Codex 0.177.3. Update Codex to check availability for this account.",
+  };
+  expect(olderInMenu([working, greyedOut]).has(working)).toBe(false);
 });
 
 // Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,
@@ -460,4 +493,94 @@ test("Kiro appears in the model picker with its mark, install guidance, and prob
     acpmuxHarness: "kiro",
   });
   expect(kiroInstalled.models.map(({ id }) => id)).toEqual(["auto", "claude-sonnet-4.5"]);
+});
+
+test("OpenCode aliases keep provider-qualified models and their own reasoning choices", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["github-copilot", "openrouter"]) {
+    const model = id + "/vendor/a";
+    const models = [
+      { id: model, name: "A", efforts: ["low", "high"] },
+      { id: "opencode/b", name: "B" },
+    ];
+    const picker = (own: typeof models) =>
+      buildPickerCatalog({
+        catalog: BUNDLED_MODEL_CATALOG,
+        acpmux: [
+          { id: "opencode", name: "OpenCode", models, topModels: models.map((m) => m.id) },
+          { id, name: id, models: own, topModels: own.length ? own.map((m) => m.id) : undefined },
+        ],
+      }).harnesses.find((h) => h.id === id)!.models;
+    expect(picker([]).map((m) => m.id)).toEqual([model]);
+    expect(picker(models).map((m) => m.id)).toEqual([model]);
+    expect(picker(models)[0]?.efforts).toEqual(["low", "high"]);
+    expect(picker([{ id: id + "/limited", name: "limited" }]).map((m) => m.id)).toEqual([id + "/limited"]);
+  }
+});
+
+test("a fresh provider menu replaces stale ids and preserves per-model reasoning", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["openrouter", "github-copilot"]) {
+    const old = id + "/removed",
+      current = id + "/active",
+      other = id + "/other";
+    const result = buildPickerCatalog({
+      catalog: BUNDLED_MODEL_CATALOG,
+      acpmux: [{ id, name: id, models: [{ id: old }, { id: other, efforts: ["low"] }], topModels: [old, other] }],
+      session: {
+        harness: id,
+        model: current,
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            currentValue: current,
+            options: [current, other, "opencode/free"].map((value) => ({ value })),
+          },
+          { id: "effort", category: "thought_level", currentValue: "high", options: [{ value: "high" }] },
+        ],
+      },
+    }).harnesses.find((h) => h.id === id)!;
+    expect(result.models.map((m) => m.id).sort()).toEqual([current, other]);
+    expect(result.models.find((m) => m.id === current)?.efforts).toEqual(["high"]);
+    expect(result.models.find((m) => m.id === other)?.efforts).toEqual(["low"]);
+  }
+});
+
+test("Grok keeps each live model's own reasoning levels on its bundled identity", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [{
+    id: "grok", name: "Grok", models: [
+      { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
+      { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+    ],
+  }] });
+  const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
+  expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual(["low", "high"]);
+  expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["medium"]);
+});
+
+test("a completed Grok model reply supersedes a checking placeholder from the parallel harness read", () => {
+  const catalog = mergeModelCatalog(
+    { harnesses: [{ id: "grok", probeChecking: true, models: [{ id: "default" }] }] },
+    { harnesses: [{ harness: "grok", models: [{ id: "grok-4.7", efforts: ["high"] }] }] },
+  );
+  expect(catalog[0]?.models).toMatchObject([{ id: "grok-4.7", efforts: ["high"] }]);
+  expect(catalog[0]?.checking).toBeUndefined();
+});
+
+test("the live Grok reasoning option applies to the selected model only", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const picker = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [{ id: "grok", name: "Grok", models: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }] }],
+    session: { harness: "grok", model: "grok-4.7", configOptions: [
+      { id: "reasoning", currentValue: "high", options: [
+        { value: "low", name: "Low" }, { value: "high", name: "High" },
+      ] },
+    ] },
+  });
+  const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
+  expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["low", "high"]);
+  expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual([]);
 });

@@ -12,7 +12,8 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
 import { chatFolderPath } from "./home-path.ts";
-import { projectFolder, projectionChanged, projectionPark, projectionUnpark, showAgain, unprojectAll } from "./projection.ts";
+import { projectFolder, projectionChanged, projectionPark, projectionUnpark, startProjectionRemounts, unprojectAll } from "./projection.ts";
+import type { StartOpts } from "../agents/types.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -99,16 +100,16 @@ async function restore(b: MachineFolderRestoreRequest, api: MachineApi): Promise
   return { cwd: dest, ms: Math.round(performance.now() - t0) };
 }
 
-/** The folders shown from the person's computer being shown again after the agent started anew (projection.ts `showAgain`). */
-let again: Promise<unknown> = Promise.resolve();
+/** The folders shown from the person's computer being shown again after the agent started anew. */
+let again = { ready: (_sessionId: string) => Promise.resolve() };
 
 export const folder: MachineExt = {
   ns: FOLDER_NS,
   init(api) {
-    if (process.platform === "linux") again = showAgain(api).catch(() => {});
+    if (process.platform === "linux") again = startProjectionRemounts(api);
   },
-  // A session whose folder is one of those starts in it only once it is there again.
-  ready: () => again.then(() => {}),
+  // A session whose folder is one of those starts in it only once its own mount is there again.
+  ready: (opts?: StartOpts) => again.ready(opts?.sessionId ?? ""),
   async handle(msg: Ext, api: MachineApi) {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
     // A folder too big to copy: shown from the person's computer as it is read (projection.ts).
