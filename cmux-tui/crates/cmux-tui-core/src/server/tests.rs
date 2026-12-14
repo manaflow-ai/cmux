@@ -579,6 +579,7 @@ mod send_expect_agent_replay;
 mod send_typed_submit;
 mod session_streams;
 mod shutdown_refusal;
+mod sidebar_doc_deltas;
 mod sizing;
 mod slow_request_log;
 mod socket_and_render;

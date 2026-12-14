@@ -21,6 +21,11 @@ use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
 
+#[path = "sidebar_doc_follow.rs"]
+mod sidebar_doc_follow;
+use sidebar_doc_follow::Follower as SidebarDocFollower;
+pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
+
 pub(super) fn subscribe_activity(
     mux: &Arc<Mux>,
     client: u64,
@@ -128,6 +133,12 @@ pub(super) fn subscribe_command(
         } else {
             Vec::new()
         };
+    // Read after the subscription exists, as the replay above: a `sidebar.get` the client reads
+    // from here on is this document or a later one (server/sidebar_doc_follow.rs).
+    let mut sidebar_doc = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, SIDEBAR_DOC_DELTAS_CAPABILITY))
+    .then(|| SidebarDocFollower::start(mux));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
     std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
@@ -178,6 +189,17 @@ pub(super) fn subscribe_command(
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // The sidebar document's rows written since this subscription was last told go
+            // first, through the same incognito filter as the event (`sidebar-doc-deltas-v1`).
+            if let Some(follower) = sidebar_doc.as_mut()
+                && SidebarDocFollower::triggers(&event)
+                && let Some(mut changed) = follower.changed(&event_mux)
+                && !incognito.hides(&event_mux, client, &event, &mut changed)
+                && let Err(error) = writer.send_stream_backpressured(&changed, &outbound_stream)
+            {
+                transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
+                break;
+            }
             let mut value = match &event {
                 // The client applies none (SWITCH FRAMES SF-5); attach streams still carry it.
                 MuxEvent::ScrollChanged { .. } if scroll_on_attach => continue,
