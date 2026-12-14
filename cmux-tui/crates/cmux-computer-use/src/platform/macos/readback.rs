@@ -139,8 +139,7 @@ pub(super) fn wanted_reached(
     }
 }
 
-/// One scroll bar of a scrolled view: its value before and the way it must
-/// move (+1 toward the end: down or right; -1 toward the start).
+/// A planned scrollbar position and its read-back tolerance.
 #[derive(Clone, Copy)]
 pub(super) struct ScrollDestination {
     pub(super) value: f64,
@@ -148,6 +147,8 @@ pub(super) struct ScrollDestination {
     pub(super) tolerance: f64,
 }
 
+/// One scroll bar of a scrolled view: its value before and the way it must
+/// move (+1 toward the end: down or right; -1 toward the start).
 pub(super) struct Bar {
     pub(super) el: Ax,
     pub(super) before: f64,
@@ -515,8 +516,6 @@ fn typed_value(before: &str, text: &str, at: Option<CFRange>) -> String {
     String::from_utf16_lossy(&out)
 }
 
-/// Whether a scroll bar moved the way it was asked to: by more than
-/// rounding, with the sign of `sign`.
 /// Verify every requested axis, including axes clamped at a boundary.
 fn planned_scroll_holds(
     positions: impl IntoIterator<Item = (f64, ScrollDestination, Option<f64>)>,
@@ -525,8 +524,11 @@ fn planned_scroll_holds(
     let mut reached = true;
     for (before, destination, after) in positions {
         let after = after?;
-        if !before.is_finite() || !after.is_finite() || !destination.value.is_finite()
-            || !destination.tolerance.is_finite() || destination.tolerance < 0.0
+        if !before.is_finite()
+            || !after.is_finite()
+            || !destination.value.is_finite()
+            || !destination.tolerance.is_finite()
+            || destination.tolerance < 0.0
         {
             return None;
         }
@@ -538,6 +540,8 @@ fn planned_scroll_holds(
     saw_axis.then_some(reached)
 }
 
+/// Whether a scroll bar moved the way it was asked to: by more than
+/// rounding, with the sign of `sign`.
 pub(super) fn moved_toward(before: f64, after: f64, sign: f64) -> bool {
     (after - before) * sign > 1e-6
 }
@@ -642,7 +646,11 @@ impl Check {
         let wanted = plan.iter().map(|(_, _, w)| *w).collect();
         let bars = plan
             .into_iter()
-            .map(|(el, before, w)| Bar { el, before: before.0, sign: (w.value - before.0).signum() })
+            .map(|(el, before, w)| Bar {
+                el,
+                before: before.0,
+                sign: (w.value - before.0).signum(),
+            })
             .collect();
         Check::Scroll { bars, wanted: Some(wanted) }
     }
