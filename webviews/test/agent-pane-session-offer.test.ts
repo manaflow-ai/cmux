@@ -417,5 +417,63 @@ await requireBrowserLane("agent-pane-session-offer.test.ts", async () => {
       expect(calls.some((c) => c.method === "session/new")).toBe(false);
       await page.close();
     });
+
+    test("Start asks the native host to open the started chat in a new split/tab", async () => {
+      const page = await openChat("on");
+      await page.evaluate(() => {
+        const posted: { method: string; params: Record<string, unknown> }[] = [];
+        (window as unknown as { __offerPosts: typeof posted }).__offerPosts = posted;
+        const handlers = (
+          window as unknown as {
+            webkit?: {
+              messageHandlers?: {
+                cmuxPage?: { postMessage: (msg: unknown) => Promise<unknown> };
+                agentSession?: { postMessage: (msg: unknown) => Promise<unknown> };
+              };
+            };
+          }
+        ).webkit?.messageHandlers;
+        // Wrap the existing cmuxPage handler in place because BridgePageClient caches the handler object on boot.
+        if (handlers?.cmuxPage) {
+          const orig = handlers.cmuxPage.postMessage.bind(handlers.cmuxPage);
+          handlers.cmuxPage.postMessage = async (msg: unknown) => {
+            const env = msg as { t?: string; op?: string; params?: Record<string, unknown> } | null;
+            if (env?.t === "call" && typeof env.op === "string") {
+              posted.push({ method: env.op.replace(/^cmux\.agent\./, ""), params: env.params ?? {} });
+            }
+            return orig(msg);
+          };
+        } else {
+          (window as unknown as { webkit?: unknown }).webkit = {
+            messageHandlers: {
+              agentSession: {
+                postMessage: async (msg: { method: string; params?: Record<string, unknown> }) => {
+                  posted.push({ method: msg.method, params: msg.params ?? {} });
+                  return { ok: true, value: {} };
+                },
+              },
+            },
+          };
+        }
+      });
+      await chip(page).getByText(offer.title).waitFor({ timeout: 10_000 });
+      await chip(page).getByRole("button", { name: "Start", exact: true }).click();
+      await chip(page).getByText("Started").waitFor({ timeout: 10_000 });
+      await page.waitForFunction(
+        (childId) =>
+          (
+            (window as unknown as { __offerPosts?: { method: string; params: Record<string, unknown> }[] })
+              .__offerPosts ?? []
+          ).some((entry) => entry.method === "chat.offer.open" && entry.params.sessionId === childId),
+        CHILD,
+        { timeout: 10_000 },
+      );
+      const posted = await page.evaluate(
+        () =>
+          (window as unknown as { __offerPosts: { method: string; params: Record<string, unknown> }[] }).__offerPosts,
+      );
+      expect(posted.some((entry) => entry.method === "chat.offer.open" && entry.params.sessionId === CHILD)).toBe(true);
+      await page.close();
+    });
   });
 });

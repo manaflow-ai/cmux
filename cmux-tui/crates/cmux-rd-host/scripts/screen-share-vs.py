@@ -2151,6 +2151,24 @@ def cmd_apple(args):
     print(json.dumps(out), flush=True)
 
 
+APP_PROFILE_SETTING = "remote.screenSharingProfile"
+APP_PROFILE_DEFAULT = "balanced"  # RemoteSettings.screenSharingProfileDefault: the value when unset
+
+
+def app_profile_check(paths, wanted, written):
+    """Whether the app offers profile WANTED: its own settings.get of remote.screenSharingProfile
+    (the loaded value the viewer puts in its offer as a=cmux-rd-encode-profile), so a reused app
+    (a pair job's side copy, its profile in the copy's own cmux-next.json) proves it too. Unset
+    reads as the default. WRITTEN (the launch wrote the config file) stands only when the read fails."""
+    got = app_call(paths, "settings.get", {"path": APP_PROFILE_SETTING}, timeout=10)
+    if "error" in got:
+        return {"encode_profile_setting": {"null": f"settings.get: {str(got['error'])[:200]}"},
+                "encode_profile_applied": bool(written)}
+    value = got.get("value") if got.get("exists") else None
+    effective = value if isinstance(value, str) and value else APP_PROFILE_DEFAULT
+    return {"encode_profile_setting": effective, "encode_profile_applied": effective == wanted}
+
+
 def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger or Mac Screen log lines. Prints one JSON line."""
@@ -2163,7 +2181,9 @@ def cmd_app(args):
         alive = "error" not in app_call(paths, "system.ping", timeout=10)
         out = {"socket": paths[0], "reused": alive}
         if alive:
-            # An app that already runs keeps its own settings: the profile is whatever it has.
+            # An app that already runs keeps its own settings: nothing is written here, and
+            # app_profile_check below reads the profile it offers (a pair job writes it into
+            # the side copy's own config before it launches the copy).
             out["encode_profile_applied"] = False
         else:
             state = os.path.expanduser(args.state)
@@ -2205,6 +2225,8 @@ def cmd_app(args):
             if out["release"] and "error" in app_call(paths, APP_STATE_METHOD, {}, timeout=10):
                 out["error"] = (f"{app} is a Release build without {APP_STATE_METHOD} (before cmux#43923): "
                                 "--app-viewer cannot open or read its Mac Screen pane")
+        if not out.get("error") and args.encode_profile:
+            out.update(app_profile_check(paths, args.encode_profile, out.get("encode_profile_applied")))
     elif args.action == "locate":
         out = locate_marker(args.state, args.locate, args.wait)
     elif args.action == "ledger":
@@ -3770,9 +3792,11 @@ class Orchestrator:
         # would open a second tab that replaces the first session. The new tab is followed.
         if self.app_release:
             # Every build's open: an automation open of the person's own device asks for the
-            # scope at once (MacScreenActions.record); autoconnect starts it with the tab unseen.
+            # scope at once (MacScreenActions.record). Without focus a "cli" open is not a view
+            # change (ActionInvocation.allowsViewChange), so the tab opens unselected: it connects
+            # and decodes, but its pane is in no window and window_id stays null. focus selects it.
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
-                "action": "macScreen.open", "origin": "cli",
+                "action": "macScreen.open", "origin": "cli", "focus": True,
                 "args": {"device": device, "scope": "full", "autoconnect": True}})
         else:
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub",
@@ -3796,6 +3820,11 @@ class Orchestrator:
                                  {"action": "decide", "session": req["id"], "choice": "always_full"})
             row = (self.pane_rows(tab) or [{}])[0]
             last[0] = row
+            if row.get("has_frame") and "window_id" in row and not row["window_id"] and "tab_focus" not in rec:
+                # A frame, but the pane is in no window: its tab is not the one shown. Select it once.
+                rec["tab_focus"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                    "action": "tab.focus", "origin": "cli", "focus": True,
+                    "target": {"kind": "tab", "id": tab}})
             ok = row.get("phase") == "connected" and row.get("has_frame") and row.get("window_id")
             return row if ok else None
 
@@ -3804,6 +3833,13 @@ class Orchestrator:
         if not row and self.app_release and last[0].get("has_frame") and "window_id" not in last[0]:
             raise RuntimeError("the Release app's mac_screen.state has no window_id (a NIGHTLY before "
                                "the pane's window fields): observe cannot find its window")
+        if not row and last[0].get("has_frame") and "window_id" in last[0] and not last[0]["window_id"]:
+            rec["pane"] = pane_brief(last[0])
+            # The reason leads with the details: the leg's null keeps only the error's tail.
+            raise RuntimeError(f"tab.focus: {json.dumps(rec.get('tab_focus'), sort_keys=True)}; the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}; the app's Mac Screen pane has "
+                               "frames of the host, but the pane has no on-screen window (window_id null) "
+                               "after its tab was selected, so observe cannot time it")
         if not row:
             rec["pane"] = pane_brief(last[0])
             hint = "" if a.app_host_app else ", or pass --app-host-app"
@@ -3950,7 +3986,8 @@ class Orchestrator:
                 **({"app": a.app_viewer, "tab": rec.get("tab"), "host_device": rec.get("host_device"),
                     "transport": row.get("transport"), "path": row.get("path"),
                     "encode_profile": a.encode_profile,
-                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied")}
+                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied"),
+                    "encode_profile_setting": (rec.get("launch") or {}).get("encode_profile_setting")}
                    if app_mode else {}))
             rec["presented_source"] = self.presented_source
             cmd = (f"{self.root}/bin/cmux-rd observe --pid {int(pid)} "

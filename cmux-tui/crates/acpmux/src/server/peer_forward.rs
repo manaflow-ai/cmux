@@ -934,7 +934,7 @@ async fn forward_inner(
         if let Some(hops) = moved_hops {
             crate::hub::merge_mux_meta(&mut p, json!({crate::hub::MOVED_HOPS_FIELD: hops + 1}));
             // Its stream comes from the peer now, and returns here with the chat (`follow.rs`).
-            conn.follows.forwarded(&id);
+            conn.follows.forwarded(&id, row.get("lastSeq").and_then(Value::as_u64).unwrap_or(0));
         }
         let mut first_attach = false;
         if matches!(
