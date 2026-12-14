@@ -42,10 +42,27 @@ const MAIN_ONLY_BUDGET: Duration = Duration::from_secs(3);
 /// How much of agy's log is read for the port: it is written in the log's first lines.
 const LOG_HEAD: u64 = 256 * 1024;
 
+/// Maximum bytes read from a non-200 language server reply (for Connect error details).
+const RESPONSE_LIMIT: usize = 4 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+enum CancelReply {
+    Accepted,
+    AlreadyCanceling,
+    Refused(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum MainOnlyOutcome {
+    Stopped(u16),
+    AlreadyCanceling(u16),
+}
+
 impl Hub {
     /// For an Antigravity chat's agent: cancel only its main conversation `sid`, sparing its
-    /// subagents and background commands. True when agy took it; false for any other harness, and
-    /// when it could not be reached, so the caller sends `session/cancel` as before.
+    /// subagents and background commands. True when agy took it (or reports the executor is
+    /// already canceling); false for any other harness, and when it could not be reached, so
+    /// the caller sends `session/cancel` as before.
     /// No `self`: the stalled-turn end calls it from a task it spawned (`stalled_turn.rs`).
     pub(in crate::hub) async fn cancel_main_only(
         session: &Session,
@@ -58,8 +75,12 @@ impl Hub {
         let Some(pid) = child.pid else { return false };
         let logs = agy_logs();
         match tokio::time::timeout(MAIN_ONLY_BUDGET, cancel_one(logs, pid, sid)).await {
-            Ok(Ok(port)) => {
+            Ok(Ok(MainOnlyOutcome::Stopped(port))) => {
                 tracing::info!(session = %session.id, port, "antigravity: stopped the main agent only; its subagents run on");
+                true
+            }
+            Ok(Ok(MainOnlyOutcome::AlreadyCanceling(port))) => {
+                tracing::info!(session = %session.id, port, "antigravity: main agent is already canceling; its subagents run on");
                 true
             }
             Ok(Err(why)) => {
@@ -99,7 +120,11 @@ pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::
 
 /// `CancelCascadeInvocation` for conversation `cascade` on the language server of agy process
 /// `pid`, whose log is in `logs`; the port that took it.
-async fn cancel_one(logs: std::path::PathBuf, pid: u32, cascade: &str) -> Result<u16, String> {
+async fn cancel_one(
+    logs: std::path::PathBuf,
+    pid: u32,
+    cascade: &str,
+) -> Result<MainOnlyOutcome, String> {
     let port = tokio::task::spawn_blocking(move || http_port(&logs, pid))
         .await
         .ok()
@@ -107,8 +132,11 @@ async fn cancel_one(logs: std::path::PathBuf, pid: u32, cascade: &str) -> Result
         .ok_or_else(|| format!("no language server port in agy's log for process {pid}"))?;
     let body = json!({"cascadeId": cascade, "killBackgroundTasks": false}).to_string();
     match post(port, &body).await {
-        Ok(true) => Ok(port),
-        Ok(false) => Err(format!("port {port} refused the cancel")),
+        Ok(CancelReply::Accepted) => Ok(MainOnlyOutcome::Stopped(port)),
+        Ok(CancelReply::AlreadyCanceling) => Ok(MainOnlyOutcome::AlreadyCanceling(port)),
+        Ok(CancelReply::Refused(detail)) => {
+            Err(format!("port {port} refused the cancel ({detail})"))
+        }
         Err(e) => Err(format!("port {port}: {e}")),
     }
 }
@@ -136,8 +164,11 @@ fn port_in_log(text: &str) -> Option<u16> {
         .next_back()
 }
 
-/// Whether a Connect JSON POST of `body` to [`CANCEL_ONE`] on `127.0.0.1:port` is answered 200.
-async fn post(port: u16, body: &str) -> std::io::Result<bool> {
+/// Sends a Connect JSON POST of `body` to [`CANCEL_ONE`] on `127.0.0.1:port` and classifies the
+/// reply. A 200 status returns as soon as its status line arrives; a non-200 reply reads the
+/// bounded response body so Connect's "executor is already canceling" precondition is recognized
+/// instead of falling back to `session/cancel` (`ForceStopCascadeTree`).
+async fn post(port: u16, body: &str) -> std::io::Result<CancelReply> {
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
     let request = format!(
         "POST {CANCEL_ONE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
@@ -145,23 +176,108 @@ async fn post(port: u16, body: &str) -> std::io::Result<bool> {
         body.len()
     );
     stream.write_all(request.as_bytes()).await?;
-    let mut head = Vec::with_capacity(64);
-    let mut buf = [0u8; 256];
-    while !head.contains(&b'\n') && head.len() < 1_024 {
-        let n = stream.read(&mut buf).await?;
+    let mut raw = Vec::with_capacity(256);
+    let mut buf = [0u8; 512];
+    while raw.len() < RESPONSE_LIMIT {
+        let remaining = RESPONSE_LIMIT.saturating_sub(raw.len());
+        let cap = remaining.min(buf.len());
+        let Some(slice) = buf.get_mut(..cap) else { break };
+        let n = stream.read(slice).await?;
         if n == 0 {
             break;
         }
-        head.extend_from_slice(&buf[..n]);
+        if let Some(chunk) = slice.get(..n) {
+            raw.extend_from_slice(chunk);
+        }
+        if raw.contains(&b'\n') && answered_ok(&raw) {
+            return Ok(CancelReply::Accepted);
+        }
+        if response_complete(&raw) {
+            break;
+        }
     }
-    Ok(answered_ok(&head))
+    Ok(parse_reply(&raw))
+}
+
+/// Splits an HTTP message into `(headers, body)` at the first `\r\n\r\n` or `\n\n`.
+fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
+    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((raw.get(..pos)?, raw.get(pos.saturating_add(4)..)?));
+    }
+    if let Some(pos) = raw.windows(2).position(|w| w == b"\n\n") {
+        return Some((raw.get(..pos)?, raw.get(pos.saturating_add(2)..)?));
+    }
+    None
+}
+
+/// Whether `raw` holds a complete HTTP header section and either its declared `Content-Length`
+/// body bytes or a terminating chunk (`0\r\n\r\n` / `0\n\n`) for `Transfer-Encoding: chunked`.
+fn response_complete(raw: &[u8]) -> bool {
+    let Some((headers, body)) = split_headers_body(raw) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(headers);
+    let mut chunked = false;
+    for line in text.lines().skip(1) {
+        if let Some((name, val)) = line.split_once(':') {
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("content-length")
+                && let Ok(declared) = val.trim().parse::<usize>()
+            {
+                return body.len() >= declared;
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding")
+                && val.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
+        }
+    }
+    chunked && (body.ends_with(b"0\r\n\r\n") || body.ends_with(b"0\n\n"))
+}
+
+/// Extracts the HTTP status code from the first line when it begins with `HTTP/`.
+fn status_code(head: &[u8]) -> Option<String> {
+    let line = head.split(|&b| b == b'\n').next()?;
+    let mut words = line.split(|&b| b == b' ');
+    if words.next().is_some_and(|v| v.starts_with(b"HTTP/")) {
+        words.next().map(|code| String::from_utf8_lossy(code).trim().to_owned())
+    } else {
+        None
+    }
 }
 
 /// Whether an HTTP answer's status line says 200.
 fn answered_ok(head: &[u8]) -> bool {
-    let line = head.split(|&b| b == b'\n').next().unwrap_or_default();
-    let mut words = line.split(|&b| b == b' ');
-    words.next().is_some_and(|v| v.starts_with(b"HTTP/")) && words.next() == Some(b"200".as_slice())
+    status_code(head).as_deref() == Some("200")
+}
+
+fn parse_reply(raw: &[u8]) -> CancelReply {
+    let status = status_code(raw);
+    if status.as_deref() == Some("200") {
+        return CancelReply::Accepted;
+    }
+    let body = split_headers_body(raw).map(|(_, b)| b).unwrap_or_default();
+    let body_text = String::from_utf8_lossy(body);
+    let lower = body_text.to_ascii_lowercase();
+    if matches!(status.as_deref(), Some("400" | "409" | "412"))
+        && (lower.contains("already canceling") || lower.contains("already cancelling"))
+    {
+        return CancelReply::AlreadyCanceling;
+    }
+    let snippet: String = body_text
+        .trim()
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .take(160)
+        .collect();
+    let detail = match (status, snippet.is_empty()) {
+        (Some(code), false) => format!("HTTP {code}: {snippet}"),
+        (Some(code), true) => format!("HTTP {code}"),
+        (None, false) => snippet,
+        (None, true) => "empty or non-HTTP reply".to_owned(),
+    };
+    CancelReply::Refused(detail)
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
