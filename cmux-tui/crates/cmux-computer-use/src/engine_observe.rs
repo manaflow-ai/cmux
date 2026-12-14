@@ -313,7 +313,8 @@ impl Engine {
     pub(super) fn window_changes(&self, window_id: &str, before: &[String]) -> Vec<String> {
         let Some(after) = self.window_ids_over_target(window_id) else { return Vec::new() };
         let mut lines = Vec::new();
-        for id in after.iter().filter(|id| !before.contains(id)) {
+        let (opened, closed) = crate::desktop::window_id_delta(before, &after);
+        for id in opened {
             // A window the call opened is its session's ([`crate::leases`]).
             crate::leases::adopt(id);
             let title = self.desktop.window(id).ok().flatten().map(|w| w.title).unwrap_or_default();
@@ -324,7 +325,7 @@ impl Engine {
             };
             lines.push(format!("+ window {id}{title} opened over it (window_id {id})"));
         }
-        for id in before.iter().filter(|id| !after.contains(id)) {
+        for id in closed {
             lines.push(format!("- window {id} closed"));
         }
         lines

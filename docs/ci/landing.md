@@ -192,6 +192,10 @@ Where things are:
   than the head's last push does not establish current-head verification; do not remove and re-add it
   while a landing-tier run is active. A green status, review approval, or label alone is not a merge
   receipt.
+  Read the routed workflow and job outcomes as well as combined commit statuses: a green compile
+  or aggregate status cannot erase a failing Changed test files run. For Python tests, check the
+  direct-file invocation described in [adding a test](../../skills/cmux-testing/references/adding-a-test.md#run-python-tests-the-way-the-changed-file-gate-runs-them).
+  Record the failing job and fix the PR's own red before landing; after a fix, verify the new head.
   `ci.yml`'s `ci-status` does not run here; a red `risk evidence` or `merge freeze` keeps the PR out. A
   freeze can open after that check ran, so right before you merge, run
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only

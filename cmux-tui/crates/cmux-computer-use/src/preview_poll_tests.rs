@@ -119,6 +119,81 @@ fn nothing_is_captured_without_a_running_card() {
     wait_for("the done card to go", || !hub.streaming().contains(&"7".to_string()));
 }
 
+
+#[test]
+fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows() {
+    // A manually driven stream source avoids background threads. Changing a
+    // card's window updates the same generation that the polling loop sees.
+    struct ManualSource(Arc<super::Shared>);
+    impl crate::preview::PreviewSource for ManualSource {
+        fn stream(&self, _: &[String], _: u32, _: u32, generation: u64) {
+            self.0.wanted.lock().unwrap().generation = generation;
+        }
+    }
+
+    struct ReplacingFrames<'a> {
+        hub: &'a PreviewHub,
+        calls: Mutex<usize>,
+    }
+    impl FrameSource for ReplacingFrames<'_> {
+        fn preview_capture(&self, _: &str) -> Capture {
+            let first = {
+                let mut calls = self.calls.lock().unwrap();
+                *calls += 1;
+                *calls == 1
+            };
+            if first {
+                self.hub.note_window("s0", "Fixture", "replacement", rect(), "Fixture");
+            }
+            Capture::Frame(RawFrame {
+                width: 40,
+                height: 20,
+                rgba: vec![90; 40 * 20 * 4],
+                scale: 1.0,
+                origin: Point { x: 0.0, y: 0.0 },
+            })
+        }
+        fn window_open(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let shared = Arc::new(super::Shared::default());
+        let hub = PreviewHub::new(Arc::new(ManualSource(shared.clone())), true);
+        hub.watch(Arc::new(|_| true));
+        for i in 0..count {
+            let session = format!("s{i}");
+            hub.activate(&session, "Fixture");
+            hub.note_window(&session, "Fixture", &format!("w{i:02}"), rect(), "Fixture");
+        }
+        let generation = shared.wanted.lock().unwrap().generation;
+        let windows = hub.streaming();
+        let frames = ReplacingFrames { hub: &hub, calls: Mutex::new(0) };
+        let mut last = HashMap::new();
+        // The first capture replaces its own target. All results from this
+        // snapshot are now obsolete, including the frame just captured.
+        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1);
+        assert!(last.is_empty(), "obsolete capture must not reach the encoder cache");
+        assert!(hub.card("s0").is_none());
+
+        // An already superseded pass performs no more captures.
+        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1);
+
+        // The replacement pass proceeds normally for all current windows.
+        let current = shared.wanted.lock().unwrap().generation;
+        assert_ne!(current, generation);
+        super::poll_windows(&shared, &hub, &frames, &hub.streaming(), 960, current, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1 + count);
+        assert_eq!(last.len(), count);
+        for i in 0..count {
+            assert!(hub.card(&format!("s{i}")).is_some());
+        }
+    }
+}
+
 #[test]
 fn encode_scales_the_long_side_down() {
     let frame = RawFrame {
@@ -168,4 +243,29 @@ fn unchanged_preview_never_invokes_jpeg_encoder() {
         super::encode_with(&frame, 960, Some(rotated), |_, _, _| Some(vec![2])).unwrap();
     assert_ne!(changed, rotated);
     assert!(super::encode_with(&frame, 960, Some(rotated), |_, _, _| None).is_none());
+}
+
+#[test]
+fn preview_poller_exits_when_its_owner_is_dropped() {
+    use std::sync::mpsc;
+
+    // Exercise both idle wait predicates: no requested windows, and a
+    // request made before the frame source and hub have been attached.
+    for requested in [false, true] {
+        let poll = PollingPreview::new();
+        if requested {
+            poll.shared.wanted.lock().unwrap().windows.push("fixture".into());
+        }
+        let shared = Arc::clone(&poll.shared);
+        let (exited, done) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            super::run(&shared);
+            let _ = exited.send(());
+        });
+        drop(poll);
+        // A deadline is only a deadlock watchdog; successful shutdown is
+        // observed through the exit event, independent of thread timing.
+        done.recv_timeout(Duration::from_secs(5)).expect("preview poller did not exit");
+        thread.join().expect("preview poller panicked");
+    }
 }

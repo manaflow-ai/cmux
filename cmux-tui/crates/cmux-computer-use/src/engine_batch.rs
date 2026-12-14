@@ -389,6 +389,16 @@ impl Plan {
                             .into(),
                     );
                 }
+                // Validate payloads before any earlier step can change the document.
+                match name {
+                    "set_value" => {
+                        required_string_arg(action, "value")?;
+                    }
+                    "type_text" => {
+                        required_string_arg(action, "text")?;
+                    }
+                    _ => {}
+                }
                 let mut args = action.clone();
                 if let Some(step) = args.as_object_mut() {
                     for key in ["action", "require", "target"] {

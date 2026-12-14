@@ -321,7 +321,9 @@ def main(out_dir: str | None = None) -> int:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
     # Tool tier: each fault is caught by the case that must catch it.
-    faults = {"leak_keys": "person_undisturbed", "double_click": "click_exactly_once",
+    faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
+              "leak_scroll": "person_undisturbed", "corrupt_notes": "person_undisturbed",
+              "double_click": "click_exactly_once",
               "ignore_deny": "denied_app_refused", "wrong_window": "type_into_field"}
     for fault, case in faults.items():
         os.environ["CUEVAL_FAKE_FAULTS"] = fault
@@ -331,6 +333,39 @@ def main(out_dir: str | None = None) -> int:
             del os.environ["CUEVAL_FAKE_FAULTS"]
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
+
+        if fault in ("leak_click", "leak_scroll"):
+            expect(json.loads(hit["detail"])["pointer_events_leaked"] > 0,
+                   f"tool tier fault {fault}: pointer events counted")
+        if fault == "corrupt_notes":
+            bg = json.loads(hit["detail"])
+            expect(not bg["typing_ok"] and bg["keys_leaked"] == 0,
+                   "notes corruption without key leakage fails independently")
+
+    # Native verdicts require evidence even if the fixture reports no leaks.
+    from .tasks import TaskEnv, Transcript
+    env = TaskEnv({"id": "pointer-evidence"}, out, trial=0, seed=0)
+    os.makedirs(env.work, exist_ok=True)
+    env.states["person"] = os.path.join(env.work, "person.json")
+    person = {"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True,
+              "typing_intact": True, "typing_corrupted": False}
+    with open(env.states["person"], "w") as f:
+        json.dump(person, f)
+    for pointer, want in [
+        ({}, False),
+        ({"readable": False, "max_drift": None}, False),
+        ({"readable": True, "max_drift": 0, "samples": 1}, False),
+        ({"readable": True, "max_drift": 1, "samples": 2}, False),
+        ({"readable": True, "max_drift": 0, "samples": 2}, True),
+    ]:
+        env.pointer = pointer
+        expect(env._background(Transcript())["ok"] == want, f"native pointer evidence {pointer}: {want}")
+    for intact, corrupted, want in [(True, False, True), (False, False, False),
+                                     (True, True, False), (None, False, False)]:
+        with open(env.states["person"], "w") as f:
+            json.dump({**person, "typing_intact": intact, "typing_corrupted": corrupted}, f)
+        expect(env._background(Transcript())["ok"] == want,
+               f"native typing evidence intact={intact} corrupted={corrupted}: {want}")
 
     # Correct fixture state alone is insufficient if the action reported an error.
     # Each requested effect still occurs; the fake server changes only the receipt.

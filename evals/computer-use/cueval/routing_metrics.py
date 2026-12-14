@@ -15,7 +15,7 @@ NATIVE_LOOKS = {"screenshot", "get_ui_tree"}
 NATIVE_SERVERS = {"cmux-computer-use", "cmux_computer_use", "cua-driver", "cua_driver"}
 
 
-def _qualified(name: str) -> tuple[str, str]:
+def qualified_name(name: str) -> tuple[str, str]:
     if name.startswith("mcp__"):
         server, sep, tool = name[5:].partition("__")
     else:
@@ -30,7 +30,7 @@ def route_summary(calls: list[dict]) -> dict:
     previous_look = None
     repeated_unchanged = 0
     for call in calls:
-        server, tool = _qualified(call.get("name", ""))
+        server, tool = qualified_name(call.get("name", ""))
         if server == "cmux" and tool in BROWSER_REPL:
             route = "browser"
         elif server == "cmux" and tool == "cmux_exec":
