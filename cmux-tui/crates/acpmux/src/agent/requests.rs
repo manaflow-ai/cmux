@@ -6,9 +6,10 @@ impl ChildAgent {
     /// End the Codex app-server turn that survived an acpmux interruption. Codex reports this
     /// state as a busy prompt, while acpmux may have already settled the corresponding turn.
     pub(crate) async fn reconcile_codex_turn(&self) -> Result<(), RpcError> {
-        let Some(codex) = self.codex.as_ref() else {
+        let Some(link) = self.codex.as_ref() else {
             return Err(RpcError::internal("Codex turn reconciliation is unavailable"));
         };
+        let codex = &link.turns;
         let Some(expected) = codex.active_turn() else {
             return Err(RpcError::internal(
                 "Codex reported a busy turn but no active turn is known",
@@ -29,7 +30,7 @@ impl ChildAgent {
             "method": "turn/interrupt",
             "params": {"threadId": expected.0.clone(), "turnId": expected.1.clone()},
         });
-        let order = codex.order.lock().await;
+        let order = link.order.lock().await;
         let written = self.codex_lines(vec![interrupt], None).await;
         drop(order);
         if !written {
