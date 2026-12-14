@@ -10,6 +10,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import type { AcpmuxRow } from "../model";
+import { actTurn, until } from "../../../../test/support/until";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -568,6 +569,32 @@ for (const list of LISTS) {
       } finally {
         dom.window.localStorage.removeItem("cmux.layoutWatch");
         if (!hadStorage) delete scope.localStorage;
+        await view.unmount();
+      }
+    });
+
+    test("a shipped typed disclosure ask is canceled for both opening and closing", async () => {
+      const view = mount("typed-collapse");
+      try {
+        await view.render([
+          old("p1", "user", "First"),
+          old("r1", "assistant", "First reply"),
+          old("p2", "user", "Second"),
+        ]);
+        await until(() => view.node("r1") !== null, actTurn);
+        const inRow = view.node("r1")!.firstElementChild ?? view.node("r1")!;
+        for (const opening of [true, false]) {
+          const event = new dom.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, {
+            bubbles: true,
+            cancelable: true,
+            detail: opening,
+          });
+          await act(async () => {
+            inRow.dispatchEvent(event);
+          });
+          if (list === "shipped") expect(event.defaultPrevented).toBe(true);
+        }
+      } finally {
         await view.unmount();
       }
     });

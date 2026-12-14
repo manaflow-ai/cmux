@@ -81,15 +81,14 @@ pub struct RebalanceArgs {
 /// `session move` (and its flat spelling `move-sessions`): which chats move, and where.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct MoveSessionsArgs {
-    /// The chats to move (ids or names). Use HOST/CHAT for a chat on another hub machine,
-    /// with --machine local to bring it here. Omit with --all-idle.
-    #[arg(required_unless_present = "all_idle")]
+    /// The chats to move (ids or names; omit inside a chat to move it, or pass --all-idle).
+    /// Use HOST/CHAT for a chat on another hub machine, with --machine local to bring it here.
     pub sessions: Vec<String>,
     /// The machine to move them to, or `auto`: `machine pick`'s choice among your machines
-    /// (never a reserved one), one machine per checkout. `--host` still works.
+    /// (never a reserved one), one machine per checkout. `--host` and `--to` work too.
     #[arg(
         long = "machine",
-        alias = "host",
+        aliases = ["host", "to"],
         value_name = "MACHINE",
         required_unless_present = "abort"
     )]
@@ -315,6 +314,8 @@ pub enum Command {
         /// The link, an id, `HOST/NAME`, a name, a spoken handle, a bead id, or `@` for this session.
         query: String,
     },
+    /// List the agents in a cmux workspace or find the agent in a tab.
+    Who(crate::cli::who::WhoArgs),
     /// Who else works on these files: the other live and recent sessions, here and on peers, that
     /// read or edited them, share this worktree or branch, or work on the same topic. With no
     /// files, what the session this shell runs in edited lately.

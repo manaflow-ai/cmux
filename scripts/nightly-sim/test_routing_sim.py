@@ -7,6 +7,7 @@ calls first had its runs-on pinned to a label few runners carry, while many runn
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import textwrap
@@ -71,6 +72,46 @@ def census(path: Path, broad: int = 200, few: int = 4) -> Path:
                  "labels": [{"name": "self-hosted"}, {"name": "few-runners"}]} for i in range(few)]
     path.write_text(json.dumps({"runners": runners}))
     return path
+
+
+class PublicationOracleInterleavings(unittest.TestCase):
+    def test_unlocked_publishers_race_in_workflow_replay(self):
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        scenario = {"name": "unlocked-publishers", "commits": ["a" * 40, "b" * 40],
+                    "runs": [
+                        {"id": "first", "event": "push", "sha": "a" * 40, "at": 0},
+                        {"id": "second", "event": "push", "sha": "b" * 40, "at": 1}],
+                    "jobs": {"nightly-next-one": {"result": "success", "duration": 3,
+                                                   "outputs": {"feed_written": "true"}}}}
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        report = replay.report()
+        self.assertEqual(len(report["publishes"]), 2, report)
+        self.assertEqual([p["group"] for p in report["publishes"]], ["", ""])
+        self.assertEqual([v["rule"] for v in report["violations"]], ["racing-publish"])
+
+    def test_publication_protection_and_overlap_matrix(self):
+        from itertools import product
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+        groups = ("", "signer-a", "signer-b")
+        protected = {("signer-a", "signer-a"), ("signer-b", "signer-b")}
+        for a, b, la, lb, offset in product(groups, groups, (False, True),
+                                               (False, True), (1, 3, 4)):
+            with self.subTest(group=(a, b), lease=(la, lb), offset=offset):
+                publishes = [
+                    {"run": "first", "sha": "a" * 40, "start": 0, "end": 3,
+                     "group": a, "lease": la, "feed_before": ""},
+                    {"run": "second", "sha": "b" * 40, "start": offset, "end": offset + 3,
+                     "group": b, "lease": lb, "feed_before": ""}]
+                expected = (["racing-publish"]
+                            if offset == 1 and (a, b) not in protected
+                            and (la, lb) != (True, True) else [])
+                result = sim.invariants({"runs": [], "publishes": publishes}, replay)
+                self.assertEqual([v["rule"] for v in result], expected)
 
 
 class RoutingSimTest(unittest.TestCase):
@@ -140,6 +181,26 @@ class RoutingSimTest(unittest.TestCase):
         self.assertNotIn("new-literal-label", out)
         self.assertIn("queue: [few-runners]", out)  # the capacity finding still holds
 
+    def test_label_the_base_lists_as_live_is_not_new(self):
+        # A job moved onto a label the base's .github/live-runner-labels.txt lists adds no label (2026-12-14,
+        # cmux#82883: the lane-host jobs moving from their old alias to cmux-agent-host-linux).
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+        narrow = "few-runners"  # NARROW's label
+        (base / ".github" / "live-runner-labels.txt").write_text(f"# live\n{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertNotIn("new-literal-label", out)
+
+    def test_head_listing_a_label_does_not_bless_it(self):
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        narrow = "few-runners"  # NARROW's label
+        (head / ".github" / "live-runner-labels.txt").write_text(f"{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+
     def test_no_census_runs_structural_checks(self):
         import contextlib
         import io
@@ -172,6 +233,79 @@ class RoutingSimTest(unittest.TestCase):
             self.assertGreater(b["max_depth"], 0, "the replay must queue for this to test anything")
             self.assertEqual(b, h, f"seed {seed}")
 
+    def test_owned_jit_label_is_elastic(self):
+        # OWNED_JIT_ELASTIC (2026-12-13): cmux-need-secret-deploy, served one JIT runner per job, read as one server
+        # (p95 25594 s) while its real jobs started within a minute
+        def runner(name, status, labels):
+            return {"name": name, "status": status, "busy": False, "labels": [{"name": l} for l in labels]}
+        path = self.dir / "jit.json"
+        path.write_text(json.dumps({"runners": [
+            runner("host-4-el-43d7d2a2", "online", ["cmux-need-secret-deploy"]),
+            runner("host-3-el-03de1d20", "offline", ["cmux-need-secret-deploy"]),
+            runner("cmux-mini-glaeda-2", "online", ["mac-nightly"])]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("d.yml", f"deploy{i}", ("cmux-need-secret-deploy",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 20.0, 2.0)
+        self.assertEqual(out["cmux-need-secret-deploy"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-need-secret-deploy"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
+    def test_cmux78472_lane_host_lhr_jit_label_is_elastic(self):
+        # LHR_JIT_ELASTIC: cmux#78472's land-judge replay (2026-12-14 00:12Z) read cmux-lane-host-linux, served by
+        # lane-host-runners' per-job JIT runners (HOST-lhr-<8 hex>), as a fixed pool: p95 wait 12449 s, 222 jobs
+        # backlog, while the live queue held 1 job with p90 wait 2 s
+        def runner(name, status, busy=False):
+            return {"name": name, "status": status, "busy": busy, "labels": [{"name": "cmux-lane-host-linux"}]}
+        path = self.dir / "lhr.json"
+        path.write_text(json.dumps({"runners": [
+            runner("host-1-lhr-54967527", "online", busy=True),
+            runner("host-2-lhr-0670352e", "online"),
+            runner("host-2-lhr-85712932", "offline"),
+            {"name": "cmux-mini-glaeda-2", "status": "online", "busy": False, "labels": [{"name": "mac-nightly"}]}]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("ci-guards.yml", f"guard-status{i}", ("cmux-lane-host-linux",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 40.0, 4.0)
+        self.assertEqual(out["cmux-lane-host-linux"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-lane-host-linux"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
+    def saturated_census(self) -> None:
+        # shaped like the 2026-12-14 02:42Z census: cmux-linux served by owned one-job containers (HOST-oc-<8 hex>,
+        # re-registered after each job, so a fixed pool), about 4 in 10 busy at census time, plus offline leftovers
+        runners = [{"name": f"box-{i % 6}-oc-{i:08x}", "status": "online", "busy": i % 5 < 2,
+                    "labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]} for i in range(165)]
+        runners += [{"name": f"box-{i % 6}-oc-{0xff00 + i:08x}", "status": "offline", "busy": False,
+                     "labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]} for i in range(60)]
+        self.census.write_text(json.dumps({"runners": runners}))
+
+    @staticmethod
+    def jobs_workflow(prefix: str, n: int) -> str:
+        jobs = "".join(f"  {prefix}{i}:\n    runs-on: {BROAD}\n    steps:\n      - run: true\n" for i in range(n))
+        return f"name: {prefix}\non:\n  pull_request:\n    types: [opened, synchronize]\njobs:\n" + jobs
+
+    def test_cmux78472_one_short_job_on_a_queue_the_base_cannot_drain_passes(self):
+        # SATURATED_BASE: the base asks cmux-linux for about 3.7x its runners (220 jobs a push at 40 pushes an hour
+        # on 165 runners); a head that adds one planning job read as backlog +125 and was refused
+        self.saturated_census()
+        busy = {"busy.yml": self.jobs_workflow("work", 160)}
+        base = tree(self.dir / "base", BROAD, extra=busy)
+        head = tree(self.dir / "head", BROAD, extra=dict(busy, **{"verdict.yml": self.jobs_workflow("plan", 1)}))
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_real_share_of_new_work_on_a_queue_the_base_cannot_drain_fails(self):
+        self.saturated_census()
+        busy = {"busy.yml": self.jobs_workflow("work", 160)}
+        base = tree(self.dir / "base", BROAD, extra=busy)
+        head = tree(self.dir / "head", BROAD, extra=dict(busy, **{"more.yml": self.jobs_workflow("extra", 9)}))
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("load: [cmux-linux]", out)
+
     def test_replay_is_fast(self):
         import time
         base = tree(self.dir / "base", BROAD, callers=80)
@@ -179,6 +313,55 @@ class RoutingSimTest(unittest.TestCase):
         t = time.monotonic()
         self.run_compare(base, head, "--hours", "4")
         self.assertLess(time.monotonic() - t, 30)
+
+
+class CancellationInterleavings(unittest.TestCase):
+    """Explore a cross-ref shared job queue while PR workflows supersede each other."""
+
+    def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
+        from itertools import product
+        import sim
+
+        # 72 deterministic schedules, using the actual simulator's event loop,
+        # expressions, runner capacity and concurrency bookkeeping. No sleep,
+        # subprocess or production services. The first run holds the signer
+        # group, while two older revisions of another ref are superseded.
+        for queue_max, slots, duration, ready in product(
+                (False, True), (1, 2, 4), (4, 9, 30), (0, 0.5, 2, 5)):
+            with self.subTest(queue_max=queue_max, slots=slots, duration=duration, ready=ready):
+                group = {"group": "shared-signer"}
+                if queue_max:
+                    group["queue"] = "max"
+                workflow = {
+                    "concurrency": {"group": "${{ github.ref }}", "cancel-in-progress": True},
+                    "jobs": {"sign": {"runs-on": "mac-sign", "concurrency": group}},
+                }
+                scenario = {
+                    "name": "cancelled-waiter",
+                    "runs": [
+                        {"id": "blocker", "event": "push", "ref": "refs/heads/other", "sha": "a" * 40},
+                        *[{"id": f"rev-{i}", "event": "push", "ref": "refs/heads/pr", "sha": str(i) * 40,
+                           "at": i, "jobs": {"sign": {"duration": 1}}} for i in (1, 2, 3)],
+                    ],
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots,
+                                           "available_at": ready}]},
+                    "durations": {"sign": duration},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                blocker, old, middle, newest = [r.jobs["sign"] for r in replay.runs]
+                self.assertEqual((blocker.start, blocker.end, blocker.result),
+                                 (ready, ready + duration, "success"))
+                for obsolete in (old, middle):
+                    self.assertEqual((obsolete.start, obsolete.result), (None, "cancelled"))
+                self.assertEqual((newest.start, newest.end, newest.result),
+                                 (ready + duration, ready + duration + 1, "success"))
+                self.assertEqual(replay.end_time, ready + duration + 1)
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                for state in replay.groups.values():
+                    self.assertIsNone(state["holder"])
+                    self.assertFalse(state["pending"])
 
 
 if __name__ == "__main__":

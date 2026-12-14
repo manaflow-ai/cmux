@@ -15,9 +15,12 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod chat_split;
+mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod repair_notes;
 mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
@@ -180,6 +183,94 @@ impl From<cmux_mobile_link::link_report::CandidateKind> for LinkCandidateKind {
             CandidateKind::PeerReflexive => Self::PeerReflexive,
             CandidateKind::Relay => Self::Relay,
             CandidateKind::Tailnet => Self::Tailnet,
+        }
+    }
+}
+
+/// One lane of a bandwidth window (`cmux_mobile_link::bandwidth::LaneWindow`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BandwidthLane {
+    /// `bulk`, `input`, and the lanes a newer link adds: one of the library's fixed names.
+    pub lane: String,
+    pub own_stream: bool,
+    pub bytes_out: u64,
+    pub bytes_in: u64,
+    pub queued_bytes_max: u64,
+    pub queue_age_max_ms: u64,
+    pub blocked_ms: u64,
+}
+
+/// One closed bandwidth window of a link (`cmux_mobile_link::bandwidth::Window`): numbers and
+/// fixed words only. Rates are kilobits a second.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BandwidthWindow {
+    pub ms: u64,
+    pub bytes_out: u64,
+    pub bytes_in: u64,
+    pub tx_kbps: Option<u64>,
+    pub tx_kbps_p50: Option<u64>,
+    pub tx_kbps_peak: Option<u64>,
+    pub tx_samples: u32,
+    pub tx_busy_ms: u64,
+    pub tx_kbps_seen: u64,
+    pub rx_kbps_peak: u64,
+    pub rx_kbps_p50: Option<u64>,
+    pub rtt_ms: Option<u32>,
+    pub rtt_var_ms: Option<u32>,
+    pub rtt_min_ms: Option<u32>,
+    pub rtt_max_ms: Option<u32>,
+    pub rtt_samples: u32,
+    pub pings: u64,
+    pub lost: u64,
+    pub peer_wait_ms: Option<u32>,
+    pub gaps: u32,
+    /// `idle`, `app_limited`, `link_limited`, `queue_limited` or `peer_limited`.
+    pub verdict: String,
+    /// `queue_limited` only: the lane that waited and the lane that was sending.
+    pub waited: Option<String>,
+    pub behind: Option<String>,
+    pub lanes: Vec<BandwidthLane>,
+}
+
+impl From<cmux_mobile_link::bandwidth::Window> for BandwidthWindow {
+    fn from(window: cmux_mobile_link::bandwidth::Window) -> Self {
+        Self {
+            ms: window.ms,
+            bytes_out: window.bytes_out,
+            bytes_in: window.bytes_in,
+            tx_kbps: window.tx_kbps,
+            tx_kbps_p50: window.tx_kbps_p50,
+            tx_kbps_peak: window.tx_kbps_peak,
+            tx_samples: window.tx_samples,
+            tx_busy_ms: window.tx_busy_ms,
+            tx_kbps_seen: window.tx_kbps_seen,
+            rx_kbps_peak: window.rx_kbps_peak,
+            rx_kbps_p50: window.rx_kbps_p50,
+            rtt_ms: window.rtt_ms,
+            rtt_var_ms: window.rtt_var_ms,
+            rtt_min_ms: window.rtt_min_ms,
+            rtt_max_ms: window.rtt_max_ms,
+            rtt_samples: window.rtt_samples,
+            pings: window.pings,
+            lost: window.lost,
+            peer_wait_ms: window.peer_wait_ms,
+            gaps: window.gaps,
+            verdict: window.verdict.name().to_owned(),
+            waited: window.waited.map(str::to_owned),
+            behind: window.behind.map(str::to_owned),
+            lanes: window
+                .lanes
+                .into_iter()
+                .map(|lane| BandwidthLane {
+                    lane: lane.lane.to_owned(),
+                    own_stream: lane.own_stream,
+                    bytes_out: lane.bytes_out,
+                    bytes_in: lane.bytes_in,
+                    queued_bytes_max: lane.queued_bytes_max,
+                    queue_age_max_ms: lane.queue_age_max_ms,
+                    blocked_ms: lane.blocked_ms,
+                })
+                .collect(),
         }
     }
 }
@@ -528,6 +619,8 @@ pub struct LinkHandle {
     /// The WebRTC media session beside a WireGuard link, when both sides
     /// support one (cmux_mobile_link::hybrid).
     media: Option<cmux_mobile_link::hybrid::MediaManager>,
+    /// The bandwidth windows in progress (`bandwidth_tick`): from link up until the app resets them.
+    bandwidth: Mutex<Option<cmux_mobile_link::bandwidth::Windows>>,
 }
 
 impl Drop for LinkHandle {
@@ -657,6 +750,56 @@ impl LinkHandle {
         self.link.input_lane() == cmux_mobile_link::LaneState::Ready
     }
 
+    /// `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+    /// for the chat on screen, whose words then never wait behind other
+    /// chats, the list or a file. With a Mac or a carrier that has no such
+    /// stream it is an ordinary channel on the main stream.
+    pub async fn open_chat_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Chat).await
+    }
+
+    /// `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+    /// `body`): images, video, attachments and file previews. With a Mac or
+    /// a carrier that has no such stream it is an ordinary channel on the
+    /// main stream.
+    pub async fn open_body_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Body).await
+    }
+
+    /// `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+    /// `list`). With a Mac or a carrier that has no such stream it is what
+    /// `open_input_channel` opens, as the list's channel was before the lane.
+    pub async fn open_list_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::List).await
+    }
+
+    /// Whether the link has the Workspaces list's own stream now.
+    pub fn has_list_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::List) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the open chat's own stream now.
+    pub fn has_chat_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Chat) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the stream for large bodies now.
+    pub fn has_body_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Body) == cmux_mobile_link::LaneState::Ready
+    }
+
     /// Open a streamed Mac browser tab (`browser` service, args JSON
     /// `{"tab", "url"}`): frames and host messages go to `observer`.
     pub async fn open_browser(
@@ -739,6 +882,28 @@ impl LinkHandle {
 
     pub fn is_closed(&self) -> bool {
         self.link.is_closed()
+    }
+
+    /// One reading of the link for its bandwidth windows (`cmux_mobile_link::bandwidth`): the app
+    /// calls it once a second while the session timeline is on, and gets the window this reading
+    /// closed, if any (every ten seconds with traffic, every five minutes without). Reads atomics
+    /// and three short locks; a link the app never ticks pays nothing.
+    pub fn bandwidth_tick(&self) -> Option<BandwidthWindow> {
+        let reading = self.link.bandwidth_reading();
+        let mut windows = self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner);
+        windows.get_or_insert_with(cmux_mobile_link::bandwidth::Windows::new).tick(reading).map(Into::into)
+    }
+
+    /// Closes the window in progress now (the path changed, the link ended, the timeline went
+    /// off): `None` when the app never ticked or nothing was read since the last window.
+    pub fn bandwidth_flush(&self) -> Option<BandwidthWindow> {
+        let mut windows = self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner);
+        windows.as_mut()?.flush(tokio::time::Instant::now()).map(Into::into)
+    }
+
+    /// Forgets the window in progress: the timeline went off, and nothing of it is kept.
+    pub fn bandwidth_reset(&self) {
+        *self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// What the link travels on right now, for Settings → Connection and the terminal's debug
@@ -1295,6 +1460,7 @@ async fn connect_on(
         timeline,
         session_id: connected.session_id,
         media,
+        bandwidth: Mutex::new(Some(cmux_mobile_link::bandwidth::Windows::since(tokio::time::Instant::now()))),
     }))
 }
 

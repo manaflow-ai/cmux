@@ -8,7 +8,7 @@ fn studio() -> Reading {
         ram_total: 64 << 30,
         ram_free_fraction: Some(0.5),
         disk_free: Some(300 << 30),
-        load1: Some(2.5),
+        cpu_busy_pct: Some(25.0),
         sessions: 3,
     }
 }
@@ -23,20 +23,21 @@ fn a_reading_reports_what_is_left_free() {
     assert_eq!(c.capabilities.os, "macos");
     assert_eq!(c.capabilities.max_vcpu, 12.0);
     assert_eq!(c.capabilities.max_mem_gib, 64.0);
-    assert_eq!(c.free_vcpu, 9.5);
+    assert_eq!(c.free_vcpu, 9.0);
     assert_eq!(c.free_mem_gib, 32.0);
     assert_eq!(c.free_disk_gib, 300.0);
     assert_eq!(c.sessions_running, 3);
-    assert_eq!(c.load, 2.5);
+    assert_eq!(c.load, 3.0);
 }
 
 #[test]
 fn an_unknown_or_overloaded_reading_is_never_more_free_than_the_box() {
-    let busy = Reading { load1: Some(40.0), ram_free_fraction: Some(1.7), ..studio() };
+    let busy = Reading { cpu_busy_pct: Some(400.0), ram_free_fraction: Some(1.7), ..studio() };
     let c = capacity_from("studio", &busy).unwrap();
     assert_eq!(c.free_vcpu, 0.0);
     assert_eq!(c.free_mem_gib, 64.0);
-    let unknown = Reading { load1: None, ram_free_fraction: None, disk_free: None, ..studio() };
+    let unknown =
+        Reading { cpu_busy_pct: None, ram_free_fraction: None, disk_free: None, ..studio() };
     let c = capacity_from("studio", &unknown).unwrap();
     assert_eq!(c.free_vcpu, 12.0);
     assert_eq!(c.free_mem_gib, 0.0, "no meter sample is no free memory");

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Capture the states",
+  "nightly_only": "drives the built app on an owned Mac's logged-in console session; capture_states.py is tested on a fake app in tests/test_cmux_next_visual_gate.py"
+}
