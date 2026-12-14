@@ -53,17 +53,14 @@ pub mod harness {
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
-    /// The team subrouter's addresses (a `claude` profile with one of them as
-    /// `ANTHROPIC_BASE_URL` is the subrouter route too). Its MagicDNS name is private: a build
-    /// reads it from `CMUX_TEAM_SUBROUTER_TAILNET_URL` at compile time when provided.
-    pub const TEAM_SUBROUTER_URLS: &[&str] = {
-        const LOCAL: &str = "http://cmux-lawrences-mac-mini:31415";
-        const IP: &str = "http://100.89.225.106:31415";
-        const URL: &str = match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
-            Some(url) => url,
-            None => "",
-        };
-        if URL.is_empty() { &[LOCAL, IP] } else { &[LOCAL, URL, IP] }
+    const LOCAL_ROUTES: [&str; 2] =
+        ["http://cmux-lawrences-mac-mini:31415", "http://100.89.225.106:31415"];
+
+    /// A `claude` profile using one of these addresses routes through the team subrouter.
+    /// Private builds may also supply its MagicDNS URL.
+    pub const TEAM_SUBROUTER_URLS: &[&str] = match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
+        Some(url) if !url.is_empty() => &[LOCAL_ROUTES[0], url, LOCAL_ROUTES[1]],
+        _ => &LOCAL_ROUTES,
     };
 
     /// An admitted harness: the profile a session asks for and what acpmux

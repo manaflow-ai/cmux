@@ -859,8 +859,10 @@ phone_launch_and_check() {
   # In a subshell's environment, never on a command line (ps would show it).
   if ! (
     unset DEVICECTL_CHILD_CMUX_MOBILE_STACK_EMAIL DEVICECTL_CHILD_CMUX_MOBILE_STACK_PASSWORD DEVICECTL_CHILD_CMUX_MOBILE_FOCUS_MAC \
-      DEVICECTL_CHILD_CMUX_MOBILE_CLEAR_AUTH DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY
-    export DEVICECTL_CHILD_CMUX_DOGFOOD_READINESS_NONCE="$nonce" DEVICECTL_CHILD_CMUX_DOGFOOD_CLIENT_ID="$client"
+      DEVICECTL_CHILD_CMUX_MOBILE_CLEAR_AUTH DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY \
+      DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX
+    export DEVICECTL_CHILD_CMUX_DOGFOOD_READINESS_NONCE="$nonce" DEVICECTL_CHILD_CMUX_DOGFOOD_CLIENT_ID="$client" \
+      DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX="${CMUX_TEAM_TAILNET_SUFFIX:-}"
     # --backend: the first launch names the tag's backend (`default`: the build's own, clearing a kept one);
     # every later launch carries nothing and must keep it, as the person's own launches do.
     case "$launch" in auto_login|clear) export DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND="${BACKEND_PHONE_URL:-${BACKEND_URL:-default}}" ;; esac

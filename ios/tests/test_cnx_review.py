@@ -372,9 +372,11 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, _, env = self.launch('auto_login', {**self.linked, 'cloud_backend': self.STACK}, backend=self.STACK)
         self.assertIn('PASS: signed in (auto_login)', r.stdout, r.stderr)
         self.assertEqual(env['DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND'], self.STACK)
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
         r, _, env = self.launch('restored', {**self.linked, 'cloud_backend': self.STACK}, backend=self.STACK)
         self.assertIn('PASS: signed in (restored)', r.stdout, r.stderr)
         self.assertNotIn('DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND', env, 'the relaunch carries nothing; the app kept it')
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
 
     def test_an_app_on_another_backend_fails(self):
         r, _, _ = self.launch('restored', {**self.linked, 'cloud_backend': 'https://cloud-api-staging.cmux.dev'},
@@ -444,6 +446,7 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, argv, env = self.launch('relay-only', turn)
         self.assertIn('PASS: signed in (restored), paired and linked with cmux DEV cnx over WireGuard, via TURN', r.stdout, r.stderr)
         self.assertEqual(env['DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY'], '1')
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
         for key in ('DEVICECTL_CHILD_CMUX_MOBILE_STACK_EMAIL', 'DEVICECTL_CHILD_CMUX_MOBILE_STACK_PASSWORD',
                     'DEVICECTL_CHILD_CMUX_MOBILE_PAIR_URL', 'DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND'):
             self.assertNotIn(key, env, 'the relay-only relaunch is the person\'s cold launch plus the relay switch')

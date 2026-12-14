@@ -67,7 +67,7 @@ public struct CloudBackendOverride: Sendable, Equatable {
             // names both still records the hand-off's choice.
             let configuredSuffix = Self.teamTailnetSuffix(explicit: tailnetSuffix, environment: environment,
                                                           infoValue: Bundle.main.object(forInfoDictionaryKey: "CMUXTeamTailnetSuffix") as? String)
-            let chosen = resolve(environment: environment, defaults: defaults, tailnetSuffix: configuredSuffix)
+            let chosen = resolve(environment: environment, defaults: defaults, tailnetSuffix: tailnetSuffix)
             if let chosen, chosen.source == .launch { return chosen }
             if let raw = environment["CMUX_MOBILE_CLOUD_API_BASE"] {
                 return URL(string: raw).flatMap {
@@ -122,9 +122,14 @@ public struct CloudBackendOverride: Sendable, Equatable {
     }
 
     /// The allowed origin `value` names, or nil (refused).
-    public static func allowed(_ value: String, tailnetSuffix: String? = nil) -> URL? {
-        let teamTailnetSuffix = Self.teamTailnetSuffix(explicit: tailnetSuffix,
-                                                       environment: ProcessInfo.processInfo.environment)
+    public static func allowed(_ value: String) -> URL? {
+        allowed(value, tailnetSuffix: configuredTeamTailnetSuffix())
+    }
+
+    /// The allowed origin `value` names using the caller's suffix decision. An explicit nil refuses
+    /// tailnet origins without consulting the process environment.
+    public static func allowed(_ value: String, tailnetSuffix: String?) -> URL? {
+        let teamTailnetSuffix = Self.teamTailnetSuffix(explicit: tailnetSuffix, environment: [:])
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         switch value.lowercased() {
         case "dev", "development": return developmentAPI
