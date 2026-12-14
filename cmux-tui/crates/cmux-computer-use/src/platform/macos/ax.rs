@@ -1255,7 +1255,7 @@ mod window_state_tests {
             || panic!("unexpected title read"),
             || panic!("unexpected minimized read"),
         );
-        assert_eq!(actual, ("Fixture".into(), true));
+        assert_eq!(actual, ("Fixture".to_string(), true));
     }
 
     #[test]
@@ -1279,14 +1279,14 @@ mod window_state_tests {
             || panic!("unexpected title read"),
             || Some(true),
         );
-        assert_eq!(actual, ("Batch title".into(), true));
+        assert_eq!(actual, ("Batch title".to_string(), true));
 
         let actual = window_state_from_batch(
             Ok(vec![Ok(Some(Cf::string("Short batch").expect("fixture title")))]),
             || panic!("unexpected title read"),
             || Some(false),
         );
-        assert_eq!(actual, ("Short batch".into(), false));
+        assert_eq!(actual, ("Short batch".to_string(), false));
     }
 
     #[test]
@@ -1296,7 +1296,7 @@ mod window_state_tests {
             || Some("Legacy title".into()),
             || Some(true),
         );
-        assert_eq!(actual, ("Legacy title".into(), true));
+        assert_eq!(actual, ("Legacy title".to_string(), true));
 
         let slots = vec![
             Ok(Some(Cf::boolean(false).expect("fixture wrong title type"))),
