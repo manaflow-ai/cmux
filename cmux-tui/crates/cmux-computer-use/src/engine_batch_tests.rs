@@ -678,6 +678,83 @@ fn wait_for_an_element_id() {
     assert_eq!(step(&out, 0)["code"], "stale_element", "{}", out.body);
 }
 
+/// An app's menu bar can change between looks. A wait on a shown menu
+/// item's id must observe the menu again rather than use its cached copy.
+#[test]
+fn a_wait_on_a_menu_item_id_uses_the_current_menu() {
+    let mut root = doc(false, "", "Save");
+    let mut save = el("ms", "menu_item", "Save");
+    save.value = "before".into();
+    let print = el("mp", "menu_item", "Print");
+    let menu = Element { children: vec![save, print], ..el("mm", "menu", "") };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root.clone());
+    let e = rig(d.clone());
+    let look = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!look.is_error, "{}", look.body);
+    let shown: Element = serde_json::from_value(look.body["root"].clone()).unwrap();
+    fn save_id(element: &Element) -> Option<String> {
+        if element.role == "menu_item" && element.name == "Save" {
+            return Some(element.id.clone());
+        }
+        element.children.iter().find_map(save_id)
+    }
+    let id = save_id(&shown).expect("the menu item was shown");
+    root.children[2].children[0].children[0].children[0].value = "after".into();
+    *d.tree.lock().unwrap() = Some(root.clone());
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "value_equals": "after", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // The same app menu remains but no longer offers this command.
+    root.children[2].children[0].children[0].children.remove(0);
+    *d.tree.lock().unwrap() = Some(root);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "until": "disappears", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
+/// A menu bar omitted from a fresh accessibility read cannot prove either
+/// presence or disappearance of an item carried forward from an older read.
+#[test]
+fn a_carried_menu_item_is_not_fresh_wait_evidence() {
+    let mut root = doc(false, "", "Save");
+    let menu = Element {
+        children: vec![el("ms", "menu_item", "Save")],
+        ..el("mm", "menu", "")
+    };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root);
+    let e = rig(d.clone());
+    let out = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!out.is_error, "{}", out.body);
+    let shown: Element = serde_json::from_value(out.body["root"].clone()).unwrap();
+    let item = &shown.children[2].children[0].children[0].children[0];
+    assert_eq!(item.role, "menu_item");
+    let id = item.id.clone();
+    *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+    for until in ["appears", "disappears"] {
+        let out = batch(
+            &e,
+            json!([
+                {"action": "wait_for", "element_id": id, "until": until, "timeout_ms": 0},
+                {"action": "press_key", "keys": "Return"}
+            ]),
+        );
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
 /// Two elements match: refused as ambiguous, never one picked, and nothing
 /// acts.
 #[test]

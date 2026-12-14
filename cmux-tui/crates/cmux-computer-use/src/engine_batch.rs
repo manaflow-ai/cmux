@@ -322,6 +322,14 @@ impl WaitFor {
     }
 }
 
+/// Only use an element in this probe's tree, never the registry's cached menu.
+fn find_probe_id<'a>(root: &'a Element, id: &str) -> Option<&'a Element> {
+    if root.id == id {
+        return Some(root);
+    }
+    root.children.iter().find_map(|child| find_probe_id(child, id))
+}
+
 /// One step of a batch, checked before any runs.
 enum Plan {
     Act { tool: &'static tools::Tool, args: Value, require: Require, target: Option<Match> },
@@ -989,19 +997,37 @@ impl Engine {
         w: &WaitFor,
         first: bool,
     ) -> Result<(Probe, crate::desktop::UiTree), ToolOutput> {
-        let menus = matches!(&w.subject, Subject::Match(m) if m.in_menus());
+        let menus = match &w.subject {
+            Subject::Match(m) => m.in_menus(),
+            Subject::Id(n) => lock(&self.observe.ids)
+                .window(&window.id)
+                .and_then(|r| r.entry(*n))
+                .is_some_and(|e| e.menu_bar),
+        };
         let tree = self.read_for_match(ctx, &window.id, menus)?;
         let element: Option<Element> = match &w.subject {
             Subject::Id(n) => {
                 let resolved = lock(&self.observe.ids).window(&window.id).map(|r| r.resolve(*n));
                 match resolved {
-                    Some(ids::Resolved::Current(_)) | Some(ids::Resolved::Carried(_)) => {
+                    Some(ids::Resolved::Current(_)) => {
                         // The id is the element the agent was shown under it.
                         self.check_shown(&ctx.session, window, *n)?;
-                        lock(&self.observe.ids)
-                            .window(&window.id)
-                            .and_then(|r| r.element(*n))
-                            .cloned()
+                        let Some(element) = find_probe_id(&tree.root, &n.to_string()) else {
+                            return Ok((
+                                Probe::Not(format!("element [{n}] is not in this observation")),
+                                tree,
+                            ));
+                        };
+                        Some(element.clone())
+                    }
+                    Some(ids::Resolved::Carried(_)) => {
+                        self.check_shown(&ctx.session, window, *n)?;
+                        return Ok((
+                            Probe::Not(format!(
+                                "element [{n}] was seen earlier but is missing from this observation; its current state is unknown"
+                            )),
+                            tree,
+                        ));
                     }
                     Some(ids::Resolved::Gone(_)) => None,
                     _ if first => {
