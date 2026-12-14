@@ -175,6 +175,94 @@ class VirtualTimeBoundaries(unittest.TestCase):
                 replay.simulate(max_ticks=budget)
 
 
+class JobPreemptionInterleavings(unittest.TestCase):
+    def test_job_cancel_in_progress_preempts_even_when_runner_is_occupied(self):
+        from itertools import product
+        import sim
+
+        # A publishing job shares a concurrency group across two distinct
+        # workflow runs. It must cancel only the incumbent job, not the
+        # workflow or the next publication, even on a one-slot runner.
+        for cancel, slots, arrival, duration in product(
+                (False, True), (1, 2, 4), (1, 3, 5, 10), (5, 10, 30)):
+            with self.subTest(cancel=cancel, slots=slots, arrival=arrival, duration=duration):
+                workflow = {
+                    "jobs": {
+                        "nightly-next-one": {
+                            "runs-on": "mac-sign",
+                            "concurrency": {
+                                "group": "release",
+                                "cancel-in-progress": "${{ vars.PREEMPT == 'on' }}",
+                            },
+                        },
+                    },
+                }
+                scenario = {
+                    "name": "job-preemption",
+                    "commits": ["a" * 40, "b" * 40],
+                    "vars": {"PREEMPT": "on" if cancel else "off"},
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival,
+                         "jobs": {"nightly-next-one": {"duration": 2}}},
+                    ],
+                    "jobs": {"nightly-next-one": {"result": "success",
+                             "duration": duration, "outputs": {"feed_written": "true"}}},
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots}]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                preempted = cancel and arrival < duration
+                self.assertEqual(old.result, "cancelled" if preempted else "success")
+                self.assertEqual(old.end, arrival if preempted else duration)
+                self.assertEqual(new.start, arrival if preempted else max(arrival, duration))
+                self.assertEqual(new.result, "success")
+                self.assertFalse(replay.runs[0].cancelled, "job cancellation is scoped")
+                if preempted:
+                    self.assertEqual(old.outputs, {})
+                self.assertEqual([p["sha"] for p in replay.report()["publishes"]],
+                                 ["b" * 40] if preempted else ["a" * 40, "b" * 40])
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                self.assertIsNone(replay.groups["release"]["holder"])
+
+    def test_cancelled_job_exposes_only_cancelled_result_to_downstream(self):
+        import sim
+
+        workflow = {"jobs": {
+            "build": {"runs-on": "build", "concurrency": {"group": "compile",
+                                                        "cancel-in-progress": True}},
+            "publish": {"needs": "build", "runs-on": "publish",
+                        "if": "${{ needs.build.outputs.digest != '' }}"},
+            "cleanup": {"needs": "build", "runs-on": "cleanup",
+                        "if": "${{ always() && needs.build.result == 'cancelled' }}"},
+        }}
+        scenario = {
+            "name": "downstream",
+            "runs": [
+                {"id": "old", "event": "push", "sha": "a" * 40},
+                {"id": "new", "event": "push", "sha": "b" * 40, "at": 1},
+            ],
+            "jobs": {"build": {"result": "success", "duration": 10,
+                               "outputs": {"digest": "artifact"}}},
+            "runners": {"hosts": [
+                {"served_labels": ["build"], "slots": 1},
+                {"served_labels": ["publish"], "slots": 1},
+                {"served_labels": ["cleanup"], "slots": 1},
+            ]},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        old, new = replay.runs
+        self.assertEqual(old.jobs["build"].result, "cancelled")
+        self.assertEqual(old.jobs["publish"].result, "skipped")
+        self.assertEqual(old.jobs["cleanup"].result, "success")
+        self.assertEqual(new.jobs["build"].start, 1)
+        self.assertEqual(new.jobs["publish"].result, "success")
+        self.assertEqual(new.jobs["cleanup"].result, "skipped")
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
