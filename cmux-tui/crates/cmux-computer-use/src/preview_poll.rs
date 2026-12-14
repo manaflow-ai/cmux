@@ -162,7 +162,7 @@ fn encode_with(
 
 // Poll a snapshot of the requested window set.
 fn poll_windows(
-    _shared: &Shared,
+    shared: &Shared,
     hub: &PreviewHub,
     frames: &dyn FrameSource,
     windows: &[String],
@@ -170,7 +170,14 @@ fn poll_windows(
     generation: u64,
     last: &mut HashMap<String, u64>,
 ) {
+    let current = || {
+        shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
+    };
     for window in windows {
+        // A newer stream request supersedes every remaining capture in this pass.
+        if !current() {
+            break;
+        }
         // A done card's later frames are the person's, never shown: only its close counts.
         if !hub.running(window) {
             last.remove(window);
@@ -179,7 +186,14 @@ fn poll_windows(
             }
             continue;
         }
-        match frames.preview_capture(window) {
+        let capture = frames.preview_capture(window);
+        // Capture itself can block. Avoid scaling or encoding a frame from a
+        // pass that was replaced in the meantime. The hub still validates
+        // the generation on publication.
+        if !current() {
+            break;
+        }
+        match capture {
             Capture::Frame(frame) => {
                 let Some((hash, jpeg)) =
                     encode_if_changed(&frame, long_side, last.get(window).copied())
