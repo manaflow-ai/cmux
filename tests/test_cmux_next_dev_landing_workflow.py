@@ -191,7 +191,6 @@ class WorkflowTests(unittest.TestCase):
 WORKFLOWS = ROOT / ".github" / "workflows"
 NEXT = WORKFLOWS / "cmux-next.yml"
 LANDING = WORKFLOWS / "cmux-next-dev-landing.yml"
-OVERLAY = "ci-infra-overlay"
 # The check-run names the gates and scripts read (scripts/ci/base_red_excuse.py, dev_landing_place.py).
 LANDING_NAMES = {
     "dev-landing-place": "cmux NEXT DEV landing placement",
@@ -219,12 +218,12 @@ class DevLandingSplit(unittest.TestCase):
 
     def test_the_landing_jobs_keep_their_check_names(self) -> None:
         jobs = self.landing["jobs"]
-        self.assertEqual(set(jobs) - {OVERLAY}, set(LANDING_NAMES))
+        self.assertEqual(set(jobs), set(LANDING_NAMES))
         for job_id, name in LANDING_NAMES.items():
             self.assertEqual(jobs[job_id]["name"], name)
 
     def test_no_job_is_in_both_files(self) -> None:
-        both = (set(self.next["jobs"]) & set(self.landing["jobs"])) - {OVERLAY}
+        both = set(self.next["jobs"]) & set(self.landing["jobs"])
         self.assertEqual(both, set())
 
     def test_no_job_needs_or_reads_a_job_of_the_other_file(self) -> None:
@@ -246,9 +245,9 @@ class DevLandingSplit(unittest.TestCase):
         self.assertEqual(self.landing["env"], self.next["env"])
         self.assertEqual(self.landing["permissions"], self.next["permissions"])
 
-    def test_its_overlay_runs_exactly_when_the_placement_does(self) -> None:
+    def test_its_placement_runs_only_on_a_push(self) -> None:
+        # Each landing job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay (RFD 0284).
         jobs = self.landing["jobs"]
-        self.assertEqual(jobs[OVERLAY]["if"], jobs["dev-landing-place"]["if"])
         self.assertIn("github.event_name == 'push'", jobs["dev-landing-place"]["if"])
 
 

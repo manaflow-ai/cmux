@@ -273,9 +273,25 @@ fn held_codex_threads_wait_for_rows_then_stop_retrying_under_repeated_partial_wr
         assert_eq!(std::fs::metadata(&folder).unwrap().modified().unwrap(), modified);
         db.execute("DELETE FROM threads", []).unwrap();
     }
-    // Once the app lets go of its lock, the leftover file must not keep retrying.
+    // Once the app lets go of its lock, the leftover file must not keep retrying. A child that
+    // another test of this process forks meanwhile holds a copy of every descriptor until it
+    // execs: the lock must be let go of whoever has a copy.
+    // SAFETY: the child only sleeps and exits, both async-signal-safe.
+    let child = unsafe { libc::fork() };
+    assert!(child >= 0, "fork");
+    if child == 0 {
+        unsafe {
+            libc::sleep(30);
+            libc::_exit(0);
+        }
+    }
     drop(lock);
     let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+    // SAFETY: the child this test forked.
+    unsafe {
+        libc::kill(child, libc::SIGKILL);
+        libc::waitpid(child, std::ptr::null_mut(), 0);
+    }
     assert!(rows.is_empty() && !pending);
 }
 
