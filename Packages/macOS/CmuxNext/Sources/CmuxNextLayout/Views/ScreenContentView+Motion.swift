@@ -77,13 +77,27 @@ extension ScreenContentView {
         }
     }
 
-    /// Predict the geometry the next key-resize refresh will show.
+    /// Predict the geometry the next key-resize refresh will show. As in
+    /// `advancePaneAndDividerSprings`, every geometry participant lands together.
     func forEachDrawAheadRect(_ dt: Double, policy: MotionPolicy, _ visit: (PaneID, CGRect, CGRect) -> Void) {
-        let frameSpring = policy.spring(Self.frameSpring), appear = policy.spring(.appear)
+        let frameSpring = policy.spring(currentFrameSpring), appear = policy.spring(.appear)
+        var predictions: [(pane: PaneID, before: CGRect, next: AnimatedFrame)] = []
         for (pane, frame) in paneFrames where frame.rect != frame.targetRect {
             var next = frame
             _ = next.advanceUnsettled(dt, parameters: frameSpring, alphaParameters: appear)
-            visit(pane, frame.rect, next.geometryNearRest ? next.targetRect : next.rect)
+            predictions.append((pane, frame.rect, next))
+        }
+        guard !predictions.isEmpty else { return }
+        // An exact-target frame's geometry velocity is admitted to zero.
+        // Only predict dividers if all predicted panes could land on this tick.
+        let landsTogether = predictions.allSatisfy { $0.next.geometryNearRest } && dividerFrames.values.allSatisfy { frame in
+            if frame.rect == frame.targetRect { return true }
+            var next = frame
+            _ = next.advanceUnsettled(dt, parameters: frameSpring)
+            return next.geometryNearRest
+        }
+        for prediction in predictions {
+            visit(prediction.pane, prediction.before, landsTogether ? prediction.next.targetRect : prediction.next.rect)
         }
     }
 
