@@ -1006,10 +1006,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           });
         });
     });
-  // Keep the accepted presentation visible while its bridge call is in flight. The disabled action
-  // remains mounted for immediate click acknowledgement and duplicate-click suppression.
+  // Keep the accepted presentation visible while its bridge call is in flight. The optimistic
+  // sentNow state removes Stop & send immediately; the sendingNow lock still suppresses duplicate
+  // clicks from keyboard and queue action paths until the bridge answers.
   const canSendNow = (entry: QueuedEntry) =>
-    Boolean(sendNow && !entry.next && !entry.held && (!isSentNow(entry.id) || sendingNow.has(entry.id)));
+    Boolean(sendNow && !entry.next && !entry.held && !isSentNow(entry.id));
   queueActions.current = {
     stopAndSend: () => {
       if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current, document))
