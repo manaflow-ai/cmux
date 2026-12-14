@@ -159,6 +159,17 @@ const connect = (socket: HoldingSocket) =>
     () => socket as unknown as WebSocket,
   );
 
+test("a permission-group refresh uses the chat-open liveness deadline", async () => {
+  const socket = new HoldingSocket();
+  const client = await connect(socket);
+  try {
+    const chatOpenMethod = (client as unknown as { chatOpenMethod: (method: string) => boolean }).chatOpenMethod;
+    expect(chatOpenMethod.call(client, "_acpmux/permission_groups")).toBe(true);
+  } finally {
+    client.close();
+  }
+});
+
 test("Stop during a switch's hold cancels the chat on screen, not the chat opening", async () => {
   const socket = new HoldingSocket();
   const client = await AcpmuxDirectClient.connect(
