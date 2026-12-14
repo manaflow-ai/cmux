@@ -44,6 +44,7 @@ import {
   mergeWithoutDuplicateSteers,
   omitPromptIds,
   omitPromptSeqs,
+  withLaterPromptPrefix,
   type InternalPromptHead,
   type NewerPrompts,
 } from "./direct/promptHeadDedup";
@@ -9083,16 +9084,7 @@ export class AcpmuxDirectClient {
     }
     // When no prompt index is available, the retained newer tail still stands for every prompt
     // left above the window. Keep that omitted prefix as count-only rail geometry.
-    const indexed = list.length - retained.length;
-    const omitted = left.promptTotal - left.prompts.length - indexed;
-    if (omitted > 0) {
-      let others = left.omittedOthers;
-      if (indexed > 0) {
-        const indexedOthers = list.length - PromptHeads.persons(list).length;
-        others += retained.filter((head) => head.others).length - indexedOthers;
-      }
-      list = PromptHeads.withPrefix(list, omitted, Math.max(0, Math.min(omitted, others)));
-    }
+    list = withLaterPromptPrefix(list, left, retained);
     this.laterShown = {
       left,
       after: left.after,

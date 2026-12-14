@@ -8,6 +8,25 @@ export type NewerPrompts = {
   omittedOthers: number;
 };
 
+/// Keep the count-only prefix when a bounded prompt index is combined with the retained newer tail. The index can
+/// itself be a range view, so its logical prefix is part of the indexed count even though it has no physical head.
+export function withLaterPromptPrefix(
+  list: PromptHeads,
+  left: NewerPrompts,
+  retained: readonly InternalPromptHead[] = left.prompts,
+): PromptHeads {
+  const indexed = Math.max(0, PromptHeads.total(list) - retained.length);
+  const omitted = left.promptTotal - left.prompts.length - indexed;
+  if (omitted <= 0) return list;
+  let others = left.omittedOthers;
+  if (indexed > 0) {
+    const indexedOthers = list.length - PromptHeads.persons(list).length;
+    others += retained.filter((head) => head.others).length - indexedOthers;
+  }
+  const indexPrefix = PromptHeads.total(list) - list.length;
+  return PromptHeads.withPrefix(list, indexPrefix + omitted, Math.max(0, Math.min(indexPrefix + omitted, others)));
+}
+
 export function boundNewerPrompts(prompts: InternalPromptHead[], limit: number, prior?: NewerPrompts): NewerPrompts {
   const omitted = prior ? prior.promptTotal - prior.prompts.length : 0;
   const tailLimit = prior && omitted > 0 ? Math.min(limit, prior.prompts.length) : limit;

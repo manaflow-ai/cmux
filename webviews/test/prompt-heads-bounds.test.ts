@@ -8,6 +8,7 @@ import {
   boundNewerPrompts,
   omitPromptIds,
   omitPromptSeqs,
+  withLaterPromptPrefix,
 } from "../src/agent-session/acpmux/direct/promptHeadDedup";
 import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
 import { indexedTurn, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
@@ -159,6 +160,20 @@ test("newer pages consume omitted non-person prompts only until the retained tai
   advanceNewerPrompts(left, mixed[5]!.seq, [mixed[5]!]);
   expect(left.promptTotal).toBe(1);
   expect(left.omittedOthers).toBe(0);
+});
+
+test("a bounded prompt index keeps its omitted non-person prefix out of person-only counts", () => {
+  const mixed = heads(8, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  mixed[5]!.others = true;
+  const left = boundNewerPrompts(mixed.slice(3), 2);
+  // The index itself is a bounded tail. Its count-only prefix is prompt 3, which is another agent's prompt.
+  const index = PromptHeads.tail(PromptHeads.of(mixed.slice(3, 6)), 2);
+  const list = PromptHeads.merged(index, left.prompts, mixed[3]!.seq);
+  const bounded = withLaterPromptPrefix(list, left);
+  expect(PromptHeads.total(bounded)).toBe(5);
+  expect(PromptHeads.total(PromptHeads.persons(bounded))).toBe(3);
 });
 
 test("a bounded tail keeps logical count while range views drop omitted prefixes", () => {
