@@ -62,7 +62,8 @@ run "$tmp/bin" CMUX_NEXT_TUI_BIN=/x/cmux-tui
 [ ! -e "$tmp/bin/client-built" ] || fail "built cmux-tui despite CMUX_NEXT_TUI_BIN"
 
 # A Swift package resolution failure (GitHub 403, job 139577219503) is retried;
-# the build shares a per-runner SourcePackages dir.
+# base and head share one SourcePackages dir per tour slot, never one per
+# runner (a scheduler runner's name is new every job).
 make_source "$tmp/spm" ready
 cat > "$tmp/spm/scripts/reload.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -74,7 +75,14 @@ STUB
 chmod +x "$tmp/spm/scripts/reload.sh"
 run "$tmp/spm" MEDIA_SPM_RETRY_SECONDS=0
 [ "$(cat "$tmp/spm/tries")" = 2 ] || fail "resolution failure not retried once: $(cat "$tmp/spm/tries")"
-grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/r1" "$tmp/spm/reload-env" || fail "no per-runner SourcePackages: $(cat "$tmp/spm/reload-env")"
+grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/t" "$tmp/spm/reload-env" || fail "no per-slot SourcePackages: $(cat "$tmp/spm/reload-env")"
+for side in base head; do
+  rm -f "$tmp/spm/tries"
+  env HOME="$tmp/home" GITHUB_OUTPUT="$tmp/out" RUNNER_NAME="n1-cv2-$side" MEDIA_SPM_RETRY_SECONDS=0 \
+    bash "$script" "$tmp/spm" "ci-media-slot0-$side" "$tmp/spm/log" app >/dev/null 2>&1 || fail "slot build failed ($side)"
+  grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/ci-media-slot0" "$tmp/spm/reload-env" ||
+    fail "$side did not share the slot's SourcePackages: $(cat "$tmp/spm/reload-env")"
+done
 
 # Any other build failure is not retried.
 make_source "$tmp/bad" ready
