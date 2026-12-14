@@ -89,7 +89,7 @@ class CheckoutAttemptBoundTests(unittest.TestCase):
 
     def test_every_retried_checkout_is_bounded(self):
         seen = 0
-        for name in ("cmux-next.yml", "ci-macos.yml"):
+        for name in ("cmux-next.yml", "cmux-next-dev-landing.yml", "ci-macos.yml"):
             jobs = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())["jobs"]
             for job, body in jobs.items():
                 steps = body.get("steps", [])

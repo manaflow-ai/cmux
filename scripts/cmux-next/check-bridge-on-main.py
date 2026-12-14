@@ -148,7 +148,10 @@ NOT_FOLLOWED = {"body", "init", "call", "callData", "description", "id", "value"
                 "suffix", "dropFirst", "dropLast", "union", "subtract", "merge", "updateValue", "send", "yield", "finish",
                 "withUnsafeBytes", "withCString", "withLock", "run", "start", "stop", "cancel", "update", "load", "save", "read",
                 "write", "observe", "apply", "make", "resolve", "string", "data", "object", "array", "number", "bool", "values",
-                "keys", "key", "name", "jsonObject", "decoded", "encoded", "text", "label", "title", "url", "path", "error", "result", "state", "event", "unknown"}
+                "keys", "key", "name", "jsonObject", "decoded", "encoded", "text", "label", "title", "url", "path", "error", "result", "state", "event", "unknown",
+                # Dispatch sources, operation queues and URLSession tasks declare these: `writeSource?.suspend()` in
+                # ControlConnection.flush is not PaneController.suspend (2026-12-14).
+                "suspend", "resume"}
 
 
 class Decl(NamedTuple):
@@ -313,10 +316,22 @@ def _innermost(decls: list[Decl], offset: int) -> Decl | None:
 TOKEN = re.compile(r"(?<![\w])\.?(?P<c>[A-Za-z_]\w*)(?=\(|\[|\s+\{)")
 
 
+# An enum case pattern (`case .recipient(let item):`, `if case .done(let x) = y`, `case .a(let v), .b(let v):`) names
+# a case, not a call: a `.name(` after `case` on its line, before the pattern's `:` or `=`, is not a token.
+# (2026-12-14: `case .recipient(let item)` in HomeRecipientSuggestionsView's cell read as a call of a `recipient`
+# function that reaches a Rust rule.)
+CASE_PATTERN = re.compile(r"\bcase\b[^:=\n]*$")
+
+
 def tokens(s: Source) -> tuple[list[int], list[str]]:
-    """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order."""
+    """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order;
+    not an enum case in a `case` pattern."""
     offsets, names = [], []
     for m in TOKEN.finditer(s.masked):
+        if s.masked.startswith(".", m.start()):
+            line_start = s.masked.rfind("\n", 0, m.start()) + 1
+            if CASE_PATTERN.search(s.masked, line_start, m.start()):
+                continue
         offsets.append(m.start())
         names.append(m.group("c"))
     return offsets, names

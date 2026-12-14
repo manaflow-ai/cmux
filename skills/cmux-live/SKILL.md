@@ -63,8 +63,13 @@ daemon for the build, keeping every terminal (same shell process, same screen) a
 ```bash
 cmux live start --rust --build-host HOST   # build over ssh on HOST; never build on the person's Mac
 cmux live status                           # the last swap: which save, each step's seconds
-cmux live stop --rust                      # stop watching; the daemon keeps the last build
+cmux live stop --rust                      # stop watching and restore an app-owned daemon
 ```
+
+Plain `cmux live stop` stops only the web dev server. `cmux live stop --rust` stops the Rust
+watcher and restores the app's own terminal daemon; standalone daemons and acpmux retain their last
+swapped builds. A build can still be settling after stop returns: `cmux live status --rust` shows
+whether the watcher remains active. If restoring the app's daemon fails, retry `cmux live stop --rust`.
 
 The build host must build for the daemon's platform (a Mac build box for the app's daemon on a
 Mac). A one-line edit in cmux-tui-core takes tens of seconds, nearly all of it compiling
