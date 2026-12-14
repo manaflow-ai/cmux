@@ -319,6 +319,7 @@ def summarize(drops: list[dict]) -> dict:
         return {"p50": round(_percentile(values, 0.5), 2), "max": round(max(values), 2), "n": len(values)}
 
     pixel = [d for d in landed if d.get("pixel_measured")]
+    landed_blanks = [d["blank_frames"] for d in landed if d.get("blank_frames") is not None]
     return {
         "drops": len(drops), "landed": len(landed),
         "drop_ms": spread("drop_ms"), "lift_ms": spread("lift_ms"), "settle_ms": spread("settle_ms"),
@@ -327,7 +328,7 @@ def summarize(drops: list[dict]) -> dict:
         "drag_frames": total("drag_frames"), "drop_frames_counted": total("drop_frames"),
         "main_max_ms": max([d.get(k) or 0 for d in drops for k in ("drag_main_max_ms", "drop_main_max_ms")], default=None),
         "blank_frames": total("blank_frames"),
-        "blank_frames_per_drop": round(total("blank_frames") / len(landed), 2) if landed and total("blank_frames") is not None else None,
+        "blank_frames_per_drop": round(sum(landed_blanks) / len(landed_blanks), 2) if landed_blanks else None,
         "jumps": total("jumps"),
         "pixel_late_frames": sum(d["pixel_late_frames"] for d in pixel) if pixel else None,
         "pixel_late_per_drop": round(sum(d["pixel_late_frames"] for d in pixel) / len(pixel), 2) if pixel else None,
