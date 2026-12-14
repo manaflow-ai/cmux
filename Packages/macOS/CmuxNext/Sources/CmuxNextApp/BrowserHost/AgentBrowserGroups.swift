@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CryptoKit
 import Foundation
 import os
 
@@ -26,8 +27,9 @@ final class AgentBrowserGroups {
                     clean.unicodeScalars.append(scalar)
                 }
             }
-            guard !clean.isEmpty else { return nil }
-            name = clean
+            let normalized = clean.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            guard !normalized.isEmpty else { return nil }
+            name = normalized
         }
 
         var color: String {
@@ -42,11 +44,44 @@ final class AgentBrowserGroups {
         }
     }
 
+    /// The daemon owns the group. Keep its normal tgrp_<32 hex> ID, using
+    /// half for a fresh nonce and half to recognize our own creations after a
+    /// restart. A delete followed by a create must never reuse a closed ID.
+    /// This is a display hint only. No session name is stored in the ID.
+    struct Group: Equatable {
+        let id: TabGroupID
+        let name: String
+        let color: String?
+        var customized = false
+
+        static func makeID(owner: Owner, pane: String) -> TabGroupID {
+            let nonce = String(format: "%016llx", UInt64.random(in: .min ... .max))
+            return identifier(nonce: nonce, owner: owner, pane: pane, name: owner.name)
+        }
+
+        private static func identifier(nonce: String, owner: Owner, pane: String, name: String) -> TabGroupID {
+            var data = Data()
+            for field in ["agent-browser-v1", pane, owner.key, name, owner.color, nonce] {
+                data.append(contentsOf: "\(field.utf8.count):".utf8)
+                data.append(contentsOf: field.utf8)
+            }
+            let tag = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+            return TabGroupID(rawValue: "tgrp_" + nonce + tag)
+        }
+
+        func belongs(to owner: Owner, pane: String) -> Bool {
+            guard !customized, color == owner.color, id.rawValue.hasPrefix("tgrp_"), id.rawValue.utf8.count == 37 else { return false }
+            let nonce = String(id.rawValue.dropFirst(5).prefix(16))
+            return id == Self.identifier(nonce: nonce, owner: owner, pane: pane, name: name)
+        }
+    }
+
     /// One queue per pane. The next write sees the previous creation's store
     /// echo. Different panes never wait for each other or share a group.
     @MainActor final class Lane {
         private var tail: Task<Void, Never>?
-        private var groups: [String: TabGroupID] = [:]
+        private var groups: [String: Group] = [:]
+        private var scope: String?
 
         @discardableResult
         func enqueue(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
@@ -59,19 +94,30 @@ final class AgentBrowserGroups {
             return task
         }
 
-        func remember(_ id: TabGroupID, for owner: Owner) { groups[owner.key] = id }
+        func remember(_ id: TabGroupID, for owner: Owner) {
+            groups[owner.key] = Group(id: id, name: owner.name, color: owner.color)
+        }
 
         /// A new tab can inherit the group of its opening anchor. Only correct
         /// that when we have a receipt for a different automated group.
         func eligible(pinned: Bool, current: TabGroupID?, newTab: Bool, owner: Owner) -> Bool {
             guard !pinned else { return false }
             guard let current else { return true }
-            return newTab && groups[owner.key] != current && groups.values.contains(current)
+            return newTab && groups[owner.key]?.id != current && groups.values.contains { $0.id == current }
         }
 
-        func destination(for owner: Owner, live: Set<TabGroupID>) -> TabGroupID? {
-            groups = groups.filter { live.contains($0.value) }
-            return groups[owner.key]
+        func destination(for owner: Owner, pane: String?, live: [Group]) -> TabGroupID? {
+            if scope != pane {
+                groups.removeAll()
+                scope = pane
+            }
+            // A saved, renamed, recolored or moved group is now the person's.
+            let current = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            groups = groups.filter { current[$0.value.id] == $0.value }
+            if let known = groups[owner.key] { return known.id }
+            guard let pane, let restored = live.first(where: { $0.belongs(to: owner, pane: pane) }) else { return nil }
+            groups[owner.key] = restored
+            return restored.id
         }
     }
 
@@ -114,15 +160,21 @@ final class AgentBrowserGroups {
                   daemon.store.pane(holding: tab) === pane, !self.handled.contains(tab),
                   !services.cache.browserTabs.isIncognitoPane(pane) else { return }
             self.handled.add(tab)
+            let durablePane = pane.resourceID?.rawValue
+            let live = pane.tabGroups.map {
+                Group(id: $0.id, name: $0.name, color: $0.color, customized: $0.isSaved || $0.savedID != nil || $0.icon != nil)
+            }
+            let destination = lane.destination(for: owner, pane: durablePane, live: live)
             guard tab.tabGroup == originalGroup,
                   lane.eligible(pinned: tab.pinned, current: tab.tabGroup, newTab: newTab, owner: owner) else { return }
             let writes = TabGroupWrites(pane: pane, daemon: daemon)
-            let live = Set(pane.tabGroups.map(\.id))
             do {
-                if let group = lane.destination(for: owner, live: live) {
+                if let group = destination {
                     try await writes.add([tab], to: group)(connection, .generate())
                 } else {
-                    guard let id = try await writes.createReturningID([tab], name: owner.name, color: owner.color)(connection, .generate()) else { return }
+                    let requested = durablePane.map { Group.makeID(owner: owner, pane: $0) }
+                    let create = writes.createReturningID([tab], name: owner.name, color: owner.color, requestedID: requested)
+                    guard let id = try await create(connection, .generate()) else { return }
                     lane.remember(id, for: owner)
                     _ = try? await ControlDeadline.shared.run(method: "agent group echo", deadline: .now + .seconds(3)) { @MainActor in
                         for await ready in ObservationStream({ pane.tabGroups.contains { $0.id == id } || daemon.store.pane(holding: tab) !== pane }) where ready { return true }
