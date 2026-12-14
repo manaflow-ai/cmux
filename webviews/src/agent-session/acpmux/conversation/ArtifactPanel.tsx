@@ -100,7 +100,12 @@ export function ArtifactPanel({
   // use the occurrence in reading order so appended revisions do not change that selection.
   const at = (code: string, occurrence?: number) => {
     if (!opened.render) return versions.findIndex((version) => version.code === code);
-    if (occurrence === undefined) return versions.findLastIndex((version) => version.code === code);
+    if (occurrence === undefined) {
+      for (let index = versions.length - 1; index >= 0; index -= 1) {
+        if (versions[index]?.code === code) return index;
+      }
+      return -1;
+    }
     let seen = 0;
     return versions.findIndex((version) => version.code === code && seen++ === occurrence);
   };
