@@ -17,7 +17,10 @@
 //!   latency records and the person's report.
 
 pub mod api;
+pub mod bandwidth;
+pub mod body;
 pub mod build_space;
+pub mod chat_split;
 pub mod class_queue;
 pub mod dial;
 pub mod egress;
@@ -37,7 +40,8 @@ pub mod testing;
 pub mod timing;
 
 pub use build_space::BuildSpace;
-pub use dial::{Connected, DialError, DialOptions, LinkPath, TransportKind, UltraSetting};
+pub use dial::wireguard::{RepairFeed, RepairNote};
+pub use dial::{Connected, DialCancel, DialError, DialOptions, LinkPath, TransportKind, UltraSetting};
 pub use link::{
     Channel, ChannelEvent, CloseInfo, IncomingChannel, Lane, LaneState, Link, LinkConfig, LinkError, Role,
 };

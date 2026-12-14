@@ -42,10 +42,19 @@ extension CEFPaneHost {
         hostView.layerHosting.pageAppeared(windowInWindow: windowInWindow) { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }
     }
 
-    /// `windowCreated`'s show of the tab shown now, already Chromium's active tab.
-    func showCreatedWindow() {
-        guard isLive, let visible = visibleTab, !visible.awaitsWindowMove, visible.browserID != nil else { return }
-        showBrowser(of: visible, activate: false)
+    /// Finishes `windowCreated` after `OnAfterCreated` returns and CEF attaches `Browser*` (`SetBrowser`).
+    func finishWindowCreated(windowTab: CEFTab?, browser: Int32) {
+        if case .live(let current) = window, current == 0, let id = runtime.shim?.tabWindowID(browser), id != 0 {
+            window = .live(window: id); runtime.orphans.windowBecameLive(self)
+        }
+        guard isLive else { return }
+        for waiting in tabs where waiting !== windowTab && waiting.browserID == nil && waiting.isCreationPending && !waiting.isClosed {
+            waiting.isCreationPending = false; _ = addToWindow(waiting, takesSparePage: false)
+        }
+        if let visible = visibleTab, !visible.awaitsWindowMove, let id = visible.browserID {
+            if id != lastActivated { lastActivated = id; hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(id) } }
+            showBrowser(of: visible, activate: false)
+        }
     }
 
     /// The pane's layout spring landed (`CEFTabContentView.paneMotionDidSettle`): the fork re-reads

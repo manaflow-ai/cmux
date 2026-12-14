@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-compilation-cache.yml",
+  "job": "refresh-compilation-cache",
+  "step": "Build in-tree acpmux for the compilation cache",
+  "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle"
+}

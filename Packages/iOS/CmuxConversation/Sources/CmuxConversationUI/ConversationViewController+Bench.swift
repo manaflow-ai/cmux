@@ -22,6 +22,8 @@ public struct ConversationBenchFrame: Sendable {
     public var gapToBottom: CGFloat = 0
     /// How far the drawn offset is from the top rest (0: the oldest loaded row is at the top).
     public var topGap: CGFloat = 0
+    /// The transcript's height on screen.
+    public var viewportHeight: CGFloat = 0
     /// The composer's top edge as drawn.
     public var composerTop: CGFloat = 0
     public var isTracking = false
@@ -130,6 +132,7 @@ extension ConversationViewController {
         frame.contentHeight = collectionView.contentSize.height
         frame.gapToBottom = bottomOffset.y - drawn.minY
         frame.topGap = drawn.minY + collectionView.adjustedContentInset.top
+        frame.viewportHeight = collectionView.bounds.height
         frame.composerTop = drawnFrame(composerContainer.layer).minY
         frame.isTracking = collectionView.isTracking
         frame.isDecelerating = collectionView.isDecelerating
