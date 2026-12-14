@@ -794,10 +794,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
 
-/// How long a session's harness may sit unused (no turn, nothing queued, no
-/// question waiting, no activity) before it hibernates: it exits and the
-/// session resumes on its next prompt (`idle.rs`).
-pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+pub use idle::IDLE_CHILD;
 
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.

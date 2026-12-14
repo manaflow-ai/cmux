@@ -417,5 +417,32 @@ await requireBrowserLane("agent-pane-session-offer.test.ts", async () => {
       expect(calls.some((c) => c.method === "session/new")).toBe(false);
       await page.close();
     });
+
+    test("Start asks the native host to open the started chat in a new split/tab", async () => {
+      const page = await openChat("on");
+      await page.evaluate(() => {
+        const posted: { method: string; params: Record<string, unknown> }[] = [];
+        (window as unknown as { __offerPosts: typeof posted }).__offerPosts = posted;
+        (window as unknown as { webkit?: unknown }).webkit = {
+          messageHandlers: {
+            agentSession: {
+              postMessage: async (msg: { method: string; params?: Record<string, unknown> }) => {
+                posted.push({ method: msg.method, params: msg.params ?? {} });
+                return { ok: true, value: {} };
+              },
+            },
+          },
+        };
+      });
+      await chip(page).getByText(offer.title).waitFor({ timeout: 10_000 });
+      await chip(page).getByRole("button", { name: "Start", exact: true }).click();
+      await chip(page).getByText("Started").waitFor({ timeout: 10_000 });
+      const posted = await page.evaluate(
+        () =>
+          (window as unknown as { __offerPosts: { method: string; params: Record<string, unknown> }[] }).__offerPosts,
+      );
+      expect(posted.some((entry) => entry.method === "chat.offer.open" && entry.params.sessionId === CHILD)).toBe(true);
+      await page.close();
+    });
   });
 });
