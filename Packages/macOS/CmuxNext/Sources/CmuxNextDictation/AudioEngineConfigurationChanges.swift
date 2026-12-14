@@ -3,10 +3,10 @@ import Foundation
 
 /// Single shared notification stream for `AVAudioEngineConfigurationChange` across
 /// dictation engines (`SFSpeechDictationTranscriber`, `SpeechAnalyzerDictationTranscriber`,
-/// and `AVAudioEngineCloudCapture`), scoped to the active engine when provided.
+/// and `AVAudioEngineCloudCapture`).
 enum AudioEngineConfigurationChanges {
-    static func notifications(for engine: AVAudioEngine? = nil) -> NotificationCenter.Notifications {
-        NotificationCenter.default.notifications(named: .AVAudioEngineConfigurationChange, object: engine)
+    static func notifications() -> NotificationCenter.Notifications {
+        NotificationCenter.default.notifications(named: .AVAudioEngineConfigurationChange)
     }
 }
 
@@ -33,8 +33,8 @@ public actor AVAudioEngineCloudCapture: CloudDictationAudioCapturing {
         configurationChangeTask = nil
         activeMeter = levelMeter
         activeRecording = recording
-        let engine = try startEngine(levelMeter: levelMeter, recording: recording)
-        observeConfigurationChanges(for: engine)
+        try startEngine(levelMeter: levelMeter, recording: recording)
+        observeConfigurationChanges()
     }
 
     public func stop() async {
@@ -45,8 +45,7 @@ public actor AVAudioEngineCloudCapture: CloudDictationAudioCapturing {
         tearDownEngine()
     }
 
-    @discardableResult
-    private func startEngine(levelMeter: DictationAudioLevelMeter?, recording: DictationAudioRecording) throws -> AVAudioEngine {
+    private func startEngine(levelMeter: DictationAudioLevelMeter?, recording: DictationAudioRecording) throws {
         tearDownEngine()
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
@@ -66,7 +65,6 @@ public actor AVAudioEngineCloudCapture: CloudDictationAudioCapturing {
             throw DictationFailure.audioCaptureFailed(error.localizedDescription)
         }
         audioEngine = engine
-        return engine
     }
 
     private func tearDownEngine() {
@@ -76,11 +74,11 @@ public actor AVAudioEngineCloudCapture: CloudDictationAudioCapturing {
         audioEngine = nil
     }
 
-    private func observeConfigurationChanges(for engine: AVAudioEngine) {
+    private func observeConfigurationChanges() {
         configurationChangeTask?.cancel()
-        // task-owner: stored in configurationChangeTask; cancelled on stop() and before restarts
+        // task-owner: stored in configurationChangeTask; cancelled on stop()
         configurationChangeTask = Task<Void, Never> { [weak self] in
-            let changes = AudioEngineConfigurationChanges.notifications(for: engine)
+            let changes = AudioEngineConfigurationChanges.notifications()
             for await _ in changes {
                 guard let self, !Task.isCancelled else { return }
                 await self.restartAfterConfigurationChange()
@@ -91,8 +89,6 @@ public actor AVAudioEngineCloudCapture: CloudDictationAudioCapturing {
     private func restartAfterConfigurationChange() {
         guard audioEngine != nil, let recording = activeRecording else { return }
         let meter = activeMeter
-        if let restarted = try? startEngine(levelMeter: meter, recording: recording) {
-            observeConfigurationChanges(for: restarted)
-        }
+        try? startEngine(levelMeter: meter, recording: recording)
     }
 }
