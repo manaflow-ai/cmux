@@ -971,7 +971,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // The Thinking line rides the translate geometry gives it, and geometry knows a row's size only after a
   // ResizeObserver pass and a later commit: for a frame it sat inside the reply that had just grown, then
   // jumped. Each commit places it at the row above's bottom as drawn now, plus the gap geometry gives it.
-  useLayoutEffect(() => {
+  const placeThinkingRef = useRef<() => void>(() => {});
+  placeThinkingRef.current = () => {
     const root = scroller.current;
     const at = rows.length - 1;
     if (!root || at < 1 || rows[at]?.id !== LIVE_THINKING) return;
@@ -987,6 +988,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const target = geo.topAt(at) + THREAD_TOP + (bottom - measuredBottom);
     const now = /^translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
     if (now && Math.abs(Number(now[1]) - target) > 0.01) live.style.transform = `translateY(${target}px)`;
+  };
+  // Every commit, and each frame of the chase below: a row above that changes height between commits
+  // (a tool group folding) moves the line off its gap with no commit to place it.
+  useLayoutEffect(() => {
+    placeThinkingRef.current();
   });
   chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
   const chaseWorkingRef = useRef(working);
@@ -1019,6 +1025,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         raf = requestAnimationFrame(tick);
         return;
       }
+      // Thinking rides the row above: a row that changed height between commits moved it off its gap.
+      placeThinkingRef.current();
       const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
       if (!chaseWantedRef.current) {
         if (!chaseWorkingRef.current) {
