@@ -919,6 +919,8 @@ jobs:
               except OSError:
                   pass
           part = record.with_suffix('.part')
+          # a fresh runner has no cache dir when the command built nothing into it (run 49220843286)
+          part.parent.mkdir(parents=True, exist_ok=True)
           part.write_text(json.dumps({'files': keep, 'target': target_state()}))
           part.replace(record)
           print(f'recorded {len(keep)} tracked file mtimes ({len(changed)} modified files left out)')

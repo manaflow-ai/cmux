@@ -155,6 +155,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_cache_saves_only_built_output.py
 
+      - name: Validate the fast-checks source-mtimes record makes its cache dir on a fresh runner
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_checks_source_mtimes.py
+
       # Fleet rules as a shrink-only ratchet: no fleet sudo keychain reads, no
       # new kill by process name or pattern, nothing depends on the personal
       # Linux workstation (tests/fleet-rule-allowlist.json).
