@@ -1474,10 +1474,10 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertIn("react-apps-check", result.stderr)
 
-    def test_feat_next_refuses_a_head_with_no_review_receipt(self):
-        """2026-10-21: cmux#22899 merged before its re-review, which then found cmux#22988, and
-        #22911 merged before its green run. Into feat-cmux-next a head merges only with an
-        independent review's SHIP receipt for that exact head, as next-autoland requires."""
+    def test_a_head_with_no_review_receipt_merges_with_a_note(self):
+        """Leo, 2026-12-13: "stop ... needing reviews".
+        A CLEAN pull request was refused for a review read. Only a review that says wait refuses;
+        no receipt (none, or one for an older head) is a note, and GitHub's branch protection is the gate."""
         old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
         for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
             for full in (False, True):
@@ -1485,16 +1485,16 @@ class InstalledHelperRegression(unittest.TestCase):
                     marker = Path(directory) / "merged"
                     result = self.run_helper(directory, marker, full=full, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
                                              reviews=reviews)
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertFalse(marker.exists())
-                    self.assertIn("no SHIP review receipt", result.stderr)
-                    self.assertIn(f"Review (subagent, correctness first): SHIP at {HEAD}", result.stderr)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(marker.exists())
+                    self.assertIn("no review receipt needed", result.stderr)
 
-    def test_override_cannot_waive_the_review_receipt(self):
+    def test_override_cannot_waive_a_review_that_says_wait(self):
+        block = reviews_fixture((f"Independent review (codex): BLOCK at {HEAD[:12]}: drops a lock", "2026-10-21T06:00:00Z"))
         with tempfile.TemporaryDirectory() as directory:
             marker, events = Path(directory) / "merged", Path(directory) / "events"
             result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
-                                     extra_args=("--override", self.OVERRIDE), event_log=events, reviews=reviews_fixture())
+                                     extra_args=("--override", self.OVERRIDE), event_log=events, reviews=block)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("no SHIP review receipt", result.stderr)
@@ -1535,7 +1535,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("review receipt", result.stderr)
 
-    def test_every_base_needs_a_review_receipt(self):
+    def test_no_base_needs_a_review_receipt(self):
         """2026-12-12: cmux-infra#6626 merged into main at 73a12743 with no review verdict at all: its
         router-review got no reviewer slot, the chain went on, and the receipt gate ran only into
         feat-cmux-next. A head merges into any base only with an independent SHIP for that exact head."""
@@ -1545,9 +1545,9 @@ class InstalledHelperRegression(unittest.TestCase):
                 with self.subTest(base=base, receipt=name), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
                     result = self.run_helper(directory, marker, full=False, base=base, reviews=reviews)
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertFalse(marker.exists())
-                    self.assertIn("no SHIP review receipt", result.stderr)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(marker.exists())
+                    self.assertIn("no review receipt needed", result.stderr)
 
     def test_main_merges_on_a_receipt_for_the_head(self):
         with tempfile.TemporaryDirectory() as directory:
