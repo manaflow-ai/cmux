@@ -280,3 +280,40 @@ fn a_detach_or_a_loss_resumes_a_parked_reader() {
     lost.lose();
     assert_eq!(RESUMED.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn replay_bytes_cover_seed_prologue_and_ring_output_before_reattach_end() {
+    // Spawn with a reopen seed: seed is replay, offset 0+ is live, even when
+    // one read straddles both.
+    let seeded = HolderSink::new(0);
+    seeded.prepend(b"old\x1b[c");
+    seeded.data(0, b"live\x1b[c");
+    let mut buf = [0u8; 64];
+    let (n, unnumbered) = seeded.read(&mut buf);
+    assert_eq!((n, unnumbered), (13, 6));
+    assert_eq!(seeded.in_flight_replay(), 6);
+    seeded.confirm_parsed();
+    assert_eq!(seeded.in_flight_replay(), 0);
+
+    // Reattach: prologue + ring bytes `< entry.end` are replay; bytes `>= end`
+    // are live, both across chunk boundaries and inside a straddling read.
+    let reattached = HolderSink::new(100);
+    reattached.set_replay_until(110);
+    reattached.prologue(104, b"PRO");
+    reattached.data(104, b"012345LIVE");
+    let mut small = [0u8; 5];
+    assert_eq!(reattached.read(&mut small), (5, 3));
+    assert_eq!(&small, b"PRO01");
+    assert_eq!(reattached.in_flight_replay(), 5);
+    reattached.confirm_parsed();
+
+    let (n, unnumbered) = reattached.read(&mut buf);
+    assert_eq!((n, unnumbered), (8, 0));
+    assert_eq!(&buf[..n], b"2345LIVE");
+    assert_eq!(reattached.in_flight_replay(), 4);
+    reattached.confirm_parsed();
+
+    reattached.data(114, b"MORE");
+    assert_eq!(reattached.read(&mut buf), (4, 0));
+    assert_eq!(reattached.in_flight_replay(), 0);
+}

@@ -76,22 +76,46 @@ impl LocalOutput {
         pty: &PtySurface,
         read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
     ) -> io::Result<usize> {
-        let mux = &pty.mux;
-        let journal_target = pty.journal_target();
-        let mut journal_update =
-            journal_target.as_ref().and_then(|_| pty.begin_terminal_journal_update());
-        if journal_target.is_some() && journal_update.is_none() {
-            return Ok(0);
-        }
         // On the heap for this read only, never on the reader's stack: a
         // 64 KiB stack array stays resident in every reader thread once
         // zeroed, so 1,000 idle terminals kept 64 MB of it (CMUX-571).
         let mut buf = vec![0u8; LOCAL_READ_BYTES];
         let n = read(&mut buf)?;
         let read = buf.get(..n).unwrap_or(&buf);
-        let output = self.kitty_media.rewrite_borrowed(read, &mut self.kitty_scratch);
+        if read.is_empty() {
+            return Ok(0);
+        }
+        #[cfg(unix)]
+        let replay_len =
+            self.parsed_sink.as_ref().map_or(0, |sink| sink.in_flight_replay()).min(read.len());
+        #[cfg(not(unix))]
+        let replay_len = 0;
+        if replay_len == 0 {
+            self.parse_slice(pty, read, false, true);
+        } else if replay_len == read.len() {
+            self.parse_slice(pty, read, true, true);
+        } else {
+            // This read straddles the replay-to-live boundary (e.g., a reopen
+            // seed or holder ring tail followed by fresh live output). Parse
+            // the historical prefix first with replies suppressed, then the
+            // live suffix normally.
+            self.parse_slice(pty, &read[..replay_len], true, false);
+            self.parse_slice(pty, &read[replay_len..], false, true);
+        }
+        Ok(n)
+    }
+
+    fn parse_slice(&mut self, pty: &PtySurface, slice: &[u8], is_replay: bool, confirm_sink: bool) {
+        let mux = &pty.mux;
+        let journal_target = pty.journal_target();
+        let mut journal_update =
+            journal_target.as_ref().and_then(|_| pty.begin_terminal_journal_update());
+        if journal_target.is_some() && journal_update.is_none() {
+            return;
+        }
+        let output = self.kitty_media.rewrite_borrowed(slice, &mut self.kitty_scratch);
         if output.is_empty() {
-            return Ok(n);
+            return;
         }
         let mut title_update = None;
         let terminal_notifications;
@@ -101,7 +125,7 @@ impl LocalOutput {
             if let Some(update) = journal_update.as_mut()
                 && !update.activate()
             {
-                return Ok(0);
+                return;
             }
             let journal_enabled = journal_update.is_some();
             let before = terminal_scroll_position(&term);
@@ -122,14 +146,33 @@ impl LocalOutput {
             }
             let (rewritten, notifications) =
                 pty.observe_terminal_output_rewriting_titles(self.shell_marks.titles_mut(), output);
-            terminal_notifications = notifications;
+            terminal_notifications = if is_replay { Vec::new() } else { notifications };
+            let responses_before = is_replay.then(|| {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len()
+            });
+            let bells_before = is_replay.then(|| self.pending_bells.count());
             let normalized = crate::prompt_mode_reset::write_rewritten_output(
                 &mut term,
                 rewritten,
                 &mut self.shell_marks,
             );
+            // Historical replay (a reopen seed, a holder prologue, or ring
+            // output produced before reattach) must not inject stale query
+            // replies (e.g. DA1 `\x1b[?62;22c`) or bells into the live PTY.
+            if let Some(before) = responses_before {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .truncate(before);
+            }
+            if let Some(before) = bells_before {
+                self.pending_bells.restore(before);
+            }
             #[cfg(unix)]
-            if let Some(sink) = self.parsed_sink.as_ref() {
+            if confirm_sink && let Some(sink) = self.parsed_sink.as_ref() {
                 sink.confirm_parsed();
             }
             finished_commands = pty.observe_shell_marks(&mut term, || {
@@ -188,7 +231,6 @@ impl LocalOutput {
             terminal_notifications,
             finished_commands,
         });
-        Ok(n)
     }
 
     /// Drain a snapshot of bytes queued on the direct PTY while the geometry
