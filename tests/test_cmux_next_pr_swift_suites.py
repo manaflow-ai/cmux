@@ -51,7 +51,7 @@ class PullRequestSwiftSuites(unittest.TestCase):
         self.assertEqual(evaluate(run["env"]["SWIFT_SUITES_ONLY"], self.context()), "1")
         self.assertIn(evaluate(run["env"]["SWIFT_SUITES_ONLY"], self.context(**{"github.event_name": "workflow_dispatch"})),
                       ("", False))
-        # Not on a draft, a fork, a head whose route names no suite, an unrelated label event, or with the switch off.
+        # Ordinary drafts, forks, empty selections, unrelated labels and the off switch remain excluded.
         for change in ({"github.event.pull_request.draft": True},
                        {"github.event.pull_request.head.repo.full_name": "someone/cmux"},
                        {"needs.path_route.outputs.swift_priority_filter": ""},
@@ -60,6 +60,19 @@ class PullRequestSwiftSuites(unittest.TestCase):
                        {"vars.CI_PR_SWIFT_SUITES": "0"}):
             with self.subTest(change=change):
                 self.assertFalse(evaluate(job["if"], self.context(**change)))
+        # Full CI explicitly requested for a held draft must run its selected suites once.
+        draft_full = self.context(**{"github.event.pull_request.draft": True,
+                                     "github.event.action": "labeled",
+                                     "github.event.label.name": "full-ci",
+                                     "github.event.pull_request.labels.*.name": ["full-ci"]})
+        self.assertTrue(evaluate(job["if"], draft_full))
+        for change in ({"github.event.action": "synchronize"},
+                       {"github.event.label.name": "ready-to-land"},
+                       {"github.event.pull_request.head.repo.full_name": "someone/cmux"},
+                       {"needs.path_route.outputs.swift_priority_filter": ""},
+                       {"vars.CI_PR_SWIFT_SUITES": "0"}):
+            with self.subTest(draft_full_change=change):
+                self.assertFalse(evaluate(job["if"], {**draft_full, **change}))
         # The post-merge paths keep their switch: a dispatch still needs CI_CMUX_NEXT_SWIFT_TEST_STEP.
         dispatch = self.context(**{"github.event_name": "workflow_dispatch", "needs.push-head-preflight.outputs.current": "true"})
         self.assertFalse(evaluate(job["if"], dispatch))
