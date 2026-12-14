@@ -26,8 +26,8 @@ env:
   # zizmor and gitleaks fail a change only on a security hole it adds (scripts/static-analysis/ratchet.py ZIZMOR_HOLES,
   # any gitleaks secret); every other finding is report-only. "0" makes the holes warnings too.
   CMUX_STATIC_ANALYSIS_BLOCKING: "1"
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   workflow-guard-submodule-forward-only:
@@ -37,8 +37,8 @@ jobs:
     # here. Guard status counts the skip as fine only on such a pull request. The base is matched exactly: a pull
     # request into a stacked feat-cmux-next-* branch starts no pr-pipeline.yml run, so the job runs there.
     if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -63,17 +63,14 @@ jobs:
           echo "GITHUB_HEAD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -128,17 +125,14 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -679,6 +673,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_bundle_matrix.py
 
+      # Replays the web bundle publish build's sparse checkout in a worktree and checks the wasm crate and every
+      # cargo workspace member are on disk (run 48499994555: the crate was outside the sparse set).
+      - name: Validate the web bundle publish sparse checkout carries the wasm build's inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_web_bundle_publish_sparse_replay.sh
+
       - name: Validate the What's New gallery heal
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_whats_new_gallery_heal.py
@@ -808,6 +808,7 @@ jobs:
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
+          python3 tests/test_nightly_overlay_step_finds_its_script.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1321,8 +1322,8 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_repo_script_before_checkout.py
 
-      # cmux-tui build jobs stay off lane-host runners (cmux#67343): reads the workflows, Linux.
-      - name: Check cmux-tui build jobs stay off lane-host runners
+      # cmux-tui build jobs stay off agent-host runners (cmux#67343): reads the workflows, Linux.
+      - name: Check cmux-tui build jobs stay off agent-host runners
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_lane_host_heavy_jobs.py
 
@@ -2421,6 +2422,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_base_verdict_cadence.py
           python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
@@ -2430,10 +2432,12 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_infra_lay_checkout_sparse.py
           python3 tests/test_ci_infra_overlay_fetch_environment.py
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
@@ -2459,6 +2463,7 @@ jobs:
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
+          python3 tests/test_ci_tip_compile_forced_base.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
@@ -2469,6 +2474,7 @@ jobs:
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
+          python3 tests/test_ci_warm_target_namespaces.py
           python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_no_run_cancel.py
@@ -2476,9 +2482,11 @@ jobs:
           python3 tests/test_cmux_next_autofix_cli_requests.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_cmux_tui_tree_loop_completion_gate.py
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
+          python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
@@ -2500,6 +2508,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
           python3 tests/test_nightly_sparse_checkout_scripts.py
+          python3 tests/test_nightly_standalone_signer_builds_app.py
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
@@ -2511,6 +2520,7 @@ jobs:
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
           python3 tests/test_session_move_test_threads.py
+          python3 tests/test_swift_linux_packages_checkout.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
@@ -2539,6 +2549,7 @@ jobs:
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
           python3 tests/test_cmux_tui_adopt_offline_sign.py || status=1
+          python3 tests/test_cmux_tui_tree_loop_completion_gate.py || status=1
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py || status=1
           python3 tests/test_github_refs_wasm_cache.py || status=1
           python3 tests/test_head_tier_git_reads.py || status=1
@@ -2554,6 +2565,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
+          python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
@@ -2738,6 +2750,10 @@ jobs:
       - name: Validate every push- or PR-started workflow has a concurrency group
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_concurrency.py
+
+      - name: Validate a docs-only fallback call never shares the direct run's concurrency group
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fallback_call_keeps_direct_run.py
 
       - name: Validate pull_request tailnet joins are opt-in and same-repo only
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3330,6 +3346,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_handoff.py
 
+      - name: Validate a pull request head's darwin-only tree publishes under its own variant key
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_darwin_only_variant.py
+
       - name: Validate the cmux-tui tree request waits out the API limit
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_waits_out_limit.py
@@ -3587,7 +3607,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_light_jobs_not_xl.py
 
-      # .github/nightly-step-coverage.json: every step only the nightly runs
+      # .github/nightly-step-coverage.d/ (one file per step): every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
       - name: Validate every nightly step has a pull request counterpart
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -4115,8 +4135,8 @@ jobs:
     # The lockfile policy compares the candidate with the exact base parent of
     # GitHub's synthetic PR/merge-group commit. Depth 2 contains HEAD and that
     # parent; the policy does not need the rest of repository history.
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -4221,8 +4241,8 @@ jobs:
         group: [dispatch-ownership]
     # These source-policy scans are independent and each dominates wall time;
     # run them concurrently and aggregate through the reusable-workflow job.
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -4261,7 +4281,7 @@ jobs:
     # Preserve the guard verdict after a failure, but do not start a rollup
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:

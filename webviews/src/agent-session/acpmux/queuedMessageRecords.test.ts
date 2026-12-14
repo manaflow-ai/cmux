@@ -107,6 +107,12 @@ test("acpmux's list (mergeQueue) keeps the record's message, and its null fromAg
   ).toBeUndefined();
 });
 
+test("a shorter queue listing replaces the old text even when it is a prefix", () => {
+  const current = [{ id: "p1", prompt: "Check the cache after updating dependencies" }];
+  const [entry] = mergeQueue(current, [{ promptId: "p1", prompt: "Check the cache", fromAgent: null }]);
+  expect(entry).toMatchObject({ prompt: "Check the cache", previewOnly: true });
+});
+
 async function pane() {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
