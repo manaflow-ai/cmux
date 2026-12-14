@@ -29,9 +29,11 @@ import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
 import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
-import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
+import { ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
+import { VisualChoiceEditor } from "./VisualChoiceEditor";
 import type { EditorProps } from "./types";
-import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
+import { ACCENT_KEY, LIQUID_GLASS_KEY } from "./editorFaceKind";
+import { isVisualChoiceKey } from "./visualChoiceKeys";
 
 const THEME_FILE_KEY = "appearance.themeFile";
 
@@ -46,7 +48,7 @@ export function Editor(props: EditorProps): ReactNode {
     case "choice":
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
-      if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
+      if (isVisualChoiceKey(row.key)) return <VisualChoiceEditor {...props} />;
       if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
       if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
       // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside

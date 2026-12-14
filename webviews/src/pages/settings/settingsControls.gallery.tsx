@@ -11,6 +11,7 @@ export default settingsPageEntry({
     "pages/settings/editors/ToggleEditor.tsx",
     "pages/settings/editors/TextEditor.tsx",
     "pages/settings/editors/NumberField.tsx",
+    "pages/settings/editors/VisualChoiceEditor.tsx",
     "pages/settings/components/AgentHarnesses.tsx",
   ],
   variants: {
@@ -35,5 +36,10 @@ export default settingsPageEntry({
       note: "Intrinsic number field and slider retain their shared row.",
     },
     tabs: { section: "agents", focus: "agents.add", note: "Registry and Custom panels use shared Tabs." },
+    visualChoice: {
+      section: "sidebar",
+      focus: "workspaceColors.indicatorStyle",
+      note: "Miniature diagram tiles for visual/spatial choice rows.",
+    },
   },
 });
