@@ -144,6 +144,63 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["outcome"]["status"], "passed")
             self.assertEqual(verify.receipt.check(result, "tests")["status"], "skipped")
 
+    def test_receipt_timing_partitions_run_and_records_flushed_verdicts(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
+            (repo / "scripts/localization_catalog.py").write_text("raise SystemExit(1)\n")
+            result = verify.run(repo, ["xcstrings", "localization"], 5, io.StringIO())
+            timing = result["evidence"]["timings"]
+            self.assertEqual(set(timing["stage_seconds"]), {
+                "source_before", "selection", "preparation", "checks",
+                "source_after", "assessment",
+            })
+            self.assertTrue(all(value >= 0 for value in timing["stage_seconds"].values()))
+            self.assertAlmostEqual(sum(timing["stage_seconds"].values()),
+                                   timing["total_seconds"], delta=0.000004)
+            reports = timing["check_report_seconds"]
+            self.assertEqual(set(reports), {"xcstrings", "localization"})
+            self.assertEqual(timing["first_check_report_seconds"], reports["xcstrings"])
+            self.assertEqual(timing["first_actionable_report_seconds"], reports["localization"])
+            self.assertLessEqual(reports["xcstrings"], reports["localization"])
+            self.assertLessEqual(reports["localization"], timing["total_seconds"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    def test_timing_empty_swift_selection_has_no_actionable_report(self):
+        with repo_fixture() as repo:
+            result = verify.run(repo, ["swift-syntax"], 5, io.StringIO(),
+                                swift_changed="HEAD")
+            timing = result["evidence"]["timings"]
+            self.assertIsNone(timing["first_actionable_report_seconds"])
+            self.assertEqual(timing["first_check_report_seconds"],
+                             timing["check_report_seconds"]["swift-syntax"])
+            self.assertEqual(result["outcome"]["reason"], "no_swift_inputs")
+
+    def test_timing_clock_tracks_wall_stages_and_first_reports(self):
+        ticks = iter([10., 12., 15., 19., 20., 23., 25., 27., 28., 30.])
+        timer = verify.PreflightTiming(clock=lambda: next(ticks))
+        timer.mark_stage("source_before")
+        timer.mark_stage("selection")
+        timer.mark_stage("preparation")
+        timer.record_report("later-recipe", "failed")
+        timer.record_report("earlier-recipe", "passed")
+        timer.mark_stage("checks")
+        timer.mark_stage("source_after")
+        timer.mark_stage("assessment")
+        # A duplicate diagnostic (e.g. interruption during reporting) must
+        # preserve the first recorded offset.
+        timer.record_report("later-recipe", "failed")
+        timing = timer.snapshot()
+        self.assertEqual(timing["stage_seconds"], {
+            "source_before": 2., "selection": 3., "preparation": 4.,
+            "checks": 6., "source_after": 2., "assessment": 1.,
+        })
+        self.assertEqual(timing["total_seconds"], 18.)
+        self.assertEqual(timing["first_check_report_seconds"], 10.)
+        self.assertEqual(timing["first_actionable_report_seconds"], 10.)
+        self.assertEqual(timing["check_report_seconds"], {
+            "later-recipe": 10., "earlier-recipe": 13.,
+        })
+
     def test_jobs_overlaps_independent_checks_and_keeps_receipt_order(self):
         with repo_fixture() as repo:
             active = 0
@@ -204,6 +261,11 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in result["evidence"]["executions"]],
                              ["xcstrings", "localization"])
             self.assertEqual(result["outcome"]["status"], "failed")
+            timing = result["evidence"]["timings"]
+            self.assertEqual(timing["first_actionable_report_seconds"],
+                             timing["check_report_seconds"]["localization"])
+            self.assertLessEqual(timing["check_report_seconds"]["localization"],
+                                 timing["check_report_seconds"]["xcstrings"])
 
     def test_parallel_interrupt_after_a_report_does_not_repeat_it(self):
         with repo_fixture() as repo:
