@@ -39,7 +39,7 @@ public enum HoverCardPlacement: Sendable {
 /// translates (`HoverCardPanel+Morph.swift`), instead of popping to the new size.
 @MainActor
 final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
-    /// Live instances (the debug single-card check counts them).
+    /// Live instances across the process (reported by hover-card diagnostics).
     nonisolated(unsafe) static var liveInstances = 0
 
     /// The card's material; its `contentView` holds the body.

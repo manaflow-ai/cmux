@@ -493,6 +493,7 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
+            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
@@ -650,7 +651,7 @@ jobs:
       scan_failed: ${{ steps.decide.outputs.scan_failed }}
     steps:
       - &hold-the-whole-mac
-        name: Hold the whole Mac before any credential
+        name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -708,7 +709,7 @@ jobs:
           script: return await require('./.github/scripts/nightly/promote-decide.cjs')({require, github, context, core, getOctokit, process})
 
       - &claim-root-checkout-mac
-        name: Claim the whole Mac for the release App key
+        name: Claim the signing slot for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
 
       - name: Mint release App token
@@ -1191,7 +1192,7 @@ jobs:
       - name: Set up Bun
         uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - &legacy-route-shared-6
@@ -3462,7 +3463,7 @@ jobs:
             scripts
             .github/workflows
 
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
 
       - name: Refuse stray processes before the manual signing reservation
@@ -4393,7 +4394,7 @@ jobs:
 
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
       - &nightly-step-dup-8
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       # Why: 2026-11-26-recover-nightly-next-notarization-1.md
@@ -6408,7 +6409,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - &claim-publication-mac
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       - *gh-app-token-read
@@ -7007,7 +7008,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
-      - name: Claim the whole Mac for signing (before the publication tooling)
+      - name: Claim the signing slot (before the publication tooling)
         shell: bash
         run: |
           if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
@@ -7773,7 +7774,7 @@ jobs:
   # Why: 2026-11-29-nightly-next-prebuild.md
   # Why: nightly-next-prebuild.md
   nightly-next-prebuild:
-    environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: 2026-12-03-nightly-next-prebuild-runs-on.md
@@ -8224,7 +8225,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
