@@ -2754,6 +2754,17 @@ jobs:
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: *advisory-webview-checks-command
+      - name: Check whether the clean tip result can be reused
+        id: verify-clean
+        if: steps.checks.outcome == 'success' && github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          CHECK_SHA: ${{ needs.decide.outputs.head_sha }}
+        run: python3 -I .github/scripts/nightly/early-webview-proof.py verify
+      - name: Confirm clean tip webview checks
+        id: clean-proof
+        if: steps.verify-clean.outcome == 'success' && steps.verify-clean.outputs.clean == 'true'
+        run: echo "Clean webview report for $GITHUB_SHA"
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
@@ -6124,7 +6135,14 @@ jobs:
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: *advisory-webview-checks-command
+        env:
+          CHECK_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+        run: |
+          if python3 -I .github/scripts/nightly/early-webview-proof.py reuse; then
+            echo "Reused clean webview checks for $GITHUB_SHA from this push"
+          else
+            python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+          fi
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
