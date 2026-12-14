@@ -1340,6 +1340,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
 
+      - name: Check that nightly.yml keeps one Why line per job (step notes go in the job's index)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_why_index.py
+
       # Warns, never fails: names the pull request that grows a workflow by more than 5,000 bytes while it is open,
       # ahead of the size guard above (nightly.yml regrew 4.5 KB past it within two hours on 2026-12-11).
       - name: Warn when this change grows a workflow by more than 5 KB
@@ -2433,6 +2437,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_attest_store_reserve.py
           python3 tests/test_ci_base_verdict_cadence.py
           python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
