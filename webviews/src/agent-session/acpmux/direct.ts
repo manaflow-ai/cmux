@@ -14590,10 +14590,16 @@ export class AcpmuxDirectClient {
     void this.promptUnseen(sessionId, prompt);
     return sessionId;
   }
-  async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
+  async startOffer(
+    sessionId: string,
+    offer: AcpmuxSessionOffer,
+    cwd: string,
+    picks: OfferPicks = {},
+    opened?: (sessionId: string) => unknown,
+  ): Promise<string> {
     const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
     // Trust starts the offer again.
-    const again = () => void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
+    const again = () => void this.startOffer(sessionId, offer, cwd, picks, opened).catch(() => undefined);
     const started = await this.newSession(params, again);
     const child = started?.sessionId;
     if (!child) throw new Error(translate("offer.failed"));
@@ -14640,6 +14646,7 @@ export class AcpmuxDirectClient {
       this.discard(String(child));
       throw error;
     }
+    await Promise.resolve(opened?.(String(child))).catch(() => undefined);
     void this.promptUnseen(String(child), offer.prompt);
     return String(child);
   }

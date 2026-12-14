@@ -206,6 +206,7 @@ import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
 import { setSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
+import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
@@ -2941,7 +2942,7 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params));
+          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
@@ -3007,7 +3008,26 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture }) => {
+        "chat.switchModel": async ({
+          harness,
+          model,
+          effort,
+          fast,
+          mode,
+          text,
+          attachments,
+          gesture,
+          expectedSessionId,
+        }) => {
+          // A held send may reach this action after reconnect or navigation.
+          // Refuse it before taking a gesture or starting a fork of a different chat.
+          if (
+            expectedSessionId !== undefined &&
+            (typeof expectedSessionId !== "string" ||
+              directClient.current !== client ||
+              !client.matchesForkSource(expectedSessionId))
+          )
+            throw startCancelled();
           harnessSwitch.cancel();
           // The held mode (forkHold.ts `mode`: the access chip's pick for this harness, else its last
           // one) takes its gesture ticket now, in the send's handler, as a held start mode does.
