@@ -55,6 +55,35 @@ class Judge(unittest.TestCase):
         self.assertEqual(got["blank_frames"], 3)  # two with c missing (and b late), one with b late
         self.assertEqual(got["popin_pane_frames"], 2)
 
+    def test_a_resize_without_a_new_pane_is_not_a_split(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        frames = [(BEFORE, [], [])] * 21 + [(resized, [], [])] * 20
+        got = pd.judge_drop(drop(frames))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+        self.assertIsNotNone(got["drop_ms"])
+        self.assertIsNone(pd.summarize([got])["drop_ms"])
+
+    def test_a_split_must_retain_the_original_panes(self):
+        replaced = [row("d", 0, 0, 800, 1000), *AFTER[1:]]
+        frames = [(BEFORE, [], [])] * 21 + [(replaced, [], [])] * 20
+        got = pd.judge_drop(drop(frames))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+
+    def test_join_removes_one_pane_and_retains_the_others(self):
+        frames = [(AFTER, [], [])] * 21 + [(BEFORE, [], [])] * 20
+        got = pd.judge_drop(drop(frames, what="join"))
+        self.assertTrue(got["landed"])
+        self.assertTrue(got["topology_matches"])
+
+    def test_a_resize_without_a_removed_pane_is_not_a_join(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        frames = [(BEFORE, [], [])] * 21 + [(resized, [], [])] * 20
+        got = pd.judge_drop(drop(frames, what="join"))
+        self.assertFalse(got["landed"])
+        self.assertFalse(got["topology_matches"])
+
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]
         frames = [(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 8 + [(moved, [], [])] * 10
