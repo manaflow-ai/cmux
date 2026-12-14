@@ -332,14 +332,31 @@ pub fn display(id: Option<&str>) -> DResult<RawFrame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Graphics::Gdi::GetObjectType;
+
+    // GetObjectType returns zero for a released GDI handle. These probes use
+    // only handles allocated by the current test, with no intervening GDI
+    // allocations on this thread.
+    fn object_types(dc: HDC, bitmap: HBITMAP) -> (u32, u32) {
+        // SAFETY: GetObjectType accepts GDI handles and reports failure as zero.
+        unsafe { (GetObjectType(HGDIOBJ(dc.0)), GetObjectType(bitmap.into())) }
+    }
 
     #[test]
     fn dib_rejects_failed_bitmap_selection() {
-        let result = Dib::new_with_selector(2, 1, |_, _| HGDIOBJ::default());
+        let mut acquired = None;
+        let result = Dib::new_with_selector(2, 1, |dc, bitmap| {
+            acquired = Some((dc, bitmap, object_types(dc, bitmap)));
+            HGDIOBJ::default()
+        });
         assert!(matches!(
             result,
             Err(DesktopError::Failed(message)) if message.contains("SelectObject")
         ));
+        let (dc, bitmap, (dc_type, bitmap_type)) = acquired.expect("selector ran");
+        assert_ne!(dc_type, 0, "fixture acquired a valid memory DC");
+        assert_ne!(bitmap_type, 0, "fixture acquired a valid bitmap");
+        assert_eq!(object_types(dc, bitmap), (0, 0), "failed selection releases both objects");
     }
 
     #[test]
@@ -353,5 +370,11 @@ mod tests {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), dib.bits.as_ptr(), pixels.len());
         }
         assert_eq!(dib.rgba(), vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        let (dc, bitmap) = (dib.dc, dib.bitmap);
+        let (dc_type, bitmap_type) = object_types(dc, bitmap);
+        assert_ne!(dc_type, 0);
+        assert_ne!(bitmap_type, 0);
+        drop(dib);
+        assert_eq!(object_types(dc, bitmap), (0, 0), "normal drop releases both objects");
     }
 }
