@@ -216,7 +216,7 @@ commit never holds a Mac. tests/test_cmux_next_dev_landing_workflow.py keeps the
 
 ## note-9
 
-Above `dev-landing-place` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-place` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 GITHUB_TOKEN workflow_dispatch does not emit workflow_run, so hand the
 exact successful DEV artifact to the publisher here instead of waiting for
@@ -3006,7 +3006,7 @@ Moved (STATUS_FROM_OUTSIDE, note-352): the same-tree status is posted by
 
 ## note-328
 
-Above `dev-landing-compile: environment` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: environment` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The fleet-shared compile cache (scripts/cmux-next/dev_cas_seed.py) is on once
 vars.CMUX_NEXT_DEV_CAS_URL names its store. Its token lives in next-dev-cas, an
@@ -3015,44 +3015,44 @@ feat-cmux-next push.
 
 ## note-329
 
-Above `dev-landing-compile: BASH_ENV` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: BASH_ENV` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 scripts/install-rust-ci.sh appends to a set BASH_ENV; keep it unset here (scripts/ci/api_call_log/env.sh).
 
 ## note-330
 
-Above `dev-landing-compile: CMUX_NEXT_RUNNER` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: CMUX_NEXT_RUNNER` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The placed label's first entry (a glaeda-* label means a mini).
 
 ## note-331
 
-Above `dev-landing-compile: Look up the DEV Release app compiled on the same inputs` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Look up the DEV Release app compiled on the same inputs` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The same key and lookup as cmux-scheme-compile's (a DEV run that compiled these inputs first).
 
 ## note-332
 
-Above `dev-landing-compile: CMUX_NEXT_DEV_CAS_URL` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: CMUX_NEXT_DEV_CAS_URL` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The shared compile cache: compile-dev-release.sh hands the tokens to the seed restore
 alone and unsets them before the build.
 
 ## note-333
 
-Above `dev-landing-compile: Publish the compile cache seed` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Publish the compile cache seed` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 for the next landings' seed restore (dev_cas_seed.py). Never fails the landing.
 
 ## note-334
 
-Above `dev-landing-compile: SWIFT_MODE` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: SWIFT_MODE` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 Reporting only (the key keeps the requested mode): what `auto` resolved to, the reused source's on a hit.
 
 ## note-335
 
-Above `dev-landing-compile: Report the landing compile` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Report the landing compile` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 Where this landing compiled and how far its cache was: the host, the commit the cache
 last held, the gap, and the overflow. A host build leaves the record the next

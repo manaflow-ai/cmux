@@ -108,21 +108,37 @@ def _heavy_suites(tests_root: Path) -> list[tuple[str, str]]:
     return sorted(found - SHARED)
 
 
+def suite_time_limits(tests_root: Path, suites: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
+    """Read the first explicit suite time limit in sorted source order, once per target."""
+    wanted: dict[str, set[str]] = {}
+    for target, name in suites:
+        wanted.setdefault(target, set()).add(name)
+    found: dict[tuple[str, str], int] = {}
+    for target, remaining in wanted.items():
+        for path in sorted((tests_root / target).rglob("*.swift")):
+            for name, body in top_level_blocks(path.read_text(encoding="utf-8", errors="replace")):
+                if name in remaining and (m := SUITE_TIME_LIMIT.search(body.split("{", 1)[0])):
+                    found[target, name] = int(m.group(1)) * 60
+                    remaining.remove(name)
+            if not remaining:
+                break
+    return found
+
+
 def suite_time_limit(tests_root: Path, target: str, name: str) -> int:
-    """Seconds of the `.timeLimit(.minutes(N))` on the suite's own declaration (its attributes), 0 when none."""
-    for path in sorted((tests_root / target).rglob("*.swift")):
-        for block_name, body in top_level_blocks(path.read_text(encoding="utf-8", errors="replace")):
-            if block_name == name and (m := SUITE_TIME_LIMIT.search(body.split("{", 1)[0])):
-                return int(m.group(1)) * 60
-    return 0
+    """Seconds of the suite's own declared time limit, 0 when none."""
+    return suite_time_limits(tests_root, [(target, name)]).get((target, name), 0)
+
+
+def watchdog_limits(declared: int) -> tuple[int, int]:
+    if not declared:
+        return HANG_SECONDS, STUCK_SECONDS
+    return max(HANG_SECONDS, declared + 300), max(STUCK_SECONDS, declared + 120)
 
 
 def limits(tests_root: Path, target: str, name: str) -> tuple[int, int]:
     """(whole-run seconds, stuck seconds) for the suite's own process in the heavy step."""
-    declared = suite_time_limit(tests_root, target, name)
-    if not declared:
-        return HANG_SECONDS, STUCK_SECONDS
-    return max(HANG_SECONDS, declared + 300), max(STUCK_SECONDS, declared + 120)
+    return watchdog_limits(suite_time_limit(tests_root, target, name))
 
 
 def pattern(suites: list[tuple[str, str]]) -> str:
@@ -145,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     if not suites:
         return 0  # nothing heavy selected: no output, never a pattern that would match every test
     if args.runs:
-        print("\n".join(f"{t}.{n} {' '.join(map(str, limits(args.tests_root, t, n)))}" for t, n in suites))
+        declared = suite_time_limits(args.tests_root, suites)
+        print("\n".join(f"{t}.{n} {' '.join(map(str, watchdog_limits(declared.get((t, n), 0))))}"
+                        for t, n in suites))
     elif args.list:
         print("\n".join(f"{t}.{n}" for t, n in suites))
     else:
