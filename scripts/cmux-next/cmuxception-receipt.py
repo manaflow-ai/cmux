@@ -47,6 +47,8 @@ def lifecycle_readback_errors(name, case, expected_parent):
         if len(roles) == 2:
             if roles["parent"][0] == roles["child"][0]:
                 errors.append(f"{name}: {phase} roles share an instance_id")
+            if roles["parent"][1] == roles["child"][1]:
+                errors.append(f"{name}: {phase} roles share a generation")
             snapshots[phase] = roles
     if len(snapshots) != 2:
         return errors
