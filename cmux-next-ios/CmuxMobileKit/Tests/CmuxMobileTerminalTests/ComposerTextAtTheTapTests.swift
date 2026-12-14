@@ -20,8 +20,8 @@ import Testing
         func stop() {}
     }
 
-    /// An upload the test lets finish (or fail) when it chooses.
-    final class Gate {
+    /// An upload the test lets finish (or fail) when it chooses. On the main actor, as the model's uploader is.
+    @MainActor final class Gate {
         private var waiting: CheckedContinuation<Void, any Error>?
         private(set) var started = false
         func wait() async throws {
