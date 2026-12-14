@@ -29,6 +29,19 @@ pub type Token = [u8; 16];
 const MAGIC: &[u8; 4] = b"cmr1";
 const NONE: Token = [0; 16];
 const HANDSHAKE_BYTES: usize = 4 + 16 + 8;
+/// The handshake's length, for a host that reads it before [`Parking::serve`] does.
+pub const HANDSHAKE_LEN: usize = HANDSHAKE_BYTES;
+
+/// The pipe a handshake (either way) names: None for a new pipe, a "no such pipe" answer, or
+/// bytes that are not a handshake.
+pub fn named_pipe(handshake: &[u8]) -> Option<Token> {
+    if handshake.len() != HANDSHAKE_BYTES || &handshake[..4] != MAGIC {
+        return None;
+    }
+    let mut token = NONE;
+    token.copy_from_slice(&handshake[4..20]);
+    (token != NONE).then_some(token)
+}
 
 /// How long a parked pipe waits for its client to come back after its transport broke. An
 /// acpmux restart (exec handover, or a crash and the service manager's restart) comes back in
@@ -187,6 +200,11 @@ impl<L: AsyncRead + AsyncWrite + Send + 'static> Parking<L> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Whether this table holds the pipe `token` for `owner`.
+    pub fn holds(&self, token: &Token, owner: &str) -> bool {
+        self.pipes().get(token).is_some_and(|p| p.owner == owner)
     }
 
     /// Serve one transport from `owner` (the peer's proven name or key). Read its handshake.

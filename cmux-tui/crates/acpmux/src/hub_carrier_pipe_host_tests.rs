@@ -35,7 +35,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(io: S, send: Vec<u8>) -> Ve
 }
 
 /// A pipe host on a socket in a fresh directory.
-fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<()>) {
+fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<Option<PathBuf>>) {
     let dir = tempfile::tempdir().unwrap();
     let socket = socket_path(dir.path());
     let listener = bind(&socket).unwrap().expect("a fresh socket was taken");
