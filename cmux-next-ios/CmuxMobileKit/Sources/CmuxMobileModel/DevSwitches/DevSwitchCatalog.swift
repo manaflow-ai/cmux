@@ -56,7 +56,9 @@ extension DevSwitches {
         .onboardingPermissions,
         .paletteStyle,
         .workspacesKnob,
+        .conversationKnob,
         .tabsPageMenu,
+        .chatJumpTop,
         .debugCaretTrace,
         .chatIndicator,
         .tabsHiddenPause,
@@ -64,5 +66,6 @@ extension DevSwitches {
         .workspacesOmitEmpty,
         .workspacesSlim,
         .terminalDeflateStream,
+        .chatStackStill,
     ]
 }

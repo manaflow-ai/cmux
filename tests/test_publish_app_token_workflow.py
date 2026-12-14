@@ -51,7 +51,14 @@ APP_TOKEN_EXEMPT = {
         "the acked twin of promote-nightly-next: same own App token, same APP_TOKEN hand-off"
     ),
     "sign-live-code-variant": (
-        "signs and notarizes the live code variant and uploads it to R2 with the nightly-next R2 keys; "
+        "signs and notarizes the live code variant; it writes nothing to a release and sends no github.token"
+    ),
+    "upload-live-code-modules": (
+        "uploads the live code module outputs to R2 with the nightly-next R2 keys; "
+        "it writes nothing to a release and sends no github.token"
+    ),
+    "publish-live-code-variant": (
+        "uploads the notarized live code variant to R2 with the nightly-next R2 keys; "
         "it writes nothing to a release and sends no github.token"
     ),
     "restore-historical-notes": (

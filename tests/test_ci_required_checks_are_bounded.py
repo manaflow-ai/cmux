@@ -205,8 +205,13 @@ def main() -> int:
         workflow = workflows.get(WORKFLOWS / name)
         if workflow is None or not reason.strip():
             failures.append(f"OWN_SUPERSESSION names {name}, which no longer exists or has no reason")
-        elif "pull_request" not in triggers(workflow) or workflow.get("concurrency"):
+        elif "pull_request" not in triggers(workflow):
             failures.append(f"{name} no longer needs its OWN_SUPERSESSION entry; remove it")
+        elif workflow.get("concurrency"):
+            # A group here is the bug the entry records, not a reason to drop the entry (#81756 re-added
+            # private-names' group and cancelled its check on 15 open pull requests).
+            failures.append(f"{name} has a run-level concurrency group again, which OWN_SUPERSESSION says it must "
+                            f"not have: {reason}")
 
     if failures:
         print("unbounded CI:", file=sys.stderr)

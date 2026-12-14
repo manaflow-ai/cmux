@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Build the web bundles",
+  "pr": "cmux-next.yml:web-bundles:Build the web bundles for this source key"
+}

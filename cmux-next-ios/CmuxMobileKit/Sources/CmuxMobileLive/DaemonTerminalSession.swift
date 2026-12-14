@@ -1237,14 +1237,6 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
-        case .output, .alternateScreen, .resetMirror, .detached:
-            // An attach's first event for the screen: its reset goes first.
-            showAttachReset()
-        case .columns, .rows, .historyRowsOmitted, .hybridFrame, .hybridFallback, .streamFellBehind,
-             .sameGridResize, .sizeState:
-            break
-        }
-        switch event {
         case .output(let data):
             #if DEBUG
             if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
@@ -1744,8 +1736,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     log.error("send failed: \(error, privacy: .public)")
                     // A composer paste the daemon refused: the screen gets its text back.
                     pasteWasNotSent(paste)
-                } else if let paste {
-                    pasteNotSent[paste] = nil
+                } else {
+                    if let paste { pasteNotSent[paste] = nil }
+                    // The Mac's terminal took keys the person typed: the screen
+                    // takes its "keys were not sent" notice down.
+                    if typedBytes > 0 { handler?(.inputSent(bytes: typedBytes)) }
                 }
             } catch {
                 if !written { inputWriting = false }
@@ -1970,6 +1965,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Asks the link to prove itself now (its quick probe), so a link that
     /// really died is redialed at once instead of after its heartbeat.
     public var onLinkSuspect: (@MainActor () -> Void)?
+    /// What the liveness check asks the link before it calls the attach channel stuck
+    /// (``TerminalLinkCheck``). Nil: an unanswered ping alone decides.
+    public var linkCheck: TerminalLinkCheck?
 
     /// The liveness check of the attach channel while it is on screen: a
     /// `send` unanswered for ``livenessSendWait`` or no frame at all for
@@ -1982,6 +1980,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     var livenessSendWait: Duration = .seconds(2)
     var livenessQuietWait: Duration = .seconds(3)
     var livenessPingTimeout: Duration = .seconds(2)
+    /// With a ``linkCheck``: how long the check waits for the link's pong or the channel's answer
+    /// to a second ping before it leaves the silence to the link, and how long the channel's
+    /// answer may trail the link's pong (the daemon's turn after the link's).
+    var livenessLinkWait: Duration = .seconds(6)
+    var livenessLinkGrace: Duration = .milliseconds(500)
     static let livenessTick: Duration = .milliseconds(250)
     /// The oldest `send` written and not answered since (the last answer
     /// moves it), nil with none in flight.
@@ -1999,7 +2002,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// What the running liveness check waits for on ``clock``: its next look at the channel, or
     /// its ping's answer. Nil while it looks at the channel and while no check runs. A test that
     /// moves a test clock moves it again only once the check waits again.
-    enum LivenessWait: Sendable { case tick, ping }
+    enum LivenessWait: Sendable { case tick, ping, link, grace }
     private(set) var livenessWait: LivenessWait?
 
     /// The channel died under an attached session (it ended, a write failed,
@@ -2075,6 +2078,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     position = await client.receivedPosition
                     continue
                 }
+                // The ping may have spanned a link outage, or waits behind an upload's bytes:
+                // the link says which (``TerminalLinkCheck``).
+                if let link = self.linkCheck {
+                    switch await self.askLink(link, client: client) {
+                    case nil: return
+                    case .stuck: break
+                    case .answered:
+                        provenAt = instants.now()
+                        position = await client.receivedPosition
+                        continue
+                    case .linkSilent:
+                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and a second channel's too; the link is checked, the channel stays")
+                        self.onLinkSuspect?()
+                        continue
+                    }
+                }
                 log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
                 self.liveness = nil
                 self.channelEnded(client)
@@ -2082,6 +2101,58 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 return
             }
         }
+    }
+
+    private enum LinkAnswer { case answered, stuck, linkSilent }
+
+    /// After a ping the channel did not answer in time: pings the channel again, then the link
+    /// itself (``TerminalLinkCheck``). The channel answering first: slow, not stuck. The link's
+    /// pong first and no answer within ``livenessLinkGrace`` of it: stuck. Neither within
+    /// ``livenessLinkWait``: the link is silent or full. Nil when the check ended meanwhile.
+    private func askLink(_ link: TerminalLinkCheck, client: DaemonClient) async -> LinkAnswer? {
+        enum Heard: Sendable { case channel, link, late }
+        let clock = clock
+        let wait = livenessLinkWait, grace = livenessLinkGrace
+        let (heard, feed) = AsyncStream<Heard>.makeStream()
+        livenessWait = .link
+        // The channel's ping is written before the link's: the same stream carries them in order.
+        let channelPing = Task {
+            if (try? await client.request("ping", deadline: wait, clock: clock)) != nil { feed.yield(.channel) }
+        }
+        let linkPing = Task { if await link.pong() { feed.yield(.link) } }
+        let timer = Task {
+            try? await clock.sleep(for: wait)
+            feed.yield(.late)
+        }
+        defer {
+            timer.cancel()
+            linkPing.cancel()
+            _ = channelPing
+            feed.finish()
+        }
+        var first: Heard = .late
+        for await next in heard { first = next; break }
+        guard !Task.isCancelled, self.client === client else { return nil }
+        var answer: LinkAnswer
+        switch first {
+        case .channel: answer = .answered
+        case .late: answer = .linkSilent
+        case .link:
+            livenessWait = .grace
+            let graceTimer = Task {
+                try? await clock.sleep(for: grace)
+                feed.yield(.late)
+            }
+            answer = .stuck
+            for await next in heard {
+                if next == .channel { answer = .answered }
+                if next != .link { break }
+            }
+            graceTimer.cancel()
+            guard !Task.isCancelled, self.client === client else { return nil }
+        }
+        livenessWait = nil
+        return answer
     }
 
     private func stopLiveness() {

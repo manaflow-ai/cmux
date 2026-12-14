@@ -52,6 +52,29 @@ struct FileSourceSwitchTests {
         services.registry.action(for: id)?.targetHidden?(ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab), origin: .user)) ?? false
     }
 
+    /// The refusals the registry reports from now on, the earlier observer still told.
+    @MainActor private final class Refusals { var reasons: [String] = [] }
+    private static func recordRefusals(_ services: AppServices) -> Refusals {
+        let seen = Refusals(), earlier = services.registry.refusalObserver
+        services.registry.refusalObserver = { reason, quiet in seen.reasons.append(reason); earlier?(reason, quiet) }
+        return seen
+    }
+
+    /// What an open that never landed was waiting on, for the failure's report: each daemon tab with
+    /// its pane and whether an open beside that pane still holds its turn (`LinkOpener.turns`), the
+    /// focused pane, and the refusals since the run.
+    private static func openState(source: String, page: String, refusals: [String], _ services: AppServices) -> String {
+        let store = services.daemon.store
+        let tabs = store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map { tab -> String in
+            let pane = store.pane(holding: tab).flatMap { services.paneController(for: $0) }
+            let busy = pane.map { services.linkOpener.turns.isBusy(beside: $0.layoutPaneID) } ?? false
+            let role = tab.id == page ? " page" : tab.id == source ? " source" : ""
+            return "\(tab.kind)\(role) \(tab.url ?? "-") pane=\(pane?.paneKey ?? "none") turnBusy=\(busy)"
+        }
+        return "tabs: [\(tabs.joined(separator: "; "))] source listed: \(store.tab(id: source) != nil) "
+            + "focused pane: \(services.windows.active?.focusedPane?.paneKey ?? "none") refusals: \(refusals)"
+    }
+
     private static func run(_ id: ActionID, onTab tab: String, _ services: AppServices) -> Bool {
         services.registry.perform(id, invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab), origin: .cli))
     }
@@ -100,10 +123,11 @@ struct FileSourceSwitchTests {
 
             // Back to the page: the browser tab showing it again (selected where it is, or a new one).
             let before = services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).count
+            let refusals = Self.recordRefusals(services)
             #expect(Self.run("file.openAsPage", onTab: source, services))
             try await PasswordManagerRouteTests.until({
                 services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).count > before
-            }, report: { "Open as Page opened no page" })
+            }, report: { "Open as Page opened no page (\(before) tabs before); " + Self.openState(source: source, page: page, refusals: refusals.reasons, services) })
             #expect(Self.browserTab(showing: file, services) != nil)
         }
     }
