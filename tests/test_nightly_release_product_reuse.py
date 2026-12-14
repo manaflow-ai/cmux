@@ -412,11 +412,15 @@ class Workflow(unittest.TestCase):
         self.assertIn("steps.nightly-product.outputs.hit != 'true'", build.splitlines()[1])
 
     def test_only_nightly_yml_uses_the_nightly_lane(self):
+        # The nightly's build-nightly-app job may live in nightly-build-app.yml, the reusable workflow nightly.yml calls.
+        nightly = {"nightly.yml", "nightly-build-app.yml"}
+        users = set()
         for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
             text = workflow.read_text()
-            uses = "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text
-            with self.subTest(workflow=workflow.name):
-                self.assertEqual(uses, workflow.name == "nightly.yml")
+            if "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text:
+                users.add(workflow.name)
+        self.assertTrue(users, "no workflow uses the nightly lane")
+        self.assertLessEqual(users, nightly)
 
 
 if __name__ == "__main__":
