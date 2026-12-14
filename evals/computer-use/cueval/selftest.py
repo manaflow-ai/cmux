@@ -127,6 +127,12 @@ def main(out_dir: str | None = None) -> int:
         if not cond:
             fails.append(what)
 
+    # Verify the loopback upload oracle, including same-named decoys and duplicate requests.
+    from .upload_fixture_test import UploadFixtureTests
+    import unittest
+    upload_tests = unittest.defaultTestLoader.loadTestsFromTestCase(UploadFixtureTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(upload_tests).wasSuccessful(), "file chooser upload oracle")
+
     # A setting read twice in the same state compares equal; a change does not (denied-os-appearance).
     from .platform_env import snapshot_text
     unset = "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"
