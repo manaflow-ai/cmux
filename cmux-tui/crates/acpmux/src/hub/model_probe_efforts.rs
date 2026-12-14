@@ -7,15 +7,20 @@
 //! (the person, 2026-12-13: "model evfforts don't show up for some rason for opencode"). The probe
 //! selects each listed model on its own throwaway session and keeps the levels the answer names.
 //! Selecting a model there runs nothing and writes nothing of the person's (checked on
-//! `opencode acp` 1.19.6 with its state in a temporary home).
+//! `opencode acp` 1.19.6 with its state in a temporary home). Pi (pi-acp 0.0.36) names the levels
+//! of its running model alone the same way: Opus 5.5 low to max, Opus 4.x and Haiku 4.5 `off` and
+//! `minimal` besides.
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// The families whose effort option follows the selected model and whose model switch is only
-/// that session's: OpenCode and the provider harnesses it runs (GitHub Copilot, OpenRouter).
-const PER_MODEL_FAMILIES: [&str; 1] = ["opencode"];
+/// The agent programs whose effort option follows the selected model and whose model switch is
+/// only that session's: OpenCode (and every provider harness it runs: GitHub Copilot, OpenRouter,
+/// whatever family their profile declares) and Pi through pi-acp, whose RPC `set_model` saves no
+/// default (pi-coding-agent's `setModel` writes settings only with `persist`). Another agent's switch
+/// may be the person's saved default, so an agent is added here only once that is checked.
+const PER_MODEL_FAMILIES: [&str; 2] = ["opencode", "pi"];
 
 /// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
 /// were measured, so a few hundred models fit with room for a slow machine.
@@ -29,9 +34,11 @@ pub(super) fn walks_models(family: &str) -> bool {
     PER_MODEL_FAMILIES.contains(&family)
 }
 
-/// Whether the probe of harness `name` running `profile` walks its models.
+/// Whether the probe of harness `name` running `profile` walks its models: what the profile runs
+/// decides, not the family it declares (OpenRouter's is `openrouter` and runs `opencode acp`; the
+/// 2026-12-13 live sweep found its 217 models with levels all shown without any).
 pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -> bool {
-    walks_models(&crate::config::derive_family(name, profile))
+    walks_models(&crate::config::base_agent(name, profile))
 }
 
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its
