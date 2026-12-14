@@ -340,6 +340,56 @@ def test_breakdown_puts_every_file_in_one_category(tmp: Path) -> None:
     assert "| CEF (Chromium framework and its helper apps) |" in r.stdout, r.stdout
 
 
+def test_breakdown_reports_first_use_pack_downloads(tmp: Path) -> None:
+    app = make_app(tmp)
+    dmg = tmp / "nightly.dmg"
+    dmg.write_bytes(b"x" * 100)
+    resources = app / "Contents/Resources"
+    (resources / "tool-packs.json").write_text(json.dumps({
+        "version": 1, "tools": {"cmux-cloud-v2-bridge": {"size": 30_375_426, "file_size": 89_087_552},
+                               "cmux-mobile-host": {"size": 5_000_000}}}))
+    (resources / "language-packs.json").write_text(json.dumps({
+        "version": 1, "packs": {"de": {"size": 1_000_000}, "fr": {"size": 500_000}}}))
+    out = tmp / "breakdown.json"
+    r = run("breakdown", str(app), "--dmg", str(dmg), "--json", str(out), "--jobs", "1")
+    assert r.returncode == 0, r.stderr
+    b = json.loads(out.read_text())
+    assert b["dmg_bytes"] == 100, b
+    assert b["deferred_downloads"]["tools"] == {
+        "status": "ok", "bytes": 35_375_426,
+        "packs": {"cmux-cloud-v2-bridge": 30_375_426, "cmux-mobile-host": 5_000_000}}, b
+    assert b["deferred_downloads"]["languages"]["bytes"] == 1_500_000, b
+    assert b["dmg_plus_tools_bytes"] == 35_375_526, b
+    assert b["dmg_plus_all_packs_bytes"] == 36_875_526, b
+    assert b["app_bytes"] == sum(c["bytes"] for c in b["categories"]), b
+    assert "DMG + all pinned tool packs: 35.4 MB" in r.stdout, r.stdout
+
+
+def test_breakdown_distinguishes_missing_and_invalid_pins(tmp: Path) -> None:
+    app = make_app(tmp)
+    dmg = tmp / "nightly.dmg"
+    dmg.write_bytes(b"x" * 100)
+    out = tmp / "breakdown.json"
+    r = run("breakdown", str(app), "--dmg", str(dmg), "--json", str(out), "--jobs", "1")
+    assert r.returncode == 0, r.stderr
+    b = json.loads(out.read_text())
+    assert b["deferred_downloads"]["tools"] == {"status": "absent", "bytes": 0, "packs": {}}, b
+    assert b["dmg_plus_all_packs_bytes"] == 100, b
+
+    resources = app / "Contents/Resources"
+    (resources / "tool-packs.json").write_text(json.dumps({
+        "version": 1, "tools": {"bad": {"size": True}}}))
+    (resources / "language-packs.json").write_text("{bad")
+    r = run("breakdown", str(app), "--dmg", str(dmg), "--json", str(out), "--jobs", "1")
+    assert r.returncode == 0, r.stderr
+    b = json.loads(out.read_text())
+    assert b["deferred_downloads"]["tools"]["status"] == "invalid", b
+    assert b["deferred_downloads"]["tools"]["bytes"] is None, b
+    assert b["deferred_downloads"]["languages"]["status"] == "invalid", b
+    assert "dmg_plus_tools_bytes" not in b and "dmg_plus_all_packs_bytes" not in b, b
+    assert "unknown (invalid pin)" in r.stdout, r.stdout
+
+
 def test_diff_ranks_growers_and_counts_added_and_removed_rows(tmp: Path) -> None:
     old, new = tmp / "old.app", tmp / "new.app"
     for app, sizes in ((old, {"Contents/MacOS/cmux": 1000, "Contents/Resources/gone.bin": 700, "Contents/Resources/same.bin": 50,
