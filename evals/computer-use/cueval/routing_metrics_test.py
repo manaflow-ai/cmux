@@ -1,5 +1,9 @@
 import unittest
-from .routing_metrics import route_summary
+
+if __package__:
+    from .routing_metrics import route_summary
+else:  # Changed test files CI invokes this file directly.
+    from routing_metrics import route_summary
 
 
 def call(name, *, window=None, machine=None, unchanged=False, error=False, result="{}"):
