@@ -9,7 +9,15 @@ import type { AcpmuxRow } from "../model";
 import { answerOf, answerPrompt, askQuote, chosenAnswer, nextStepAsk, pickedAnswer } from "./nextStepAsk";
 import { quoteMarkdown } from "./selectionReplyModel";
 import { NEXT_STEP, turnView, turnViewFrom } from "./turns";
-import { askKey, claimAnswer, resetAnswerClaims } from "./waitingAskStore";
+import {
+  answeredAsks,
+  answerState,
+  askKey,
+  claimAnswer,
+  resetAnswerClaims,
+  setAnswerState,
+  subscribeAnswers,
+} from "./waitingAskStore";
 
 const scope = globalThis as { localStorage?: Storage };
 const kept = scope.localStorage;
@@ -101,4 +109,57 @@ describe("the card settles on a quoted answer", () => {
     const [first] = turnView(rows, new Set()).filter((row) => row.kind === NEXT_STEP);
     expect(first?.nextStep).toMatchObject({ superseded: true, answer: "Only after CI is green" });
   });
+});
+
+test("answer updates with unchanged membership do not inspect unrelated answers", () => {
+  let unrelatedReads = 0;
+  const unrelated = {
+    sent: "Done",
+    get failed() {
+      unrelatedReads += 1;
+      return false;
+    },
+  };
+  for (let i = 0; i < 1_024; i += 1) setAnswerState(`old-${i}`, unrelated);
+  setAnswerState("target", { sending: "Yes" });
+  const snapshot = answeredAsks();
+  let wakes = 0;
+  const stop = subscribeAnswers(() => {
+    wakes += 1;
+  });
+  try {
+    unrelatedReads = 0;
+    for (let i = 0; i < 20; i += 1) {
+      const next = i % 2 === 0 ? { sent: "Yes" } : { sending: "Yes" };
+      setAnswerState("target", next);
+      expect(answerState("target")).toBe(next);
+      expect(answeredAsks()).toBe(snapshot);
+    }
+    expect(unrelatedReads).toBe(0);
+    expect(wakes).toBe(20);
+
+    setAnswerState("target", { failed: true, typed: "Yes" });
+    const failed = answeredAsks();
+    expect(failed).not.toBe(snapshot);
+    expect(failed.size).toBe(1_024);
+    expect(failed.has("target")).toBe(false);
+    expect(snapshot.has("target")).toBe(true);
+
+    unrelatedReads = 0;
+    setAnswerState("target", { failed: true, typed: "Try again" });
+    expect(answerState("target").typed).toBe("Try again");
+    expect(answeredAsks()).toBe(failed);
+    expect(unrelatedReads).toBe(0);
+
+    setAnswerState("target", { sending: "Try again" });
+    expect(answeredAsks().size).toBe(1_025);
+    expect(answeredAsks().has("target")).toBe(true);
+    expect(failed.has("target")).toBe(false);
+    setAnswerState("target", {});
+    expect(answeredAsks().size).toBe(1_024);
+    expect(answeredAsks().has("target")).toBe(false);
+    expect(wakes).toBe(24);
+  } finally {
+    stop();
+  }
 });

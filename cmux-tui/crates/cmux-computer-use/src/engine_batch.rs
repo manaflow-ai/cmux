@@ -345,6 +345,16 @@ impl Plan {
         }
         match name {
             "wait" => {
+                if let Some(key) =
+                    map.keys().find(|k| !matches!(k.as_str(), "action" | "ms" | "duration"))
+                {
+                    return Err(format!(
+                        "wait takes only ms or duration (unexpected field {key:?}); use wait_for for an element condition"
+                    ));
+                }
+                if map.contains_key("ms") && map.contains_key("duration") {
+                    return Err("wait takes ms or duration, not both".into());
+                }
                 let ms = match (map.get("ms"), map.get("duration")) {
                     (Some(ms), _) => ms.as_f64(),
                     (None, Some(s)) => s.as_f64().map(|s| s * 1000.0),

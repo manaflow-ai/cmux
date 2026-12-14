@@ -18,6 +18,7 @@ fn downscales_and_maps_back_to_points() {
     let e = process(f, &[], DEFAULT_MAX_EDGE, None, false).unwrap();
     assert_eq!((e.geometry.width, e.geometry.height), (1456, 910));
     assert!((e.geometry.points_per_pixel - 1.0).abs() < 1e-9);
+    assert!((e.geometry.points_per_pixel_y - 1.0).abs() < 1e-9);
     assert_eq!(e.geometry.to_global(10.0, 20.0), Point { x: 110.0, y: 70.0 });
     assert!(e.png_base64.is_some());
 }
@@ -160,5 +161,117 @@ fn profile_frame_stages() {
                 samples[3], samples[6]
             );
         }
+    }
+}
+
+#[test]
+fn redaction_precedes_resampling_digest_and_encoding() {
+    let origin = Point { x: -40.0, y: 20.0 };
+    let rects = [Rect { x: -39.0, y: 21.0, width: 4.0, height: 3.0 }];
+    let fixture = |value: u8| {
+        let mut f = frame(12, 8, 1.5);
+        f.origin = origin;
+        for y in 2..6 {
+            for x in 2..7 {
+                let i = (y * 12 + x) * 4;
+                f.rgba[i..i + 3].fill(value);
+            }
+        }
+        f
+    };
+
+    for max_edge in [5, 12, 100] {
+        let a = process(fixture(17), &rects, max_edge, None, false).unwrap();
+        let b = process(fixture(231), &rects, max_edge, None, false).unwrap();
+        assert_eq!(a.redacted, 1);
+        assert_eq!(a.geometry, b.geometry);
+        assert_eq!(a.digest, b.digest);
+        assert_eq!(a.png_base64, b.png_base64);
+        let c = process(fixture(91), &rects, max_edge, Some(a.digest), false).unwrap();
+        assert!(c.unchanged);
+        assert!(c.png_base64.is_none());
+    }
+}
+
+#[test]
+fn observation_dedup_requires_identical_coordinate_mapping() {
+    let original = frame(12, 8, 1.0);
+    let first = process_observation(original.clone(), &[], 40, None, false).unwrap();
+    let previous = Some((first.geometry, first.digest));
+    let same = process_observation(original.clone(), &[], 40, previous, false).unwrap();
+    assert!(same.unchanged && same.png_base64.is_none());
+
+    let mut moved = original.clone();
+    moved.origin = Point { x: -200.0, y: 55.0 };
+    let mut scaled = original.clone();
+    scaled.scale = 1.25;
+    // Identical RGBA byte count and content, different image dimensions.
+    let resized = frame(8, 12, 1.0);
+    for raw in [moved, scaled, resized] {
+        let changed = process_observation(raw, &[], 40, previous, false).unwrap();
+        assert_eq!(changed.digest, first.digest);
+        assert_ne!(changed.geometry, first.geometry);
+        assert!(!changed.unchanged && changed.png_base64.is_some());
+    }
+
+    let forced = process_observation(original, &[], 40, previous, true).unwrap();
+    assert!(forced.unchanged && forced.png_base64.is_some());
+}
+
+#[test]
+fn rounded_resize_preserves_both_axes_at_negative_origins() {
+    // 103x77 at 1.25x -> 37x28. The axes have different resize ratios.
+    let mut raw = frame(103, 77, 1.25);
+    raw.origin = Point { x: -150.0, y: -80.0 };
+    let g = process(raw, &[], 37, None, false).unwrap().geometry;
+    assert_eq!((g.width, g.height), (37, 28));
+    let edge = g.to_global(37.0, 28.0);
+    assert!((edge.x - (-150.0 + 103.0 / 1.25)).abs() < 1e-9);
+    assert!((edge.y - (-80.0 + 77.0 / 1.25)).abs() < 1e-9);
+    let r = Rect {
+        x: -150.0,
+        y: -80.0,
+        width: 103.0 / 1.25,
+        height: 77.0 / 1.25,
+    };
+    assert_eq!(g.to_pixels(&r), Rect { x: 0.0, y: 0.0, width: 37.0, height: 28.0 });
+}
+
+#[test]
+fn seeded_resize_geometry_preserves_target_positions() {
+    // Tiny synthetic captures keep this independent of an OS, display and model.
+    let mut seed = 0x3c60_93b9_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for trial in 0..64 {
+        let w = 25 + next() % 99;
+        let h = 25 + next() % 99;
+        let scale = [1.0, 1.25, 1.5, 2.0][(next() >> 16) as usize % 4];
+        let max_edge = 17 + next() % 31;
+        let origin = Point {
+            x: (next() % 400) as f64 - 200.0,
+            y: (next() % 400) as f64 - 200.0,
+        };
+        let mut raw = frame(w, h, scale);
+        raw.origin = origin;
+        let g = process(raw, &[], max_edge, None, false).unwrap().geometry;
+        // Pick an integer screenshot position. The oracle derives each desktop
+        // coordinate from the original extent and the independently rounded image.
+        let px = next() % g.width;
+        let py = next() % g.height;
+        let expected = Point {
+            x: origin.x + (px as f64 / g.width as f64) * (w as f64 / scale),
+            y: origin.y + (py as f64 / g.height as f64) * (h as f64 / scale),
+        };
+        let actual = g.to_global(px as f64, py as f64);
+        assert!(
+            (actual.x - expected.x).abs() < 1e-9 && (actual.y - expected.y).abs() < 1e-9,
+            "seeded trial {trial}: {w}x{h} at {scale}, {actual:?} != {expected:?}"
+        );
+        let r = Rect { x: expected.x, y: expected.y, width: 0.0, height: 0.0 };
+        let mapped = g.to_pixels(&r);
+        assert_eq!((mapped.x, mapped.y), (px as f64, py as f64), "seeded trial {trial}");
     }
 }
