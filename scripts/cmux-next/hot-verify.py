@@ -1261,7 +1261,8 @@ class Side:
         try:
             self.run("stop", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
-            errors.append(str(error))
+            # The copy may still be running. Keep its checkout and cleanup record for a retry.
+            return [str(error)]
         if not errors and state.get("capture_kit"):
             try:
                 finish_kit_home(self, state["capture_kit"])
