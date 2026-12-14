@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """A slot's console_user is the account whose session is ON the console, not the owner of /dev/console.
 
-A hidden Screen Sharing login (fleet gui-ci-users' cmuxci-gui-0N) moves `stat /dev/console` while the build user keeps
-the console; the slot status then read "its screen belongs to cmuxci-gui-01" and `dev-build-try` marked a slot that
-could screenshot as no-capture (2026-12-14, ultra2 and cmux-austin-mini-1).
+A second, hidden login (a Screen Sharing session) moves `stat /dev/console` while the build user keeps the
+console; the slot status then named the other account and a slot that can screenshot was kept off leases.
 Run: python3 scripts/cmux-next/test_loop_on_console_user.py
 """
 import importlib.util
@@ -32,10 +31,10 @@ class OnConsoleUser(unittest.TestCase):
             return loop.on_console_user()
 
     def test_the_build_user_keeps_the_console_under_a_later_hidden_login(self):
-        self.assertEqual(self.read(ioreg(("cmuxci-gui-01", False), ("cmux", True), ("cmuxci-gui-03", False))), "cmux")
+        self.assertEqual(self.read(ioreg(("hidden-1", False), ("cmux", True), ("hidden-2", False))), "cmux")
 
     def test_a_hidden_account_on_the_console_is_named(self):
-        self.assertEqual(self.read(ioreg(("cmux", False), ("cmuxci-gui-05", True))), "cmuxci-gui-05")
+        self.assertEqual(self.read(ioreg(("cmux", False), ("hidden-3", True))), "hidden-3")
 
     def test_the_login_window_or_an_unreadable_answer_names_nobody(self):
         self.assertEqual(self.read(ioreg(("loginwindow", True))), "")

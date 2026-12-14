@@ -2768,9 +2768,8 @@ def on_console_user() -> str:
     """The account whose session is on the physical console (IOConsoleUsers entry with kCGSSessionOnConsoleKey true,
     login done), "" at the login window or when ioreg does not answer.
 
-    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login (fleet gui-ci-users'
-    cmuxci-gui-0N) moves it while the build user keeps the console. 2026-12-14: that misread made `dev-build-try
-    slots` read no-capture on hosts whose build user was on the console (see bench_launch.console_user, hq#13240)."""
+    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login moves it while the
+    build user keeps the console. The same read as bench_launch.console_user."""
     import plistlib
     done = run(["ioreg", "-n", "Root", "-d1", "-a"], check=False)
     try:
