@@ -38,6 +38,7 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
+await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 const PAGE = "/__completion-no-shift.html";
 const HARNESS = "/__completion-no-shift.harness.js";
 
@@ -151,7 +152,6 @@ const harnessPlugin = (): Plugin => ({
   },
 });
 
-await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
   setDefaultTimeout(120_000);
   const engines: [string, BrowserType][] = [];
   for (const engine of [
