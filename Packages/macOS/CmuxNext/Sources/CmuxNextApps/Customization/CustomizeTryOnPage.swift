@@ -17,10 +17,10 @@ public final class CustomizeTryOnPage: PageProvider {
     public static let verbs: Set<String> = ["status", "keep", "revert"]
 
     private let cli: @MainActor () async -> URL?
-    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
 
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
         self.cli = cli
         self.runCLI = runCLI
     }

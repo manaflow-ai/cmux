@@ -110,6 +110,7 @@ import { useClearTop, useListBox, useListDock, useRetryTarget } from "./useListV
 import { useSentPrompts } from "./useSentPrompts";
 import { useTurnPointer } from "./useTurnPointer";
 import { VirtualListAdapter } from "./virtualAdapter";
+import { scrollWarmWindow, type RowWindow } from "./listPlacement";
 
 const NO_RANGES: readonly { first: number; last: number }[] = [];
 const EMPTY_GAPS = new Float64Array(0);
@@ -211,6 +212,62 @@ class RowKeyVersionTracker {
     this.prevRows = rows;
     if (changed) this.version += 1;
     return this.version;
+  }
+}
+
+type ItemSizeChange = { index: number; size: number };
+
+/// Finds changed stable-key rows whose estimated size can leave an offscreen itemSizeCache entry
+/// stale. Structural changes rebuild positions through itemKeyVersion, while a streamed row keeps
+/// its key and needs only its changed suffix checked.
+class RowSizeChangeTracker {
+  private sessionId: string | undefined;
+  private prevRows: readonly AcpmuxRow[] = [];
+  private prevHeights: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  private prevGaps: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  private prevRough = false;
+  private readonly none: readonly ItemSizeChange[] = [];
+
+  changesOf(
+    sessionId: string | undefined,
+    rows: readonly AcpmuxRow[],
+    heights: Float64Array,
+    gaps: Float64Array,
+    rough: boolean | undefined,
+  ): readonly ItemSizeChange[] {
+    const previousRows = this.prevRows;
+    const previousHeights = this.prevHeights;
+    const previousGaps = this.prevGaps;
+    const sameSession = this.sessionId === sessionId;
+    const sameLength = previousRows.length === rows.length;
+    const roughChanged = this.prevRough !== Boolean(rough);
+    let changes: Map<number, number> | undefined;
+
+    if (sameSession && sameLength && (previousRows !== rows || roughChanged)) {
+      const start = roughChanged ? 0 : keptPrefix(previousRows, rows);
+      let structural = false;
+      const scanStart = Math.max(0, start - 1);
+      for (let index = scanStart; index < rows.length; index += 1) {
+        if (previousRows[index]!.id !== rows[index]!.id) {
+          structural = true;
+          break;
+        }
+        const current = heights[index]! + (index + 1 < gaps.length ? gaps[index + 1]! : 0);
+        const previous = previousHeights[index]! + (index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0);
+        if (current !== previous) {
+          (changes ??= new Map()).set(index, current);
+        }
+      }
+      if (structural) changes = undefined;
+    }
+
+    this.sessionId = sessionId;
+    this.prevRows = rows;
+    this.prevHeights = heights;
+    this.prevGaps = gaps;
+    this.prevRough = Boolean(rough);
+    if (!changes || changes.size === 0) return this.none;
+    return [...changes].map(([index, size]) => ({ index, size }));
   }
 }
 
@@ -350,6 +407,18 @@ function rangesOfVirtualItems(items: readonly VirtualItem[]): { first: number; l
   }
   ranges.push({ first, last });
   return ranges;
+}
+
+function mergeMountedRanges(ranges: readonly RowWindow[]): RowWindow[] {
+  if (ranges.length <= 1) return ranges.length === 1 ? [{ ...ranges[0]! }] : [];
+  const sorted = [...ranges].filter((range) => range.first < range.last).sort((a, b) => a.first - b.first);
+  const merged: RowWindow[] = [];
+  for (const range of sorted) {
+    const previous = merged.at(-1);
+    if (previous && range.first <= previous.last) previous.last = Math.max(previous.last, range.last);
+    else merged.push({ ...range });
+  }
+  return merged;
 }
 
 /// Projects the initial scroll offset and visible `[first, last)` range directly from the
@@ -588,6 +657,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const writeGracePendingRef = useRef(false);
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
+  const scrollLeadRef = useRef({ delta: 0, at: 0 });
+  const scrollWarmWindowRef = useRef<RowWindow | undefined>(undefined);
   const recordProgrammaticWrite = useCallback((landed: number) => {
     const now = performance.now();
     const ring = recentWritesRef.current;
@@ -792,6 +863,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
 
+  // The gap under each measured row, by its key (`getRowKey`: chat and row id), as its cached size holds it (`measureRowElement`):
+  // TanStack Virtual keeps the row's box plus that gap as one size, so a gap that changes while the
+  // box keeps its height is re-measured (the re-gap effect below).
+  const [measuredGaps] = useState(() => new Map<string, number>());
+
   const measureRowElement = useCallback(
     (element: Element) => {
       const rawIndex = element.getAttribute("data-index");
@@ -817,9 +893,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
       }
       const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
+      const measuredId = element.getAttribute("data-row-id");
+      if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
       return body + gapBelow;
     },
-    [estimate.heights, estimateGaps],
+    [estimate.heights, estimateGaps, measuredGaps, sessionId],
   );
 
   const estimateRowSize = useCallback(
@@ -857,6 +935,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [rowKeyTracker] = useState(() => new RowKeyVersionTracker());
   const itemKeyVersion = rowKeyTracker.versionOf(sessionId, rows);
+  const [rowSizeTracker] = useState(() => new RowSizeChangeTracker());
+  const itemSizeChanges = rowSizeTracker.changesOf(sessionId, rows, estimate.heights, estimateGaps, estimate.rough);
 
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
@@ -884,6 +964,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const totalSize = virtualizer.totalSize;
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
+
+  // Native scroll anchoring already moved scrollTop when an offscreen row changed. Refresh only
+  // that row's stale virtual size so TanStack's positions follow the browser without a second move.
+  useLayoutEffect(() => {
+    if (itemSizeChanges.length > 0) virtualApi.refreshItemSizes(itemSizeChanges);
+  }, [virtualApi, itemSizeChanges]);
 
   // While a sent turn holds its room below the reply, the running turn's live line sits at the room's
   // foot (where the anchored list's bottom follow shows it), not under the reply: each line the reply
@@ -1125,19 +1211,31 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
 
-  // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
-  // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
-  const prevLastIdRef = useRef<string | undefined>(undefined);
+  // A mounted row whose gap below changed while its own box did not, so no ResizeObserver entry
+  // comes: a row appended under it, a box under it that went (a failed turn's card and footer, a
+  // recap), the row under it changing kind (the live line, a turn another agent's message opened).
+  // Its cached size still held the old gap and every row under it stood that far off, a blank band
+  // that stayed until something else resized the row (Leo, 2026-12-12: "this thing sometimes has a
+  // gap for no reason and then it goes back down... this layout shift neesd to be fixed").
+  // Re-measure it in the same commit, before paint.
   useLayoutEffect(() => {
-    const lastId = rows.at(-1)?.id;
-    const prevLastId = prevLastIdRef.current;
-    prevLastIdRef.current = lastId;
-    if (!prevLastId || prevLastId === lastId) return;
     const host = thread.current;
     if (!host) return;
-    const node = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(prevLastId)}"]`);
-    if (node) virtualApi.remeasureElement(node);
-  }, [rows, virtualApi]);
+    for (const item of virtualItems) {
+      const id = rows[item.index]?.id;
+      if (id === undefined) continue;
+      const had = measuredGaps.get(`${sessionId ?? ""}:${id}`);
+      const want = item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0;
+      if (had === undefined || had === want) continue;
+      const node = host.querySelector<HTMLElement>(`.acpmux-row[data-index="${item.index}"]`);
+      if (node && node.getAttribute("data-row-id") === id) virtualApi.remeasureElement(node);
+    }
+    // Ids of rows long gone: keep the map near the mounted window.
+    if (measuredGaps.size > Math.max(512, virtualItems.length * 8)) {
+      const mounted = new Set(virtualItems.map((item) => `${sessionId ?? ""}:${rows[item.index]?.id}`));
+      for (const key of measuredGaps.keys()) if (!mounted.has(key)) measuredGaps.delete(key);
+    }
+  }, [rows, estimateGaps, virtualItems, measuredGaps, virtualApi, sessionId]);
 
   const currentAnchor = useCallback((): ScrollAnchor | null => {
     const el = scroller.current;
@@ -1236,6 +1334,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (!followingRef.current) return;
         // Release follow before an open is measured, so the hold and the bottom pin never compete.
         event.preventDefault();
+        stack.freeze();
         stopFollowing();
       } else if (followingRef.current && atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
         // A close at the bottom lets the list pin the end. The header moves with the rows above it.
@@ -1259,6 +1358,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const newerAskInFlightRef = useRef(false);
   const newerAskTokenRef = useRef(0);
   const reportRafRef = useRef(0);
+  const pendingScrollSyncRafRef = useRef(0);
   const restTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeDueRef = useRef(false);
   const foldOpeningRef = useRef(false);
@@ -1312,6 +1412,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (scroller.current) stopScroll(scroller.current);
     cancelAnimationFrame(reportRafRef.current);
     reportRafRef.current = 0;
+    cancelAnimationFrame(pendingScrollSyncRafRef.current);
+    pendingScrollSyncRafRef.current = 0;
     olderAsk.reset();
     reservePlanner.reset(sessionId);
     pinnedAnchorRef.current = null;
@@ -1941,6 +2043,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
+      cancelAnimationFrame(pendingScrollSyncRafRef.current);
+      pendingScrollSyncRafRef.current = 0;
       if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
     },
     [stopListGlide],
@@ -2019,6 +2123,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (subpixelLiftRef.current !== 0) applySubpixelLift(0);
         if (delta < -0.5) scrollIntentDirRef.current = "up";
         else if (delta > 0.5) scrollIntentDirRef.current = "down";
+        if (Math.abs(delta) > 0.5) scrollLeadRef.current = { delta, at: now };
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
         // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
@@ -2156,6 +2261,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const handleScroll = useCallback(() => {
     syncScrollVisuals(true);
+    if (pendingScrollSyncRafRef.current !== 0) return;
+    pendingScrollSyncRafRef.current = requestAnimationFrame(() => {
+      pendingScrollSyncRafRef.current = 0;
+      const el = scroller.current;
+      if (!el || Math.abs(el.scrollTop - lastScrollTopRef.current) <= 0.5) return;
+      syncScrollVisuals(true);
+    });
   }, [syncScrollVisuals]);
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).
@@ -2322,6 +2434,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (opensBody(toggle) && followingRef.current) {
         stoppedFollowForToggle = toggle;
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        stack.freeze();
         inputHandlersRef.current.stopFollowing();
       }
       setTimeout(() => {
@@ -2359,7 +2472,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (opening && (followingRef.current || wasFollowingOnClick)) {
         event.preventDefault();
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
-        if (followingRef.current) inputHandlersRef.current.stopFollowing();
+        if (followingRef.current) {
+          stack.freeze();
+          inputHandlersRef.current.stopFollowing();
+        }
       }
     };
     el.addEventListener("wheel", onNativeWheel, { passive: true });
@@ -2556,11 +2672,26 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Compute mounted ranges: while positioning is pending (initial open or chat switch), project
   // target-window rows directly so the first commit mounts latest/openAt rows, never top rows.
   const mountedRanges = useMemo(() => {
-    if (released) return NO_RANGES;
+    if (released) {
+      scrollWarmWindowRef.current = undefined;
+      return NO_RANGES;
+    }
     if (pendingScroll) {
+      scrollWarmWindowRef.current = undefined;
       return projectWindow(virtualizer.measurementsCache, rows, openAt, contentStart, totalSize, box.height).range;
     }
-    return rangesOfVirtualItems(virtualItems);
+    const visible = rangesOfVirtualItems(virtualItems);
+    const scrollTop = (virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - contentStart;
+    const recentDelta = performance.now() - scrollLeadRef.current.at <= 120 ? scrollLeadRef.current.delta : 0;
+    const warm = scrollWarmWindow(
+      placedLayout.geometry,
+      scrollTop,
+      box.height,
+      recentDelta,
+      scrollWarmWindowRef.current,
+    );
+    scrollWarmWindowRef.current = warm;
+    return mergeMountedRanges([...visible, warm]);
   }, [
     released,
     pendingScroll,
@@ -2571,6 +2702,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     totalSize,
     box.height,
     virtualItems,
+    virtualizer.scrollOffset,
+    placedLayout,
   ]);
 
   const mountedWindow = useMemo(

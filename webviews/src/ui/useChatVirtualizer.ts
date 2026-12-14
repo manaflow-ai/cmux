@@ -47,6 +47,8 @@ export type ChatVirtualizerApi = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
+  /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
+  refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
   cancelScroll: () => void;
   /** Synchronously disables end-anchoring before React commits `following = false` so a row resize
    *  (e.g., expanding a disclosure at the bottom) cannot jump `scrollTop` to the new end. */
@@ -95,6 +97,36 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
     freshMeasurements(instance);
   } finally {
     instance.options.scrollEndThreshold = prevThreshold;
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
+/// Replaces stale offscreen sizes after the browser has already applied its native scroll-anchor
+/// correction. Mounted rows remain under ResizeObserver so their drawn size wins over the estimate.
+function refreshItemSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  changes: Iterable<{ index: number; size: number }>,
+): void {
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  // This path runs from TanStackTranscript's layout effect. Keep the refresh notification out of
+  // the synchronous lane while the effect is committing, just like remeasureMounted.
+  if (prevOnChange) {
+    instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  }
+  try {
+    for (const { index, size } of changes) {
+      if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
+      const key = instance.options.getItemKey(index);
+      if (elements?.get(key)?.isConnected) continue;
+      if (instance.itemSizeCache.get(key) !== size) {
+        instance.resizeItem(index, size);
+      }
+    }
+  } finally {
     instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
     instance.options.onChange = prevOnChange;
   }
@@ -206,6 +238,8 @@ export function readOffsetIn(
   if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
+const skipResizeAdjustmentDuringScroll = (): false => false;
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -265,12 +299,26 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }),
     observeElementOffset: (instance, cb) => {
-      syncOffsetRef.current = (offset: number) => cb(offset, false);
-      readOffsetRef.current = (offset: number) => cb(offset, true);
-      const cleanup = observeElementOffset(instance, cb);
+      const reportOffset = (offset: number, scrolling: boolean) => {
+        const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
+        if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
+          // A growing row must not compete with a wheel gesture. At rest, let TanStack
+          // decide which rows are above the viewport and need to move the scroll position.
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
+            ? skipResizeAdjustmentDuringScroll
+            : undefined;
+        }
+        cb(offset, scrolling);
+      };
+      syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
+      readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
+          instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+        }
         cleanup?.();
       };
     },
@@ -338,6 +386,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
+    refreshItemSizes: (changes) => {
+      const instance = latestRef.current;
+      readOffsetIn(instance, readOffsetRef.current);
+      refreshItemSizesInInstance(instance, changes);
+    },
     cancelScroll: () => latestRef.current.cancelScroll(),
     disableEndAnchor: () => {
       const instance = latestRef.current;

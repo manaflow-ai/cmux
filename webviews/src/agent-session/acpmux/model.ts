@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -1720,6 +1722,12 @@ export type AcpmuxSnapshot = {
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
+    /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
+     * stored catalog turns it into checking; only acpmux's answer clears it. */
+    refusalConfirmed?: true;
+    /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
+     * unavailable. The picker says Checking… */
+    checking?: true;
     /** `_acpmux/harnesses` named no default harness (default_harness.rs): New Tab starts on no agent until
      * one is picked. */
     noDefault?: true;
@@ -1778,6 +1786,12 @@ export type AcpmuxSnapshot = {
    * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
    */
   noOlderTurns?: boolean;
+  /**
+   * True when older history pages in as whole-turn windows (the daemon offers `turn-window-v1`, direct.ts
+   * `pagesByTurnWindow`): the room above the rows covers the next window only, not the whole chat. Absent with
+   * an older daemon, which keeps the `beforeSeq` page and the whole-chat scrollbar.
+   */
+  turnWindowHistory?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
