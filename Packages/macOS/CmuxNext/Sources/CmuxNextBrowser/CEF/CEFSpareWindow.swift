@@ -224,6 +224,9 @@ final class CEFSpareWindow {
             runtime.orphans.adopt(browser: other.browser, window: other.window, created: other.created)
         }
         guard browser != 0 else { return false }
+        // The page can load ahead before a tab owns it. Seed the same pane-ground state
+        // before freezing it so its first frame cannot expose Chromium's white default.
+        spare.placeholder?.applyPageBackground(to: browser)
         // No one sees it: no frames, timers or tasks until a tab takes it.
         page = (browser, spare, CEFPageFreeze.freeze(browser, runtime: runtime), false, nil)
         return true

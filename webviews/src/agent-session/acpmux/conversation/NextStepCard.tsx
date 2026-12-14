@@ -1,4 +1,13 @@
-import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
+import React, {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useLayoutEffect,
+  useReducer,
+  useCallback,
+} from "react";
 import { Icon } from "../icons/Icon";
 import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
@@ -113,8 +122,12 @@ export const NextStepCard = memo(function NextStepCard({
   // The answer on its way and whether the last one failed: the card says so and keeps its
   // buttons, never drops it. Shared by the card's copies when it has a key.
   const [own, setOwn] = useState<AnswerState>({});
+  const subscribe = useCallback(
+    (listener: () => void) => (answerKey ? subscribeAnswers(listener, answerKey) : () => {}),
+    [answerKey],
+  );
   const answers = useSyncExternalStore(
-    subscribeAnswers,
+    subscribe,
     () => (answerKey ? answerState(answerKey) : own),
     () => own,
   );

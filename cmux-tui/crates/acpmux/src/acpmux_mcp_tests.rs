@@ -105,6 +105,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_start",
             "new",
             "fork",
+            "move_chat",
             "wait",
             "cancel",
             "machine_read",
@@ -125,10 +126,9 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
     assert_eq!(tools[9]["inputSchema"]["required"], json!(["id"]));
 }
 
-/// The first shape's fields are as they were (a snapshot of names, types and enums; their
-/// descriptions were shortened, since every schema byte is sent on every turn): only new
-/// optional fields were added, and `required` went, because a batch names its recipients and
-/// texts in `messages`; a call without them is still refused for want of to and text (below).
+/// The first shape's fields are as they were (names, types, enums; shortened descriptions):
+/// only optional fields were added, and `required` went because batches pass recipients/texts in
+/// `messages` (a call without them is still refused for want of to and text below).
 #[test]
 fn the_send_schema_keeps_its_first_shape() {
     let props = &tools()[0]["inputSchema"]["properties"];
