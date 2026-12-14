@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49238396532",
+  "recorded_at": "2026-12-14T08:02:12Z",
+  "reason": "cmux-tui 2e019589de4c changes the image's cmux-tui (pinned eb26ea327f11)",
+  "dry_run": false,
+  "cmux_tui": "2e019589de4cbcc48543cfea2f167a437602522a",
+  "fixes": [
+    {
+      "sha": "2e019589de4cbcc48543cfea2f167a437602522a",
+      "mergedAt": "2026-12-14T07:26:35Z",
+      "subject": "feat(acpmux,cmux-tui): self-move session defaults, peer Mac CLI docs, and destination auth preflight (#82898)"
+    },
+    {
+      "sha": "57892d3a0836e8bdbed5a8eda65cbbb2bebe4dc4",
+      "mergedAt": "2026-12-14T07:22:31Z",
+      "subject": "acpmux: lazily materialize kind indexes (#82927)"
+    },
+    {
+      "sha": "56c64e8e856f07fd65ab08bc6700e5204cae9fef",
+      "mergedAt": "2026-12-14T07:15:29Z",
+      "subject": "fix(cmux-remote): count loss-burst trials once and report empty samples (#82997)"
+    },
+    {
+      "sha": "f10516cba6cace09ac334d11658dba7ea0785731",
+      "mergedAt": "2026-12-14T07:10:47Z",
+      "subject": "acpmux: offload history folds and idle eviction off async runtime workers (#82894)"
+    },
+    {
+      "sha": "40c8cdd3ff0732236e10f36b0f96eba34ee22b55",
+      "mergedAt": "2026-12-14T07:04:59Z",
+      "subject": "perf(markdown): skip unchanged line allocations in stream tail (#82947)"
+    },
+    {
+      "sha": "a1c1a394869f4807315c4417e971789876ceb971",
+      "mergedAt": "2026-12-14T07:04:36Z",
+      "subject": "perf(message-preview): borrow block bodies and LF input (#82989)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T08:02:12Z",
+    "snapshot_id": "sh-dd625b503f8542a38ae6446b54e25a8c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49238396532): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8932ec5080cc6eff101d24665eb39697e2e1a07a",
+    "image": "cloud-native-auto-2e019589-49238396532-1",
+    "revision": "ci-49238396532-1",
+    "at": "2026-12-14T08:02:12Z"
+  },
+  "rolled_back": false
+}
