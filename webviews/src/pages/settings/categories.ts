@@ -6,7 +6,6 @@
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
 import { PHASE1_LAYOUT } from "./phase1Overhaul";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
-import { releasedCardNow } from "./releaseCards";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -208,7 +207,7 @@ export function routeCard(
 ): CategoryCard | null {
   // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
   const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
-  if (!named || named === category || !isCard(named) || !releasedCardNow(named)) return null;
+  if (!named || named === category || !isCard(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;
 }

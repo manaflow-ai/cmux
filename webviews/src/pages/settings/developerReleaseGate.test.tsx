@@ -10,7 +10,7 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, ops, settle } = await import("./testing");
-const { routeCard, shownSection } = await import("./categories");
+const { shownSection } = await import("./categories");
 const { sectionReads } = await import("./sectionQueries");
 
 let page: Rendered | null = null;
@@ -24,15 +24,14 @@ const gate = (open: boolean) => setExperimentSwitches({ cloudRelease: open });
 const card = (page: Rendered, id: string) => page.container.querySelector(`[data-card="${id}"]`);
 const shown = (page: Rendered) => page.container.querySelector("[data-section]")?.getAttribute("data-section");
 
-async function settled(page: Rendered): Promise<void> {
+async function settled(): Promise<void> {
   for (let turn = 0; turn < 20; turn += 1) await settle();
-  void page;
 }
 
 test("with the gate closed, Settings > Developer draws neither API Tokens nor Keys and reads neither", async () => {
   gate(false);
   page = await renderPage({ path: "/settings/developer" });
-  await settled(page);
+  await settled();
   expect(shown(page)).toBe("developer");
   expect(card(page, "developerTokens")).toBeNull();
   expect(card(page, "keys")).toBeNull();
@@ -40,23 +39,29 @@ test("with the gate closed, Settings > Developer draws neither API Tokens nor Ke
   expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(0);
 });
 
-test("with the gate closed, no link opens them", () => {
+test("with the gate closed, no link opens them", async () => {
   gate(false);
-  // The key request banner's `#/settings/keys` (KeyRequests.settingsRoute) and a card deep link.
-  expect(shownSection("keys", false)).not.toBe("keys");
-  expect(routeCard(undefined, "card.developerTokens", "developer")).toBeNull();
-  expect(routeCard(undefined, "card.keys", "developer")).toBeNull();
-  expect(routeCard("developerTokens", null, "developer")).toBeNull();
+  // The key request banner's route (KeyRequests.settingsRoute) opens the default page, not Keys.
+  page = await renderPage({ path: "/settings/keys" });
+  await settled();
+  expect(shown(page)).not.toBe("keys");
+  expect(card(page, "keys")).toBeNull();
+  page.unmount();
+  // A card deep link lands on Developer without the card.
+  page = await renderPage({ path: "/settings/developer?focus=card.developerTokens" });
+  await settled();
+  expect(shown(page)).toBe("developer");
+  expect(card(page, "developerTokens")).toBeNull();
+  expect(card(page, "keys")).toBeNull();
 });
 
 test("with the gate open, both draw as before", async () => {
   gate(true);
   page = await renderPage({ path: "/settings/developer" });
-  await settled(page);
+  await settled();
   expect(card(page, "developerTokens")).not.toBeNull();
   expect(card(page, "keys")).not.toBeNull();
   expect(shownSection("keys", false)).toBe("keys");
-  expect(routeCard(undefined, "card.developerTokens", "developer")).toBe("developerTokens");
 });
 
 test("the section's preload reads follow the gate", () => {
