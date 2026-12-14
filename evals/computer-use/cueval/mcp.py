@@ -26,6 +26,7 @@ class McpClient:
             env={**os.environ, **(env or {})}, cwd=cwd,
         )
         self._next_id = 1
+        self._terminal_error: str | None = None
         self._responses: "queue.Queue[dict[str, Any]]" = queue.Queue()
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
@@ -33,18 +34,23 @@ class McpClient:
         self.tools: list[dict[str, Any]] = []
 
     def _read(self) -> None:
-        assert self.proc.stdout is not None
-        for raw in self.proc.stdout:
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a server that logs to stdout; ignore non-JSON lines
-            if "id" in msg and ("result" in msg or "error" in msg):
-                self._responses.put(msg)
-        self._responses.put({"_eof": True})
+        end: dict[str, Any] = {"_eof": True}
+        try:
+            assert self.proc.stdout is not None
+            for raw in self.proc.stdout:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue  # tolerate non-protocol stdout logs
+                if isinstance(msg, dict) and "id" in msg and ("result" in msg or "error" in msg):
+                    self._responses.put(msg)
+        except (OSError, ValueError) as error:
+            end["reader_error"] = type(error).__name__
+        finally:
+            self._responses.put(end)
 
     def _send(self, msg: dict[str, Any]) -> None:
         assert self.proc.stdin is not None
@@ -52,6 +58,8 @@ class McpClient:
         self.proc.stdin.flush()
 
     def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
+        if self._terminal_error is not None:
+            raise McpError(f"{method}: {self._terminal_error}")
         rid = self._next_id
         self._next_id += 1
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
@@ -65,7 +73,11 @@ class McpClient:
             except queue.Empty:
                 continue
             if msg.get("_eof"):
-                raise McpError(f"{method}: server exited (code {self.proc.poll()})")
+                if msg.get("reader_error"):
+                    self._terminal_error = f"server response reader failed ({msg['reader_error']})"
+                else:
+                    self._terminal_error = f"server exited (code {self.proc.poll()})"
+                raise McpError(f"{method}: {self._terminal_error}")
             if msg.get("id") != rid:
                 continue
             if "error" in msg:
