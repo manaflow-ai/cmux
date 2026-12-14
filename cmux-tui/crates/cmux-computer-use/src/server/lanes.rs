@@ -32,7 +32,9 @@ struct State {
 impl State {
     /// Reserve a pool slot before spawning, under the admission lock.
     fn reserve_worker(&mut self) -> bool {
-        if self.idle != 0 || self.threads >= MAX_THREADS {
+        // Idle threads and threads already starting each cover one ready
+        // session. A burst can arrive before any of them takes the lock.
+        if self.ready.len() <= self.idle + self.starting || self.threads >= MAX_THREADS {
             return false;
         }
         self.threads += 1;
