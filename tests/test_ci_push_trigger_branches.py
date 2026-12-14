@@ -97,7 +97,7 @@ def push_matches(push: dict, branch: str) -> bool:
 def push_triggers() -> dict[str, dict]:
     found = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
         on = doc.get("on", doc.get(True))
         if isinstance(on, str):
             on = {on: None}
@@ -109,6 +109,11 @@ def push_triggers() -> dict[str, dict]:
 
 
 class PushTriggerBranchesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # All three policy checks read the same snapshot. Only retain the push filters.
+        cls.triggers = push_triggers()
+
     def test_matcher(self) -> None:
         self.assertTrue(push_matches({"branches": ["**"]}, "cp/0"))
         self.assertFalse(push_matches({"branches": ["**", "!cp/**"]}, "cp/a/b"))
@@ -127,7 +132,7 @@ class PushTriggerBranchesTest(unittest.TestCase):
         self.assertTrue(push_matches({"branches": ["cp/[0-9]?"]}, "cp/0"))
 
     def test_push_triggers_name_their_branches(self) -> None:
-        triggers = push_triggers()
+        triggers = self.triggers
         for name, push in triggers.items():
             if name in ARBITRARY_BRANCH_PUSH:
                 continue
@@ -140,7 +145,7 @@ class PushTriggerBranchesTest(unittest.TestCase):
                     )
 
     def test_allowlist_is_current(self) -> None:
-        triggers = push_triggers()
+        triggers = self.triggers
         for name in ARBITRARY_BRANCH_PUSH:
             with self.subTest(workflow=name):
                 self.assertIn(name, triggers, f"{name} has no push trigger; drop it from ARBITRARY_BRANCH_PUSH")
@@ -150,7 +155,7 @@ class PushTriggerBranchesTest(unittest.TestCase):
                 )
 
     def test_excluded_branches_start_no_run(self) -> None:
-        triggers = push_triggers()
+        triggers = self.triggers
         for name, branches in EXCLUDED_BRANCH_PUSH.items():
             with self.subTest(workflow=name):
                 self.assertIn(name, triggers)
@@ -160,6 +165,31 @@ class PushTriggerBranchesTest(unittest.TestCase):
                             push_matches(triggers[name], branch),
                             f"{name}: a push of excluded branch {branch} starts a run",
                         )
+
+
+class TriggerScanTest(unittest.TestCase):
+    def test_each_suite_reads_each_workflow_once_and_sees_edits(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch(__name__ + ".WORKFLOWS", Path(directory)), \
+                patch.dict(ARBITRARY_BRANCH_PUSH, {"fixture.yml": "test"}, clear=True), \
+                patch.dict(EXCLUDED_BRANCH_PUSH, {"fixture.yml": ("lane/example",)}, clear=True):
+            path = WORKFLOWS / "fixture.yml"
+            path.write_text("on: {push: {branches: ['**', '!lane/**']}}\n", encoding="utf-8")
+            with patch(__name__ + ".push_triggers", wraps=push_triggers) as scan:
+                suite = unittest.defaultTestLoader.loadTestsFromTestCase(PushTriggerBranchesTest)
+                result = suite.run(unittest.TestResult())
+                self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+                self.assertEqual(scan.call_count, 1)
+                path.write_text("on: [push]\n", encoding="utf-8")
+                suite = unittest.defaultTestLoader.loadTestsFromTestCase(PushTriggerBranchesTest)
+                result = suite.run(unittest.TestResult())
+                self.assertFalse(result.errors)
+                self.assertEqual(len(result.failures), 1)
+                self.assertIn("lane/example", result.failures[0][1])
+                self.assertEqual(scan.call_count, 2)
 
 
 if __name__ == "__main__":
