@@ -903,6 +903,41 @@ test("an install that then reads signed out offers sign-in, never 'cannot run it
   await act(async () => clearHarnessSetup());
 });
 
+// oh-my-pi, 2026-12-13: Install finished and acpmux found `omp` ready (signed in, `omp acp` answering),
+// but its catalog row took longer than the first wait to show (a 302 MB binary's first start), so the
+// strip said "Finished, but cmux can't run it yet" for a harness that ran. A harness acpmux still
+// reads as ready keeps the setup waiting (its catalog read again) rather than failing on one look.
+test("a ready install acpmux lists late keeps waiting instead of reading 'cannot run it yet'", async () => {
+  const container = installDom();
+  let checks = 0;
+  let refreshed = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "omp", name: "oh-my-pi", model: "" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          checks++;
+          return { health: { id: "omp", verdict: "ready", auth: "signedIn", path: "/Users/you/.local/bin/omp" } };
+        },
+        refreshCatalog: async () => void refreshed++,
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => checks >= 4, "the late listing to be looked for again");
+  expect(container.textContent).toBe("ready");
+  expect(refreshed).toBeGreaterThanOrEqual(3);
+  await act(async () => clearHarnessSetup());
+});
+
 test("an install whose program still does not run after ready says so", async () => {
   const container = installDom();
   await act(async () => {
