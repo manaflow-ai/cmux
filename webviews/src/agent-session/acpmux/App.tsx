@@ -730,7 +730,7 @@ import {
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
-import { localAccountSignIn, loginFor } from "./localAccountSignIn";
+import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { hostLineText, peerLinkFailure } from "./hostLine";
@@ -901,6 +901,13 @@ import {
   TranscriptRowsContext,
   useRowsValue,
 } from "./pane/rowsStore";
+const QUEUED_PROMPTS_ROW: AcpmuxRow = {
+  id: "pane-queued-prompts",
+  kind: "queuedPrompts",
+  version: 0,
+  at: 0,
+};
+
 export { VirtualTranscript } from "./VirtualTranscript";
 export type { ScrollAnchor } from "./VirtualTranscript";
 import "./pane/bridgeGlobals";
@@ -1757,7 +1764,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The queue as drawn (queuedMessages.ts `useShownQueue`): an entry that comes and goes within TRANSIENT_SHOW_MS never paints, in the composer queue or waiting card (Leo, 2026-11-17: "i also dont like seeing the flicker flash of the Queued blah blah blah something"). Both read this list, so they match per frame.
   const shownQueue = useShownQueue(snapshot.queue, snapshot.sessionId ?? snapshot.summary?.sessionId);
   // The person's own queued prompts: another agent's message never draws in the composer's queue.
-  const queueIds = useMemo(() => ownQueue(shownQueue).map((entry) => entry.id), [shownQueue]);
   // Another chat ends the replay: returning opens it live.
   if (replaying && snapshot.sessionId !== replaying) setReplaying(undefined);
   // A /btw failure belongs to its chat: another chat drops it.
@@ -2517,18 +2523,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
-            logIn: async (harness) => {
-              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
-              if (!login) return "none";
+            logIn: (harness) => {
               healthStale.current = true;
-              return callNative("tab.open", {
-                kind: "terminal",
-                text: login,
-                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
-                run: true,
-              }).then(
-                () => "opened" as const,
-                () => "refused" as const,
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
               );
             },
           }
@@ -4739,6 +4741,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (turn) openDiff(turn.rowId, path);
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
+  const [queueTranscriptTarget, setQueueTranscriptTarget] = useState<HTMLDivElement | null>(null);
+  const chatRegistry = useMemo<NativeRegistry>(
+    () => ({
+      ...registry,
+      queuedPrompts: function QueuedPromptsSlot() {
+        return <div ref={setQueueTranscriptTarget} />;
+      },
+    }),
+    [registry],
+  );
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
   /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
   const noDismissRegistry = useMemo(
@@ -4987,9 +4999,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);
@@ -5213,8 +5226,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
-  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  // AutoCloud is a normal Cloud placement choice. The Cloud release flag and Cloud v2 rules below
+  // still decide whether this page can offer it.
   const autoCloudLab = useAutoCloudLab();
   // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
@@ -5589,8 +5602,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = useMemo(
+    () => (cloudV2Picked ? includedOffer(cloudIncluded) : undefined),
+    [cloudV2Picked, cloudIncluded],
+  );
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
@@ -5606,7 +5622,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId]);
+  }, [cloudIncludedOffer]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
@@ -11560,6 +11576,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
     return { sessionId, onAction };
   }, [remoteChat, snapshot.origin, snapshot.sessionId, readOnlySubagent, quick, shellRuns]);
+  const queueInTranscript = !childRows && !readOnlySubagent;
+  const hasQueuedPrompts = useMemo(() => ownQueue(composerDrawn.queue).length > 0, [composerDrawn.queue]);
+  const hasQueueNote = composerDrawn.summary?.queuePaused === true && composerDrawn.queue.length > 0;
+  const rowsWithQueue = useMemo(
+    () =>
+      queueInTranscript && (hasQueuedPrompts || hasQueueNote) && !snapshot.canLoadNewer
+        ? withWaitingRows(transcriptRows, [QUEUED_PROMPTS_ROW])
+        : transcriptRows,
+    [queueInTranscript, hasQueuedPrompts, hasQueueNote, snapshot.canLoadNewer, transcriptRows],
+  );
   const transcriptContent = (
     <TranscriptChief.Provider value={chatChief}>
       {/* Quick Chat's panel has no room beside it: its fences have no Open preview. */}
@@ -11623,7 +11649,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     key={chatPresentation}
                                                                     topInset={soloUnder ? tabRow.height : 0}
                                                                     extraTopInset={shellCardUnder ? shellCardHeight : 0}
-                                                                    rows={transcriptRows}
+                                                                    rows={rowsWithQueue}
                                                                     streams={!childRows}
                                                                     earlier={
                                                                       !childRows ? snapshot.earlierPrompts : undefined
@@ -11674,7 +11700,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       !quick && composerPlaceArm === "outside"
                                                                     }
                                                                     queueWithdrawn={snapshot.queueWithdrawn}
-                                                                    queueIds={quick ? undefined : queueIds}
                                                                     queuedTail={queuedRows}
                                                                     find={quick ? undefined : find}
                                                                     sessionId={
@@ -11691,6 +11716,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       !workflowTranscript.rows &&
                                                                       !childRows &&
                                                                       snapshot.noOlderTurns === true
+                                                                    }
+                                                                    turnWindowHistory={
+                                                                      !workflowTranscript.rows &&
+                                                                      !childRows &&
+                                                                      snapshot.turnWindowHistory === true
                                                                     }
                                                                     historyFrom={
                                                                       workflowTranscript.rows
@@ -11839,7 +11869,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                           )
                                                                     }
                                                                     registry={
-                                                                      readOnlySubagent ? noDismissRegistry : registry
+                                                                      readOnlySubagent
+                                                                        ? noDismissRegistry
+                                                                        : chatRegistry
                                                                     }
                                                                     githubRepository={githubRepository}
                                                                     fallbackRepository={
@@ -12593,6 +12625,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStarting,
     onCloudStartQueue: queueCloudStartSend,
     composerDrawn,
+    queueTranscriptTarget: queueInTranscript ? queueTranscriptTarget : undefined,
     guestsHere,
     composerSnapshot,
     isSideSession,
@@ -12894,7 +12927,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <section className="acpmux-shell" data-surface="quick">
           <QuickSurface
             transcript={
-              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 ? transcript : undefined
+              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 || hasQueuedPrompts
+                ? transcript
+                : undefined
             }
             asks={
               <>

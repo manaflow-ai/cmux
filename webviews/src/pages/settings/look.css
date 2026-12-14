@@ -2186,14 +2186,22 @@
   display: flex;
 }
 
-:root[data-settings-look="refined"] .bg-shelf-name {
-  font-size: var(--text-caption);
-  line-height: 1.25;
+:root[data-settings-look="refined"] :is(.bg-shelf-name, .bg-pop-cap) {
+  max-inline-size: 100%;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
   color: var(--polish-muted);
-  text-align: center;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .bg-shelf-name {
+  /* Center short titles as boxes so long titles still truncate from the end. */
+  align-self: center;
+  box-sizing: border-box;
+  inline-size: max-content;
   padding: 0 var(--look-px-1);
 }
 
@@ -2672,15 +2680,6 @@
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-:root[data-settings-look="refined"] .bg-pop-cap {
-  font-size: var(--text-caption);
-  line-height: 1.25;
-  color: var(--polish-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 :root[data-settings-look="refined"] .bg-pop-tile[aria-pressed="true"] .bg-pop-cap {
   color: var(--polish-ink);
 }
@@ -2903,6 +2902,61 @@
 :root[data-settings-look="refined"] .settings .accounts-row > .row-main {
   gap: 12px;
   align-items: center;
+}
+
+:root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 641px) {
+  /* Align Active Team's selector edge-to-edge with the Account action buttons directly above it. */
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    column-gap: var(--look-row-gap);
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-content: center;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row > .row-main {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+    column-gap: inherit;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row > .accounts-body {
+    grid-column: 1 / -1;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-row .row-control {
+    justify-self: end;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control > .select,
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control .ui-select,
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control .ui-select-button {
+    width: 100%;
+    justify-content: space-between;
+  }
 }
 
 :root[data-settings-look="refined"] .settings .accounts-service-icon {
