@@ -881,10 +881,8 @@ REFUSAL_RESCUE_ATTEMPT = LAST_OWNED_ATTEMPT + 1
 # token for its mutations. A re-run by anyone else is a person's (owned_rerun()). Run 40444295785, a DEV
 # daily, went through 10 cmux-bot attempts on the minis while only github-actions[bot] counted here.
 RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
-# ci.yml's placement (pr_runner_pool.RESCUE_ACTOR, ci-macos.yml's pr_retry_runner) still moves only
-# github-actions[bot]'s attempt 3 off the minis, so a cmux-bot re-run of CI stays a person's here: it
-# goes back to the minis and is watched.
-CI_RESCUE_ACTOR = "github-actions[bot]"
+# ci.yml's placement (pr_runner_pool.RESCUE_ACTORS, ci-macos.yml's pr_retry_runner) moves either bot's attempt 3
+# off the minis (cmux#82171), so a CI re-run by either is the rescue's here too.
 # Why a pull request's run at its open head is left alone (queue_janitor.py shares it).
 OPEN_HEAD_RULE = ("never cancelled: an open pull request's run at its head is never cancelled by anything "
                   "automatic; the controller's fall-through moves its compile instead")
@@ -937,7 +935,7 @@ CMUX_NEXT_BOT_PLACEMENT = ("github.run_attempt == 1 || contains(fromJSON('[\"git
 
 def owned_rerun(run: Mapping[str, Any]) -> bool:
     """A re-run of a CI run whose owned jobs go back to the minis, so it is watched like attempt 1: attempt 2,
-    or a later one of a pull request someone other than the bot (CI_RESCUE_ACTOR; cmux-next: RESCUE_ACTORS) started."""
+    or a later one of a pull request someone other than the bot (RESCUE_ACTORS) started."""
     attempt = int(run.get("run_attempt") or 0)
     if attempt <= 1:
         return False
@@ -961,7 +959,7 @@ def owned_rerun(run: Mapping[str, Any]) -> bool:
         # the macOS picker's attempt limit, decide whether a rescue is safe.
         return run.get("event") == "pull_request"
     return run.get("path") == CI_WORKFLOW_PATH and (attempt <= LAST_OWNED_ATTEMPT or (
-        run.get("event") == "pull_request" and actor != CI_RESCUE_ACTOR))
+        run.get("event") == "pull_request" and actor not in RESCUE_ACTORS))
 # The runner's own steps, which run before glaeda's hook decides.
 SETUP_STEPS = frozenset({"Set up job", "Set up runner"})
 # The step glaeda's job-started hook runs in. No workflow code runs there, so its

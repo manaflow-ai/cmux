@@ -290,6 +290,32 @@ class IOSSimulatorProductTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unscoped test"):
                     self.product.stamp(self.stage, self.source)
 
+    def test_stamp_leaves_build_intermediates_out_of_the_product(self) -> None:
+        # The artifact carried the link inputs Xcode leaves beside the products:
+        # 85 *.o, two *.a and the *.swiftmodule dirs, about 465 MB of 2.04 GB.
+        # test-without-building never reads them, and the downloads of a
+        # 635 MB archive at about 1 MB/s ran past the consumer's 25 min limit.
+        config = self.stage / "Build" / "Products" / "Debug-iphonesimulator"
+        (config / "NIOCore.o").write_bytes(b"object")
+        (config / "libghostty-internal.a").write_bytes(b"archive")
+        (config / "NIOCore.swiftmodule" / "Project").mkdir(parents=True)
+        (config / "NIOCore.swiftmodule" / "arm64-apple-ios-simulator.swiftmodule").write_bytes(b"module")
+        (config / "include" / "sentry").mkdir(parents=True)
+        (config / "include" / "sentry" / "Sentry.h").write_bytes(b"header")
+        kept = config / "cmux.app" / "Frameworks" / "Kit.framework" / "Modules" / "Kit.swiftmodule"
+        kept.mkdir(parents=True)
+        (kept / "x.swiftmodule").write_bytes(b"inside a bundle")
+        (config / "PackageFrameworks" / "Lib.framework").mkdir(parents=True)
+        (config / "PackageFrameworks" / "Lib.framework" / "Lib").write_bytes(b"dylib")
+
+        self.stamp_and_copy()
+
+        left = sorted(path.name for path in config.iterdir())
+        self.assertEqual(left, ["PackageFrameworks", "cmux.app", "cmuxTests.xctest"])
+        self.assertTrue((kept / "x.swiftmodule").is_file())
+        self.product.identity = lambda: dict(self.consumer_identity)
+        self.product.restore(self.consumer)
+
     def test_corrupt_product_fails_closed(self) -> None:
         self.stamp_and_copy()
         test_binary = self.consumer / "Build" / "Products" / "Debug-iphonesimulator" / "cmuxTests.xctest" / "cmuxTests"

@@ -28,6 +28,8 @@ on:
       - "scripts/tests/test_lint_ios_theme_tokens.py"
       - "scripts/ci/ios_runner_pool.py"
       - "scripts/ci/select_ios_simulator.py"
+      - "scripts/ci/ios_simulator_test_product.py"
+      - "scripts/ci/parallel_artifact_download.py"
       - ".github/workflows/test-ios.yml"
   merge_group:
   workflow_dispatch:
@@ -416,6 +418,7 @@ jobs:
     if: ${{ needs.detect-ios-changes.outputs.should_lint == 'true' }}
     # A dispatch may name any commit, a fork's included (inputs.ref), and this job runs its scripts: off the persistent pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && inputs.ref != '' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -848,6 +851,7 @@ jobs:
 
       - name: Ensure iOS simulator runtime
         env:
+          DEVICE_FAMILY: ${{ github.event_name == 'workflow_dispatch' && inputs.device_family == 'ipad' && 'ipad' || 'iphone' }}
           IOS_VERSION: ${{ inputs.ios_version }}
         run: |
           set -euo pipefail
@@ -868,12 +872,14 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"
             exit 0
           fi
-          if xcrun simctl list runtimes available | grep -Eq '\biOS\b'; then
+          # Any iOS runtime is not enough: a device-specific variant (iOS-27-2-iPhone19-4) runs only its own
+          # iPhones, so the check asks for a runtime that makes this family's simulator.
+          if python3 scripts/ci/select_ios_simulator.py --check-runtime; then
             exit 0
           fi
-          echo "No available iOS simulator runtime; downloading the iOS platform."
+          echo "No iOS simulator runtime for $DEVICE_FAMILY; downloading the iOS platform."
           xcodebuild -downloadPlatform iOS
-          xcrun simctl list runtimes available | grep -Eq '\biOS\b'
+          python3 scripts/ci/select_ios_simulator.py --check-runtime
 
       # Not cached: the pinned prebuilt downloads and verifies in 3-4 s, about
       # what an R2 restore of the unpacked xcframework would take.
@@ -1199,6 +1205,7 @@ jobs:
 
       - name: Ensure iOS simulator runtime
         env:
+          DEVICE_FAMILY: ${{ matrix.family }}
           IOS_VERSION: ${{ inputs.ios_version }}
         run: |
           set -euo pipefail
@@ -1219,12 +1226,14 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"
             exit 0
           fi
-          if xcrun simctl list runtimes available | grep -Eq '\biOS\b'; then
+          # Any iOS runtime is not enough: a device-specific variant (iOS-27-2-iPhone19-4) runs only its own
+          # iPhones, so the check asks for a runtime that makes this family's simulator.
+          if python3 scripts/ci/select_ios_simulator.py --check-runtime; then
             exit 0
           fi
-          echo "No available iOS simulator runtime; downloading the iOS platform."
+          echo "No iOS simulator runtime for $DEVICE_FAMILY; downloading the iOS platform."
           xcodebuild -downloadPlatform iOS
-          xcrun simctl list runtimes available | grep -Eq '\biOS\b'
+          python3 scripts/ci/select_ios_simulator.py --check-runtime
 
       - name: Pick simulator
         env:

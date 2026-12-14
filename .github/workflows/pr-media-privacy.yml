@@ -36,6 +36,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      rescan_from:
+        description: "pr-media commit to rescan from (exclusive), for media that landed before a pattern existed; the marker never moves back"
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -52,6 +57,7 @@ jobs:
     name: Has pr-media moved since the last scan
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -64,6 +70,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          RESCAN_FROM: ${{ inputs.rescan_from || '' }}
         run: |
           set -euo pipefail
           refs="$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git" \
@@ -72,6 +79,7 @@ jobs:
           scanned="$(awk '$2 == "refs/pr-media-privacy/scanned" { print $1 }' <<<"$refs")"
           changed=false
           if [ -n "$tip" ] && [ "$tip" != "$scanned" ]; then changed=true; fi
+          if [ -n "$tip" ] && [ -n "$RESCAN_FROM" ]; then changed=true; fi
           echo "pr-media ${tip:-missing}, scanned ${scanned:-never}: changed=$changed"
           {
             echo "changed=$changed"
@@ -113,6 +121,7 @@ jobs:
         id: fetch
         env:
           SCANNED: ${{ needs.check.outputs.scanned }}
+          RESCAN_FROM: ${{ inputs.rescan_from || '' }}
         run: |
           set -euo pipefail
           # Trees only; the scanner reads the blobs of changed files on demand.
@@ -124,6 +133,15 @@ jobs:
           git fetch --no-tags --filter=blob:none origin "${refspecs[@]}"
           from=""
           if [ -n "$SCANNED" ]; then from="$(git rev-parse refs/pr-media-privacy/scanned)"; fi
+          if [ -n "$RESCAN_FROM" ]; then
+            # A dispatch rescans media that landed before a pattern existed (2026-12-13: an IP address).
+            if ! printf '%s' "$RESCAN_FROM" | grep -Eq '^[0-9a-f]{40}$' \
+                || ! git merge-base --is-ancestor "$RESCAN_FROM" refs/remotes/origin/pr-media; then
+              echo "::error title=pr-media privacy::rescan_from must be a full pr-media commit sha"
+              exit 2
+            fi
+            from="$RESCAN_FROM"
+          fi
           {
             echo "to=$(git rev-parse refs/remotes/origin/pr-media)"
             echo "from=$from"
@@ -155,8 +173,14 @@ jobs:
       - name: Advance the scanned marker
         env:
           MARKER: ${{ steps.scan.outputs.marker || steps.fetch.outputs.to }}
+          SCANNED: ${{ needs.check.outputs.scanned }}
         run: |
           set -euo pipefail
+          # A rescan that stopped early must not move the marker back behind media already scanned.
+          if [ -n "$SCANNED" ] && ! git merge-base --is-ancestor "$SCANNED" "$MARKER"; then
+            echo "The scan stopped at ${MARKER:0:12}, behind the marker; the marker stays."
+            exit 0
+          fi
           # Hits were removed or reported above; the next run scans from here. The marker is
           # the gate's own removal commit when that sits right on the scanned tip.
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"
