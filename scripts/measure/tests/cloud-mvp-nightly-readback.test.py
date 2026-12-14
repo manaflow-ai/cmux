@@ -70,12 +70,16 @@ class CloudFirstSendTest(unittest.TestCase):
                     patch.dict(rb.os.environ, {"HOME": shell_home, "CMUX_NEXT_STATE_ROOT": str(folder / "other")}), \
                     patch.object(rb, "rig_keychain") as keychain:
                 self.assertEqual(rb.prepare(app, config, folder), 0)
+                self.assertEqual(rb.prepare(app, config, folder, proof="managed-first-send"), 0)
+            settings = json.loads((config / "cmux-next.json").read_text())
+            self.assertEqual(settings["agentPane"]["newChatsIn"], "cloud")
             args = e2e.mac_token_store.call_args.args
             self.assertEqual(args[3]["CMUX_NEXT_STATE_ROOT"], state)
             self.assertEqual(args[3]["HOME"], shell_home)
             self.assertEqual(args[5], state)
-            keychain.return_value.start.assert_called_once()
-            e2e.write_mac_session.assert_called_once_with(store, "fixture")
+            self.assertEqual(keychain.return_value.start.call_count, 2)
+            self.assertEqual(e2e.write_mac_session.call_count, 2)
+            e2e.write_mac_session.assert_called_with(store, "fixture")
             self.assertEqual((folder / "token-store-path").read_text().strip(), store)
 
     def test_the_published_build_and_its_source_both_have_to_match(self):
@@ -95,6 +99,10 @@ class CloudFirstSendTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "cloud-start-timing")
 
+    def test_managed_first_uses_cloud_default_without_opening_a_picker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_first_send(Path(tmp).resolve(), "managed-first-send")
+
     def test_folder_selection_requires_a_complete_cloud_composer_before_send(self):
         for case, status, reason in [
             ("wrong parent", 1, "folder=False"),
@@ -109,6 +117,7 @@ class CloudFirstSendTest(unittest.TestCase):
 
     def check_first_send(self, folder, mode, case=None, status=0, reason=None):
         reconnect = mode == "first-send-reconnect"
+        managed_first = mode == "managed-first-send"
         app = folder / "copy.app"
         daemon = app / "Contents/Resources/bin/acpmux"
         home = str(folder / "side-home")
@@ -123,18 +132,22 @@ class CloudFirstSendTest(unittest.TestCase):
         (folder / "token-store-path").write_text(str(store))
         # The fake driver advances only when it receives the exact UI action for that state.
         actions = []
-        state = {"page": "initial", "cloud": False, "folder": None, "prompt": None, "stopped": False}
+        state = {"page": "initial", "cloud": managed_first, "folder": None, "prompt": None, "stopped": False}
         folder_nonce = "b" * 16
         canary = "c" * 32
         dirname = f"cloud-folder-{folder_nonce}"
-        expected = f"CMUX-FOLDER-{folder_nonce}:" + (canary if reconnect else "NAECO")
+        prefix = "CMUX-MANAGED-FIRST-" if managed_first else "CMUX-FOLDER-"
+        expected = f"{prefix}{folder_nonce}:" + (canary if reconnect else "NAECO")
 
         def element(index, role, label):
+            if label == "Folder":
+                role = "AXPopUpButton"
             return {"element_index": index, "role": role, "label": label, "_window": 7}
 
         def nodes(_pid, window_id):
             self.assertEqual(window_id, 7)
             if state["page"] == "run-picker":
+                self.assertFalse(managed_first)
                 return [element(3, "AXRadioButton", "Cloud")]
             if state["page"] == "folder-picker":
                 return [element(4, "AXComboBox", "Search folders or type a path"),
@@ -168,16 +181,22 @@ class CloudFirstSendTest(unittest.TestCase):
             if tool == "hotkey":
                 self.assertEqual(args["keys"], ["cmd", "n"])
                 actions.append("New Tab")
+                if managed_first:
+                    state.update(page="composer", cloud=True)
             elif tool == "click":
                 index = args["element_index"]
                 if index == 1:
+                    self.assertFalse(managed_first)
                     state["page"] = "run-picker"
                 elif index == 3:
+                    self.assertFalse(managed_first)
                     state.update(page="composer", cloud=True)
                 elif index == 2:
+                    self.assertFalse(managed_first)
                     self.assertTrue(state["cloud"])
                     state["page"] = "folder-picker"
                 elif index == 5:
+                    self.assertFalse(managed_first)
                     self.assertEqual(state["folder"], folder / dirname)
                     state["page"] = "composer"
                     actions.append("pick folder")
@@ -277,10 +296,23 @@ class CloudFirstSendTest(unittest.TestCase):
                 self.assertEqual(shown, [["Folder", "<seed>/other/<target-name>"]])
             elif case == "unrelated path":
                 self.assertEqual(shown, [["Folder"], ["<target>"]])
+            # Runs 49061035355 and 49076594830 drew no Folder button at all after the pick and folder_shown kept
+            # only one unrelated path: the miss keeps every row the composer read, paths and account words out.
+            outline = folder / "outline-folder-miss.txt"
+            if status == 1:
+                self.assertEqual(receipt["steps"][-1].get("outline"), "outline-folder-miss.txt")
+                rows = outline.read_text().splitlines()
+                self.assertIn("AXPopUpButton | Folder", "\n".join(rows))
+                self.assertTrue(any(row.startswith("AXTextArea | Type a question") for row in rows))
+                self.assertNotIn(str(folder), outline.read_text())
+                self.assertNotIn("private account", outline.read_text())
+            else:
+                self.assertFalse(outline.exists())
             self.assertNotIn(str(folder), json.dumps(receipt))
             self.assertNotIn("private account", json.dumps(receipt))
             return
-        expected_actions = ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"]
+        expected_actions = (["New Tab", "Send", "delete proof chat", "close driver"] if managed_first else
+                            ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"])
         if reconnect:
             expected_actions.insert(2, "daemon exit")
         self.assertEqual(actions, expected_actions)
@@ -293,6 +325,16 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertEqual(proof["reconnected_daemon_pid"], 82)
             self.assertTrue(proof["folder_before_disconnect"])
             self.assertTrue(proof["folder_readback"])
+        elif managed_first:
+            self.assertTrue(proof["managed_default"])
+            self.assertTrue(proof["cloud_default"])
+            self.assertFalse(proof["run_picker_opened"])
+            self.assertFalse(proof["folder_picker_opened"])
+            self.assertIsNone(proof["preselected_machine"])
+            self.assertIsNone(proof["preselected_folder"])
+            self.assertIsNone(proof["preselected_environment"])
+            for field in ("setup_s", "new_tab_s", "reply_s", "new_tab_to_reply_s", "managed_default_to_send_s"):
+                self.assertGreaterEqual(proof[field], 0)
         else:
             self.assertEqual(proof["initial_run_picker"], "Computer: This Mac")
             self.assertNotIn("private account", str(receipt))
@@ -303,7 +345,9 @@ class CloudFirstSendTest(unittest.TestCase):
         self.assertEqual(proof["ui_send_count"], 1)
         self.assertEqual(proof["cloud_prompt_count"], 1)
         self.assertTrue(proof["cloud_reply_matches"])
-        self.assertTrue(proof["folder_after_reply"])
+        self.assertTrue(proof["server_placement_verified"])
+        if not managed_first:
+            self.assertTrue(proof["folder_after_reply"])
         self.assertNotIn(canary, str(receipt))
 
 
@@ -579,6 +623,52 @@ class ReadTest(unittest.TestCase):
         self.assertIn('cp "$CMUX_SIDE_ROOT/$name/app-health.json" "$out/app-health.json"', script)
         self.assertIn('status=3', script)
         self.assertLess(script.index("grep -c 'models\\.empty'"), script.index("cloud-mvp-nightly-readback.py run"))
+
+
+class CleanupTest(unittest.TestCase):
+    """Runs 49036782935, 49061035355 and 49076594830 each ended "CMR FAIL rig: isolated copy cleanup failed": the copy's
+    daemon kept writing under side/state/.../cmux-next/builds after `side stop`, so one rm -rf answered "Directory not
+    empty" and every signed run exited 3, the rig's, over whatever the product step said."""
+
+    def remove_work(self):
+        import re
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        match = re.search(r"^remove_work\(\) \{\n.*?^\}\n", script, re.M | re.S)
+        self.assertIsNotNone(match, "the readback has no remove_work() for its own work folder")
+        return match.group(0)
+
+    def test_cleanup_removes_the_work_folder_through_remove_work(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('remove_work "$work" || cleanup_status=1', script)
+        self.assertNotIn('rm -rf "$work" || cleanup_status=1', script)
+
+    def test_a_writer_still_running_from_the_folder_does_not_fail_the_removal(self):
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "cloud-mvp-readback.fixture"
+            builds = work / "side/state/Library/Application Support/cmux-next/builds/copy"
+            builds.mkdir(parents=True)
+            # A stand-in for the copy's daemon: started from inside the work folder, writing until stopped.
+            daemon = work / "side/copy.app/acpmux"
+            daemon.parent.mkdir(parents=True)
+            daemon.write_text('#!/bin/bash\nwhile :; do mkdir -p "$1"; : > "$1/f$RANDOM"; done\n')
+            daemon.chmod(0o755)
+            writer = subprocess.Popen([str(daemon), str(builds)])
+            try:
+                time.sleep(0.3)
+                done = subprocess.run(["bash", "-c", self.remove_work() + 'remove_work "$1"', "_", str(work)],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertFalse(work.exists())
+                writer.wait(timeout=10)
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+
+    def test_the_report_keeps_the_folder_miss_outline(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('"$out"/outline-*.txt', script)
 
 
 class KeychainLocked(unittest.TestCase):

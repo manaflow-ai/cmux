@@ -20,6 +20,7 @@ use webrtc::ice_transport::ice_candidate::{RTCIceCandidate, RTCIceCandidateInit}
 use webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType;
 use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
 use webrtc::ice_transport::ice_gatherer_state::RTCIceGathererState;
+use webrtc::ice_transport::ice_gathering_state::RTCIceGatheringState;
 use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::peer_connection::configuration::RTCConfiguration;
@@ -314,6 +315,47 @@ async fn selected_path(pc: &RTCPeerConnection) -> LinkPath {
     }
 }
 
+/// How long a close waits for ICE gathering to finish first.
+const GATHER_BEFORE_CLOSE: Duration = Duration::from_secs(10);
+
+/// Closes `pc` to the end, on a task of its own, after its ICE gathering.
+///
+/// Two ways webrtc-rs keeps a closed peer connection's UDP sockets:
+///
+/// - It marks a peer connection closed before it closes anything, so a
+///   `close` cut short (its task aborted, its future dropped) leaves the ICE
+///   agent open, and a later `close` returns at once without finishing it.
+///   The guards abort the task that follows the peer's signals; when that
+///   task was closing on the peer's `bye`, the Mac kept 9 UDP sockets per
+///   ended media session.
+/// - It cannot cancel ICE gathering, and a candidate gathered after the
+///   agent closed is added to the closed agent and keeps its socket. A
+///   session given up during setup closed in the middle of gathering.
+///
+/// So the close runs on its own task (the caller's wait may be cancelled;
+/// the close is not) and only once gathering is over.
+fn close_task(pc: Arc<RTCPeerConnection>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + GATHER_BEFORE_CLOSE;
+        while pc.ice_gathering_state() == RTCIceGatheringState::Gathering
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = pc.close().await;
+    })
+}
+
+/// [`close_task`], waited for unless gathering holds it up (a failed dial
+/// does not wait out a slow STUN server to report its failure).
+async fn close_whole(pc: &Arc<RTCPeerConnection>) {
+    let gathering = pc.ice_gathering_state() == RTCIceGatheringState::Gathering;
+    let closing = close_task(Arc::clone(pc));
+    if !gathering {
+        let _ = closing.await;
+    }
+}
+
 /// Holds the peer connection and the post-connect signal task.
 struct Guard {
     pc: Arc<RTCPeerConnection>,
@@ -330,9 +372,8 @@ impl Drop for Guard {
         self.signaling.unsubscribe(&self.session_id);
         let pc = Arc::clone(&self.pc);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = pc.close().await;
-            });
+            let _guard = runtime.enter();
+            drop(close_task(pc));
         }
     }
 }
@@ -382,7 +423,7 @@ fn follow(
                 Some(SessionEvent::Disconnected) | None => return,
             }
         }
-        let _ = pc.close().await;
+        close_whole(&pc).await;
     })
 }
 
@@ -547,7 +588,7 @@ impl Dialer for WebRtcDialer {
                     opened = &mut open_rx => break opened.map_err(|_| DialError::Transport("data channel never opened".into()))?,
                     () = &mut answer_deadline, if !answered => {
                         timeline.mark("answer_timeout");
-                        let _ = pc.close().await;
+                        close_whole(&pc).await;
                         return Err(DialError::Timeout);
                     }
                     event = events.next(), if signaling_up => {
@@ -742,7 +783,7 @@ impl MediaSession {
     /// measurement support: the path died).
     #[doc(hidden)]
     pub async fn kill(&self) {
-        let _ = self.pc.close().await;
+        close_whole(&self.pc).await;
     }
 }
 
@@ -768,9 +809,8 @@ impl Drop for MediaGuard {
         self.signaling.unsubscribe(&self.session_id);
         let pc = Arc::clone(&self.pc);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = pc.close().await;
-            });
+            let _guard = runtime.enter();
+            drop(close_task(pc));
         }
     }
 }
@@ -855,7 +895,7 @@ fn media_follow(
                 Some(SessionEvent::Signal(envelope)) => match envelope.payload {
                     SignalPayload::Bye { reason } => {
                         signals_ended.send_replace(Some(format!("bye: {reason}")));
-                        let _ = signals_pc.close().await;
+                        close_whole(&signals_pc).await;
                         return;
                     }
                     payload => {
@@ -961,7 +1001,7 @@ pub async fn dial_media(
     let (receiver, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, mac, &session_id, &error);
             return Err(error);
         }
@@ -1051,7 +1091,7 @@ pub async fn answer_media(
     let (carrier, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, &peer, &session_id, &error);
             return Err(error);
         }
@@ -1098,6 +1138,10 @@ impl AsyncWrite for DataChannelStream {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "webrtc_close_tests.rs"]
+mod close_tests;
 
 #[cfg(test)]
 mod tests {

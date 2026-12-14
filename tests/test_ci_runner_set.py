@@ -36,8 +36,9 @@ POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 # Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
-# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
-CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+# slots take only container jobs, so each must carry a job container. The label is named, not read from a variable
+# (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
+CTL_TAIL = "|| 'cmux-ctl-linux-x64' }}"
 CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
@@ -139,7 +140,8 @@ class RunnerSetTests(unittest.TestCase):
             ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
+            # cmux#82883 names that pool by its current label, cmux-agent-host-linux.
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-agent-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):

@@ -46,6 +46,7 @@ tests/test_base_merge_warning.py
 tests/test_base_red_excuse_gate_moved_need.py
 tests/test_base_red_excuse_property.py
 tests/test_base_red_fast_gates.py
+tests/test_base_red_fast_gates_base_shared.py
 tests/test_base_red_rerun_running.py
 tests/test_bash32_linux_job.py
 tests/test_cancel_superseded_pr_runs.py

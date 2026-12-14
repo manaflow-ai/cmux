@@ -21,6 +21,7 @@ nonisolated extension SidebarWorkspace {
         var agentDone: Bool = false
         var agentChip: SidebarPriorityEntry.State?
         var agentStep: String?
+        var chatStatus: String?
         var icon: WorkspaceIcon?
         var iconFromShownTab: Bool = false
         var color: GroupColor?

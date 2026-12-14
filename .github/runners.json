@@ -411,6 +411,10 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "fleet-compile-check.yml#compile-check": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "ios-app-store.yml#upload-and-validate": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
@@ -655,6 +659,9 @@
     "nightly.yml#build-live-code-variant": {
       "class": "apple-app-build"
     },
+    "nightly.yml#prepare-live-code-variant": {
+      "class": "apple-app-build"
+    },
     "nightly.yml#sign-live-code-variant": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -726,6 +733,8 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
+    "nightly.yml#nightly-next-deltas-prebuild": "apple-app-build",
+    "nightly.yml#nightly-next-deltas-publish": "portable-checks",
     "nightly.yml#nightly-next-deltas": {
       "class": "apple-signing-release"
     },
