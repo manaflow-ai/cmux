@@ -556,6 +556,29 @@
           ]
         },
         {
+          "key": "experiments.chiefDock",
+          "note": "Chief Dock prototype: Quick Composer cards show their move-to-tab and collapse actions while the pointer hovers a card, while keyboard focus and an open card menu keep the actions available. Off by default; off keeps the current card action visibility.",
+          "title": {
+            "key": "settings.experiments.chiefDock",
+            "text": "Chief Dock Hover Actions"
+          },
+          "help": {
+            "key": "settings.experiments.chiefDock.help",
+            "text": "Show Quick Composer card actions while the pointer hovers a card."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiment",
+            "experimental",
+            "chief dock",
+            "quick composer",
+            "hover",
+            "card",
+            "actions"
+          ]
+        },
+        {
           "key": "experiments.jumpUp",
           "note": "Jump Up button: the agent chat's Jump up control (webviews experiment jump-up, arm on; jumpUp.ts, VirtualTranscript.tsx JumpUp) shows beside Jump to latest and goes back to the unread line or where the reader stopped (#40326). Off by default; off keeps Jump to latest alone (jumpUp.experiment.ts defaultArm off; Lucas, 2026-11-11: two up arrows read as one too many). The switch also lets a hot-verify look turn the control on without a debug build (cmux#41955).",
           "title": {

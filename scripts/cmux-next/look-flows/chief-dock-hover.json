@@ -1,0 +1,58 @@
+{
+  "name": "chief-dock-hover",
+  "why": "Show the Chief Dock card actions when the pointer hovers a Quick Composer card.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/styles.css",
+    "webviews/src/experiments/hostSettings.ts",
+    "schemas/settings/source/experiments.json"
+  ],
+  "steps": [
+    {
+      "cmux": [
+        "settings",
+        "set",
+        "experiments.chiefDock",
+        "true"
+      ],
+      "name": "Enable Chief Dock hover actions"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "label": "Expand"
+        },
+        "timeout": 10
+      }
+    },
+    {
+      "click": {
+        "element": {
+          "role": "AXButton",
+          "label": "Expand"
+        }
+      }
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Prepare the release notes"
+        },
+        "timeout": 10
+      }
+    },
+    {
+      "hover": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Prepare the release notes"
+        },
+        "dwell": 1.0
+      }
+    },
+    {
+      "shot": "chief-card-hover"
+    }
+  ]
+}
