@@ -12,7 +12,7 @@ let panelModule: SummaryCardPanelModule | undefined;
 let panelLoad: Promise<SummaryCardPanelModule> | undefined;
 
 /** Fetches the summary card panel chunk once. */
-export const loadSummaryCardPanel = lazyChunk((): Promise<SummaryCardPanelModule> => {
+const loadSummaryCardPanel = lazyChunk((): Promise<SummaryCardPanelModule> => {
   panelLoad ??= import("./SummaryCardPanel").then(
     (module) => (panelModule = module),
     (error: unknown) => {
