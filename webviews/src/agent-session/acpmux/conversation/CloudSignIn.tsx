@@ -21,10 +21,24 @@
 // that machine (`signIn.github`, cloudGitHubSignIn.ts) as a quiet link that turns into that card.
 // The code and the key live only in this component's state while it is up: never in a row, a
 // log or anything kept.
-import { useEffect, useRef, useState, useMemo } from "react";
-import { DeviceSignInCard } from "../../../pages/shared/signIn/DeviceSignInCard";
-import { useSignInStrings } from "../../../pages/shared/signIn/strings";
-import { useAccountSignIn, type AccountSignInTransport } from "../../../pages/shared/signIn/useAccountSignIn";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { AccountSignInTransport } from "../../../pages/shared/signIn/useAccountSignIn";
+import type { DeviceSignInCard as DeviceSignInCardType } from "./CloudSignInDeviceCard";
+
+const DeviceSignInCardLoaded = lazy(() =>
+  import("./CloudSignInDeviceCard").then((module) => ({ default: module.DeviceSignInCard })),
+);
+const GitHubOnMachineBodyLoaded = lazy(() =>
+  import("./CloudSignInDeviceCard").then((module) => ({ default: module.GitHubOnMachineBody })),
+);
+
+function DeviceSignInCard(props: React.ComponentProps<typeof DeviceSignInCardType>) {
+  return (
+    <Suspense fallback={null}>
+      <DeviceSignInCardLoaded {...props} />
+    </Suspense>
+  );
+}
 import type { AccountFamily } from "../../../pages/shared/signIn/accountSignIn";
 import { useT, type StringKey } from "../i18n";
 import { copyText, copyTextResult } from "./clipboard";
@@ -91,25 +105,10 @@ function cardFamily(agent: SignIn["agent"]): AccountFamily | undefined {
 /// GitHub's sign-in on the chat's machine: a quiet Sign In to GitHub link, then the shared card
 /// (device code, waiting, signed in, expired, refused). Going away cancels a sign-in in flight.
 export function GitHubOnMachine({ transport }: { transport: AccountSignInTransport }) {
-  const strings = useSignInStrings();
-  // A machine (or host) without the sign-in answers with none: the link goes, the rest stays.
-  const [gone, setGone] = useState(false);
-  const via = useMemo<AccountSignInTransport>(() => ({ ...transport, fallback: () => setGone(true) }), [transport]);
-  const github = useAccountSignIn(via);
-  const { cancel } = github;
-  useEffect(() => cancel, [cancel]);
-  if (gone) return null;
-  if (!github.running)
-    return (
-      <button type="button" className="cv-turn-error__offer-link" onClick={() => github.start("github", null)}>
-        {strings.t("signIn.title.github")}
-      </button>
-    );
-  // On its own line in the notice's actions, as the agent's own card is: never between two buttons.
   return (
-    <div className="cv-turn-signin" data-testid="cloud-github-signin-card">
-      <DeviceSignInCard family="github" view={github.running.view} look="inline" {...github.card} />
-    </div>
+    <Suspense fallback={null}>
+      <GitHubOnMachineBodyLoaded transport={transport} />
+    </Suspense>
   );
 }
 
