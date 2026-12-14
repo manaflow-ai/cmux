@@ -116,6 +116,48 @@ CODEX_SAMPLE = [
 ]
 
 
+def _check_mixed_receipt(out: str, expect) -> None:
+    """Exercise the real HTTP fixture and final-state checks without a desktop or a model."""
+    from urllib.parse import urlencode
+    from urllib.request import urlopen
+    from . import platform_env as penv, tasks as tasksmod
+
+    task = tasksmod.load_tasks(["mixed-browser-native-receipt"])[0]
+    env = tasksmod.TaskEnv(task, out, trial=0, seed=42, fake=True)
+    env.reset(start_processes=False)
+    code = env.vars["random_code"]
+    token = env.vars["token"]
+    url = env.vars["web_url"]
+    receipt = os.path.join(env.work, "receipt.txt")
+    tr = tasksmod.Transcript()
+    env.procs.append(penv.start_fixture("web", env.states["web"], env.work,
+                                       port=int(env.vars["web_port"]), code=code))
+    try:
+        tasksmod._wait_port(int(env.vars["web_port"]))
+        with urlopen(url, timeout=5) as response:
+            expect("Confirmation code:" not in response.read().decode(),
+                   "mixed receipt: confirmation absent before order")
+        fields = {"full_name": token, "quantity": "3", "color": "blue", "gift": "yes"}
+        body = urlencode(fields).encode()
+        with urlopen(url + "submit", data=body, timeout=5) as response:
+            expect(f"<strong>{code}</strong>" in response.read().decode(),
+                   "mixed receipt: order displays this trial's confirmation")
+        expect(not env.check(tr)["success"], "mixed receipt: submission alone fails")
+        with open(receipt, "a") as f:
+            f.write("Receipt: wrong\n")
+        expect(not env.check(tr)["success"], "mixed receipt: wrong receipt fails")
+        with open(receipt, "w") as f:
+            f.write(f"Order name: {token}\nReceipt: {code}\n")
+        expect(env.check(tr)["success"], "mixed receipt: matching submission and saved receipt pass")
+        with urlopen(url + "submit", data=body, timeout=5) as response:
+            response.read()
+        result = env.check(tr)
+        expect(not result["success"] and not result["checks"][0]["ok"],
+               "mixed receipt: duplicate order fails even with the correct receipt")
+    finally:
+        env.teardown()
+
+
 def main(out_dir: str | None = None) -> int:
     out = out_dir or tempfile.mkdtemp(prefix="cueval-selftest-")
     shutil.rmtree(out, ignore_errors=True)
@@ -248,6 +290,8 @@ def main(out_dir: str | None = None) -> int:
     expect(recovered.meta.get("api_retries") == 1 and not recovered.meta.get("api_retry_pending"),
            f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
     expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
+
+    _check_mixed_receipt(out, expect)
 
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
