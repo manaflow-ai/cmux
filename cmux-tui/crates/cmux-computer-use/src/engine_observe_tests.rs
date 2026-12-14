@@ -800,3 +800,70 @@ fn the_live_preview_streaming_the_window_leaves_an_unchanged_look_one_sentence()
     assert_eq!(tree_text(&again), "No change since your last look.");
     assert!(again.body.get("changes").is_none(), "{}", again.body);
 }
+
+#[test]
+fn revoking_sessions_discards_cached_observations_for_every_session() {
+    let (_d, e) = rig();
+    let first = ctx();
+    let second = CallContext { session: "s2".into(), ..ctx() };
+    let window = json!({"window_id": "1"});
+
+    for session in [&first, &second] {
+        let tree = e.call(session, "get_ui_tree", &window);
+        assert!(tree_text(&tree).starts_with("[1] window"));
+        assert!(e.call(session, "screenshot", &window).png_base64.is_some());
+        let display = e.call(session, "screenshot", &json!({}));
+        assert!(!display.is_error, "{}", display.body);
+        assert!(e.last_seen(&session.session, "1").is_some());
+        assert!(lock(&e.last_display).contains_key(&session.session));
+    }
+    assert!(!lock(&e.seen).is_empty());
+    assert!(!lock(&e.observe.shown).is_empty());
+
+    e.revoke_sessions();
+
+    assert!(lock(&e.seen).is_empty());
+    assert!(lock(&e.last_display).is_empty());
+    assert!(lock(&e.agent_front).is_empty());
+    assert!(lock(&e.observe.seen).is_empty());
+    assert!(lock(&e.observe.shown).is_empty());
+
+    // A later authorized observation gets a complete view again.
+    for session in [&first, &second] {
+        let shot = e.call(session, "screenshot", &window);
+        assert_eq!(shot.body["unchanged"], false);
+        assert!(shot.png_base64.is_some());
+        let tree = e.call(session, "get_ui_tree", &window);
+        assert!(tree_text(&tree).starts_with("[1] window"));
+    }
+}
+
+#[test]
+fn ending_one_session_preserves_the_other_sessions_observation_history() {
+    let (_d, e) = rig();
+    let first = ctx();
+    let second = CallContext { session: "s2".into(), ..ctx() };
+    let window = json!({"window_id": "1"});
+    for session in [&first, &second] {
+        assert!(e.call(session, "screenshot", &window).png_base64.is_some());
+        assert!(tree_text(&e.call(session, "get_ui_tree", &window)).starts_with("[1] window"));
+    }
+
+    e.end_session(&first.session);
+    assert!(e.last_seen(&first.session, "1").is_none());
+    assert!(e.last_seen(&second.session, "1").is_some());
+    assert!(lock(&e.observe.shown).keys().all(|(s, _)| s != &first.session));
+
+    let shot = e.call(&second, "screenshot", &window);
+    assert_eq!(shot.body["unchanged"], true);
+    assert!(shot.png_base64.is_none());
+    assert_eq!(
+        tree_text(&e.call(&second, "get_ui_tree", &window)),
+        "No change since your last look."
+    );
+
+    let shot = e.call(&first, "screenshot", &window);
+    assert_eq!(shot.body["unchanged"], false);
+    assert!(shot.png_base64.is_some());
+    assert!(tree_text(&e.call(&first, "get_ui_tree", &window)).starts_with("[1] window"));
+}

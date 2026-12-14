@@ -841,6 +841,35 @@ async fn a_message_waits_for_the_one_before_it_to_the_same_session() {
     assert_eq!(refused[1].1["waited"], false);
 }
 
+/// A refusal in the middle of a batch must not release the next message past an earlier
+/// delivery that is still pending.
+#[tokio::test]
+async fn a_refused_middle_send_preserves_the_pending_predecessor() {
+    let targets = [
+        target(0, "lane-a", "lane-a"),
+        target(1, "lane-a", "lane-a"),
+        target(2, "lane-a", "lane-a"),
+    ];
+    for middle in ["failed", "held"] {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let rows = send::in_order(&targets, vec![0, 1, 2], deadline, |t, _, after| {
+            let row = if t.index == 1 {
+                json!({"ok": false, "status": middle, "deliveryId": null, "seenAfter": after})
+            } else {
+                json!({"ok": true, "status": "queued", "deliveryId": format!("d{}", t.index),
+                    "seenAfter": after})
+            };
+            std::future::ready(row)
+        })
+        .await;
+        let seen: Vec<Value> = rows
+            .iter()
+            .map(|(_, row)| row.get("seenAfter").cloned().unwrap_or(Value::Null))
+            .collect();
+        assert_eq!(seen, [Value::Null, json!("d0"), json!("d0")], "{middle}");
+    }
+}
+
 /// A batch of two to one live session: both arrive, in the order given.
 #[tokio::test]
 async fn two_messages_to_one_session_arrive_in_order() {
