@@ -1151,7 +1151,7 @@ class AppViewerRun(unittest.TestCase):
                     return {"status": "done"}
                 if method == "mac_screen.state":
                     hub = {"running": True, "registered": True, "this_device": "V", "devices": [
-                        {"id": "H", "name": "cmux20", "online": True, "shared": True, "this": False}]}
+                        {"id": "H", "name": run_argv()[2], "online": True, "shared": True, "this": False}]}
                     tabs = [params["tab"]] if "tab" in params else list(st["tabs"])
                     return {"tabs": [row(t) for t in tabs if t in st["tabs"]], "hub": hub}
             return dev(cmd)
