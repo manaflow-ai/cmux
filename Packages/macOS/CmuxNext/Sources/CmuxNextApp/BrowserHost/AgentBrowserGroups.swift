@@ -124,19 +124,30 @@ final class AgentBrowserGroups {
     private let lanes = NSMapTable<PaneModel, Lane>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
     private let handled = NSHashTable<TabModel>(options: [.weakMemory, .objectPointerPersonality])
 
+    /// A dock or chat can briefly list the browser before a cross-pane move.
+    /// When the chat itself docks, the browser stays put and has no excluded pane.
+    static func isPlaced(in paneID: String?, awayFrom source: String?) -> Bool {
+        guard let paneID else { return false }
+        return paneID != source
+    }
+
     /// CLI and MCP app actions can finish before the store publishes their tab.
-    func opened(_ surface: SurfaceID, session: String?, services: AppServices, newTab: Bool = true) {
+    func opened(_ surface: SurfaceID, session: String?, services: AppServices, newTab: Bool = true,
+                awayFrom source: String? = nil) {
         guard let session, !session.isEmpty, let connection = services.daemon.connection else { return }
         if let tab = services.daemon.store.tab(surface: surface), handled.contains(tab) { return }
         Task { @MainActor [weak services] in
             guard let services else { return }
             let store = services.daemon.store
             let listed = try? await ControlDeadline.shared.run(method: "agent tab group", deadline: .now + .seconds(5)) { @MainActor in
-                for await visible in ObservationStream({ store.pane(containing: surface) != nil }) where visible { return true }
+                for await visible in ObservationStream({
+                    Self.isPlaced(in: store.pane(containing: surface)?.id, awayFrom: source)
+                }) where visible { return true }
                 return false
             }
             guard listed == true, services.daemon.connection === connection,
-                  let tab = store.tab(surface: surface) else { return }
+                  let tab = store.tab(surface: surface),
+                  Self.isPlaced(in: store.pane(holding: tab)?.id, awayFrom: source) else { return }
             let label = AgentSessionTab.liveTab(showing: session, host: nil, services: services)?.tab.name
             if let owner = Owner(source: "chat", session: session, label: label) {
                 offer(tab, to: owner, services: services, newTab: newTab)

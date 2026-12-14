@@ -271,14 +271,15 @@ enum TabLifecycle {
         ))
         let cache: TabContentCache? = ctx.services.cache
         var agentTab: (@MainActor (SurfaceID) -> Void)?
-        var homePlacement = false
+        let homePlacement = !invocation.besideCaller && HomeDockOpens.opensBeside(pane, services: ctx.services)
         if placement?.agentDriven ?? scripted {
             let waitsForMove = invocation.besideCaller && invocation.newColumnBeside
+            let leavingDock = homePlacement ? pane.id : nil
             let local = ctx.services.daemon(for: pane) === ctx.services.daemon
             agentTab = { @MainActor [weak cache, weak services = ctx.services, session = invocation.callerAgentSession] surface in
                 cache?.markAgentDriven(surface: surface, session: session)
                 if local, !waitsForMove, let services {
-                    services.agentBrowserGroups.opened(surface, session: session, services: services)
+                    services.agentBrowserGroups.opened(surface, session: session, services: services, awayFrom: leavingDock)
                 }
             }
         }
@@ -296,7 +297,6 @@ enum TabLifecycle {
         let background = placement?.background ?? (scripted || invocation.opensInBackground)
         // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its chat by AgentBesidePlacement.
         if !invocation.besideCaller {
-            homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
             agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
                                              target: url == nil ? .addressBar : .content, then: agentTab)
             if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)

@@ -7,6 +7,15 @@ import Testing
     typealias Owner = AgentBrowserGroups.Owner
     typealias Group = AgentBrowserGroups.Group
 
+    @Test func groupingWaitsForTheBrowserToLeaveADockOrChat() {
+        #expect(!AgentBrowserGroups.isPlaced(in: nil, awayFrom: nil))
+        #expect(!AgentBrowserGroups.isPlaced(in: "dock", awayFrom: "dock"))
+        #expect(!AgentBrowserGroups.isPlaced(in: nil, awayFrom: "dock"))
+        #expect(AgentBrowserGroups.isPlaced(in: "right", awayFrom: "dock"))
+        // When only the chat moves left, the original pane is the final one.
+        #expect(AgentBrowserGroups.isPlaced(in: "original", awayFrom: nil))
+    }
+
     @Test func onlyDrivingAnExistingTabRequestsGrouping() throws {
         var lease = ProviderLease(session: "review", actor: "agent", origin: "mcp", label: "Build", sinceMs: 1, state: "driving")
         let owner = try #require(Owner.driving(lease))
