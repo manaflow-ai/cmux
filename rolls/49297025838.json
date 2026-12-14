@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49297025838",
+  "recorded_at": "2026-12-14T13:39:54Z",
+  "reason": "cmux-tui 680ab4158c7c changes the image's cmux-tui (pinned 909cf110c36a)",
+  "dry_run": false,
+  "cmux_tui": "680ab4158c7cbf5037f430cb4e310535820bfceb",
+  "fixes": [
+    {
+      "sha": "f6672d11c6a6bb23874b2bcbf2feecd1731a5fca",
+      "mergedAt": "2026-12-14T13:00:41Z",
+      "subject": "fix(acpmux): clear remaining clippy errors (#83133)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T13:39:54Z",
+    "snapshot_id": "sh-9bcc714c88524bba8fc5bf216d4c1731",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49297025838): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d4da4c9ce09f97638b9643a3fc019b818dd9b415",
+    "image": "cloud-native-auto-680ab415-49297025838-1",
+    "revision": "ci-49297025838-1",
+    "at": "2026-12-14T13:39:54Z"
+  },
+  "rolled_back": false
+}
