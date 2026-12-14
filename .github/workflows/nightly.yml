@@ -1449,9 +1449,9 @@ jobs:
     uses: ./.github/workflows/nightly-build-app.yml
     # Only the secrets the job reads (nightly-build-app.yml declares the same list), never `inherit`.
     secrets:
-      CI_CACHE_R2_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
-      CI_CACHE_R2_ACCOUNT_ID: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}
-      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_POOL_TOKEN_1: ${{ secrets.CI_POOL_TOKEN_1 }}
       CI_POOL_TOKEN_2: ${{ secrets.CI_POOL_TOKEN_2 }}
       CI_POOL_TOKEN_3: ${{ secrets.CI_POOL_TOKEN_3 }}
