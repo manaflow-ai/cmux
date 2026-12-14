@@ -1434,7 +1434,13 @@ impl Spawner {
                 },
             });
         }
-        // Registered before its prompt: its turn end can only follow.
+        let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{}", now_ms());
+        let mut blocks = crate::prompt::subagent_blocks(view, task);
+        if goal {
+            blocks.push(crate::goal::note_block());
+        }
+        // Registered before its prompt: its turn end can only follow. The
+        // brain keeps the prompt until the session shows it (`confirm_brief`).
         self.to_brain(Input::SubagentStarted {
             id: id.to_owned(),
             session_id: session.clone(),
@@ -1442,9 +1448,13 @@ impl Spawner {
             harness: Some(s.harness.clone()),
             made: Some(made.clone()),
             goal,
+            brief: Some(crate::state::Brief {
+                blocks: blocks.clone(),
+                prompt_id: prompt_id.clone(),
+                ..Default::default()
+            }),
         })?;
         let (tx, rx) = channel();
-        let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{}", now_ms());
         // One prompt, its view and task: the one the Chief follows (its end is
         // the report). Under the goal (goal.rs) it also names the bar the
         // session's Stop hook holds it to.
@@ -1453,10 +1463,6 @@ impl Spawner {
             json!({"id": id, "spawn": spawn, "session": session, "peer": peer, "prompt_id": prompt_id, "harness": s.harness, "harness_profile": admitted.profile, "harness_kind": admitted.kind, "harness_argv0": admitted.argv0, "goal": goal, "ms": began.elapsed().as_millis() as u64,
                 "admit_ms": admit_ms, "trust_ms": trust_ms, "session_ms": session_ms, "tries": tries}),
         );
-        let mut blocks = crate::prompt::subagent_blocks(view, task);
-        if goal {
-            blocks.push(crate::goal::note_block());
-        }
         self.agents.start_prompt(&session, blocks, &prompt_id, tx)?;
         let _ = self.to_brain(Input::SubagentPrompted { id: id.to_owned() });
         self.forward_answer(id, &session, &prompt_id, rx);
@@ -1693,7 +1699,12 @@ impl Spawner {
                         let _ = tx.send(Input::SubagentAnswer { id, answer });
                         return;
                     }
-                    TurnSignal::Lost => return,
+                    // Its link dropped: whether the brief arrived is read
+                    // from the session, never assumed (`Brain::brief_lost`).
+                    TurnSignal::Lost => {
+                        let _ = tx.send(Input::SubagentPromptLost { id, prompt_id });
+                        return;
+                    }
                 }
             }
         });
