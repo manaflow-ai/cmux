@@ -540,7 +540,21 @@ fn a_committed_final_frame_remains_readable_after_its_turn_is_replaced() {
         change: None,
     });
     turns().insert(session.to_owned(), turn);
+    let index_write_seen = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = index_write_seen.clone();
+    let seam = crate::config::seams::on_mid_write(move |path| {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".frames.json.tmp-"))
+        {
+            seen.set(true);
+            assert!(TURNS.try_lock().is_err(), "turn replacement could overtake index publication");
+        }
+        Ok(())
+    });
     let frame = keep(session, "old", &path, &picture, "turn-end", None, None).unwrap();
+    drop(seam);
+    assert!(index_write_seen.get(), "the index write was exercised");
     turns().insert(session.to_owned(), live_turn("new"));
     let reply = read_at(dir.path(), session, &json!({"turnId": "old"}));
     turns().remove(session);
