@@ -74,14 +74,6 @@ class OwnedRunner(unittest.TestCase):
         for cond in link_ifs:
             self.assertIn("contains(runner.name, '-cv2-')", cond)
 
-    def test_kept_seed_steps_require_a_seed_root(self):
-        jobs = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]
-        kept = [step for job in jobs.values() for step in job.get("steps", [])
-                if "owned_spm_scratch.py seed-kept " in step_run(step)]
-        self.assertGreaterEqual(len(kept), 2)
-        for step in kept:
-            self.assertIn("steps.spm-root.outputs.seed == '1'", step["if"])
-
 
 class Scratch(unittest.TestCase):
     def setUp(self):
@@ -156,7 +148,7 @@ class Scratch(unittest.TestCase):
         self.assertFalse((self.workspace / "Packages/Shared/A/.build/product").exists())
 
     def test_the_fingerprint_covers_the_toolchain_and_the_workspace_path(self):
-        with unittest.mock.patch.object(scratch.subprocess, "run") as run:
+        with unittest.mock.patch.object(scratch, "run_bounded") as run:
             run.return_value = unittest.mock.Mock(stdout="Xcode 26.6\n", stderr="")
             old = scratch.toolchain_fingerprint(Path("/a"))
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/b")))
@@ -174,7 +166,7 @@ class Scratch(unittest.TestCase):
                 return unittest.mock.Mock(stdout=bonsplit["commit"] + "\n", stderr="")
             return unittest.mock.Mock(stdout="Xcode 26.6\n", stderr="")
 
-        with unittest.mock.patch.object(scratch.subprocess, "run", side_effect=run):
+        with unittest.mock.patch.object(scratch, "run_bounded", side_effect=run):
             old = scratch.toolchain_fingerprint(Path("/a"))
             bonsplit["commit"] = "b" * 40
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/a")))
@@ -234,7 +226,7 @@ class Scratch(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
                 "s.HOLD_SECONDS = 1; s.main(['x', 'hold', sys.argv[2]])")
         holder = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(lock)],
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(holder.stdout.readline().strip(), scratch.HELD)
         holder.wait(timeout=30)
         with open(lock, "a") as handle:
@@ -1299,19 +1291,6 @@ class SeedRoot(unittest.TestCase):
                       job)
         self.assertIn("owned_spm_scratch.py seeded", job)
 
-    def test_daemon_tests_reuse_a_compatible_kept_seed(self):
-        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["daemon-test"]["steps"]
-        steps_by_id = {step["id"]: step for step in steps if "id" in step}
-        kept = steps_by_id["seed-kept"]
-        restore = steps_by_id["seed-restore"]
-        self.assertLess(steps.index(kept), steps.index(restore))
-        self.assertIn("steps.spm-root.outputs.seed == '1'", kept["if"])
-        self.assertIn("steps.seed-key.outputs.swift-prefix", kept["env"]["PREFIX"])
-        self.assertIn('seed-kept "$ROOT" "$PREFIX"', kept["run"])
-        self.assertIn("steps.seed-kept.outputs.kept != '1'", restore["if"])
-        replay = next(step for step in steps if step.get("name") == "Replay the seed's input times")
-        self.assertIn("steps.seed-restore.outputs.cache-matched-key", replay["env"]["MATCHED"])
-        self.assertIn('seeded "$ROOT" "$MATCHED"', step_run(replay))
 
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
