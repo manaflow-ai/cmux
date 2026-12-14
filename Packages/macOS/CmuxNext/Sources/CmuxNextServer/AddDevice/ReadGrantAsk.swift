@@ -280,7 +280,7 @@ public struct ReadGrantAskStrings {
     public static let notNow = String(localized: "readGrantAsk.notNow", defaultValue: "Not Now")
     public static let confirmReason = String(localized: "readGrantAsk.confirmReason", defaultValue: "let another of your machines read files on this Mac")
     public static let confirmReasonAll = String(localized: "readGrantAsk.confirmReasonAll", defaultValue: "let another of your machines read any folder on this Mac")
-    public static let revokeFailed = String(localized: "readGrantAsk.revokeFailed", defaultValue: "cmux could not remove it. Try again.")
+    public static let revokeFailed = String(localized: "readGrantAsk.revokeFailed", defaultValue: "cmux could not remove it.")
     public static let confirmCancelled = String(localized: "readGrantAsk.confirmCancelled", defaultValue: "Not allowed: the confirm was cancelled.")
     public static let confirmUnavailable = String(localized: "readGrantAsk.confirmUnavailable", defaultValue: "This Mac can't ask for Touch ID or your password, so nothing was allowed.")
     public static let notTaken = String(localized: "readGrantAsk.notTaken", defaultValue: "cmux could not save your answer, so nothing was allowed. The request stays open here.")
