@@ -275,21 +275,22 @@ impl Hub {
         // Whether the attempt reached the chat (its turn started): one refused before that
         // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let on_accepted = {
+        let make_opts = || {
             let accepted = accepted.clone();
-            Box::new(move |_: Value| accepted.store(true, std::sync::atomic::Ordering::SeqCst))
-        };
-        let opts = PromptOptions {
-            on_accepted: Some(on_accepted),
-            prompt_id: Some(format!("{root}{SUFFIX}{attempt}")),
-            resend: true,
-            control: cut.control,
-            trust_gate: cut.trust_gate,
-            full_access_device: cut.device.map(str::to_owned),
-            provenance: Some(provenance),
-            after_turn: Some(cut_turn.to_owned()),
-            fired: Some(fired_gen),
-            ..PromptOptions::default()
+            PromptOptions {
+                on_accepted: Some(Box::new(move |_: Value| {
+                    accepted.store(true, std::sync::atomic::Ordering::SeqCst)
+                })),
+                prompt_id: Some(format!("{root}{SUFFIX}{attempt}")),
+                resend: true,
+                control: cut.control,
+                trust_gate: cut.trust_gate,
+                full_access_device: cut.device.map(str::to_owned),
+                provenance: Some(provenance.clone()),
+                after_turn: Some(cut_turn.to_owned()),
+                fired: Some(fired_gen),
+                ..PromptOptions::default()
+            }
         };
         // A cut `/compact` goes again as itself: the chat still needs compacting.
         let mut text =
@@ -349,7 +350,24 @@ impl Hub {
         } else {
             None
         };
-        let result = self.prompt_with(session, blocks, "acpmux", false, opts).await;
+        let mut result =
+            self.prompt_with(session, blocks.clone(), "acpmux", false, make_opts()).await;
+        let codex_busy = match &result {
+            Err(error) => {
+                super::super::turn_errors::is_codex_turn_already_running(error.code, &error.message)
+            }
+            Ok(_) => false,
+        };
+        if codex_busy {
+            let reconciliation = match session.child.lock().await.clone() {
+                Some(child) => child.reconcile_codex_turn().await,
+                None => Err(RpcError::internal("Codex turn reconciliation has no active agent")),
+            };
+            result = match reconciliation {
+                Ok(()) => self.prompt_with(session, blocks, "acpmux", false, make_opts()).await,
+                Err(error) => Err(error),
+            };
+        }
         self.finish_auto_resume(
             session,
             &cut,
@@ -359,7 +377,6 @@ impl Hub {
             accepted.load(std::sync::atomic::Ordering::SeqCst),
         );
     }
-
     /// A prompt can finish after its session was replaced. Serialize its terminal records
     /// and held-queue release with replacement's Stop, just like a waiting timer's records.
     pub(super) fn finish_auto_resume(
