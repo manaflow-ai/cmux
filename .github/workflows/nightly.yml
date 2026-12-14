@@ -361,7 +361,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: 2026-11-28-decide-comments.md
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: *nightly-control-runner
     timeout-minutes: 50
     outputs:
       # Why: 2026-12-06-decide-no-build-when-no-app-input-changed.md
@@ -1740,7 +1740,7 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         # Why: 2026-11-26-build-nightly-app-2.md
         if: inputs.nightly_next_unsigned_run == ''
-        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
+        run: &install-gh-rate-limit-wait-command if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
 
       - &x13
         name: Fetch the Chromium engine
@@ -2075,8 +2075,8 @@ jobs:
         if: *shared-if-2
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: &nightly-cache-toolchain-manifest ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: &nightly-cache-environment-manifest ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
           WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
           COLD_CACHE: ${{ needs.decide.outputs.cold_cache }}
@@ -2143,8 +2143,8 @@ jobs:
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
@@ -2495,8 +2495,8 @@ jobs:
         if: *same-if-3
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
           BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
           TRACK: *same-decide-track-4
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
@@ -2669,7 +2669,7 @@ jobs:
 
       - &wait-through-github-api-rate-l
         name: Wait through GitHub API rate limits in this job's gh calls
-        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
+        run: *install-gh-rate-limit-wait-command
 
       - name: Validate the saved unsigned nightly source
         if: inputs.nightly_next_unsigned_run != ''
@@ -2882,7 +2882,7 @@ jobs:
         with: *decide-node-version
       - name: Webview checks on the build commit
         id: checks
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: &advisory-webview-checks-command python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       - &lint-report
         name: Report the lint-class webview checks
         id: lint
@@ -3034,7 +3034,7 @@ jobs:
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: *advisory-webview-checks-command
       # Why: 2026-12-03-webviews-type-error.md
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
@@ -3927,7 +3927,7 @@ jobs:
 
       - &x71
         name: Generate Sparkle appcasts (nightly)
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        if: &notarized-variant-ready needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env:
           NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
           CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -3949,7 +3949,7 @@ jobs:
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        if: *notarized-variant-ready
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
@@ -4259,7 +4259,7 @@ jobs:
         id: own-smoke
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && matrix.variant == 'arm64'
         timeout-minutes: 12
-        run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+        run: &nightly-smoke-gate-command bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
       - name: Hand the final DMG to the macOS matrix job
         if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
@@ -5283,7 +5283,7 @@ jobs:
     # Why: 2026-11-26-publish-nightly-5.md
     if: "always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
     # Why: 2026-11-26-publish-nightly-3.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     timeout-minutes: ${{ 180 }}
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
@@ -6404,7 +6404,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: &published-source-ref ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
           sparse-checkout: |
             scripts
@@ -6903,7 +6903,7 @@ jobs:
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: *advisory-webview-checks-command
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
@@ -7290,8 +7290,8 @@ jobs:
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
@@ -7501,7 +7501,7 @@ jobs:
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
-        run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+        run: *nightly-smoke-gate-command
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:
@@ -8144,8 +8144,8 @@ jobs:
         if: steps.nightly-product.outputs.hit != 'true'
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
@@ -8499,7 +8499,7 @@ jobs:
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
     # Why: 2026-12-03-sign-live-code-variant-runs-on.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: *shared-runs-on-13
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
@@ -8880,7 +8880,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           sparse: scripts
           keep-git: true
       - name: Checkout the scripts at the build commit
@@ -8888,7 +8888,7 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
           sparse-checkout: scripts
       - *ensure-gh
@@ -8950,13 +8950,13 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
       # Why: 2026-11-26-sign-release-notes-1.md
       - *wait-through-github-api-rate-l
@@ -9067,14 +9067,14 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           sparse: scripts/ci
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
           sparse-checkout: scripts/ci
       # Why: 2026-11-26-publish-release-notes-3.md
@@ -9242,7 +9242,7 @@ jobs:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, nightly-next-one-presign, early-nightly-webviews]
     if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     environment: release-next
     # Why: 2026-11-28-retry-nightly-next-comments.md
     timeout-minutes: ${{ 70 }}
