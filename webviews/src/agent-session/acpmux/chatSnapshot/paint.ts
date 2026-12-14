@@ -24,6 +24,7 @@ import {
   CHROME_ONLY_RULE,
   fitsChromeOnly,
   SNAPSHOT_CHROME_ONLY_ATTRIBUTE,
+  appendChatLoadCue,
   setChatLoadPhase,
 } from "./shared";
 import { copyPrompt, drawSkeleton } from "./skeleton";
@@ -273,6 +274,7 @@ export function paintSnapshot(
     host.style.removeProperty("opacity");
     live.style.opacity = "0";
     restoreScroll(body);
+    appendChatLoadCue(shadow);
     // The copy's prompt takes clicks and typing now (skeleton.ts); it never sends.
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);
