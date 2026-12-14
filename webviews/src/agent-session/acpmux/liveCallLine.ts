@@ -363,7 +363,7 @@ export function callOnly(
   const was = previous.rows[index];
   const now = next.rows[index];
   if (!was || !now || was.id !== now.id || now.kind !== "activity" || was.kind !== "activity") return missed("notact");
-  if ((!followed && !hiddenUnderFold(next.rows, index)) || !sameExcept(was, now, ROW_KEYS))
+  if ((!followed && !hiddenUnderFold(next.rows, index, previous.rows)) || !sameExcept(was, now, ROW_KEYS))
     return missed("hidden/keys");
   const before = was.items ?? [];
   const after = now.items ?? [];
@@ -412,7 +412,7 @@ export function callMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): string
   const was = previous.rows[index];
   const now = next.rows[index];
   if (!was || !now || now.kind !== "activity") return "notact";
-  const hidden = hiddenUnderFold(next.rows, index) ? "hidden" : "shown";
+  const hidden = hiddenUnderFold(next.rows, index, previous.rows) ? "hidden" : "shown";
   const keys = Object.keys(now).filter((k) => !ROW_KEYS.has(k) && !Object.is((was as any)[k], (now as any)[k]));
   const before = was.items ?? [];
   const after = now.items ?? [];
