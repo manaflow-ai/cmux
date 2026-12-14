@@ -714,6 +714,9 @@ pub struct Agents {
     pub backgrounded: Vec<String>,
     /// The running call moved to the background: waiting steers are read.
     pub moved: bool,
+    /// `background_work` answers this long after it moved the call, as
+    /// acpmux's answer can come after the turn it moved has ended.
+    pub background_answer_after: Option<std::time::Duration>,
     /// Turns whose prompt was answered.
     pub answered_turns: usize,
     /// Each prompt's session id, in prompt order.
@@ -1294,8 +1297,12 @@ impl AgentPort for FakeAgents {
         inner.backgrounded.push(session.to_owned());
         let moved = inner.backgrounds;
         inner.moved |= moved;
+        let late = inner.background_answer_after;
         drop(inner);
         self.changed.notify_all();
+        if let Some(late) = late {
+            std::thread::sleep(late);
+        }
         Ok(moved)
     }
 

@@ -62,6 +62,30 @@ fn chunks_of_one_reply_make_one_row_and_a_new_id_starts_another() {
 }
 
 #[test]
+fn reply_classification_is_lazy_and_invalidated_only_by_text_changes() {
+    let mut transcript = Transcript::new();
+    let advance = Advance::fixed(1.0);
+    assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), "Let me check the logs.")));
+    assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);
+
+    assert!(transcript.layout(&view(1000.0, 100.0), &advance)
+        .iter().all(|line| line.style == Style::Quiet));
+    assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
+
+    // Resizing only changes wrapping. An empty chunk changes neither cache.
+    assert!(!transcript.message(&chunk("agent_message_chunk", Some("a"), "")));
+    assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
+    assert!(transcript.layout(&view(800.0, 100.0), &advance)
+        .iter().all(|line| line.style == Style::Quiet));
+
+    assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), " The cache is stale.")));
+    assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);
+    let lines = transcript.layout(&view(800.0, 100.0), &advance);
+    assert_eq!(lines.first().map(|line| line.style), Some(Style::Reply));
+    assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Reply));
+}
+
+#[test]
 fn attach_answer_replays_its_events_and_tool_updates_change_their_row() {
     let mut transcript = Transcript::new();
     let attach = json!({ "jsonrpc": "2.0", "id": 2, "result": { "events": [

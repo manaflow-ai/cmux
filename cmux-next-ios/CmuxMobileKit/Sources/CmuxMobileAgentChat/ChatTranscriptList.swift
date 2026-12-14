@@ -977,7 +977,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard store !== self.store else { return }
         topJump = nil
         firstPageAsked = false
-        swapsThisOpen = nil
+        jumpRoute = ChatJumpTop.route
         seekLands = false
         placeSeeks = false
         wantedPlace = nil
@@ -1216,7 +1216,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // page on the way, and the jump goes on to the Mac's from there (`readOlderForTop`).
         // A chosen jump route (`devswitch.chat.jumpTop` not `pages`) waits for the chat's first
         // page instead (`showFirstPage`, `waitForFirstPage`), so it takes no seek here.
-        guard !ChatJumpTop.swaps, !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
+        guard jumpRoute == .pages, !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
               store.turnsOnDisk > 2 * Self.seekPageTurns, store.seek(toHeld: 0) else { return false }
         seekLands = true
         placeSeeks = true
@@ -1263,15 +1263,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return true
     }
 
-    /// Whether the jump to top reads the first page ahead, asked once per open: this runs at every
-    /// layout the list lands, and the answer reads the process environment and the defaults.
-    private var swapsThisOpen: Bool?
+    /// How Jump to top gets to the chat's first turn (`ChatJumpTop.route`), taken once when the
+    /// chat opens and again when its session is replaced: the answer reads the process environment
+    /// and the defaults, and this is asked at every layout the list lands. One answer for the whole
+    /// open, here and in the controller, so a jump never starts on one route and lands on another.
+    private(set) var jumpRoute = ChatJumpTop.route
 
     private func readFirstPageAheadOnce() {
         guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
-        let swaps = swapsThisOpen ?? ChatJumpTop.swaps
-        swapsThisOpen = swaps
-        guard swaps else { return }
+        guard jumpRoute != .pages else { return }
         #if DEBUG
         // The bench's jump before the first page is read: `CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`.
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }
