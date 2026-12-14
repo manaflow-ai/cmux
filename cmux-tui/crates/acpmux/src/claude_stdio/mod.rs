@@ -416,6 +416,11 @@ pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
 /// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
 pub const PERSON_STEER_NOW: &str = "personSteerNow";
 
+/// `MUX_STEP_NOW`'s `held` when the step was not stopped because a foreground subagent runs in it
+/// (`interrupt_ends_work`): the hub's Send now moves that work to the background instead
+/// (`hub/queue_edit.rs` `step_now`; Leo, 2026-12-13: "the send now button currently isn'tworking").
+pub const HELD_FOREGROUND_WORK: &str = "foreground_work";
+
 /// The internal ACP request that moves Claude Code's running work to the
 /// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
 /// Claude Code's `background_tasks` control request, for the task the tool

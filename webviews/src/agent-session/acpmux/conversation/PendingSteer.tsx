@@ -132,8 +132,9 @@ export function PendingSteer({
           <button
             type="button"
             className="cv-user__send-now"
-            // tooltip-allow: says Send now stops only the current step, not the turn; shown nowhere else
-            title={t("steer.sendNowHelp")}
+            // No tooltip: its words say what it does, and a sentence in the one-line title tooltip
+            // (ui/titleTooltips.ts) was cut off (Leo, 2026-12-13: it "doesn't even show itself
+            // fully"). Copy and X keep their one-word tooltips.
             disabled={busy || !sendNow}
             data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
             onClick={() => {
