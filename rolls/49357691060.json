@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49357691060",
+  "recorded_at": "2026-12-14T18:26:17Z",
+  "reason": "cmux-tui 3fee3da3ac16 changes the image's cmux-tui (pinned c9e54afdf8df)",
+  "dry_run": false,
+  "cmux_tui": "3fee3da3ac164f929c7ff9661f6a2c2f163c5eca",
+  "fixes": [
+    {
+      "sha": "3fee3da3ac164f929c7ff9661f6a2c2f163c5eca",
+      "mergedAt": "2026-12-14T17:37:26Z",
+      "subject": "perf(motion): evaluate monotone spring progress in one closed-form step (#83566)"
+    },
+    {
+      "sha": "ae8e723b278b11a5742f94c7f8140dfc8784d769",
+      "mergedAt": "2026-12-14T17:27:04Z",
+      "subject": "docs: clarify caller, current and focused selector routing (#83472)"
+    },
+    {
+      "sha": "64a15fede352e5ecd94bbf6a8e9601f4df85c185",
+      "mergedAt": "2026-12-14T17:26:53Z",
+      "subject": "docs(browser): verify action effects without unconditional resnapshot (#83550)"
+    },
+    {
+      "sha": "2317716b05e6525a3ecc4e0fc8830773c80f7d4f",
+      "mergedAt": "2026-12-14T17:25:22Z",
+      "subject": "computer-use: minimize engine context and result diagnostics (#83412)"
+    },
+    {
+      "sha": "2544394ab7421d9b1c589c553d672e5959979d16",
+      "mergedAt": "2026-12-14T17:24:49Z",
+      "subject": "Computer Use: make simulated window captures follow current geometry (#83393)"
+    },
+    {
+      "sha": "ec08eab28f8c829f46579d31d7d0a990e5e68a4c",
+      "mergedAt": "2026-12-14T17:21:35Z",
+      "subject": "Computer Use: reduce shared detached-session admission work (#83407)"
+    },
+    {
+      "sha": "b69267528e031d5e5f4674f613fd9889f9a121b8",
+      "mergedAt": "2026-12-14T17:16:01Z",
+      "subject": "perf(computer-use): skip PNG encoding for internal batch observations (#83440)"
+    },
+    {
+      "sha": "cfa71347318dd8df3fbfa4fe7531e15234aa1594",
+      "mergedAt": "2026-12-14T17:14:17Z",
+      "subject": "perf(computer-use): remove AX observer teardown from action response latency (#83414)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T18:26:17Z",
+    "snapshot_id": "sh-1d32e01f8eee4a168a3203bd3d90b5f4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49357691060): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "87b8105cc5fb94e4837c436dfbebb21d8e430c2e",
+    "image": "cloud-native-auto-3fee3da3-49357691060-1",
+    "revision": "ci-49357691060-1",
+    "at": "2026-12-14T18:26:17Z"
+  },
+  "rolled_back": false
+}
