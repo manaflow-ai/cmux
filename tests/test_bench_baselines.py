@@ -509,6 +509,7 @@ class BaseWorktreeTests(unittest.TestCase):
             subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "base"], cwd=repo, check=True)
             (repo / "webviews/bun.lock").write_text("head lock\n", encoding="utf-8")
             (repo / "schemas/design/scale.json").write_text('{"version":"head"}\n', encoding="utf-8")
+            (repo / "scripts/cmux-next/web-bundle-key.py").write_text('print("webviews")\n', encoding="utf-8")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
             subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "head"], cwd=repo, check=True)
             head_modules = repo / "webviews/node_modules"
@@ -516,6 +517,7 @@ class BaseWorktreeTests(unittest.TestCase):
             (head_modules / "sentinel").write_text("head", encoding="utf-8")
             real_run = subprocess.run
             installs = []
+            fail_install = False
 
             def run(args, *pos, **kwargs):
                 if args[:2] == ["bun", "install"]:
@@ -525,6 +527,8 @@ class BaseWorktreeTests(unittest.TestCase):
                     self.assertEqual((cwd / "bun.lock").read_text(), "base lock\n")
                     self.assertEqual((cwd.parent / "schemas/design/scale.json").read_text(), '{"version":"base"}\n')
                     self.assertFalse((cwd / "node_modules").exists())
+                    if fail_install:
+                        return subprocess.CompletedProcess(args, 1, "", "fixture install failed\n")
                     (cwd / "node_modules").mkdir()
                     (cwd / "generated.json").write_text("base", encoding="utf-8")
                     return subprocess.CompletedProcess(args, 0, "", "")
@@ -538,6 +542,19 @@ class BaseWorktreeTests(unittest.TestCase):
                     self.assertEqual(installs, [base / "webviews"])
                     self.assertEqual((base / "webviews/generated.json").read_text(), "base")
                     self.assertFalse((base / "webviews/node_modules").is_symlink())
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+                fail_install = True
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNone(tmp)
+                self.assertIn("fixture install failed", why)
+                self.assertEqual(len(installs), 2)
+                self.assertFalse(installs[-1].parent.exists())
+                # Non-webview benches do not pay for preparation.
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    self.assertEqual(len(installs), 2)
                 finally:
                     real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
             self.assertEqual((head_modules / "sentinel").read_text(), "head")
