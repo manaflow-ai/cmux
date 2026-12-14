@@ -114,37 +114,25 @@ def inputs_text(revision: str) -> str:
 
 
 def tree_objects(revision: str, paths: list[str]) -> dict[str, tuple[str, str, str]] | None:
-    """Resolve the input paths with two listings limited to them.
+    """Resolve exact Git objects in up to two path-limited listings.
 
-    The key input list is read for every tree-key lookup, and callers invoke
-    this script repeatedly while routing a build. Resolving each path with a
-    separate ``git rev-parse`` made that cost grow linearly with the list. A
-    listing restricted to the input paths gives the same object ids in one
-    process; ``-d`` names a directory input itself where the plain listing
-    shows its children. A whole-tree ``ls-tree -r`` (82k entries, twice) was
-    0.21 s of each 0.27 s key, and the nightly's fallback search keys up to 300
-    commits three ways on the path to the signer (run 45941175424: 217 s). A
-    path neither listing names (a directory input beside one of its own
-    children in the list) takes the per-path ``rev-parse`` in tree_key.
-    ``None`` keeps that per-path fallback for partial checkouts whose tree
-    cannot be listed in one pass.
+    A listing can omit a directory when another requested path is inside it.
+    Retry only the unresolved paths: the directory can then be named directly,
+    without traversing it or falling back to a separate rev-parse per parent.
+    If all names were found, a second Git process is unnecessary. Unresolved
+    entries and listing failures retain tree_key's original per-path fallback.
     """
     wanted = set(paths)
     env = {**GIT_ENV, "GIT_LITERAL_PATHSPECS": "1"}
-    try:
-        listings = [
-            run_bounded(
-                ["git", "-C", str(ROOT), "ls-tree", "-z", *flags, "--full-tree", revision, "--", *sorted(wanted)],
-                env=env,
-                timeout=GIT_TIMEOUT_SECONDS,
-             stdout=subprocess.PIPE, check=True).stdout
-            for flags in ((), ("-d",))
-        ]
-    except subprocess.SubprocessError:
-        return None
-
     resolved: dict[str, tuple[str, str, str]] = {}
-    for listing in listings:
+
+    def list_paths(remaining: set[str]) -> None:
+        if not remaining:
+            return
+        listing = run_bounded(
+            ["git", "-C", str(ROOT), "ls-tree", "-z", "--full-tree", revision, "--", *sorted(remaining)],
+            env=env, timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True,
+        ).stdout
         for record in listing.split(b"\0"):
             if not record:
                 continue
@@ -154,6 +142,12 @@ def tree_objects(revision: str, paths: list[str]) -> dict[str, tuple[str, str, s
                 continue
             mode, object_type, object_id = header.decode("ascii").split()
             resolved[path] = (mode, object_type, object_id)
+
+    try:
+        list_paths(wanted)
+        list_paths(wanted - resolved.keys())
+    except subprocess.SubprocessError:
+        return None
     return resolved
 
 

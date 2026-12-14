@@ -768,7 +768,7 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         """)
         for _ in range(3):
             runs = [subprocess.Popen([sys.executable, "-c", driver], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True) for _ in range(8)]
+                                     text=True, stdin=subprocess.DEVNULL) for _ in range(8)]
             outputs = [run.communicate(timeout=120)[0] for run in runs]
             self.assertEqual([run.returncode for run in runs], [0] * 8, "\n".join(out for out in outputs if out.strip()))
 

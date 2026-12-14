@@ -60,6 +60,7 @@ tests/test_base_red_excuse_property.py
 tests/test_base_red_fast_gates.py
 tests/test_bash32_comsub_check.py
 tests/test_bash32_linux_job.py
+tests/test_busy_host.py
 tests/test_cancel_superseded_pr_runs.py
 tests/test_cargo_groups.sh
 tests/test_changed_test_files_merge_parent.py
@@ -71,6 +72,7 @@ tests/test_check_ui_shell_scenes.py
 tests/test_checks_pr_gate.py
 tests/test_ci_actionlint_download.sh
 tests/test_ci_advisory_off_head.py
+tests/test_ci_affected_git_paths.py
 tests/test_ci_api_call_log_bootstrap.py
 tests/test_ci_api_workerd_infra_shards.py
 tests/test_ci_app_build_manifest.py
@@ -353,6 +355,7 @@ tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py
 tests/test_ci_why.py
+tests/test_ci_windows_computer_use_route.py
 tests/test_ci_workflow_apt_mirror_sync.py
 tests/test_ci_workflow_file_size.py
 tests/test_ci_workflow_git_fetch_bounds.py

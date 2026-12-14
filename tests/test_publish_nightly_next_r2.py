@@ -207,6 +207,36 @@ class RewriteTests(unittest.TestCase):
         self.assertIn(f'url="{GH}cmux-nightly-next-macos-arm64-200-100.delta"', text)
         self.assertIn(f'url="{GH}cmux-nightly-next-macos-arm64-100.dmg"', text)
 
+    def test_public_checks_overlap_and_only_probe_eligible_unique_urls(self) -> None:
+        good = "cmux-nightly-next-macos-arm64-200.dmg"
+        wrong = "cmux-nightly-next-macos-arm64-200-100.delta"
+        rejected = "cmux-nightly-next-macos-arm64-200-90.delta"
+        other = "https://example.invalid/other"
+        original = feed((200, GH + good, 5), (199, GH + good, 5),
+                        (150, GH + wrong, 3), (90, GH + rejected, 4), (80, other, 1))
+        path = self.write(original)
+        both = threading.Barrier(2, timeout=5)
+
+        def served(url, attempts=5):
+            self.assertEqual(attempts, 1)
+            self.assertIn(url, {f"{BASE}/{good}", f"{BASE}/{wrong}"})
+            both.wait()
+            return 5 if url.endswith(good) else 999
+
+        with mock.patch.object(r2, "public_length", side_effect=served) as probe:
+            self.assertEqual(r2.rewrite(path, set(), True, keep=lambda name: name != rejected), 0)
+        self.assertCountEqual([call.args[0] for call in probe.call_args_list],
+                              [f"{BASE}/{good}", f"{BASE}/{wrong}"])
+        self.assertEqual(path.read_text(), original.replace(GH + good, f"{BASE}/{good}"))
+
+    def test_public_rewrite_with_no_eligible_urls_does_no_network_work(self) -> None:
+        original = feed((200, GH + "cmux-nightly-next-macos-arm64-200.dmg", 5))
+        path = self.write(original)
+        with mock.patch.object(r2, "public_length") as probe:
+            self.assertEqual(r2.rewrite(path, {"different-name"}, True), 0)
+        probe.assert_not_called()
+        self.assertEqual(path.read_text(), original)
+
     def test_other_downloads_are_never_rewritten(self) -> None:
         other = "https://github.com/manaflow-ai/cmux/releases/download/nightly/cmux-nightly-macos-arm64-1.dmg"
         path = self.write(feed((1, other, 1)))
@@ -1363,6 +1393,41 @@ class DownloadBatchTests(unittest.TestCase):
         for path in self.feeds:
             urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
             self.assertEqual(urls, [BASE + "/" + name for name in (self.dmg.name, self.good.name, self.carried)])
+
+    def test_all_delta_uploads_can_overlap_required_dmg_readback(self) -> None:
+        # One worker verifies the large DMG while both delta writes use the
+        # upload path. The previous two-worker pool serialized one delta.
+        overlap = threading.Barrier(3, timeout=5)
+        dmg_written = threading.Event()
+        signature_verified = threading.Event()
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                dmg_written.set()
+            elif name in {self.good.name, self.bad.name}:
+                self.assertTrue(dmg_written.is_set())
+                self.assertTrue(signature_verified.is_set())
+                overlap.wait()
+
+        def readback(key):
+            if key.endswith("/" + self.dmg.name):
+                overlap.wait()
+            return 4, hashlib.sha256(b"good").hexdigest()
+
+        def served(url, attempts=5):
+            if url.endswith(self.signature.name):
+                signature_verified.set()
+            return 4
+
+        with mock.patch.object(r2, "guard_key"), mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                mock.patch.object(r2, "public_length", side_effect=served):
+            self.assertEqual(self.batch(), 0)
+        for path in self.feeds:
+            urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
+            self.assertEqual(urls, [BASE + "/" + name for name in
+                                    (self.dmg.name, self.good.name, self.bad.name, self.carried)])
 
     def test_required_write_and_readback_failures_leave_feeds_unchanged(self) -> None:
         original = [path.read_bytes() for path in self.feeds]

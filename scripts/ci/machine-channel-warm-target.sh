@@ -149,8 +149,14 @@ claim_tree() {
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
+  # Claim before either layout: a private job (MACHINE_CHANNEL_WARM_POOL_JOB) clones its seed from
+  # $(pool_root)/$RUNNER_NAME/TRIPLE/target, and an elastic runner's name is new every job, so without
+  # the claim that seed never exists. Every thin machine-channel leg then re-seeded 19G from the R2
+  # restore and rebuilt acpmux from scratch (run 49359180748, 2026-12-14: 305 s seed, 587 s acpmux,
+  # 28 min for the x86_64 job; goal cloud-fix-to-machine).
+  # Detector: scripts/ci/tests/machine-channel-warm-target-claim.test.sh.
+  claim_tree "$2"
   if [[ -z "$pool_job" ]]; then
-    claim_tree "$2"
     printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
   else
     printf '%s/%s/%s/jobs/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2" "$pool_job"

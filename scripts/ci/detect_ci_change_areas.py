@@ -2045,6 +2045,14 @@ LINUX_GUARD_ONLY_SCRIPTS = frozenset({
     "scripts/lint-stored-dispatch-work-items.py",
 })
 
+# cmux-tui's warm-target helpers run only on Linux testbox workflows. Keep
+# these separate from the guard-only list because their referrer policy is
+# different: they may be named by the workflow that invokes them.
+LINUX_ONLY_SCRIPTS = frozenset({
+    "scripts/blacksmith-testbox-target-prune.sh",
+    "scripts/blacksmith-testbox-source-mtimes.py",
+})
+
 
 def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path in CI_CONTROL_PLANE_ONLY or path in CI_PUBLISHING_ONLY:
@@ -2079,6 +2087,8 @@ def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) ->
     if path in {"STYLE.md", "CONTRIBUTING.md", ".github/pull_request_template.md"}:
         return True
     if path in LINUX_GUARD_ONLY_SCRIPTS:
+        return True
+    if path in LINUX_ONLY_SCRIPTS:
         return True
 
     if (
@@ -2117,7 +2127,6 @@ def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) ->
         return True
     return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/")
 
-
 def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path.startswith("webviews/src/agent-session/"):
         return True
@@ -2125,15 +2134,12 @@ def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> 
         return True
     return not is_macos_neutral(path, macos_ios_packages)
 
-
 _PACKAGE_TESTS_RE = re.compile(r"Packages/[^/]+/[^/]+/Tests/")
-
 
 def is_test_only_source(path: str) -> bool:
     # The Release app builds only the cmux-next target, so test sources cannot
     # reach it. A new test file also edits project.pbxproj, which is not matched here.
     return bool(_PACKAGE_TESTS_RE.match(path))
-
 
 # Runtime script contents are copied into the app bundle; changing them does
 # not exercise Swift/Release compilation, and the Release lane validates only
@@ -2143,10 +2149,8 @@ def is_test_only_source(path: str) -> bool:
 # fails if one of these becomes a binary.
 RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({"Resources/bin/start-cmux-profiling", "Resources/bin/submit-cmux-profile"})
 
-
 def is_release_build_neutral(path: str) -> bool:
     return is_test_only_source(path) or path in RELEASE_BUILD_NEUTRAL_INPUTS
-
 
 def _test_registry_entries(text: str) -> list[dict]:
     """The test registry's `[[test]]` entries (_test_registry_text), read with tomllib.
@@ -2165,7 +2169,6 @@ def _test_registry_entries(text: str) -> list[dict]:
     if not all(isinstance(entry, dict) for entry in entries):
         raise ValueError("unknown test entry")
     return entries
-
 
 def test_registry_change_is_linux_only(base: str, head: str) -> bool:
     """Ignore only Linux registrations; native execution entries must match."""
@@ -2197,7 +2200,6 @@ def test_registry_change_is_linux_only(base: str, head: str) -> bool:
     except (ImportError, ValueError, TypeError, KeyError):
         return False
 
-
 def test_registry_linux_only(base_path: Optional[Path]) -> bool:
     """`base_path` is the base's registry: one file, or a directory holding the base's tests/ registry files."""
     if base_path is None:
@@ -2208,7 +2210,6 @@ def test_registry_linux_only(base_path: Optional[Path]) -> bool:
         return test_registry_change_is_linux_only(base, _test_registry_text(root))
     except OSError:
         return False
-
 
 def classify_files(paths: Iterable[str], *,
                    ci_workflow_areas: Optional[ChangeAreas] = None,

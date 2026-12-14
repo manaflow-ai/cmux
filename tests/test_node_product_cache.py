@@ -185,6 +185,32 @@ class NodeProductCacheTests(unittest.TestCase):
         self.assertFalse(self.store.entry(self.identity.key()).exists())
         self.assertFalse(self.store.fill(self.identity.key()).exists())
 
+    def test_nightly_seed_step_annotates_actual_result_even_when_it_exits_zero(self):
+        env = {
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+            "ARTIFACT_ID": "1",
+            "ARTIFACT_PROVIDER_DIGEST": self.archive_digest,
+            "EXPECTED_SHA256": self.archive_digest,
+            "CMUX_PRODUCT_CONTRACT": self.product_key,
+            "CMUX_PRODUCT_SOURCE_REVISION": self.revision,
+            "CMUX_PRODUCT_PRODUCER_RUN_ID": "456",
+            "CMUX_NODE_PRODUCT_CACHE_ROOT": str(self.root),
+        }
+        for change, expected in (
+            ({"CMUX_PRODUCT_CONTRACT": ""}, "identity-unavailable"),
+            ({"CMUX_NODE_PRODUCT_CACHE_ROOT": "off"}, "disabled"),
+            ({"EXPECTED_SHA256": "0" * 64}, "cache-error"),
+            ({}, f"seeded ({self.archive.stat().st_size} bytes, evictions=0)"),
+            ({"CMUX_PRODUCT_PRODUCER_RUN_ID": "457", "CMUX_NODE_PRODUCT_CACHE_MAX_BYTES": "1"},
+             f"seeded ({self.archive.stat().st_size} bytes, evictions=1)"),
+        ):
+            out = io.StringIO()
+            with self.subTest(expected=expected), mock.patch.dict(os.environ, {**env, **change}, clear=True), \
+                    mock.patch.object(sys, "argv", [str(MODULE), "seed-nightly", str(self.archive)]), \
+                    contextlib.redirect_stdout(out):
+                self.assertIsNone(cache.main())
+                self.assertIn(f"::notice title=nightly prebuild::direct LAN cache {expected}", out.getvalue())
+
     def test_nightly_seed_accepts_the_signed_app_handoff_without_app_host_receipts(self):
         archive = Path(self.temp.name) / "nightly-prebuilt.tar.gz"
         archive.write_bytes(b"unsigned nightly app archive")

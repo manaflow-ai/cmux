@@ -246,6 +246,40 @@ def pin_for(runner: str) -> str:
     return json.dumps([SIGNER_LABEL, label], separators=(",", ":"))
 
 
+def pin_runner_label(pin: str) -> str:
+    """Return the host-specific runner label in a pin, or an empty string for the label-only fallback."""
+    try:
+        labels = json.loads(pin)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(labels, list):
+        return ""
+    return next((str(label) for label in labels if RUNNER_PIN.fullmatch(str(label))), "")
+
+
+def live_carrier_labels(runners: Any) -> set[str]:
+    """Labels carried by online runners in the live Actions runners response."""
+    if not isinstance(runners, list):
+        raise ValueError("Actions runners response has no runner list")
+    labels: set[str] = set()
+    for runner in runners:
+        if not isinstance(runner, Mapping) or runner.get("status") != "online":
+            continue
+        raw_labels = runner.get("labels")
+        if not isinstance(raw_labels, list):
+            raise ValueError("Actions runner has no labels")
+        for label in raw_labels:
+            if isinstance(label, Mapping) and isinstance(label.get("name"), str):
+                labels.add(label["name"])
+    return labels
+
+
+def pin_has_live_carrier(pin: str, runners: Any) -> bool:
+    """A host-specific pin is usable only while its runner label has an online carrier."""
+    label = pin_runner_label(pin)
+    return bool(label) and label in live_carrier_labels(runners)
+
+
 GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
 
 
@@ -878,6 +912,19 @@ def main(env: Mapping[str, str] = os.environ) -> int:
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
     if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
+    if pin != FALLBACK_PIN:
+        try:
+            repo = env.get("GITHUB_REPOSITORY", "")
+            tokens = [token for token in (env.get("SPARE_READ_TOKEN", ""), env.get("GITHUB_TOKEN", "")) if token]
+            if not tokens:
+                raise LookupError("no token for live signer-carrier validation")
+            live = api_get(repo, tokens)("actions/runners?per_page=100")
+            if not pin_has_live_carrier(pin, live.get("runners") if isinstance(live, Mapping) else None):
+                raise LookupError(f"selected runner label {pin_runner_label(pin)!r} has no online carrier")
+        except Exception as error:  # noqa: BLE001 - fail closed to the label-only signer route
+            host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"live signer-carrier validation failed ({type(error).__name__}: {str(error)[:200]})"
+            hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick fell back to the signer label alone"
+            print(f"::warning title=nightly-next signer pick::{why}")
     guest_pin = guest_pin_for(host, pin, carriers)
     # LABEL_ALONE_IS_RUN_SCOPED (Leo, 2026-12-08: "OVERLAP NOW"): the label alone names no Mac, so it names no slot.
     # nightly.yml's nightly-next-one takes nightly-next-one-push-<host> when host is set, else its run's own group.

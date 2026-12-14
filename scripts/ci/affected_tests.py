@@ -107,6 +107,12 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def git_path_records(root: Path, *args: str, check: bool = True) -> list[str]:
+    """Read Git's NUL-delimited path output without interpreting whitespace or quoting."""
+    result = subprocess.run(["git", "-C", str(root), *args], check=check, capture_output=True)
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+
+
 def split(items: list[str], shards: int) -> list[list[str]]:
     """Round-robin over at most `shards` parts, none empty, each in input order."""
     n = max(1, min(shards, len(items)))
@@ -169,9 +175,9 @@ def tests_naming(root: Path, paths: list[str]) -> tuple[dict[str, list[str]], li
     python: set[str] = set()
     if not names:
         return {}, [], []
-    args = ["grep", "-l", "-F"] + [x for n in names for x in ("-e", n)]
-    out = subprocess.run(["git", "-C", str(root), *args, "--", "Packages/**/Tests/**/*.swift", focused_tests.WEB + "test", "tests"],
-                         capture_output=True, text=True).stdout.split()
+    args = ["grep", "-l", "-z", "-F"] + [x for n in names for x in ("-e", n)]
+    out = git_path_records(root, *args, "--", "Packages/**/Tests/**/*.swift",
+                           focused_tests.WEB + "test", "tests", check=False)
     for path in out:
         if path.startswith("tests/") and path.endswith(".py"):
             python.add(path)
@@ -196,9 +202,8 @@ def web_app_reached(root: Path, files: list[str]) -> list[str]:
     names |= {parent.as_posix() for p in outside for parent in PurePosixPath(p).parents if len(parent.parts) >= 3}
     names = sorted(names)
     if not reasons and names:
-        args = ["grep", "-l", "-F"] + [x for n in names for x in ("-e", n)]
-        reasons = subprocess.run(["git", "-C", str(root), *args, "--", WEB_APP + "tests"],
-                                 capture_output=True, text=True).stdout.split()[:3]
+        args = ["grep", "-l", "-z", "-F"] + [x for n in names for x in ("-e", n)]
+        reasons = git_path_records(root, *args, "--", WEB_APP + "tests", check=False)[:3]
     return reasons
 
 
@@ -368,9 +373,9 @@ def rust_references(root: Path) -> set[str]:
     (cargo_affected.py's crate_references; resolved against every folder up to cmux-tui/, since the
     anchor is the file's folder or its crate's) and the tree inputs (cmux-tui-tree-inputs.txt)."""
     refs = set(cargo_affected.tree_inputs(root, cargo_affected.WORKSPACE))
-    out = subprocess.run(["git", "-C", str(root), "grep", "-l", "-F", '"../', "--", f"{cargo_affected.WORKSPACE}/**/*.rs"],
-                         capture_output=True, text=True).stdout
-    found = [(path, literal.lstrip("/")) for path in out.split()
+    out = git_path_records(root, "grep", "-l", "-z", "-F", '"../', "--",
+                           f"{cargo_affected.WORKSPACE}/**/*.rs", check=False)
+    found = [(path, literal.lstrip("/")) for path in out
              for literal in cargo_affected.RELATIVE_REF.findall((root / path).read_text(encoding="utf-8", errors="replace"))]
     for path, literal in found:
         folder = PurePosixPath(path).parent
@@ -425,7 +430,7 @@ def everything_reasons(files: list[str], focused: dict, workspaces: set[str] = f
 
 def plan(root: Path, base: str, head: str, files: list[str] | None, shards: int, everything: bool) -> dict:
     if files is None:
-        files = sorted({line for line in git(root, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if line})
+        files = sorted(set(git_path_records(root, "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}")))
     focused = focused_tests.plan(root, files)
     workspaces = rust_workspaces(root, None if everything else files)
     reasons = ["--all"] if everything else everything_reasons(files, focused, workspaces)

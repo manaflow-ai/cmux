@@ -43,19 +43,39 @@ sys.exit((json.load(open(sys.argv[1])).get("inputs") or {}).get("rc_dry") != "in
   echo "::notice title=cmux-tui tree::tree $key of the tip $why and an RC dry run cannot build its x86_64 slice in run; the resolver builds the newest commit with a universal tree"
   exit 0
 fi
-candidates=()
-while read -r commit; do
-  [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$commit" 2>/dev/null)" == "$key" ]] || break
-  candidates=("$commit" ${candidates[@]+"${candidates[@]}"})
-done < <(git rev-list --first-parent -n 40 HEAD)
+# The tip key is already known. Keep the bounded first-parent walk in one Python process.
+candidates="$(python3 - "$TIP_SHA" "$key" <<'PYTHON'
+import subprocess
+import sys
+
+sys.path.insert(0, "scripts/ci")
+from cmux_tui_tree_key import git, tree_key
+
+tip, key = sys.argv[1:]
+try:
+    commits = git("rev-list", "--first-parent", "-n", "40", tip).splitlines()
+except (OSError, RuntimeError, subprocess.SubprocessError):
+    commits = []
+matched = []
+for commit in commits:
+    if commit != tip:
+        try:
+            if tree_key(commit, "v2") != key:
+                break
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            break
+    matched.append(commit)
+print(" ".join(reversed(matched)))
+PYTHON
+)"
 {
   echo "tree_pending=true"
   echo "key=$key"
   echo "source_commit=$TIP_SHA"
-  echo "candidates=${candidates[*]}"
+  echo "candidates=$candidates"
   echo "fallback="
 } >> "$GITHUB_OUTPUT"
-echo "::notice title=cmux-tui tree::tree $key of the tip $why; the tip builds now and bundles that tree if it is published by then, else the client set this run builds from the tip (in-run tree; candidates: ${candidates[*]})"
+echo "::notice title=cmux-tui tree::tree $key of the tip $why; the tip builds now and bundles that tree if it is published by then, else the client set this run builds from the tip (in-run tree; candidates: $candidates)"
 {
   echo "### Nightly build commit"
   echo "- the tip \`$TIP_SHA\`; its cmux-tui tree \`$key\` $why, so this run builds the tip's client set itself unless the tree publishes first (in-run tree, RFD 0021)"

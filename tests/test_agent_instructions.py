@@ -31,7 +31,8 @@ class CheckAgentInstructions(unittest.TestCase):
         return tmp
 
     def run_check(self, tmp: Path, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp), *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp), *args], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=300)
 
     def check(self, files: dict[str, str], baseline: dict[str, int] | None = None) -> subprocess.CompletedProcess:
         return self.run_check(self.repo(files, baseline))

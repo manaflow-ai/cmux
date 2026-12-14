@@ -20,6 +20,11 @@ long a nightly takes or how often it gets to its publish. This does, from the wo
     timing.py history RECORDS.jsonl [--workflow WORKFLOW.yml] [--phase-log BUILD.log --phase-runner-prefix PREFIX]
     timing.py run [--workflow WORKFLOW.yml] [--trials 4000] [--target JOB ...]
     timing.py compare --base BASE.yml [--head HEAD.yml] [--phase-scale xcodebuild=0.8] [--summary FILE]
+    timing.py run --lag-scale resolve-nightly-cmux-tui-client=0.5
+
+`--lag-scale JOB=FACTOR` is an opt-in sensitivity experiment on the dependency-ready-to-start lag of
+one workflow job ID. It keeps execution durations, sampled outcomes and dependency joins intact; the
+lag includes more than runner queue time, and its reduction is hypothetical. Compare scales only head.
 
 `check` (the guard, tests/test_nightly_timing.py) compares the checkout's nightly.yml with the accepted numbers in
 nightly_timing_baseline.json and prints only relative changes (cmux is public); `check --write-baseline` accepts.
@@ -236,7 +241,8 @@ def _ts(s: str) -> float:
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
-def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: dict | None = None, phase_scale: dict | None = None) -> dict:
+def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: dict | None = None,
+             phase_scale: dict | None = None, lag_scale: dict | None = None) -> dict:
     """BASE (the base graph, compare): a job history never saw that BASE has too never ran in BASE's runs, so it
     does not run here either; only a job new in this graph takes its runner class's median. A step new to a job
     against BASE adds the median history has for a step of that name."""
@@ -244,6 +250,12 @@ def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: di
     scenarios = hist.get("scenarios") or []
     recorded_needs = hist.get("needs") or {}
     phase_scale = phase_scale or {}
+    lag_scale = lag_scale or {}
+    for key, factor in lag_scale.items():
+        if key not in g:
+            raise ValueError(f"unknown workflow job for lag scaling: {key}")
+        if not 0 <= factor < float("inf"):
+            raise ValueError(f"invalid lag scale for {key}: {factor}")
     n_runs = max(1, hist.get("build_runs") or 1)
     by_class = defaultdict(list)
     for key, j in g.items():
@@ -328,6 +340,10 @@ def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: di
                 succeeded = rng.random() >= p["p_fail"]
             start = max((end.get(n, 0.0) for n in needs), default=0.0)
             via[k] = max(needs, key=lambda n: end.get(n, 0.0)) if needs else None
+            # Only the observed dependency-to-start lag changes in a sensitivity trial.
+            # Keep historical negative offsets unchanged, and never scale the job runtime.
+            if lag >= 0:
+                lag *= lag_scale.get(k, 1)
             end[k] = start + lag + max(0.0, duration + p["extra"])
             state[k] = "success" if succeeded else "failure"
         got = [k for k in tkeys if state.get(k) == "success"]
@@ -342,7 +358,8 @@ def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: di
     return {"trials": trials, "targets": tkeys, "reach_ok": round(oks / trials, 4),
             "wall_p50_s": pct(walls, 50), "wall_p90_s": pct(walls, 90),
             "critical_path": [k for k, c in crit.most_common() if c >= 0.5 * max(1, oks)],
-            "unmeasured": unmeasured, "step_notes": step_notes}
+            "unmeasured": unmeasured, "step_notes": step_notes,
+            **({"lag_scale": lag_scale} if lag_scale else {})}
 
 
 def real_numbers(hist: dict, targets) -> dict:
@@ -365,7 +382,8 @@ def real_numbers(hist: dict, targets) -> dict:
 def cmd_run(a) -> int:
     hist = json.loads(Path(a.history).read_text())
     t0 = time.time()
-    out = simulate(graph(Path(a.workflow)), hist, a.trials, a.target, phase_scale=dict(a.phase_scale))
+    out = simulate(graph(Path(a.workflow)), hist, a.trials, a.target, phase_scale=dict(a.phase_scale),
+                   lag_scale=dict(a.lag_scale))
     out["wall_s"] = round(time.time() - t0, 2)
     out["real"] = real_numbers(hist, out["targets"])
     print(json.dumps(out, indent=1))
@@ -376,7 +394,8 @@ def cmd_compare(a) -> int:
     hist = json.loads(Path(a.history).read_text())
     gb = graph(Path(a.base))
     b = simulate(gb, hist, a.trials, a.target, base=gb)
-    h = simulate(graph(Path(a.head)), hist, a.trials, a.target, base=gb, phase_scale=dict(a.phase_scale))
+    h = simulate(graph(Path(a.head)), hist, a.trials, a.target, base=gb, phase_scale=dict(a.phase_scale),
+                 lag_scale=dict(a.lag_scale))
     fails = regressions(b, h)
     new_unmeasured = sorted(set(h["unmeasured"]) - set(b["unmeasured"]))
     md = ["| nightly timing (recorded durations) | base | head |", "| --- | ---: | ---: |",
@@ -384,6 +403,9 @@ def cmd_compare(a) -> int:
           f"| wall p90 s | {b['wall_p90_s']} | {h['wall_p90_s']} |",
           f"| reaches target green | {b['reach_ok']:.1%} | {h['reach_ok']:.1%} |",
           f"| critical path | {' > '.join(reversed(b['critical_path']))} | {' > '.join(reversed(h['critical_path']))} |", ""]
+    if a.lag_scale:
+        md.append("Hypothetical dependency-ready-to-start lag factors (head only): " +
+                  ", ".join(f"{key}={factor:g}" for key, factor in dict(a.lag_scale).items()))
     if new_unmeasured:
         md.append("New jobs with no history (median of their runner class): " + ", ".join(new_unmeasured))
     md += [f"- {n}" for n in h["step_notes"] if n not in b["step_notes"]]
@@ -451,6 +473,8 @@ def main(argv=None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--history", default=str(HISTORY))
         p.add_argument("--phase-scale", type=parse_phase_scale, action="append", default=[], metavar="NAME=FACTOR")
+        p.add_argument("--lag-scale", type=parse_phase_scale, action="append", default=[], metavar="JOB=FACTOR",
+                       help="hypothetical dependency-ready-to-start lag factor for a workflow job ID")
         p.add_argument("--trials", type=int, default=4000)
         p.add_argument("--target", nargs="*", default=list(TARGETS))
         if name == "run":

@@ -727,18 +727,34 @@ def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     return out
 
 
+FLOW_AFTER = "flow/after-"
+
+
 def frame_failures(captures: list[dict], before: dict) -> list[str]:
-    """A change in one theme cannot excuse a duplicate in the other. Steps have no NIGHTLY counterpart."""
+    """A change in one theme cannot excuse a duplicate in the other. Steps have no NIGHTLY counterpart.
+
+    A look whose flow ran (hot-verify.py flow_pass: flow/before-NAME.png and flow/after-NAME.png) is judged by the
+    flow's pairs: they are the screens the change shows, and after/ is the launch screen the flow starts from. The
+    look fails when every flow pair is unchanged, never because the launch screen is. cmux#74932 (2026-12-14): its
+    chat-snapshot flow drove the changed screen, the verdict diffed only Chief Home and failed "before/after dark.png
+    unchanged" (Leo asked that such looks be caught before they land)."""
     failures = []
     after = {}
+    flow = [c for c in captures if str(c.get("name") or "").startswith(FLOW_AFTER)]
     for cap in captures:
         name = cap.get("name")
         if not isinstance(name, str) or not name.startswith("after/"):
             continue
         frame = name.removeprefix("after/")
         after[frame] = cap.get("sha256")
-        if cap.get("verdict") == "same":
+        if cap.get("verdict") == "same" and not flow:
             failures.append(f"before/after {frame} unchanged")
+    paired = [c for c in flow if c.get("verdict") in ("same", "changed")]
+    if flow and not paired:
+        failures.append("look flow: no flow shot has a before to compare")
+    elif paired and all(c["verdict"] == "same" for c in paired):
+        names = ", ".join(str(c["name"]).removeprefix(FLOW_AFTER) for c in paired)
+        failures.append(f"look flow: every before/after flow shot unchanged ({names})")
     for stage, hashes in (("before", before), ("after", after)):
         if hashes.get("light.png") and hashes["light.png"] == hashes.get("dark.png"):
             failures.append(f"{stage} light/dark identical")
@@ -982,10 +998,14 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     themes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
               for p in (out / "before/light.png", out / "before/dark.png") if p.is_file()}
     shots = sorted((out / "after").glob("*.png")) + sorted((out / "steps").glob("*.png"))
+    # A look flow's own screens, each against its before pass (frame_failures judges a flow look by these).
+    shots += sorted((out / "flow").glob("after-*.png"))
     for shot in shots:
         data = shot.read_bytes()
         name = f"{shot.parent.name}/{shot.name}"
-        before = out / "before" / shot.name if shot.parent.name == "after" else None
+        before = (out / "before" / shot.name if shot.parent.name == "after"
+                  else shot.with_name("before-" + shot.name.removeprefix("after-")) if shot.parent.name == "flow"
+                  else None)
         cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "unbaselined", "diff_ratio": None}
         if before is not None and before.is_file():
             baselined += 1

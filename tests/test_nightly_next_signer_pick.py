@@ -110,6 +110,18 @@ class PickTests(unittest.TestCase):
         else:
             self.assertEqual(labels, [SIGNER, f"{RUNNER_PREFIX}{runner_name}"])
 
+    def test_a_host_pin_requires_an_online_runner_carrier(self):
+        pin = pick_mod.pin_for(f"{SIGNER_A}-{POOL}")
+        self.assertTrue(pick_mod.pin_has_live_carrier(pin, fleet()))
+        offline = fleet(
+            primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"),
+            primary_pool_1=runner(f"{SIGNER_A}-{POOL}-1", status="offline"),
+        )
+        self.assertFalse(pick_mod.pin_has_live_carrier(pin, offline))
+        wrong_host = json.dumps([SIGNER, f"{RUNNER_PREFIX}other-mac-{POOL}"], separators=(",", ":"))
+        self.assertFalse(pick_mod.pin_has_live_carrier(wrong_host, fleet()))
+        self.assertFalse(pick_mod.pin_has_live_carrier(LABEL_ONLY, fleet()))
+
     def test_nothing_running_picks_primary(self):
         host, pin, why = pick_mod.pick(fleet(), [])
         self.assertEqual(host, SIGNER_A, why)
@@ -811,29 +823,36 @@ class EvaluateTests(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
+            environment = {"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": PUBLIC_REPO, "GITHUB_TOKEN": "test-token"}
             ultra = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{SIGNER_B}-{POOL}"]'
             cmux = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{SIGNER_A}-{POOL}"]'
-            with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), (SIGNER_A, cmux, "free"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), (SIGNER_A, cmux, "free"))), \
+                 mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                pick_mod.main(environment)
             text = out.read_text()
             self.assertIn(f"host={SIGNER_B}\n", text)
             self.assertIn(f"pin={ultra}\n", text)
             self.assertIn(f"hedge_host={SIGNER_A}\nhedge_pin={cmux}\n", text)
             out.unlink()
-            with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), (SIGNER_A, cmux, "free"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            environment["GITHUB_OUTPUT"] = str(out)
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), (SIGNER_A, cmux, "free"))), \
+                 mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                pick_mod.main(environment)
             # The label alone names no Mac, so it names no slot: host is empty and nightly-next-one's group is its run's.
             self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text())
             self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), "a refused pick has no hedge")
             out.unlink()
+            environment["GITHUB_OUTPUT"] = str(out)
             with mock.patch.object(pick_mod, "evaluate_all", return_value=((pick_mod.FALLBACK_HOST, LABEL_ONLY, "pick failed"), ("", "", "none"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+                pick_mod.main(environment)
             self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text(), "a fallback pick never claims a shared host slot")
             out.unlink()
             # A hedge on the primary's host, or one that is not a signer pin, is refused.
             for bad in ((SIGNER_B, ultra, "same"), (SIGNER_A, '["macos-26"]', "wide")):
-                with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), bad)):
-                    pick_mod.main({"GITHUB_OUTPUT": str(out)})
+                environment["GITHUB_OUTPUT"] = str(out)
+                with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), bad)), \
+                     mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                    pick_mod.main(environment)
                 self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), bad)
                 out.unlink()
             del os

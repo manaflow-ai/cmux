@@ -38,6 +38,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import inline_steps  # noqa: E402
+import busy_host  # noqa: E402
 # CMUX_NEXT_WORKFLOW: run the checks against another copy (the detector against an older workflow).
 WORKFLOW = Path(os.environ.get("CMUX_NEXT_WORKFLOW") or ROOT / ".github" / "workflows" / "cmux-next.yml")
 SHA = "a" * 40
@@ -178,9 +179,9 @@ class StatusMapping(unittest.TestCase):
             write_fakes(bin_dir)
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
-            done = subprocess.run(
+            done = busy_host.run(
                 ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step_script()],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
                      "REPO": REPO, "API": f"https://api.github.com/repos/{REPO}", "RUN_URL": "https://github.com/run/1",
                      "RESULTS": "https://results/v1", "REPLY": str(Path(tmp, "reply.json")),
@@ -440,8 +441,8 @@ class StatusMapping(unittest.TestCase):
             curl = bin_dir / "curl"
             curl.write_text(FAKE_CURL)
             curl.chmod(0o755)
-            done = subprocess.run(
-                ["bash", "-e", "-c", script], capture_output=True, text=True, timeout=60,
+            done = busy_host.run(
+                ["bash", "-e", "-c", script], capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
                      "API": f"https://api.github.com/repos/{REPO}", "RUN_URL": "https://github.com/run/1",
                      "DOWN": "HTTP 530", "FAST": fast, "MAC": mac, "POSTS": str(Path(tmp, "posts")),
@@ -563,10 +564,10 @@ class StatusMapping(unittest.TestCase):
         # Probes see a 404 (the service up), then every read is a 503 or a 530: handed off after BAD_BOUND.
         for bad in ("503", "530", "000", "403"):
             with self.subTest(code=bad):
-                started = time.monotonic()
-                code, posts, reads = self.run_step(None, virtual_time=True, CODES=bad, BAD_BOUND="3", READ_GAP="1",
-                                                   FALLBACK="true", WAIT_SECONDS="2400")
-                self.assertLess(time.monotonic() - started, 20)
+                with busy_host.StallWatch() as watch:
+                    code, posts, reads = self.run_step(None, virtual_time=True, CODES=bad, BAD_BOUND="3", READ_GAP="1",
+                                                       FALLBACK="true", WAIT_SECONDS="2400")
+                self.assertLess(watch.running(), 20)
                 self.assertEqual(code, 0)
                 self.assertEqual(self.output.strip(), f"handoff=HTTP {bad} for 2 s")
                 self.assertEqual(self.waits, ["1", "1"])
@@ -637,9 +638,9 @@ class FastCheckLinuxRoute(unittest.TestCase):
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             output = Path(tmp, "output")
-            done = subprocess.run(
+            done = busy_host.run(
                 ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step["run"]],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "REF": SHA, "REPO": REPO,
                      "GATEWAY": gateway, "RESULTS": "https://results/v1", "GITHUB_OUTPUT": str(output),
                      "HOME": tmp, "RUNNER_NAME": "r", "REPLY": str(Path(tmp, "reply.json")),
@@ -786,8 +787,8 @@ class ResultsServiceDown(unittest.TestCase):
     def bash(self, script: str, **env: str) -> tuple[int, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp, "output")
-            done = subprocess.run(
-                ["bash", "-e", "-c", script], capture_output=True, text=True, timeout=120,
+            done = busy_host.run(
+                ["bash", "-e", "-c", script], capture_output=True, text=True, hang_guard=120,
                 env={"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output), "GH_TOKEN": "t",
                      "SHA": SHA, "REPO": REPO, "API": f"{self.server.url}/repos/{REPO}",
                      "RUN_URL": "https://github.com/run/1", "RESULTS": f"{self.server.url}/v1", **env})
@@ -801,9 +802,9 @@ class ResultsServiceDown(unittest.TestCase):
         return self.bash(script, DOWN=down, FAST=fast, MAC=mac)
 
     def test_a_pull_request_with_a_fallback_gets_the_fallbacks_verdict(self):
-        started = time.monotonic()
-        code, _, output = self.compile_status(FALLBACK="true", PR="40600")
-        self.assertLess(time.monotonic() - started, 15)  # two probes 1 s apart, not 40 minutes
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.compile_status(FALLBACK="true", PR="40600")
+        self.assertLess(watch.running(), 15)  # two probes 1 s apart, not 40 minutes
         self.assertEqual(code, 0)
         self.assertEqual(output.strip(), "handoff=HTTP 530")
         self.assertEqual(len(self.server.reads), 2)
@@ -858,17 +859,17 @@ class ResultsServiceDown(unittest.TestCase):
         """A service that takes the connection and never answers: the read gets --max-time of what is left of the
         bound, not a 30-minute long poll, and the step hands off when it expires."""
         self.server.stall, self.server.probe_code = True, 404
-        started = time.monotonic()
-        code, _, output = self.compile_status(FALLBACK="true", BAD_BOUND="4")
-        self.assertLess(time.monotonic() - started, 15)
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.compile_status(FALLBACK="true", BAD_BOUND="4")
+        self.assertLess(watch.running(), 15)
         self.assertEqual(code, 0)
         self.assertRegex(output.strip(), r"^handoff=HTTP 000 for [3-9] s$")
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "pending"])
         step = next(step for step in workflow_job("release-compile-fast")["steps"] if step.get("id") == "compile")
         self.server.reads.clear()
-        started = time.monotonic()
-        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4", SUPERSEDED_GATE="0")
-        self.assertLess(time.monotonic() - started, 15)
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4", SUPERSEDED_GATE="0")
+        self.assertLess(watch.running(), 15)
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
     def test_the_fast_checks_route_hands_the_push_to_the_mac(self):
@@ -1297,9 +1298,9 @@ class RetryAfterBound(unittest.TestCase):
         self.url = f"http://127.0.0.1:{server.server_address[1]}/x"
 
     def took(self, *argv: str) -> float:
-        started = time.monotonic()
-        subprocess.run([*argv, self.url], capture_output=True, timeout=60)
-        return time.monotonic() - started
+        with busy_host.StallWatch() as watch:
+            busy_host.run([*argv, self.url], capture_output=True, hang_guard=60)
+        return watch.running()
 
     def curl(self, *flags: str) -> list[str]:
         return ["curl", "-sS", "-o", "/dev/null", *flags]

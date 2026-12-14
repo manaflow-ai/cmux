@@ -455,8 +455,8 @@ class TestPinAndInstallerUniversalSupplement(unittest.TestCase):
             c2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
 
             key = subprocess.check_output(
-                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True
-            ).strip()
+                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True,
+            stdin=subprocess.DEVNULL, timeout=300).strip()
 
             store = tmp / "store"
             arm_sha, x64_sha = "1" * 64, "2" * 64
@@ -532,8 +532,7 @@ if write_out:
                 env=env,
                 capture_output=True,
                 text=True,
-                check=True,
-            )
+                check=True, stdin=subprocess.DEVNULL, timeout=300)
             out = dict(line.split("=", 1) for line in hit.stdout.splitlines() if "=" in line)
             self.assertEqual(out["commit"], c1)
             self.assertEqual(out["source_commit"], c2)
@@ -619,8 +618,7 @@ sys.stdout.write("200")
                 ["bash", str(scripts_dir / "await-tree-client.sh"), key, commit],
                 env=env,
                 capture_output=True,
-                text=True,
-            )
+                text=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertNotEqual(arm_only.returncode, 0, arm_only.stdout + arm_only.stderr)
 
             (store / commit / "manifest-universal.json").write_text(
@@ -640,8 +638,7 @@ sys.stdout.write("200")
                 env=env,
                 capture_output=True,
                 text=True,
-                check=True,
-            )
+                check=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertEqual(univ.stdout.strip(), commit)
 
 

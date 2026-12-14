@@ -102,7 +102,8 @@ def wait_for(path: Path, seconds: float = 60):
 
 
 def probe(lock: Path) -> int:
-    return subprocess.run([sys.executable, str(LOCK_TOOL), "probe", str(lock)]).returncode
+    return subprocess.run([sys.executable, str(LOCK_TOOL), "probe", str(lock)],
+                          stdin=subprocess.DEVNULL, timeout=300).returncode
 
 
 def wait_free(lock: Path, seconds: float = 30) -> int:
@@ -169,7 +170,7 @@ class HostRootTests(unittest.TestCase):
         env.update(overrides)
         proc = subprocess.Popen(["/bin/bash", str(ws / "scripts/cmux-next/compile-dev-release.sh"),
                                  str(job / "app.zip")], cwd=ws, env=env, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         self.pids.append(proc.pid)
         return proc, job
 
@@ -382,7 +383,8 @@ class LockTests(unittest.TestCase):
     def hold(self, extra: str = "exec sleep 120"):
         """A shell that takes the lock the way compile-dev-release.sh does, then runs EXTRA."""
         proc = subprocess.Popen(["/bin/bash", "-c", f'exec 9>>"$0"; "$1" "$2" acquire "$0" --fd 9; echo $?; {extra}',
-                                 str(self.lock), sys.executable, str(LOCK_TOOL)], stdout=subprocess.PIPE, text=True)
+                                 str(self.lock), sys.executable, str(LOCK_TOOL)], stdout=subprocess.PIPE, text=True,
+                                 stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close()))
         return proc, int(proc.stdout.readline())
 
@@ -414,7 +416,8 @@ class LockTests(unittest.TestCase):
         self.lock.touch()
         other = Path(self.temp.name) / "other"
         result = subprocess.run(["/bin/bash", "-c", 'exec 9>>"$0"; "$1" "$2" acquire "$3" --fd 9',
-                                 str(other), sys.executable, str(LOCK_TOOL), str(self.lock)])
+                                 str(other), sys.executable, str(LOCK_TOOL), str(self.lock)],
+                                 stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(result.returncode, 2)
 
 

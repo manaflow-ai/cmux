@@ -49,7 +49,8 @@ class DsymGather(unittest.TestCase):
         (self.root / "dist" / "acpmux").write_text("bin\n")
 
     def run_gather(self):
-        subprocess.run(["bash", "-c", f"set -euo pipefail\nt={TRIPLE}\n{gather_loop()}"], cwd=self.tui, check=True)
+        subprocess.run(["bash", "-c", f"set -euo pipefail\nt={TRIPLE}\n{gather_loop()}"], cwd=self.tui, check=True,
+                       stdin=subprocess.DEVNULL, timeout=300)
 
     def test_the_gathered_dsym_is_a_real_bundle(self):
         self.run_gather()

@@ -125,7 +125,7 @@ except FileNotFoundError:
         return script_dst, bin_dir, homes_log, peak_log
 
     def test_parses_under_bash(self):
-        subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+        subprocess.run(["bash", "-n", str(SCRIPT)], check=True, stdin=subprocess.DEVNULL, timeout=300)
 
     def test_parallel_multi_scene_shoot_isolates_homes_and_merges_receipt(self):
         with tempfile.TemporaryDirectory() as d:
@@ -136,8 +136,7 @@ except FileNotFoundError:
             proc = subprocess.run(
                 ["bash", str(script), "--scene", "tabs,sidebar,home-a,home-b", "--appearance", "light,dark",
                  "--out", str(out_dir), "--jobs", "4"],
-                env=env, capture_output=True, text=True, check=True,
-            )
+                env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
             peaks = [int(x) for x in peak_log.read_text(encoding="utf-8").splitlines() if x.strip()]
             self.assertGreaterEqual(max(peaks), 2, f"expected concurrent scene workers, peaks={peaks}")
             receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
@@ -160,8 +159,7 @@ except FileNotFoundError:
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
             proc = subprocess.run(
                 ["bash", str(script), "--gallery", "--appearance", "light,dark", "--out", str(out_dir), "--jobs", "4"],
-                env=env, capture_output=True, text=True, check=True,
-            )
+                env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
             peaks = [int(x) for x in peak_log.read_text(encoding="utf-8").splitlines() if x.strip()]
             self.assertGreaterEqual(max(peaks), 2, f"expected concurrent gallery shards, peaks={peaks}")
             pngs = sorted(p.name for p in out_dir.glob("*.png"))

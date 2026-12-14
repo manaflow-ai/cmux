@@ -353,7 +353,7 @@ class CargoAffectedTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "ci" / "cargo_affected.py"), "--root", str(self.root),
              "--metadata", str(meta), *args],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
     def test_cli_prints_cargo_args(self) -> None:
         out = self.run_cli("--changed", "cmux-tui/crates/testkit/src/lib.rs")

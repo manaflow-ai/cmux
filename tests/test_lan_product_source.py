@@ -38,6 +38,8 @@ if mode == "hardlinked":  # keeps a second name for the file it hands over
     open(dest, "wb").write(payload); os.link(dest, dest + ".kept"); sys.exit(0)
 if mode == "claims-hit-without-file":
     sys.exit(0)
+if mode.startswith("{"):
+    print(json.dumps({"verb": "product", "sha256": sha, **json.loads(mode)}))
 if mode == "slow":
     time.sleep(30)
 sys.exit(3)
@@ -192,6 +194,23 @@ class LanProductSourceTests(unittest.TestCase):
                 self.assertFalse(result["hit"], result)
                 self.assertFalse(self.destination.exists())
                 self.assertEqual(list(self.destination.parent.iterdir()) if self.destination.parent.exists() else [], [])
+
+    def test_miss_keeps_only_known_reasons_for_the_requested_object(self):
+        for record, detail in (
+            ({"reason": "no mesh config"}, "no mesh config"),
+            ({"reason": "no peer has it", "peers": 2}, "no offer from configured peers (count=2)"),
+            ({"reason": "no peer has it", "peers": True}, None),
+            ({"reason": "no mesh config", "sha256": "0" * 64}, None),
+            ({"reason": "unexpected%0A::warning::injected"}, None),
+            ({"reason": "no peer has it", "peers": "untrusted"}, None),
+        ):
+            with self.subTest(record=record):
+                self.mode(json.dumps(record))
+                result = self.fetch()
+                self.assertFalse(result["hit"])
+                self.assertEqual(result["lan_status"], "miss")
+                self.assertEqual(result.get("miss_detail"), detail)
+                self.assertFalse(self.destination.exists())
 
     def test_a_slow_helper_is_cut_off(self):
         self.mode("slow")

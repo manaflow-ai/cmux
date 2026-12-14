@@ -33,8 +33,7 @@ class WarmTargetNamespaces(unittest.TestCase):
             env=env,
             check=True,
             capture_output=True,
-            text=True,
-        )
+            text=True, stdin=subprocess.DEVNULL, timeout=300)
         return Path(result.stdout.strip())
 
     def test_concurrent_namespaces_get_distinct_incremental_targets(self) -> None:
@@ -77,8 +76,7 @@ class WarmTargetNamespaces(unittest.TestCase):
                 env=env,
                 check=True,
                 capture_output=True,
-                text=True,
-            )
+                text=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertEqual(result.stdout.strip(), "hit")
 
 

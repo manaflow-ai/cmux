@@ -444,8 +444,9 @@ class SignOnlyDownload(unittest.TestCase):
         # take fell back to compiling with every byte received. The bound must cover that link with room to spare.
         size, rate = 722_307_782, 1.2e6
         self.assertGreater(pb.download_bound(size), size / rate + 60)
-        # and stays well under a cold compile (about 30 min), so a stalled link still falls back in time
-        self.assertLess(pb.download_bound(size), 20 * 60)
+        # Run 48725806355 lowered the floor to 0.5 MiB/s. Pin the exact budget
+        # for this archive, including the minute of slack (about 24 minutes).
+        self.assertEqual(pb.download_bound(size), 60 + size / (512 * 1024))
 
     def test_archive_size_reads_the_service_first_and_survives_failed_reads(self):
         name = pb.artifact_name(RUN)
@@ -802,11 +803,6 @@ class HandoffContract(unittest.TestCase):
                 "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps(manifest).encode()).decode(),
                 "NIGHTLY_PREBUILD_RELAY": "off",
             }
-            fake_cache = types.SimpleNamespace(
-                Identity=lambda **values: types.SimpleNamespace(**values),
-                configured_existing_store=lambda: None,
-                materialize_nightly=lambda *args: False,
-            )
             with patch.dict(os.environ, env):
                 fake_peer = types.SimpleNamespace(
                     LAN_FETCH_HELPER=Path("/Library/Application Support/glaeda/bin/glaeda-lan-fetch"),
@@ -814,24 +810,25 @@ class HandoffContract(unittest.TestCase):
                 )
                 out = io.StringIO()
                 with (
-                    patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}),
+                    patch.dict(sys.modules, {"peer_product_source": fake_peer}),
                     contextlib.redirect_stdout(out),
                 ):
                     self.assertIsNone(pb.stage_direct_archive(root / "downloads", RUN))
                 self.assertIn("direct LAN handoff skipped", out.getvalue())
                 self.assertIn("glaeda-lan-fetch", out.getvalue())
 
+                miss = {"hit": False, "lan_status": "miss", "lan_seconds": 0.4, "miss_detail": "no mesh config"}
                 fake_peer_miss = types.SimpleNamespace(
                     lan_helper=lambda: Path("/root/glaeda-lan-fetch"),
-                    lan_fetch_exact=lambda *_args: {"hit": False, "lan_status": "miss", "lan_seconds": 0.4},
+                    lan_fetch_exact=lambda *_args: miss,
                 )
                 out = io.StringIO()
                 with (
-                    patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer_miss}),
+                    patch.dict(sys.modules, {"peer_product_source": fake_peer_miss}),
                     contextlib.redirect_stdout(out),
                 ):
                     self.assertIsNone(pb.stage_direct_archive(root / "downloads", RUN))
-                self.assertIn("direct LAN handoff miss (miss in 0.4 s)", out.getvalue())
+                self.assertIn("direct LAN handoff miss (miss in 0.4 s, no mesh config)", out.getvalue())
 
     def test_receiver_does_not_seed_without_exact_producer_digest(self):
         with tempfile.TemporaryDirectory() as tmp:

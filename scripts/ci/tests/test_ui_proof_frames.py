@@ -69,6 +69,39 @@ class FrameProofTest(unittest.TestCase):
                 self.assertEqual(state, "failure")
                 self.assertIn(reason, description)
 
+    def flow_record(self, pairs, home=(230, 20)):
+        """A look whose flow ran: after/ is the launch screen it started from (HOME's shades, the same before and
+        after), and flow/before-NAME.png, flow/after-NAME.png are the flow's own screens (PAIRS: name -> shades)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for stage in ("before", "after"):
+                (out / stage).mkdir()
+                for theme, shade in zip(("light", "dark"), home):
+                    (out / stage / f"{theme}.png").write_bytes(png(shade))
+            (out / "flow").mkdir()
+            for name, (before, after) in pairs.items():
+                (out / "flow" / f"before-{name}.png").write_bytes(png(before))
+                (out / "flow" / f"after-{name}.png").write_bytes(png(after))
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "flow": {"name": "chat-snapshot", "steps_source": "look-flows/chat-snapshot.json"}}))
+            return u.build_record(out, repo="o/r", pr=74932, head="2" * 40)
+
+    def test_a_flow_is_judged_by_its_own_pairs(self):
+        # cmux#74932 (2026-12-14): the chat-snapshot flow drove the change's screen, but the verdict diffed only
+        # after/ (Chief Home, where the flow starts) and failed "before/after dark.png unchanged".
+        record = self.flow_record({"chat-live": (90, 90), "snapshot-copy": (90, 160)})
+        self.assertEqual(record["verdict"], "pass", u.summary(record))
+        caps = {c["name"]: c["verdict"] for c in record["captures"]}
+        self.assertEqual(caps.get("flow/after-snapshot-copy.png"), "changed")
+        self.assertEqual(caps.get("flow/after-chat-live.png"), "same")
+        self.assertEqual(u.verdict("web", "", {"web-flows": record}, [])[0], "success")
+
+    def test_a_flow_whose_pairs_are_all_unchanged_fails(self):
+        record = self.flow_record({"chat-live": (90, 90), "snapshot-copy": (95, 95)}, home=(230, 20))
+        self.refused(record, "look flow: every before/after flow shot unchanged")
+        self.assertNotIn("before/after light.png unchanged", u.summary(record))
+
     def test_different_frames_pass(self):
         record = self.record()
         self.assertEqual(record["verdict"], "pass")

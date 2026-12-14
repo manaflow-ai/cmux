@@ -149,6 +149,15 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+# The webview checks (no secret, no credential) take cmux-linux-nightly, the label only the NIGHTLY's own jobs name
+# (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL, served first on every owned Linux host). On
+# cmux-need-secret-nightly a runner minted for them is handed the label's oldest queued job, and cmux-tui artifacts'
+# feat-cmux-next tree runs queue one "mark the commits whose tree is ready" there per push: 2026-12-14 07:41Z the
+# webview checks and the client resolver waited 9.8-9.9 min behind mark jobs queued 10-18 min, and the checks before
+# the signer 6.5 min. Over the last 10 nightly-next runs those three jobs waited a mean 2.5-2.9 min (max 9.9) there,
+# while 64 jobs on cmux-linux-nightly that day (nightly-pr-build's coalesce, route, helpers) waited a mean 0.5 (max 2.8).
+OWN_LABEL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}"
+OWN_LABEL_JOBS = ("check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign")
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
                    "check-nightly-webviews", "early-nightly-webviews",
                    # The signer's webview checks, off the signer (no secret).
@@ -380,9 +389,11 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
+                # OWN_LABEL_JOBS may take either route while this copy and nightly.yml's move land apart.
+                routes = [[expected], [OWN_LABEL_RUNS_ON]] if name in OWN_LABEL_JOBS else [[expected]]
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
                 allowed = CMUX_LINUX_READ_SECRETS.get(name, set())
-                if workflow_jobs.runs_on_cells(job) != [expected] or not credential_names(job) <= allowed:
+                if workflow_jobs.runs_on_cells(job) not in routes or not credential_names(job) <= allowed:
                     failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.

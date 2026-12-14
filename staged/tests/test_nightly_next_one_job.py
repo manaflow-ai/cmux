@@ -241,11 +241,12 @@ echo provenance > "$2.ref"
                        HOME=str(runner_home), **keys)
             env.pop("CMUX_NEXT_MOBILE_HOST_CACHE", None)
             env.pop("CMUX_NEXT_SCREEN_HELPER_CACHE", None)
-            subprocess.run(["bash", str(wrapper)], cwd=root, env=env, check=True, capture_output=True)
+            subprocess.run(["bash", str(wrapper)], cwd=root, env=env, check=True, capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=300)
             for helper in ("mobile-host", "screen-sharing-helper"):
                 log = subprocess.check_output([sys.executable, "scripts/ci/background_build.py", "join",
                                                "--state", str(state), helper, "--timeout", "5"],
-                                              cwd=root, text=True)
+                                              cwd=root, text=True, stdin=subprocess.DEVNULL, timeout=300)
                 if helper == "mobile-host":
                     host_log = log
             output = runner / "cmux-next-mobile-host/cmux-mobile-host"

@@ -95,6 +95,38 @@ nightly build phase: xcodebuild (status 0) took 6 s (at 10 s)
         }}}
         result = self.timing.simulate(g, hist, 1, ["target"])
         self.assertEqual(result["wall_p50_s"], 25)
+        result = self.timing.simulate(g, hist, 1, ["target"], lag_scale={"target": 0.5})
+        self.assertEqual(result["wall_p50_s"], 15)
+
+    def test_lag_experiment_preserves_parallel_join_and_execution(self):
+        def node(name, needs=()):
+            return {"name": name, "needs": list(needs), "on_failure": False, "class": "linux", "steps": []}
+
+        g = {"resolve": node("resolve"), "webviews": node("webviews"),
+             "publish": node("publish", ("resolve", "webviews"))}
+        hist = {"build_runs": 1, "needs": {key: j["needs"] for key, j in g.items()},
+                "jobs": {key: {"ran": 1, "fail": 0, "run": [60], "steps": {}} for key in g},
+                "scenarios": [{"jobs": {"resolve": [900, 60, True, [], {}],
+                                        "webviews": [840, 60, True, [], {}],
+                                        "publish": [20, 40, True, [], {}]}}]}
+        baseline = self.timing.simulate(g, hist, 1, ["publish"])
+        self.assertEqual(baseline["wall_p50_s"], 1020)
+        only_resolve = self.timing.simulate(g, hist, 1, ["publish"], lag_scale={"resolve": 0})
+        self.assertEqual(only_resolve["wall_p50_s"], 960)
+        self.assertEqual(only_resolve["critical_path"], ["publish", "webviews"])
+        both = self.timing.simulate(g, hist, 1, ["publish"], lag_scale={"resolve": 0, "webviews": 0})
+        self.assertEqual(both["wall_p50_s"], 120)
+        self.assertEqual(both["reach_ok"], baseline["reach_ok"])
+        self.assertEqual(both["lag_scale"], {"resolve": 0, "webviews": 0})
+        self.assertEqual(self.timing.simulate(g, hist, 1, ["publish"]), baseline)
+        with self.assertRaisesRegex(ValueError, "unknown workflow job"):
+            self.timing.simulate(g, hist, 1, ["publish"], lag_scale={"typo": 0})
+        with self.assertRaisesRegex(ValueError, "invalid lag scale"):
+            self.timing.simulate(g, hist, 1, ["publish"], lag_scale={"resolve": -1})
+        hist["scenarios"][0]["jobs"]["publish"][2] = False
+        failed = self.timing.simulate(g, hist, 1, ["publish"], lag_scale={"resolve": 0, "webviews": 0})
+        self.assertEqual(failed["reach_ok"], 0)
+        self.assertIsNone(failed["wall_p50_s"])
 
 
 if __name__ == "__main__":
