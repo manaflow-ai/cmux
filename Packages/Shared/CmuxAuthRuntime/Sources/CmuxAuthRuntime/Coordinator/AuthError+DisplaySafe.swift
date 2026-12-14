@@ -47,6 +47,9 @@ extension AuthError {
                 "SCHEMA_ERROR",
                 "USER_EMAIL_ALREADY_EXISTS",
                 "VERIFICATION_CODE_ERROR",
+                // Stack distinguishes these code-lifecycle failures. Keep
+                // them display-safe so the sign-in surface can give recovery
+                // guidance instead of collapsing them into a generic error.
                 "VERIFICATION_CODE_NOT_FOUND",
                 "VERIFICATION_CODE_EXPIRED",
                 "VERIFICATION_CODE_ALREADY_USED",
