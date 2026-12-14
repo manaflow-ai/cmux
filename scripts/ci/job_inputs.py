@@ -19,7 +19,7 @@ is declared by the first of these that names it:
 
 All but `always` are narrow; `always` is the whole tree. A job none of them names is undeclared.
 
-    job_inputs.py report [--json]   every job with its source and narrow/whole, and the totals
+    job_inputs.py report [--json] [--explain]\n                                    every job with its source and narrow/whole, and the totals; --explain adds\n                                    direct declared needs and the existing always-run reason and suggested inputs
     job_inputs.py check             exit 1 when a job is undeclared (for agents and the report; no CI job runs it:
                                     cmux AGENTS.md, Lawrence: never add CI gates)
     job_inputs.py fix               add each undeclared job to the always file, with the paths its steps read
@@ -251,7 +251,17 @@ def classify(root: Path, wf: str, workflow: dict, job_id: str, maps: dict) -> st
     return None
 
 
-def survey(root: Path) -> list[dict]:
+def declared_needs(job: dict) -> list[str]:
+    """Direct workflow dependencies, including jobs excluded from this survey by event."""
+    needs = job.get("needs", [])
+    if isinstance(needs, str):
+        return [needs]
+    if isinstance(needs, list):
+        return [name for name in needs if isinstance(name, str)]
+    return []
+
+
+def survey(root: Path, explain: bool = False) -> list[dict]:
     maps = {"fast": load_json(root, FAST_CHECK), "affected": load_json(root, AFFECTED),
             "router": load_json(root, PR_ROUTER), "always": load_json(root, ALWAYS)}
     rows = []
@@ -260,8 +270,17 @@ def survey(root: Path) -> list[dict]:
             if isinstance(job, dict) and not runs_on_pull_requests(job, taking_events(workflow)):
                 continue
             source = classify(root, wf, workflow, job_id, maps)
-            rows.append({"workflow": wf, "job": job_id, "source": source,
-                         "scope": None if source is None else "whole" if source == "always" else "narrow"})
+            row = {"workflow": wf, "job": job_id, "source": source,
+                   "scope": None if source is None else "whole" if source == "always" else "narrow"}
+            if explain:
+                row["needs"] = declared_needs(job if isinstance(job, dict) else {})
+                if source == "always":
+                    entry = maps["always"]["jobs"][wf][job_id] or {}
+                    row["always_reason"] = entry.get("why")
+                    for key in ("suggested_inputs", "suggested_inputs_more"):
+                        if key in entry:
+                            row[key] = entry[key]
+            rows.append(row)
     return rows
 
 
@@ -272,14 +291,22 @@ def totals(rows: list[dict]) -> dict:
             "narrow": sum(r["scope"] == "narrow" for r in rows), "whole": sum(r["scope"] == "whole" for r in rows)}
 
 
-def report(root: Path, as_json: bool) -> int:
-    rows = survey(root)
+def report(root: Path, as_json: bool, explain: bool = False) -> int:
+    rows = survey(root, explain=explain)
     summary = totals(rows)
     if as_json:
         print(json.dumps({"jobs": rows, "totals": summary}, indent=2))
         return 0
     for r in rows:
         print(f"{r['workflow']}  {r['job']}  {r['source'] or 'UNDECLARED'}  {r['scope'] or '-'}")
+        if explain:
+            print("  needs: " + (", ".join(r["needs"]) or "-"))
+            if "always_reason" in r:
+                print("  always: " + (r["always_reason"] or "reason missing"))
+                if r.get("suggested_inputs"):
+                    print("  suggested inputs: " + ", ".join(r["suggested_inputs"]))
+                if r.get("suggested_inputs_more"):
+                    print(f"  additional suggested inputs: {r['suggested_inputs_more']}")
     print(f"\n{summary['jobs']} jobs: {summary['narrow']} narrow, {summary['whole']} whole tree, "
           f"{summary['by_source']['undeclared']} undeclared")
     for source, count in summary["by_source"].items():
@@ -345,12 +372,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     rep = sub.add_parser("report")
     rep.add_argument("--json", action="store_true")
+    rep.add_argument("--explain", action="store_true",
+                     help="include declared dependencies and always-run input suggestions")
     sub.add_parser("check")
     sub.add_parser("fix")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.command == "report":
-        return report(root, args.json)
+        return report(root, args.json, args.explain)
     if args.command == "check":
         return check(root)
     return fix(root)
