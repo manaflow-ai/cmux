@@ -78,13 +78,13 @@ class PublicationOracleInterleavings(unittest.TestCase):
     def test_unlocked_publishers_race_in_workflow_replay(self):
         import sim
 
-        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        workflow = {"jobs": {"nightly-next-one-publish": {"runs-on": "cmux-linux"}}}
         scenario = {"name": "unlocked-publishers", "commits": ["a" * 40, "b" * 40],
                     "runs": [
                         {"id": "first", "event": "push", "sha": "a" * 40, "at": 0},
                         {"id": "second", "event": "push", "sha": "b" * 40, "at": 1}],
-                    "jobs": {"nightly-next-one": {"result": "success", "duration": 3,
-                                                   "outputs": {"feed_written": "true"}}}}
+                    "jobs": {"nightly-next-one-publish": {"result": "success", "duration": 3,
+                                                           "outputs": {"feed_written": "true"}}}}
         replay = sim.Sim(workflow, scenario, HERE.parents[1])
         replay.simulate()
         report = replay.report()
