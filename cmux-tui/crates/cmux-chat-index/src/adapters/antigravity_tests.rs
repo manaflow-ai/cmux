@@ -244,9 +244,12 @@ fn malformed_old_summary_does_not_block_listing_or_wal_refresh() {
     let wal = root.path().join("conversation_summaries.db-wal");
     conn.execute("UPDATE conversation_summaries SET title = 'Updated recent chat' WHERE conversation_id = 'recent-0000'", []).unwrap();
     index.paths_changed(std::slice::from_ref(&wal));
-    let refreshed =
-        index.chats().iter().find(|chat| chat.entry.session_id == "recent-0000").unwrap();
-    assert_eq!(refreshed.entry.title.as_deref(), Some("Updated recent chat"));
+    let refreshed_title = index
+        .chats()
+        .iter()
+        .find(|chat| chat.entry.session_id == "recent-0000")
+        .and_then(|chat| chat.entry.title.as_deref());
+    assert_eq!(refreshed_title, Some("Updated recent chat"));
     let before = index.chats().to_vec();
     conn.execute("UPDATE conversation_summaries SET last_modified_time = '2026-11-01 10:00:00Z' WHERE conversation_id = 'old'", []).unwrap();
     assert!(read_store(root.path()).is_err(), "a selected malformed row must still fail the scan");
