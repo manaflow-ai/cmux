@@ -5,35 +5,48 @@ import CmuxRemoteLayerWire
 /// helper's controls in cmux's window, and their actions go back to the helper (``RemoteLayerMessage/AccessibilityAction``).
 @MainActor
 final class RemoteLayerAccessibilityMirror {
+    /// The most nodes mirrored; the rest of a larger tree is cut. The SDK sends at most 2,000 (PROTOCOL.md, "Limits"),
+    /// but a helper built without it may send any number, and each update runs on cmux's main thread: past this,
+    /// VoiceOver reads the first 5,000 and an update stays a few milliseconds, never a stall that grows with the tree.
+    static let maxNodes = 5_000
+
     private var nodes: [RemoteLayerMessage.AccessibilityNode] = []
     private var elements: [Int: RemoteLayerAccessibilityElement] = [:]
+    /// Each parent id's children, in the helper's order (`-1`: the top level). Built once per update, so an update and
+    /// a read of the children take time in proportion to the tree, not to its square.
+    private var childIDs: [Int: [Int]] = [:]
     var count: Int { nodes.count }
 
     /// The helper's tree changed (or the helper is gone: `[]`).
     func update(_ nodes: [RemoteLayerMessage.AccessibilityNode], in pane: RemoteLayerPaneView) {
+        let nodes = nodes.count > Self.maxNodes ? Array(nodes.prefix(Self.maxNodes)) : nodes
         guard nodes != self.nodes else { return }
         self.nodes = nodes
         var elements: [Int: RemoteLayerAccessibilityElement] = [:]
+        var childIDs: [Int: [Int]] = [:]
+        elements.reserveCapacity(nodes.count)
         for node in nodes {
             let element = self.elements[node.id] ?? RemoteLayerAccessibilityElement()
             element.node = node
             element.pane = pane
             elements[node.id] = element
+            childIDs[node.parent, default: []].append(node.id)
         }
         for node in nodes {
             let parent: Any = node.parent >= 0 ? (elements[node.parent] as Any? ?? pane) : pane
             elements[node.id]?.setAccessibilityParent(parent)
-            elements[node.id]?.childElements = nodes.filter { $0.parent == node.id }.compactMap { elements[$0.id] }
+            elements[node.id]?.childElements = (childIDs[node.id] ?? []).compactMap { elements[$0] }
         }
         self.elements = elements
+        self.childIDs = childIDs
         NSAccessibility.post(element: pane, notification: .layoutChanged)
     }
 
     /// The top-level elements (the helper's content view's children: its own node is the pane).
     func children(of pane: RemoteLayerPaneView) -> [Any] {
-        let top = nodes.filter { $0.parent == -1 }.map(\.id)
+        let top = childIDs[-1] ?? []
         // The helper's content view is node 0: its children stand for the pane's.
-        let ids = top.count == 1 ? nodes.filter { $0.parent == top[0] }.map(\.id) : top
+        let ids = top.count == 1 ? (childIDs[top[0]] ?? []) : top
         return ids.compactMap { elements[$0] }
     }
 

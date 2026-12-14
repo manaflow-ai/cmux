@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import os
 import Testing
 @testable import CmuxRemoteLayerWire
 
@@ -258,4 +259,161 @@ struct RemoteLayerChannelTests {
         host.channel.close()
         #expect(host.channel.peerPID == nil)
     }
+
+    /// A peer writing far faster than its messages are handled (a stalled main thread, or a flood) waits on its own
+    /// writes: at most `maxInFlight` messages are read ahead of handling, every message arrives in order, a slice of
+    /// `deliverySlice` at a time, and the close comes once, last.
+    @Test("a flood waits on its own writes: at most maxInFlight read ahead, delivered in order and in slices")
+    func floodWaits() async throws {
+        let (a, b) = try makeSocketPair()
+        let total = 20_000
+        let flood = Flood(channelFD: b)
+        let written = WriteCount()
+        let writer = Thread {
+            for seq in 0..<total {
+                writeAll(a, RemoteLayerFraming.encode(.ack(.init(seq: UInt64(seq)))))
+                written.add()
+            }
+            Darwin.close(a)
+        }
+        writer.start()
+        // Handling is stalled on the first message: reading stops at maxInFlight, and the writer waits.
+        try await waitUntil("maxInFlight messages in flight") { flood.channel.messagesInFlight == RemoteLayerChannel.maxInFlight }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(flood.channel.messagesInFlight == RemoteLayerChannel.maxInFlight)
+        #expect(written.value < total, "the writer never waited: all \(total) messages written while nothing was handled")
+        flood.gate.signal()
+        try await waitUntil("the close", seconds: 30) { !flood.record.closes.isEmpty }
+        let record = flood.record
+        #expect(record.seqs == Array(0..<total))
+        #expect(record.closes == [.endOfStream])
+        #expect(record.largestInFlight <= RemoteLayerChannel.maxInFlight)
+        // A turn queued while the second message is handled runs before the slice after it: the queue is never handed
+        // the whole burst at once.
+        let turn = try #require(record.turnAfter)
+        #expect(turn <= RemoteLayerChannel.deliverySlice + 1, "\(turn) messages handled before a turn queued at the second")
+    }
+
+    /// A bad line read while handling is behind closes the channel only after every message before it is delivered.
+    @Test("behind on handling, the messages before a bad line still arrive, then protocolError")
+    func floodThenGarbage() async throws {
+        let (a, b) = try makeSocketPair()
+        let total = RemoteLayerChannel.maxInFlight * 4
+        let flood = Flood(channelFD: b)
+        let writer = Thread {
+            var stream = Data()
+            for seq in 0..<total { stream.append(RemoteLayerFraming.encode(.ack(.init(seq: UInt64(seq))))) }
+            stream.append(Data("this is not json\n".utf8))
+            writeAll(a, stream)
+            Darwin.close(a)
+        }
+        writer.start()
+        try await waitUntil("maxInFlight messages in flight") { flood.channel.messagesInFlight == RemoteLayerChannel.maxInFlight }
+        flood.gate.signal()
+        try await waitUntil("the close", seconds: 30) { !flood.record.closes.isEmpty }
+        let record = flood.record
+        #expect(record.seqs == Array(0..<total))
+        #expect(record.closes.count == 1)
+        guard case .protocolError(let detail) = record.closes.first else {
+            Issue.record("expected protocolError, got \(record.closes)")
+            return
+        }
+        #expect(detail.contains("this is not json"))
+    }
+
+    /// Closing while reading waits for handling resumes the read source before cancelling it: the descriptor closes
+    /// (the peer's writes fail), the messages already on their way arrive, then `closedHere` once.
+    @Test("closing while reading waits releases the descriptor; messages in flight arrive, then the close")
+    func closeWhileWaiting() async throws {
+        let (a, b) = try makeSocketPair()
+        let flood = Flood(channelFD: b)
+        let writerDone = WriteCount()
+        let writer = Thread {
+            var on: Int32 = 1
+            _ = setsockopt(a, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            // Far more than the socket's buffers hold: this write waits until the channel's end closes, then fails.
+            var stream = Data()
+            for seq in 0..<50_000 { stream.append(RemoteLayerFraming.encode(.ack(.init(seq: UInt64(seq))))) }
+            writeAll(a, stream)
+            writerDone.add()
+        }
+        writer.start()
+        try await waitUntil("maxInFlight messages in flight") { flood.channel.messagesInFlight == RemoteLayerChannel.maxInFlight }
+        flood.channel.close()
+        try await waitUntil("the writer to fail on the closed descriptor") { writerDone.value == 1 }
+        Darwin.close(a)
+        flood.gate.signal()
+        try await waitUntil("the close") { !flood.record.closes.isEmpty }
+        let record = flood.record
+        #expect(record.closes == [.closedHere])
+        #expect(record.seqs == Array(0..<RemoteLayerChannel.maxInFlight))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(flood.record.closes.count == 1)
+    }
+}
+
+/// Polls `condition` every 10 ms until it holds, or throws ``TimedOut`` after `seconds`.
+func waitUntil(_ what: String, seconds: Double = 10, _ condition: () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !condition() {
+        guard Date() < deadline else { throw TimedOut(what: what) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+}
+
+/// A channel on a private serial queue (standing in for the main queue) whose handling stalls on the first message
+/// until `gate` is signalled; it records what arrives and how many messages were in flight at each.
+final class Flood: Sendable {
+    struct Record: Sendable {
+        var seqs: [Int] = []
+        var closes: [RemoteLayerChannel.CloseReason] = []
+        var largestInFlight = 0
+        /// Messages handled when a turn of the queue, queued while the second message was handled, ran.
+        var turnAfter: Int?
+    }
+
+    let gate: DispatchSemaphore
+    let channel: RemoteLayerChannel
+    private let state: OSAllocatedUnfairLock<Record>
+    var record: Record { state.withLock { $0 } }
+
+    init(channelFD fd: Int32) {
+        let queue = DispatchQueue(label: "test.flood")
+        let state = OSAllocatedUnfairLock(initialState: Record())
+        let gate = DispatchSemaphore(value: 0)
+        let held = HeldChannel()
+        self.gate = gate
+        self.state = state
+        channel = RemoteLayerChannel(fd: fd, queue: queue, label: "test.flood.io", onMessage: { message in
+            guard case .ack(let ack) = message else { return }
+            let inFlight = held.channel?.messagesInFlight ?? 0
+            state.withLock {
+                $0.seqs.append(Int(ack.seq))
+                $0.largestInFlight = max($0.largestInFlight, inFlight)
+            }
+            if ack.seq == 0 { gate.wait() }
+            if ack.seq == 1 {
+                queue.async { state.withLock { $0.turnAfter = $0.seqs.count } }
+            }
+        }, onClose: { reason in
+            state.withLock { $0.closes.append(reason) }
+        })
+        held.channel = channel
+    }
+}
+
+/// The channel, for its own callbacks to read (weak: the channel holds them).
+final class HeldChannel: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<Void>(initialState: ())
+    private weak var _channel: RemoteLayerChannel?
+    var channel: RemoteLayerChannel? {
+        get { lock.withLock { _ in _channel } }
+        set { lock.withLock { _ in _channel = newValue } }
+    }
+}
+
+final class WriteCount: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    var value: Int { count.withLock { $0 } }
+    func add() { count.withLock { $0 += 1 } }
 }

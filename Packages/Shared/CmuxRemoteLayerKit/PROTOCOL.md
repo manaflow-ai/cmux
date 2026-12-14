@@ -375,6 +375,11 @@ any of them add itself.
   socket checks it like any other process.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
   peer has stopped reading, and the connection closes. cmux then ends the helper.
+- Each side reads at most 256 messages ahead of handling them (`RemoteLayerChannel.maxInFlight`). While cmux's main
+  thread is that far behind (it is stalled, or a helper floods it), cmux stops reading the helper's socket until it is
+  down to 128, so the helper's writes wait: first in the socket's buffer, then in the SDK's queue above. A helper that
+  writes without the SDK and blocks on its writes blocks there. cmux handles the messages it read in slices of 64 per
+  turn of its main thread, so input and drawing go on during a burst. The SDK reads cmux the same way.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.
 - When a pane closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
   is killed with SIGKILL. Force Quit sends SIGKILL at once.
@@ -503,6 +508,7 @@ Development builds of cmux carry it inside the app and open it with `remoteLayer
 | --- | --- |
 | One message line | 8 MiB |
 | Unread messages queued for a peer | 4 MiB, then the connection closes |
+| Messages read ahead of handling them | 256, then reading waits until 128 |
 | Unacknowledged input before "not responding" | 3 seconds |
 | Longest a helper's resize fence holds cmux's frame | Until the vsync that frame makes, less an eighth of a frame (at least 2 ms); cmux's backstop for a helper that ignores that: 100 ms (50 ms from its deadline), then fences stop until the helper catches up |
 | Time a started helper has to exit after `quit` | 2 seconds, then SIGKILL |
@@ -510,6 +516,7 @@ Development builds of cmux carry it inside the app and open it with `remoteLayer
 | Custom cursor image | A PNG of 256 x 256 points and 512 x 512 pixels (256 points at 2x), 2 MiB, else the arrow |
 | Snapshot picture | A PNG of the pane's size in pixels (its size in points at its screen's scale), 3 MiB, else none |
 | Accessibility tree (SDK) | 2,000 nodes |
+| Accessibility tree cmux mirrors | 5,000 nodes; the rest of a larger tree is cut |
 | Panes per listening helper (SDK) | One at a time |
 | Listen socket path | Must fit `sockaddr_un.sun_path` (103 bytes) |
 
