@@ -36,8 +36,8 @@ use crate::observe::{Look, diff, ids, outline};
 /// first: with the app's accessibility watch listening, and without one.
 const RECHECK_LISTENING: Duration = Duration::from_millis(500);
 const RECHECK_POLL: Duration = Duration::from_millis(150);
-/// After a signal wakes a `wait_for`, at most this long for a burst of
-/// signals to end (no new one within [`QUIET_MS`]) before it reads.
+/// Adaptive visual settling coalesces signals for at most this long,
+/// within the caller's wait slice.
 const BURST_MAX: Duration = Duration::from_millis(250);
 /// A `wait_for`'s timeout when it names none.
 pub const WAIT_FOR_DEFAULT: Duration = Duration::from_secs(10);
@@ -389,6 +389,16 @@ impl Plan {
                             .into(),
                     );
                 }
+                // Validate payloads before any earlier step can change the document.
+                match name {
+                    "set_value" => {
+                        required_string_arg(action, "value")?;
+                    }
+                    "type_text" => {
+                        required_string_arg(action, "text")?;
+                    }
+                    _ => {}
+                }
                 let mut args = action.clone();
                 if let Some(step) = args.as_object_mut() {
                     for key in ["action", "require", "target"] {
@@ -677,7 +687,7 @@ impl Engine {
                 self.settle_mode(&step)
             };
             pixel.before_settle(self);
-            let settled = self.attach_state(
+            let settled = self.attach_state_with_image(
                 ctx,
                 window_id,
                 app,
@@ -685,6 +695,7 @@ impl Engine {
                 mode,
                 name == "type_text",
                 watch.as_deref(),
+                false,
             );
             pixel.after_settle(self);
             let state = done.body.as_object_mut().and_then(|b| b.remove("state"));
@@ -717,8 +728,7 @@ impl Engine {
                 }
                 Some(changes)
             });
-            let responsive = settled.and_then(|_| self.desktop.responsive(window_id));
-            self.attach_outcome(&mut done, settled, signals, outside, responsive);
+            self.attach_outcome(&mut done, settled, signals, outside, Some(window_id));
             if let Some(body) = done.body.as_object_mut() {
                 body.remove("state");
             }
@@ -903,7 +913,9 @@ impl Engine {
                 );
                 return Err(ToolOutput::error("wait_timeout", message));
             }
-            if self.wait_change(watch.as_deref(), seen, recheck.min(timeout - elapsed)) {
+            // A signal is a hint to test the predicate now. Waiting for the
+            // app to go quiet can delay a condition that already holds.
+            if self.wait_for_change(watch.as_deref(), seen, recheck.min(timeout - elapsed)) {
                 woken += 1;
             }
         };
@@ -928,9 +940,22 @@ impl Engine {
         ))
     }
 
-    /// Waits up to `slice` for the app to signal a change past `seen`; after
-    /// one, lets the burst end (at most [`BURST_MAX`]). Without a watch that
-    /// can block, the rest of `slice` passes. True when a signal woke it.
+    /// Waits for the next signal or the polling deadline. Explicit predicates
+    /// can use the first wake; notifications alone never establish success.
+    fn wait_for_change(&self, watch: Option<&dyn Watch>, seen: u32, slice: Duration) -> bool {
+        let t0 = (self.clock)();
+        let woke = watch.is_some_and(|w| w.wait_for_signal(seen, slice));
+        if !woke {
+            let spent = (self.clock)().saturating_sub(t0);
+            if spent < slice {
+                (self.sleep)(slice - spent);
+            }
+        }
+        woke
+    }
+
+    /// Adaptive visual settling lets a burst end, but the initial wake and
+    /// its quiet interval share the caller's budget.
     pub(super) fn wait_change(
         &self,
         watch: Option<&dyn Watch>,
@@ -938,17 +963,19 @@ impl Engine {
         slice: Duration,
     ) -> bool {
         let t0 = (self.clock)();
-        let woke = watch.is_some_and(|w| w.wait_for_signal(seen, slice));
+        let woke = self.wait_for_change(watch, seen, slice);
         if let (true, Some(w)) = (woke, watch) {
+            let budget = slice.min(BURST_MAX);
             let quiet = Duration::from_millis(QUIET_MS);
-            let mut total = w.signals().total();
-            while (self.clock)().saturating_sub(t0) < BURST_MAX && w.wait_for_signal(total, quiet) {
-                total = w.signals().total();
-            }
-        } else {
-            let spent = (self.clock)().saturating_sub(t0);
-            if spent < slice {
-                (self.sleep)(slice - spent);
+            loop {
+                let signals = w.signals();
+                let remaining = budget.saturating_sub((self.clock)().saturating_sub(t0));
+                let until_quiet =
+                    quiet.saturating_sub(Duration::from_millis(signals.since_last_ms.unwrap_or(0)));
+                let delay = remaining.min(until_quiet);
+                if delay.is_zero() || !w.wait_for_signal(signals.total(), delay) {
+                    break;
+                }
             }
         }
         woke

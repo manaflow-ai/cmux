@@ -384,6 +384,11 @@ impl ComputerUseHost {
         let deadline = Instant::now() + wait;
         let mut phase = lock(&self.inner.phase);
         loop {
+            // Turning Computer Use off wakes these waiters through stop().
+            // Its initial policy snapshot is no longer authoritative.
+            if !self.inner.wanted() {
+                return json!({"state": "off", "reason": "Computer Use is off (Settings > Computer Use)"});
+            }
             match &*phase {
                 Phase::Ready { socket, secret, pid } => {
                     return json!({"state": "ready", "socket": socket, "secret": secret, "pid": pid});

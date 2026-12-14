@@ -335,8 +335,9 @@ class TaskEnv:
                     web_app = penv.web_app_kind(step["fixture"])
                     if web_app:
                         opts["port"] = _free_port()
+                        self.vars[f"{step['name']}_url"] = f"http://127.0.0.1:{opts['port']}/"
                     self.procs.append(penv.start_fixture(step["fixture"], state, self.work, **opts))
-                    if web_app:  # the page's first post writes the state file: its ready signal
+                    if web_app:  # the fixture state and browser window are the ready signals
                         _wait_port(opts["port"])
                         h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work)
                         self.apps.append(h)
