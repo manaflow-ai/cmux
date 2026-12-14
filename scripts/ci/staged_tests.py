@@ -171,15 +171,25 @@ def merge_file(current: bytes, base: bytes, staged: bytes) -> bytes | None:
 
 def rebased_match(staged_root: Path, rel: str, data: bytes, tree: Path, base: str) -> Path | None:
     """The staged copy of REL whose clean 3-way merge onto BASE's REL equals DATA, made against an ancestor of BASE."""
+    return _rebased_match(staged_copies(staged_root).get(rel, {}), rel, data, tree, base)
+
+
+def _rebased_match(copies: dict[Path, str], rel: str, data: bytes, tree: Path, base: str) -> Path | None:
     current = git_reader(tree, base)(rel)
     if current is None:
         return None
-    for staged in staged_copies(staged_root).get(rel, {}):
+    for staged, digest in copies.items():
         recorded = staged_base(staged)
         if recorded is None or git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is None:
             continue
         old = git_reader(tree, recorded)(rel)
-        if old is not None and merge_file(current, old, staged.read_bytes()) == data:
+        if old is None or staged.is_symlink():
+            continue
+        try:
+            staged_bytes = staged.read_bytes()
+        except OSError:
+            continue
+        if sha256(staged_bytes) == digest and merge_file(current, old, staged_bytes) == data:
             return staged
     return None
 
@@ -189,12 +199,12 @@ def kept(staged_root: Path, read, tree: Path | None = None, base: str | None = N
     TREE (a git worktree) and BASE (a trusted commit there, the land's base), also those equal to a staged copy
     rebased onto BASE (rebased_match)."""
     out = []
-    for rel, digests in staged_files(staged_root).items():
+    for rel, copies in staged_copies(staged_root).items():
         data = read(rel)
         if data is None:
             continue
-        if sha256(data) in digests or (tree is not None and base is not None
-                                       and rebased_match(staged_root, rel, data, tree, base) is not None):
+        if sha256(data) in copies.values() or (tree is not None and base is not None
+                                              and _rebased_match(copies, rel, data, tree, base) is not None):
             out.append(rel)
     return out
 

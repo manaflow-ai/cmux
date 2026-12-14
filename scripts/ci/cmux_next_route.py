@@ -887,19 +887,41 @@ def owning_target(graph: dict, path: str) -> str | None:
 
 def priority_suites(root: Path, graph: dict, changed: list[str]) -> set[str]:
     """Find test suites whose Swift source or test file changed in this diff."""
-    test_dirs = [root / target["path"] for target in graph["targets"].values()
-                 if target["kind"] == "test" and target.get("path")]
-    names: set[str] = set()
+    candidates: set[str] = set()
     for path in changed:
         if not path.startswith(PACKAGE) or not path.endswith(".swift"):
             continue
         stem = Path(path).stem
         candidate = stem if stem.endswith("Tests") else stem + "Tests"
-        if candidate in ISOLATED_PRIORITY_SUITES:
-            continue
-        if any((directory / f"{candidate}.swift").is_file() or
-               any(directory.rglob(f"{candidate}.swift")) for directory in test_dirs):
-            names.add(candidate)
+        if candidate not in ISOLATED_PRIORITY_SUITES:
+            candidates.add(candidate)
+    if not candidates:
+        return set()
+
+    test_dirs = [root / target["path"] for target in graph["targets"].values()
+                 if target["kind"] == "test" and target.get("path")]
+    # Preserve the short-circuit for one suite and the original glob semantics
+    # for unusual filenames. Ordinary multi-suite diffs need one walk per target,
+    # not another recursive search for every changed source or test filename.
+    if len(candidates) == 1 or any(re.search(r"[\[\]*?]", name) for name in candidates):
+        return {candidate for candidate in candidates
+                if any((directory / f"{candidate}.swift").is_file() or
+                       any(directory.rglob(f"{candidate}.swift")) for directory in test_dirs)}
+
+    remaining = {f"{candidate}.swift": candidate for candidate in candidates}
+    names: set[str] = set()
+    for directory in test_dirs:
+        # Keep the direct check's filesystem case behavior on macOS.
+        for filename in tuple(remaining):
+            if (directory / filename).is_file():
+                names.add(remaining.pop(filename))
+        if not remaining:
+            break
+        for path in directory.rglob("*.swift"):
+            if path.name in remaining:
+                names.add(remaining.pop(path.name))
+                if not remaining:
+                    return names
     return names
 
 

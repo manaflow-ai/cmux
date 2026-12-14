@@ -139,12 +139,45 @@ def require_discovery_filters(output: str, requested: list[str]) -> None:
             raise ValueError(f"no discovered test matches {requested_filter!r}")
 
 
+def require_priority_discovery(output: str, priority_filter: str, skip_filter: str) -> list[str]:
+    """Require every selected suite to exist, accounting for the isolated-suite skip."""
+    discovery_filters(output)
+    names = r"([A-Za-z_][A-Za-z_0-9]*(?:\|[A-Za-z_][A-Za-z_0-9]*)*)"
+    match = (re.fullmatch(r"\[\./\]\(" + names + r"\)\[\./\]", priority_filter)
+             or re.fullmatch(r"\.\*\(" + names + r"\)\\\.", priority_filter))
+    if not match:
+        raise ValueError("unrecognized changed-suite filter")
+    identifiers = [line.strip() for line in output.splitlines() if line.strip()]
+    selected = re.compile(priority_filter)
+    excluded = re.compile(skip_filter) if skip_filter else None
+    rows = []
+    active = 0
+    for name in dict.fromkeys(match[1].split("|")):
+        boundary = re.compile(r"[./]" + re.escape(name) + r"[./]")
+        found = [identifier for identifier in identifiers if boundary.search(identifier)]
+        if not found:
+            raise ValueError(f"no discovered test matches suite {name!r}")
+        eligible = [identifier for identifier in found if not excluded or not excluded.search(identifier)]
+        if not eligible:
+            rows.append(f"{name}: deferred (isolated suite)")
+            continue
+        if any(not selected.search(identifier) for identifier in eligible):
+            raise ValueError(f"changed-suite filter does not select every eligible test in {name!r}")
+        active += len(eligible)
+        rows.append(f"{name}: {len(eligible)} discovered eligible test(s)")
+    if not active:
+        raise ValueError("no eligible changed-suite tests after isolated-suite exclusions")
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--log", type=Path)
     source.add_argument("--list-filters", type=Path)
     parser.add_argument("--require-filter", action="append", default=[])
+    parser.add_argument("--require-priority-filter", help="with --list-filters: require every selected suite")
+    parser.add_argument("--exclude-priority-filter", default="", help="the execution lane's isolated-suite skip")
     parser.add_argument("--require-executed", action="store_true",
                         help="with --log: require at least one completed, non-skipped test")
     parser.add_argument("--skip-report", type=Path,
@@ -164,8 +197,12 @@ def main() -> int:
                 print(execution_count(output))
         else:
             output = args.list_filters.read_text(encoding="utf-8")
-            require_discovery_filters(output, args.require_filter)
-            print("\n".join(discovery_filters(output)))
+            if args.require_priority_filter is not None:
+                print("\n".join(require_priority_discovery(
+                    output, args.require_priority_filter, args.exclude_priority_filter)))
+            else:
+                require_discovery_filters(output, args.require_filter)
+                print("\n".join(discovery_filters(output)))
     except (OSError, ValueError) as error:
         print(f"Swift test execution guard: {error}", file=sys.stderr)
         return 1

@@ -113,13 +113,20 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
       # audit, the main-thread-heavy suites) are left out of the shared run here; the tip suite runs them.
       step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
       own="CloudBringBackTests|CommitBoundaryAppKitTests${CMUX_NEXT_MAIN_THREAD_HEAVY:+|$CMUX_NEXT_MAIN_THREAD_HEAVY}"
+      priority_inventory="$work/swift-priority-discovery.txt"
       priority_log="$work/swift-priority-suites.log"
-      if CMUX_SWIFT_STEP_LOG="$priority_log" CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
-        step "Run the changed Swift suites" "$pkg" 40 \
-        ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel \
-        --filter "$SWIFT_PRIORITY_FILTER" --skip "$own"; then
-        step "Verify changed Swift test execution" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
-          --log "$priority_log" --require-executed || true
+      if step "Discover compiled Swift tests" "$pkg" 5 \
+        bash -c 'swift test list --skip-build > "$1"' bash "$priority_inventory" &&
+        step "Verify selected Swift suites exist" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
+          --list-filters "$priority_inventory" --require-priority-filter="$SWIFT_PRIORITY_FILTER" \
+          --exclude-priority-filter="$own"; then
+        if CMUX_SWIFT_STEP_LOG="$priority_log" CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+          step "Run the changed Swift suites" "$pkg" 40 \
+          ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel \
+          --filter "$SWIFT_PRIORITY_FILTER" --skip "$own"; then
+          step "Verify changed Swift test execution" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
+            --log "$priority_log" --require-executed || true
+        fi
       fi
     else  # the broad pass and the fixed regression passes, as the job runs them
     step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
