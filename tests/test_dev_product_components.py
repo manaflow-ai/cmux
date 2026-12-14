@@ -105,6 +105,21 @@ class DevProductComponentsTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Chromium Embedded Framework.framework", result.stderr)
 
+    def test_verify_requires_the_screen_sharing_binary_inside_the_helper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = make_app(Path(tmp))
+            binary = app / "Contents/Library/cmux DEV Helper.app/Contents/MacOS/cmux-screen-sharing"
+            binary.rename(app / "misplaced")
+            state = Path(tmp) / "state"
+            state.mkdir()
+            result = run("verify", str(app), str(state))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cmux-screen-sharing", result.stderr)
+            (state / "screen-sharing-helper.failed").touch()
+            result = run("verify", str(app), str(state))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("decoupled", result.stderr)
+
     def test_a_failed_iphone_host_build_is_decoupled_only_when_recorded(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = make_app(Path(tmp), skip=("Contents/Resources/bin/cmux-mobile-host",))

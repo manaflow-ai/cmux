@@ -165,6 +165,8 @@ cmd_bundle() {
 
 cmd_verify() {
   local app="${1:?usage: verify APP [STATE_DIR]}" state="${2:-}" part name pattern missing=0 matches
+  # Expand the helper glob without splitting " Helper.app" into a separate word.
+  local IFS=
   while IFS= read -r part; do
     [[ -e "$app/$part" ]] || { echo "error: the DEV app lacks $part (NIGHTLY ships it)" >&2; missing=1; }
   done < <(required_parts)
