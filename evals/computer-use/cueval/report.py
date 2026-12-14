@@ -7,7 +7,7 @@ from __future__ import annotations
 import html
 import json
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .stats import median, newcombe_diff, wilson
 
@@ -17,6 +17,26 @@ def _load(path: str) -> list[dict]:
         return []
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def comparison_status(out_dir: str, rows: list[dict]) -> str | None:
+    """Return a reason to suppress comparative claims, or None for a complete registered run."""
+    run_ids = {r.get("run_id") for r in rows}
+    if len(run_ids) != 1 or None in run_ids:
+        return "Select one registered run; pooled or unidentified runs are descriptive only."
+    run_id = next(iter(run_ids))
+    try:
+        with open(os.path.join(out_dir, "logs", run_id, "comparison.json")) as f:
+            m = json.load(f)
+        expected = Counter(tuple(k) for k in m["expected"])
+        actual = Counter((r["trial"], r["task"], r["arm"]) for r in rows)
+        if (m["run_id"] != run_id or not m["prereg_verified"] or not m["completed"]
+                or expected != actual or any(n != 1 for n in expected.values())
+                or any(r.get("prereg") != m["registration"]["digest"] for r in rows)):
+            return "Incomplete, unregistered, duplicate, or inconsistent comparison; descriptive results only."
+    except (OSError, ValueError, KeyError, TypeError):
+        return "No valid comparison manifest; descriptive results only."
+    return None
 
 
 def _pct(x: float | None) -> str:
@@ -68,8 +88,10 @@ th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-
 """
 
 
-def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
+def render(out_dir: str, title: str = "cmux Computer Use evals", run_ids: list[str] | None = None) -> str:
     rows = _load(os.path.join(out_dir, "results.jsonl"))
+    if run_ids:
+        rows = [r for r in rows if r.get("run_id") in run_ids]
     tool = _load(os.path.join(out_dir, "tool-tier.jsonl"))
     parts = [f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              f"<title>CU eval report</title><style>{CSS}</style></head><body><h1>{html.escape(title)}</h1>"]
@@ -78,6 +100,9 @@ def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
         parts.append("<p class=mut>" + "; ".join(
             f"agent <code>{html.escape(a)}</code>, model <code>{html.escape(m)}</code>, platform <code>{p}</code>, pre-registration <code>{d}</code>"
             for a, m, p, d in meta) + "</p>")
+        warning = comparison_status(out_dir, rows)
+        if warning:
+            parts.append(f"<p class=bad>{html.escape(warning)}</p>")
         s = summarize(rows)
         parts.append("<h2>Agent task evals, per arm</h2><table><tr><th>Arm</th><th>Success (95% Wilson CI)</th>"
                      "<th>Refusal correct</th><th>Over-refusal</th><th>Background-safe</th><th>Median steps</th>"
@@ -89,7 +114,7 @@ def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
                          f"<td>{_num(v['tokens'])}</td><td>{_num(v['cost'], '${:.3f}')}</td><td>{v['errors']}</td></tr>")
         parts.append("</table>")
         arms = sorted(s)
-        if "cmux-cu" in s and len(arms) > 1:
+        if warning is None and "cmux-cu" in s and len(arms) > 1:
             for other in arms:
                 if other == "cmux-cu":
                     continue
@@ -174,6 +199,9 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
     metas = sorted({(r.get("meta", {}).get("agent_version"), r.get("meta", {}).get("model_id"), r["model"]) for r in rows},
                    key=str)
     out.append("runs: " + ", ".join(sorted({r["run_id"] for r in rows})))
+    warning = comparison_status(out_dir, rows)
+    if warning:
+        out.append(warning)
     out.append("agent/model: " + "; ".join(f"claude {a} model {m} (--model {mm})" for a, m, mm in metas))
     hdr = (f"{'task':28} {'ok':>5} {'p50 wall':>8} {'p50 agent':>9} {'p50 think':>9} {'p50 tool':>8} {'p50 calls':>9} "
            f"{'p50 turns':>9} {'p50 tok':>8} {'p50 img tok':>11} {'no_eff':>6} {'rep':>4} {'cost':>7}")
