@@ -29,9 +29,18 @@ public nonisolated struct SignInButtonMetrics: Equatable, Sendable, Decodable {
     ///   - cornerRadius: The fill's corner, already scaled: `Metrics.buttonCornerRadius` in the app.
     ///   - scale: The interface scale, `Metrics.scale` in the app; 1 in tests.
     public init(density: DensityTokens, cornerRadius: CGFloat, scale: CGFloat = 1) {
-        struct Ask: Encodable { var density: DensityTokens, cornerRadius, scale: CGFloat }
-        self = DesignCore.value("tokens.chrome_sign_in_button", Ask(density: density, cornerRadius: cornerRadius, scale: scale),
-                                else: SignInButtonMetrics(height: 24, paddingX: 10, cornerRadius: cornerRadius, textSize: 12)) // radius-allow: the caller's Metrics.buttonCornerRadius, passed through
+        self.init(density: density, cornerRadius: cornerRadius, scale: scale, cache: nil)
+    }
+
+    init(density: DensityTokens, cornerRadius: CGFloat, scale: CGFloat = 1, cache: DesignCore.Cache?) {
+        struct Ask: Encodable, Hashable, Sendable { var density: DensityTokens, cornerRadius, scale: CGFloat }
+        let request = Ask(density: density, cornerRadius: cornerRadius, scale: scale)
+        let fallback = SignInButtonMetrics(height: 24, paddingX: 10, cornerRadius: cornerRadius, textSize: 12) // radius-allow: the caller's Metrics.buttonCornerRadius, passed through
+        if let cache {
+            self = cache.value("tokens.chrome_sign_in_button", request, else: fallback)
+        } else {
+            self = DesignCore.value("tokens.chrome_sign_in_button", request, else: fallback)
+        }
     }
 
     /// Makes metrics from exact values.
