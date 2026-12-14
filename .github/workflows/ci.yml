@@ -596,7 +596,7 @@ jobs:
                 tests/test_ci_change_areas.py)
                   ci_router_changed=true
                   ;;
-                scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py)
+                scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py)
                   ci_router_changed=true
                   ghosttykit_guard_only=false
                   ;;
@@ -642,7 +642,7 @@ jobs:
               : > "$product_files"
               while IFS= read -r path; do
                 case "$path" in
-                  .github/workflows/ci.yml|.github/workflows/ci-guards.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
+                  .github/workflows/ci.yml|.github/workflows/ci-guards.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
                     ;;
                   *)
                     printf '%s\n' "$path" >> "$product_files"
@@ -706,13 +706,30 @@ jobs:
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
               fi
-              # The router imports its scripts/ci siblings (ci_process_tree's
-              # bounded process runs). A base without one keeps the router
-              # that does not import it.
+              # The router imports its scripts/ci siblings at top level
+              # (ci_process_tree, ci_source_refs, ci_package_closure, and
+              # whatever the base adds next). Copy each sibling module the
+              # copied files import, walking their imports too, so a split of
+              # the router never leaves the trusted copy failing on import.
+              # A name with no scripts/ci file (stdlib) is skipped.
               if [ "$trusted_ok" = true ]; then
-                git show "$trusted_base:scripts/ci/ci_process_tree.py" \
-                  > "$trusted_root/scripts/ci/ci_process_tree.py" 2>/dev/null \
-                  || rm -f "$trusted_root/scripts/ci/ci_process_tree.py"
+                trusted_pending=(detect_ci_change_areas select_package_tests)
+                trusted_seen=" detect_ci_change_areas select_package_tests "
+                while [ "${#trusted_pending[@]}" -gt 0 ]; do
+                  trusted_module="${trusted_pending[0]}"
+                  trusted_pending=(${trusted_pending[@]+"${trusted_pending[@]:1}"})
+                  for trusted_sibling in $(sed -nE 's/^(from|import)[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+                    "$trusted_root/scripts/ci/$trusted_module.py" | sort -u); do
+                    case "$trusted_seen" in *" $trusted_sibling "*) continue ;; esac
+                    trusted_seen="$trusted_seen$trusted_sibling "
+                    if git show "$trusted_base:scripts/ci/$trusted_sibling.py" \
+                      > "$trusted_root/scripts/ci/$trusted_sibling.py" 2>/dev/null; then
+                      trusted_pending+=("$trusted_sibling")
+                    else
+                      rm -f "$trusted_root/scripts/ci/$trusted_sibling.py"
+                    fi
+                  done
+                done
               fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2
@@ -1119,7 +1136,7 @@ jobs:
                   full_guard_matrix=true
                   other_full_guard_matrix=true
                   ;;
-                .github/workflows/ci.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
+                .github/workflows/ci.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
                   routing_policy_changed=true
                   ;;
                 .github/workflows/ci-macos.yml)
@@ -1296,7 +1313,7 @@ jobs:
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: admitted-read-token-mint
         if: ${{ ((steps.inputs.outputs.fingerprint != '' && steps.suite.outputs.full_suite == 'false' && steps.unchanged_inputs.outputs.compile_admitted != 'true' && steps.next-route.outputs.macos != 'false') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.admitted-read-token-pool.outputs.token == '' }}
         continue-on-error: true

@@ -23,7 +23,7 @@
 //!    awake, so a platform without the wake-source side keeps the machine up as before.
 //!
 //! The guest-to-platform seam is [`PlatformWaits`]: the daemon's [`Parked`] reports through the
-//! activity line, and tests use a fake. CI waits (`gh run watch`, `glaeda-gh wait`) become the
+//! activity line, and tests use a fake. CI waits (`gh run watch`, `cmux-gh wait`) become the
 //! next [`Wake`] kind.
 
 use serde_json::{Value, json};

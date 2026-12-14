@@ -43,6 +43,39 @@ struct WebDevOverrideTests {
         #expect(header.server == nil)
     }
 
+    /// The shared `~/.config/cmux-next/web-dev.json` is every installed build's: any lane's dev server
+    /// wrote it, and every installed app on that Mac loaded that lane's code (2026-12-10). There a
+    /// server is followed only by the apps its `apps` names; the overlay is not keyed.
+    @Test func theSharedFilesServerIsFollowedOnlyByTheAppsItNames() throws {
+        let token = "0123456789abcdef0123456789abcdef01234567"
+        let unkeyed = Data(#"{"server": "http://127.0.0.1:4200/", "token": "\#(token)", "overlay": "~/web-overlay"}"#.utf8)
+        let shared = WebDevOverride.parse(unkeyed, home: home, sharedFor: "com.cmuxterm.app.nightly")
+        #expect(shared.server == nil)
+        #expect(shared.overlay?.path == "/Users/someone/web-overlay")
+        // A DEV build's or a side copy's own file keeps following an unkeyed server.
+        #expect(WebDevOverride.parse(unkeyed, home: home).server?.token == token)
+
+        let keyed = Data(#"{"server": "http://127.0.0.1:4200/", "token": "\#(token)", "apps": ["com.cmuxterm.app.nightly"]}"#.utf8)
+        #expect(WebDevOverride.parse(keyed, home: home, sharedFor: "com.cmuxterm.app.nightly").server?.token == token)
+        #expect(WebDevOverride.parse(keyed, home: home, sharedFor: "com.cmuxterm.app.next").server == nil)
+        let none = Data(#"{"server": "http://127.0.0.1:4200/", "token": "\#(token)", "apps": []}"#.utf8)
+        #expect(WebDevOverride.parse(none, home: home, sharedFor: "com.cmuxterm.app.nightly").server == nil)
+    }
+
+    @Test func onlyTheConfigFolderEveryInstalledBuildReadsIsShared() throws {
+        #expect(WebDevOverride.isSharedFile(home.appending(path: ".config/cmux-next/web-dev.json"), home: home))
+        #expect(!WebDevOverride.isSharedFile(
+            home.appending(path: "Library/Application Support/cmux-next/builds/dev-x/config/web-dev.json"), home: home))
+
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appending(path: ".config/cmux-next", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let file = config.appending(path: WebDevOverride.fileName)
+        try Data(#"{"server": "http://127.0.0.1:4200/", "token": "0123456789abcdef0123456789abcdef01234567"}"#.utf8).write(to: file)
+        #expect(WebDevOverride.read(file: file, home: dir, bundleID: "com.cmuxterm.app.nightly").server == nil)
+    }
+
     @Test func dropsAnythingButALoopbackServerAndAnAbsoluteOverlay() {
         let remote = WebDevOverride.parse(Data(#"{"server": "http://10.0.0.2:4181/", "overlay": "relative/dir"}"#.utf8), home: home)
         #expect(remote == WebDevOverride())
