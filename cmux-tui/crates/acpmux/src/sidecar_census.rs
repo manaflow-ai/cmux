@@ -1170,7 +1170,7 @@ fn own_helper(helper: &str, harness_programs: &[String]) -> bool {
 
 /// Whether two programs are of one release, told by the installs themselves: each in a `bin`
 /// whose install's `<stem>-package.json` (`package_install`) is one file. The Codex yield floor
-/// (leo-workspace `codex_yield_floor.py`) runs Codex from `~/.cache/codex-yield-floor/<version>/`
+/// (a code-mode relay set up beside a Codex release) runs Codex from `~/.cache/codex-yield-floor/<version>/`
 /// with that manifest a link to the cask's, and relays code mode to the cask's own
 /// `codex-code-mode-host`.
 fn same_release(a: &Path, b: &Path, stem: &str) -> bool {
@@ -1186,7 +1186,7 @@ fn same_release(a: &Path, b: &Path, stem: &str) -> bool {
 /// then the args it passes on (`node .../codex_yield_floor_grpc.cjs 30000
 /// <cask>/bin/codex-code-mode-host --listen grpc+stdio://`). The helper and those args, so its
 /// child running exactly them is the helper too. Before, the relay was other work, so since the
-/// yield floor (leo-workspace#6424) no idle Codex chat paused: 34 done chats on one Mac were each
+/// yield floor no idle Codex chat paused: 34 done chats on one Mac were each
 /// refused `not_idle (process)`.
 #[cfg(unix)]
 fn helper_relay(
