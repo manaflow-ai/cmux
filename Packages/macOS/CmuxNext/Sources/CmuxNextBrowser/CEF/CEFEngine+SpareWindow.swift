@@ -47,6 +47,12 @@ extension CEFEngine {
         CEFRuntime.shared.spareWindow.drop(runtime: .shared)
     }
 
+    /// Releases the web spare window and page when a CEF tab is hibernated, even if another web page remains live.
+    /// A later CEF page registration or `webPageLikely()` signal rewarms it when useful.
+    public func releaseSpareForHibernation() {
+        CEFRuntime.shared.spareWindow.webPageHibernated(runtime: .shared)
+    }
+
     /// Runs when no spare Chromium window or page is ready (a pane or a new tab took it, or a tab's own
     /// window came up first), so the caller can make one at an idle moment (`prepareSpareWindow`). Nil: none.
     public var onSpareWindowNeeded: (@MainActor () -> Void)? {
