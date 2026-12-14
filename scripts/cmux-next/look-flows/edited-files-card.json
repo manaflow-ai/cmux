@@ -1,0 +1,34 @@
+{
+  "name": "edited-files-card",
+  "why": "A change to the edited-files card and its containing fold: a completed edit turn opens the card, so the collapsed pill and its contained diff are shown in the before and after proof.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/conversation/EditedFilesCard.css",
+    "webviews/src/agent-session/acpmux/conversation/conversation.css",
+    "webviews/test/agent-pane-edited-side.test.ts"
+  ],
+  "steps": [
+    {
+      "chat": {
+        "prompt": "surfaces-tour",
+        "expect": "PROPOSAL.md",
+        "harness": "claude",
+        "timeout": 120,
+        "show": true
+      },
+      "name": "A chat turn with edited files"
+    },
+    {
+      "wait": 2.0,
+      "name": "Let the edited-files card settle"
+    },
+    {
+      "shot": "edited-files-card"
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the chat"
+    }
+  ]
+}
