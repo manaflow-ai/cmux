@@ -191,15 +191,22 @@ def mac_window_ids(app_id: str) -> set[str]:
 
 
 def mac_new_windows(handle: dict, timeout: float = 5.0) -> list[dict]:
-    """The windows of the handle's app that were not there before it was opened."""
+    """The handle's new windows, using one budget for probes and polling sleeps."""
     deadline = time.monotonic() + timeout
     while True:
-        data = cu_call("list_windows", {"app_id": handle["app_id"]}) or {}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        data = cu_call("list_windows", {"app_id": handle["app_id"]},
+                       timeout=min(20.0, remaining)) or {}
         new = [w for w in data.get("windows", []) if w.get("app_id") == handle["app_id"]
                and str(w.get("window_id")) not in handle["windows_before"]]
-        if new or time.monotonic() > deadline:
+        if new:
             return new
-        time.sleep(0.25)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        time.sleep(min(0.25, remaining))
 
 
 # macOS processes that put up system alerts over every app (CFUserNotification prompts, Gatekeeper's

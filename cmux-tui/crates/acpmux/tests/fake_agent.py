@@ -298,6 +298,29 @@ FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.
 # `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
 # live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
 FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+# FAKE_STABLE_IDS=<seed>: a prompt's cmux message ids (msg_..., drawn at random by the daemon for each send) are
+# named by their order in the session, fixed for the seed, before anything reads or echoes the prompt. A look
+# (scripts/cmux-next/hot-verify.py fake_chat_state) runs its flow before and after the change in, and cmux#74932's
+# shots differed in the echoed ids alone (2026-12-14).
+STABLE_IDS = os.environ.get("FAKE_STABLE_IDS")
+stable_names: dict[str, dict[str, str]] = {}
+
+
+def stable_ids(sid, text):
+    """TEXT with each cmux message id renamed by its first appearance in session SID (FAKE_STABLE_IDS)."""
+    if not STABLE_IDS:
+        return text
+    import re
+
+    names = stable_names.setdefault(str(sid), {})
+
+    def rename(match):
+        found = match.group(0)
+        if found not in names:
+            names[found] = "msg_" + hashlib.sha256(f"{STABLE_IDS}:{len(names)}".encode()).hexdigest()[:32]
+        return names[found]
+
+    return re.sub(r"\bmsg_[0-9A-Za-z]{8,}\b", rename, text)
 
 
 def call_usage(sid, call):
@@ -857,7 +880,7 @@ def handle_prompt(rid, params):
     if os.environ.get("FAKE_RESET_CANCEL_ON_PROMPT") == "1":
         cancelled.discard(sid)
     blocks = params.get("prompt", [])
-    text = prompt_text(params)
+    text = stable_ids(sid, prompt_text(params))
     if os.environ.get("FAKE_REVIEW_CMUX") and text.startswith("Code review of "):
         answer_review_threads(text)
     if text.startswith("envs:"):

@@ -589,6 +589,38 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertEqual(calls.call_count, 1)
                 self.assertNotIn("--name-only", calls.call_args.args)
 
+    def test_bounded_span_path_scan_counts_filtered_commits(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_bounded_paths", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for filename, subject in (("old.txt", "fix: old (#403)"),
+                                  ("visible.txt", "fix: visible (#404)"),
+                                  ("filtered.txt", "drop fixture (#405)")):
+            with open(os.path.join(self.repo, filename), "w") as f:
+                f.write(subject)
+            git(self.repo, "add", filename)
+            git(self.repo, "commit", "-q", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "private_text", side_effect=lambda s: None if s.startswith("drop fixture") else s):
+            expected = notes.span_details(since, self.head, limit=None)[:1]
+            self.assertEqual(expected[0][2], ["visible.txt"])
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=1), expected)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=2", path_call)
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=0), [])
+            self.assertEqual(calls.call_count, 1)
+
     def test_appcast_uses_one_path_scan_and_keeps_full_pr_list(self):
         import argparse
         import contextlib
@@ -626,6 +658,8 @@ class ReleaseNotesTests(unittest.TestCase):
             notes.appcast(args)
             self.assertEqual(calls.call_count, 2)
             self.assertEqual(sum("--name-only" in c.args for c in calls.call_args_list), 1)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=1", path_call)
             update.assert_called_once_with(Path(self.repo), "8", expected, ("appcast.xml",),
                                            since=since, pull_requests=[402, 401])
 
@@ -1053,6 +1087,86 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("ok: 1 What's New entries: Click a background task to see everything it ran", result.stdout)
         self.assertNotIn("::warning", result.stdout)
         self.assertEqual(result.summary, "")
+
+
+
+class ReleaseNotesFetchSpanTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.source = os.path.join(self.tmp.name, "source")
+        git_fixture_env.init_repo(self.source, "-b", "main")
+        git(self.source, "config", "user.email", "t@example.com")
+        git(self.source, "config", "user.name", "t")
+        self.commits = [self.commit("base")]
+        for i in range(4):
+            self.commits.append(self.commit("main " + str(i)))
+        self.clone = os.path.join(self.tmp.name, "clone")
+
+    def commit(self, message):
+        git(self.source, "commit", "-q", "--allow-empty", "-m", message)
+        return git(self.source, "rev-parse", "HEAD")
+
+    def fetch(self, head, since=None):
+        script = os.path.join(os.path.dirname(SCRIPT), "fetch-release-notes-span.sh")
+        args = ["bash", script, "origin", head, "nightly-next"]
+        if since is not None:
+            args.append(since)
+        env = git_fixture_env.fixture_env({
+            **os.environ, "CMUX_NOTES_GIT_MIRRORS": "",
+            "ORIGIN_NET_TRIES": "1", "RELEASE_NOTES_FETCH_DEPTH": "10",
+        })
+        result = subprocess.run(args, cwd=self.clone, env=env,
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def test_full_local_span_needs_no_remote(self):
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertIn("span already complete locally", result.stderr)
+
+    def test_prefetched_shallow_span_needs_no_second_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[-3])
+        self.assertIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[-3] + ".." + self.commits[-1]), "2")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+
+    def test_missing_since_uses_existing_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=2")
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[0] + ".." + self.commits[-1]), "4")
+
+    def test_shared_merge_base_with_cut_side_branch_still_fetches(self):
+        since = self.commits[-2]
+        git(self.source, "checkout", "-q", "-b", "side", since)
+        for i in range(5):
+            self.commit("side " + str(i))
+        git(self.source, "checkout", "-q", "main")
+        git(self.source, "merge", "--no-ff", "-q", "side", "-m", "merge side")
+        head = git(self.source, "rev-parse", "HEAD")
+        expected = git(self.source, "rev-list", "--count", since + ".." + head)
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "merge-base", since, head), since)
+        self.assertNotEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+        result = self.fetch(head, since)
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+
+    def test_mutable_tag_still_reads_remote(self):
+        git(self.source, "tag", "nightly-next", self.commits[0])
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.source, "tag", "-f", "nightly-next", self.commits[-2])
+        result = self.fetch(self.commits[-1])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-parse", "refs/tags/nightly-next"), self.commits[-2])
 
 
 if __name__ == "__main__":

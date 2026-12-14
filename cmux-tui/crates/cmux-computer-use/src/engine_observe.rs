@@ -136,6 +136,18 @@ impl Engine {
         window_id: &str,
         options: TreeOptions,
     ) -> Result<UiTree, DesktopError> {
+        self.walk_tree_with_limit(session, window_id, options).map(|(tree, _)| tree)
+    }
+
+    /// Also returns the effective node limit of this walk, including any
+    /// remembered reach. A caller can widen a truncated read only if it
+    /// would actually increase coverage.
+    pub(super) fn walk_tree_with_limit(
+        &self,
+        session: Option<&str>,
+        window_id: &str,
+        options: TreeOptions,
+    ) -> Result<(UiTree, usize), DesktopError> {
         let window_lock =
             lock(&self.observe.walking).entry(window_id.to_string()).or_default().clone();
         let _walking = lock(&window_lock);
@@ -176,7 +188,7 @@ impl Engine {
             drop(reg);
             lock(&self.observe.walked).insert((session.to_string(), window_id.to_string()), fps);
         }
-        Ok(tree)
+        Ok((tree, options.max_nodes))
     }
 
     /// The agent's view of the window is unknown (a retried call's first
@@ -189,6 +201,15 @@ impl Engine {
         lock(&self.observe.seen).retain(|(s, _), _| s != session);
         lock(&self.observe.shown).retain(|(s, _), _| s != session);
         lock(&self.observe.walked).retain(|(s, _), _| s != session);
+    }
+
+    /// Discard every session's prior view on a machine-wide revocation.
+    /// Keep the desktop's element registry and the acting-call retry journal
+    /// separate from the session-specific observation history.
+    pub(super) fn forget_all_session_seen(&self) {
+        lock(&self.observe.seen).clear();
+        lock(&self.observe.shown).clear();
+        lock(&self.observe.walked).clear();
     }
 
     /// Records the fingerprints of the window's latest walk as shown to the
