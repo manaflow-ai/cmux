@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49346054518",
+  "recorded_at": "2026-12-14T17:35:40Z",
+  "reason": "cmux-tui c335f858fcc6 changes the image's cmux-tui (pinned e2c501e51085)",
+  "dry_run": false,
+  "cmux_tui": "c335f858fcc616c29ca79b5874a0b24bdd91a3b4",
+  "fixes": [
+    {
+      "sha": "6a3b3a949c99bd5789a620d1cfa4ca83051d9255",
+      "mergedAt": "2026-12-14T16:19:15Z",
+      "subject": "perf(computer-use): wake predicates promptly and bound adaptive settling (#83295)"
+    },
+    {
+      "sha": "db2c966e3bdf1c23ed2004955f23bbd899a95dab",
+      "mergedAt": "2026-12-14T16:15:42Z",
+      "subject": "Computer Use: fuse Windows window crop and BGRA conversion (#83289)"
+    },
+    {
+      "sha": "7fc360e9dda38a053047eb468d6102e397dcb20e",
+      "mergedAt": "2026-12-14T16:15:12Z",
+      "subject": "computer-use: prune expired retry payloads and exercise privacy policy invariants (#83305)"
+    },
+    {
+      "sha": "eee646b24209497361167724b826122a4a3bb1b1",
+      "mergedAt": "2026-12-14T16:12:12Z",
+      "subject": "fix(acpmux): a CLI run waits for a down peer link as long as its own --timeout, not 8 s (#83397)"
+    },
+    {
+      "sha": "af3f5573712f2fc69f43a63523422eeed98993fb",
+      "mergedAt": "2026-12-14T16:09:15Z",
+      "subject": "perf(computer-use): batch macOS window-state attribute reads (#83332)"
+    },
+    {
+      "sha": "17fd52582ac3e5c9a4115b9eca667e76f9e62d46",
+      "mergedAt": "2026-12-14T16:05:26Z",
+      "subject": "computer-use: publish completed recordings atomically and prune abandoned partials (#83329)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T17:35:40Z",
+    "snapshot_id": "sh-5d99b0b180d44779869ff680c3b9c31e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49346054518): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3a8e000e82dc58f9eb9cb87d16fa0e80f493cff7",
+    "image": "cloud-native-auto-c335f858-49346054518-1",
+    "revision": "ci-49346054518-1",
+    "at": "2026-12-14T17:35:40Z"
+  },
+  "rolled_back": false
+}
