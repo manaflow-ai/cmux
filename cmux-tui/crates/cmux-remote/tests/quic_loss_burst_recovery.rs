@@ -124,6 +124,27 @@ async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> So
     addr
 }
 
+#[tokio::test]
+async fn loss_burst_relay_releases_its_state_when_dropped() {
+    let weak = {
+        let loss = Arc::new(LossWindow {
+            start_nanos: AtomicU64::new(u64::MAX),
+            epoch: Instant::now(),
+            lossy: false,
+        });
+        let weak = Arc::downgrade(&loss);
+        let _relay = spawn_relay((Ipv4Addr::LOCALHOST, 0).into(), loss, 1).await;
+        weak
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while weak.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dropping the relay releases the receive task's state");
+}
+
 struct Run {
     total: Duration,
     /// (time since the transfer began, bytes received so far), one per chunk.
