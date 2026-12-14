@@ -20,8 +20,8 @@ import Testing
     }
 
     @Test func unusualTimesKeepLinearSemantics() {
-        let descending = (0...10).reversed().map(CGFloat.init)
-        var nonfinite = (0...10).map(CGFloat.init)
+        let descending = (0...10).reversed().map { CGFloat($0) }
+        var nonfinite = (0...10).map { CGFloat($0) }
         nonfinite[4] = .nan
         for times in [descending, nonfinite] {
             #expect(!MotionPath.usesBinaryKeyTimeSearch(times))
