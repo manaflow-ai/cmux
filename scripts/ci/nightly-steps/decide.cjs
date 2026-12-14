@@ -107,7 +107,17 @@ const isMainRef = requestedRef === 'main';
 // `rc-dry/<name>` is the RC build outside rc/** (rc/** is admin-only by ruleset, and only it, main and v* reach the
 // release environment): the RC track and variants, never signed, notarized or published. `rc/dry/<name>` stays
 // a publish-nothing RC too.
-const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/');
+// rc_dry=intel (RC_DRY, from the dispatch input) is the same RC dry run on a ref that is not rc-dry/**:
+// rc-intel-dry-run.yml dispatches it on feat-cmux-next, since moving an rc-dry/ ref to the tip needs the workflows
+// scope. Without this the input reached decide and was dropped: the run built the arm64-only nightly track, skipped
+// the RC tree companions and compiled acpmux from a cold Cargo target until its 1800 s join bound (run 49178924755).
+// main and nightly-next publish, so the input never turns them into an RC.
+const rcDryInput = process.env.RC_DRY === 'intel';
+if (rcDryInput && (isMainRef || requestedRef === 'nightly-next')) {
+  core.warning(`rc_dry=intel is ignored on ${requestedRef}: dispatch the RC dry run on feat-cmux-next (rc-intel-dry-run.yml).`);
+}
+const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/')
+  || (rcDryInput && !isMainRef && requestedRef !== 'nightly-next');
 const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun;
 // `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
 // + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
