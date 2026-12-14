@@ -515,9 +515,28 @@ fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_ter
 #[test]
 fn classic_terminal_providers_keep_live_and_ended_ids_but_never_replay_launchers() {
     for kind in [
-        "claude", "codex", "muse", "antigravity", "grok", "pi", "omp", "campfire", "amp", "cursor",
-        "gemini", "kiro", "opencode", "rovodev", "hermes-agent", "copilot", "codebuddy", "factory",
-        "qoder", "kimi", "ollama", "custom",
+        "claude",
+        "codex",
+        "muse",
+        "antigravity",
+        "grok",
+        "pi",
+        "omp",
+        "campfire",
+        "amp",
+        "cursor",
+        "gemini",
+        "kiro",
+        "opencode",
+        "rovodev",
+        "hermes-agent",
+        "copilot",
+        "codebuddy",
+        "factory",
+        "qoder",
+        "kimi",
+        "ollama",
+        "custom",
     ] {
         let binding = json!({"source": "agent-hook", "kind": kind, "checkpointId": "saved-id"});
         let agent = json!({"kind": kind, "sessionId": "saved-id",
@@ -566,7 +585,7 @@ fn classic_hook_only_resume_requires_a_live_local_terminal_and_explicit_opt_in()
     let mut remote = live.clone();
     remote["isRemoteTerminal"] = json!(true);
     panels.push(terminal("remote", remote));
-    let mut conflict = live.clone();
+    let mut conflict = live;
     conflict["agent"] = json!({"kind": "custom", "sessionId": "other-id"});
     panels.push(terminal("conflict", conflict));
     let snapshot = decode_one(json!({"panels": panels}));

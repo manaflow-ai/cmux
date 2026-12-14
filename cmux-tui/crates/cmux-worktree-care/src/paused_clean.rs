@@ -222,9 +222,13 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             nul_set(text.as_bytes())
         });
         // Any tracked file inside a candidate keeps it: that folder is part of the checkout.
-        let tracked = git_paths(root, &["ls-files", "-z"], &candidates);
+        // Read `.git/index` directly in memory first, falling back to `git ls-files -z` on
+        // split/sparse indexes or any unrecognized layout.
+        let tracked = cmux_git::index::tracked_prefixes(root, &candidates)
+            .ok()
+            .or_else(|| git_paths(root, &["ls-files", "-z"], &candidates).map(|t| nul_set(&t)));
         match (ignored, tracked) {
-            (Some(i), Some(t)) => (i, nul_set(&t)),
+            (Some(i), Some(t)) => (i, t),
             _ => {
                 skipped = Some("gitFailed");
                 git_partial = true;
