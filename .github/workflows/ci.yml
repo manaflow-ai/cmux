@@ -344,6 +344,7 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-router-overlay
         timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
@@ -489,6 +490,7 @@ jobs:
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
+          CI_ROUTER_OVERLAY_REF: ${{ steps.ci-router-overlay.outputs.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
@@ -683,6 +685,12 @@ jobs:
                 exit 0
               fi
 
+              if [[ ! "${CI_ROUTER_OVERLAY_REF:-}" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Could not load trusted router overlay; running all CI areas." >&2
+                emit_all_areas
+                exit 0
+              fi
+              trusted_overlay="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$CI_ROUTER_OVERLAY_REF"
               trusted_base="$(git rev-parse -q --verify 'HEAD^1' || true)"
               trusted_root="$RUNNER_TEMP/trusted-ci-router"
               rm -rf "$trusted_root"
@@ -701,9 +709,9 @@ jobs:
                 .github/workflows/ci-macos.yml
               do
                 mkdir -p "$trusted_root/$(dirname "$trusted_path")"
-                # scripts/ci is the laid ci-stable overlay, never the change's (RFD 0284 step 3: no commit carries it).
+                # Use the cached ci-stable scripts identified by the lay step.
                 if [[ "$trusted_path" == scripts/ci/* ]]; then
-                  cp "$GITHUB_WORKSPACE/$trusted_path" "$trusted_root/$trusted_path" || { trusted_ok=false; break; }
+                  cp "$trusted_overlay/$trusted_path" "$trusted_root/$trusted_path" || { trusted_ok=false; break; }
                   continue
                 fi
                 if [ -z "$trusted_base" ] || ! git show "$trusted_base:$trusted_path" > "$trusted_root/$trusted_path"; then
