@@ -412,3 +412,45 @@ test("a new chat listed among thousands costs its own names, not the list's", ()
   store.set(added.map((entry) => ({ ...entry })));
   expect(renamed).toBe(before + 1);
 });
+
+test("removed chats drop cleanly in place, re-resolving shared names and preserving kept readers", () => {
+  const store = new SubsessionStore();
+  let renamed = 0;
+  store.subscribeNames(() => renamed++);
+  const list = [
+    summary("s0", { name: "shared", harness: "claude", peer: "gpu", host: "gpu" }),
+    summary("s1", { name: "unique-1", harness: "codex", model: "gpt-5" }),
+    summary("s2", { name: "shared", harness: "claude" }),
+    summary("s3", { name: "unique-3", harness: "claude", model: "opus" }),
+  ];
+  store.set(list);
+  const keptRun = store.run("s3");
+  expect(store.find("shared")).toBeUndefined();
+  expect(store.find("unique-1")).toBe("s1");
+  expect(store.chatsOn("gpu")).toHaveLength(1);
+
+  // Remove one of the two `shared` chats and `unique-1`: `shared` becomes unique (`s2`), `s3` keeps its run object.
+  const afterRemove = [list[2]!, list[3]!];
+  const before = renamed;
+  store.set(afterRemove);
+  const fresh = new SubsessionStore();
+  fresh.set(afterRemove);
+  expect(renamed).toBe(before + 1);
+  expect(store.has("s0")).toBe(false);
+  expect(store.has("s1")).toBe(false);
+  expect(store.find("unique-1")).toBeUndefined();
+  expect(store.find("shared")).toBe("s2");
+  expect(store.chatsOn("gpu")).toEqual([]);
+  expect(store.run("s3")).toBe(keptRun);
+  for (const id of ["s2", "s3"]) {
+    expect(store.has(id)).toBe(fresh.has(id));
+    expect(store.harness(id)).toBe(fresh.harness(id));
+    expect(store.run(id)).toEqual(fresh.run(id));
+  }
+
+  // Removing and updating another entry in one pass falls back cleanly.
+  const shrunkAndUpdated = [summary("s3", { name: "unique-3-renamed", harness: "claude", model: "opus" })];
+  store.set(shrunkAndUpdated);
+  expect(store.find("shared")).toBeUndefined();
+  expect(store.find("unique-3-renamed")).toBe("s3");
+});
