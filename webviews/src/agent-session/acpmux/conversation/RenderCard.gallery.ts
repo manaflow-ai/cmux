@@ -31,7 +31,7 @@ export default agentPaneEntry({
           html: `<style>
             body { padding: 16px }
             p { color: var(--cmux-muted); margin: 0 0 12px }
-            summary { cursor: pointer; font-weight: 600 }
+            summary { font-weight: 600 }
             details[open] + p { display: none }
             details:not([open]) + p { margin: 12px 0 0 }
           </style>
