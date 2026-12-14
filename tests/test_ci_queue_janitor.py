@@ -162,6 +162,25 @@ class PaidPortablePoolSnapshotTests(unittest.TestCase):
         self.assertNotIn("glaeda-linux-x64", snapshot["pools"])
         self.assertEqual(snapshot["label_started"], {owned: iso(2)})
 
+    def test_need_label_queue_and_starts_reach_the_snapshot(self):
+        # runner_pools.py marks a cmux-need-* label dead from these when it started nothing for 15 min while a job
+        # waited: a controller JIT label whose host is down never starts a job. Beside `pools`, whose readers each
+        # assume a macOS, lane or paid label.
+        need = "cmux-need-made-up-shape"
+        run = make_run(event="push", branch="feat-cmux-next")
+        jobs = [
+            {"name": "build", "status": "queued", "labels": [need], "created_at": iso(31)},
+            {"name": "test", "status": "queued", "labels": ["self-hosted", need], "created_at": iso(4)},
+            {"name": "lint", "status": "in_progress", "labels": [need], "created_at": iso(9),
+             "started_at": iso(6), "runner_name": "jit-1"},
+            {"name": "approval", "status": "waiting", "labels": [need], "created_at": iso(60)},
+            {"name": "other", "status": "queued", "labels": ["cmux-needs-x"], "created_at": iso(30)},
+        ]
+        snapshot = janitor.pool_load_snapshot([run], {run["id"]: jobs}, now=NOW)
+        self.assertEqual(snapshot["need"], {need: {"queued": 2, "running": 1, "oldest_queued_minutes": 31}})
+        self.assertNotIn(need, snapshot["pools"])
+        self.assertEqual(snapshot["label_started"], {need: iso(6)})
+
     def test_paid_linux_labels_share_the_rescues_narrow_label_predicate(self):
         run = make_run()
         labels = (LINUX, "blacksmith-2vcpu-linux-2404", "blacksmith-4vcpu-ubuntu-2404-arm")
