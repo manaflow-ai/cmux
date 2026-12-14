@@ -691,7 +691,8 @@ impl Drop for ControlMaster {
             if running && process.tether.is_some() {
                 // The watchdog kills the group with SIGKILL when it drops: let ssh end on the
                 // SIGTERM first (an event, bounded), off this thread, then drop both.
-                std::thread::spawn(move || {
+                // A bounded thread: it ends within DROP_GRACE plus the group's end.
+                let _ = std::thread::Builder::new().name("ssh-master-end".into()).spawn(move || {
                     let _ = process.child.exited_within(cmux_process::DROP_GRACE);
                     drop(process);
                 });
@@ -738,33 +739,42 @@ async fn exit_code_within(process: MasterProcess, limit: Duration) -> Option<i32
 struct StderrTail {
     bytes: StdMutex<Vec<u8>>,
     closed: tokio::sync::watch::Sender<bool>,
+    /// The reader's owner. The reader holds the tail until ssh's stderr ends, so the scope
+    /// lives as long as the read and ends with it, inside its own task.
+    reader: std::sync::OnceLock<cmux_scope::Scope>,
 }
 
 impl StderrTail {
     fn forward(stderr: std::process::ChildStderr) -> Arc<Self> {
         let closed = tokio::sync::watch::channel(false).0;
-        let tail = Arc::new(Self { bytes: StdMutex::new(Vec::new()), closed });
-        let reader = Arc::clone(&tail);
-        tokio::spawn(async move {
-            if let Ok(mut stderr) = tokio::process::ChildStderr::from_std(stderr) {
-                let mut own = tokio::io::stderr();
-                let mut chunk = [0_u8; 1024];
-                while let Ok(read) = stderr.read(&mut chunk).await {
-                    let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
-                        break;
-                    };
-                    // A closed stderr of ours never stops the reading.
-                    let _ = tokio::io::AsyncWriteExt::write_all(&mut own, bytes).await;
-                    let mut kept =
-                        reader.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    kept.extend_from_slice(bytes);
-                    let excess = kept.len().saturating_sub(STDERR_TAIL_BYTES);
-                    kept.drain(..excess);
-                }
-            }
-            reader.closed.send_replace(true);
+        let tail = Arc::new(Self {
+            bytes: StdMutex::new(Vec::new()),
+            closed,
+            reader: std::sync::OnceLock::new(),
         });
+        let owner = cmux_scope::Scope::new("ssh master stderr");
+        owner.spawn_named("ssh master stderr reader", Arc::clone(&tail).read(stderr));
+        let _ = tail.reader.set(owner);
         tail
+    }
+
+    async fn read(self: Arc<Self>, stderr: std::process::ChildStderr) {
+        if let Ok(mut stderr) = tokio::process::ChildStderr::from_std(stderr) {
+            let mut own = tokio::io::stderr();
+            let mut chunk = [0_u8; 1024];
+            while let Ok(read) = stderr.read(&mut chunk).await {
+                let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                    break;
+                };
+                // A closed stderr of ours never stops the reading.
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut own, bytes).await;
+                let mut kept = self.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                kept.extend_from_slice(bytes);
+                let excess = kept.len().saturating_sub(STDERR_TAIL_BYTES);
+                kept.drain(..excess);
+            }
+        }
+        self.closed.send_replace(true);
     }
 
     /// The kept tail once stderr closed, or once [`STDERR_SETTLE`] passed.

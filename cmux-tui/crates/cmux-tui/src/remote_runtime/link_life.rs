@@ -232,7 +232,9 @@ pub(super) async fn serve_session(
     let (bridge_shutdown_tx, bridge_shutdown_rx) = oneshot::channel();
     let multiplexer = session.multiplexer.clone();
     let listener = socket.clone();
-    let mut bridge = tokio::spawn(async move {
+    // The bridge's owner: it is joined below on every path, and the scope ends with this session.
+    let bridges = cmux_scope::Scope::new("remote link bridge");
+    let mut bridge = bridges.spawn_named("serve_mux_bridge", async move {
         serve_mux_bridge(multiplexer, listener.listener(), bridge_shutdown_rx).await;
     });
     let mut fatal = session.multiplexer.subscribe_fatal();
@@ -248,6 +250,8 @@ pub(super) async fn serve_session(
     if !bridge.is_finished() {
         let _ = bridge.await;
     }
+    // The bridge ended above: nothing is left to abort, and the scope counts as closed.
+    let _ = bridges.abort();
     served
 }
 

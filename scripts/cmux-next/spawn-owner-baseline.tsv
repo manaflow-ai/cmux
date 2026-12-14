@@ -287,8 +287,6 @@ cmux-tui/crates/cmux-tui/src/remote_host/agent_proxy.rs	1
 cmux-tui/crates/cmux-tui/src/remote_host/client.rs	2
 cmux-tui/crates/cmux-tui/src/remote_host/serve.rs	4
 cmux-tui/crates/cmux-tui/src/remote_host/service.rs	4
-cmux-tui/crates/cmux-tui/src/remote_runtime.rs	1
-cmux-tui/crates/cmux-tui/src/remote_runtime/link_sidecars.rs	1
 cmux-tui/crates/cmux-tui/src/session/remote.rs	1
 cmux-tui/crates/cmux-tui/src/staged_update.rs	1
 cmux-tui/crates/cmux-vault-egress/src/proxy.rs	2
