@@ -309,12 +309,29 @@ test("the native row's menu names a move's destination and says why the last mov
   expect(failed[0]?.disabled).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: for now Session Info's machine row moves nothing. It names the
-// machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
-test("the shipped machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
+// Leo, 2026-12-13: "and you should remove this from the composer!!!", then "we can just toss the thing in session
+// info": with the composer's machine chip gone, the shipped machine row is the machine menu's trigger.
+test("the shipped machine row opens the machine menu and names the machine", () => {
+  const doc = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  const trigger = doc.querySelector('[data-menu="Machine"]');
+  expect(trigger).not.toBeNull();
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: with moves off, Session Info's machine row moves nothing. It names
+// the machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
+test("with moves off the machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
   const local = new JSDOM(
     renderToStaticMarkup(
       <EnvironmentSection
+        machineMoves={false}
         summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
         machineName="Studio Mac"
         cloud={{
@@ -334,6 +351,7 @@ test("the shipped machine row is no dropdown: the machine's name and This Mac or
   const onCloud = new JSDOM(
     renderToStaticMarkup(
       <EnvironmentSection
+        machineMoves={false}
         summary={{ sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }}
         machineName="Studio Mac"
       />,
