@@ -503,13 +503,13 @@ pub(crate) fn lane_hosts_held(
     drains: &[hold::Hold],
     pause: Option<&Value>,
 ) -> Option<Vec<(Vec<String>, Value)>> {
-    // The reserved-host guard's ledger, about now only (`reservation_ledger::for_now`).
-    let ledger = reservation_ledger::for_now(now_ms, reservation_ledger::DAEMON_WAIT);
+    // acpmux's reservations file, about now only (`reservation_ledger::for_now`).
+    let ledger = reservation_ledger::for_now(now_ms);
     lane_hosts_ledger(registry, now_ms, drains, pause, ledger.as_ref())
 }
 
-/// [`lane_hosts_held`] with the reserved-host guard's ledger `ledger`
-/// (`placement/reservation_ledger.rs`): a host it reserves is held like a registry reservation.
+/// [`lane_hosts_held`] with the reservations `ledger` (`placement/reservation_ledger.rs`): a
+/// host it reserves is held like a registry reservation.
 pub(crate) fn lane_hosts_ledger(
     registry: Option<&Value>,
     now_ms: u64,
@@ -728,15 +728,15 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
 }
 
 /// Why `name` (by name or alias) takes no placed work now: the registry's `hold` or an active
-/// reservation (`held_at`), the reserved-host guard's ledger (`reservation_ledger.rs`), a drain,
+/// reservation (`held_at`), acpmux's reservations file (`reservation_ledger.rs`), a drain,
 /// or the configured placement hold (`placement_hold.rs`). `None`: not held, not listed, or no
 /// registry, no ledger and no pause.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
     registry_held(registry, name).or_else(|| placement_hold::held_now(&canonical(name)))
 }
 
-/// [`held`] without the placement hold: the registry's hold or reservation, the reserved-host
-/// guard's ledger, or a drain. The wake placer asks it of the host it runs on: a held host's
+/// [`held`] without the placement hold: the registry's hold or reservation, the reservations
+/// file, or a drain. The wake placer asks it of the host it runs on: a held host's
 /// running chats drain where they are, as the hold says, and are not moved off it.
 pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
@@ -745,23 +745,22 @@ pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
         return Some(hold::why(h));
     }
     let now = crate::store::now_ms();
-    let ledger = || reservation_ledger::load(reservation_ledger::DAEMON_WAIT);
+    let ledger = reservation_ledger::load;
     if let Some(registry) = registry
         && let Some((machine, names)) = registry_machine(registry, &want)
     {
         return held_at(registry, machine, &names, now)
             .or_else(|| ledger().and_then(|l| l.held(&names, now)));
     }
-    // A machine the registry does not list may still be one the guard's ledger reserves.
+    // A machine the registry does not list may still be one the reservations file reserves.
     ledger().and_then(|l| l.held(std::slice::from_ref(&want), now))
 }
 
 /// Why `name` (by name or alias) is reserved for someone now: a registry `reservations` entry
-/// (`reserved_at`), else the reserved-host guard's ledger (`reservation_ledger.rs`: a host's own
-/// reservation marker or lease, a controller pool hold, HQ's owner-only hosts), waiting up to
-/// `wait` for a first read of it. Narrower than [`held`]: a drain or a hold is not a
+/// (`reserved_at`), else acpmux's reservations file (`reservation_ledger.rs`). Narrower than
+/// [`held`]: a drain or a hold is not a
 /// reservation. A command-line `new --machine HOST` asks it (`cli/place.rs` `refuse_reserved`).
-pub fn reserved(registry: Option<&Value>, name: &str, wait: std::time::Duration) -> Option<String> {
+pub fn reserved(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
     let now = crate::store::now_ms();
     let names = registry
@@ -769,7 +768,7 @@ pub fn reserved(registry: Option<&Value>, name: &str, wait: std::time::Duration)
         .map_or_else(|| vec![want.clone()], |(_, names)| names);
     registry
         .and_then(|r| reserved_at(r, &names, now))
-        .or_else(|| reservation_ledger::load(wait).and_then(|l| l.held(&names, now)))
+        .or_else(|| reservation_ledger::load().and_then(|l| l.held(&names, now)))
 }
 
 /// The registry machine `want` (`canonical`) names, by name or alias, with all its names.

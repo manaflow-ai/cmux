@@ -33,20 +33,12 @@ fn c(name: &str, ram_gb: f64, load: f64) -> Candidate {
     }
 }
 
-/// `fleet_reservations.py --json`'s answer, shaped as it printed mac-a on 2026-12-13 (a host's
-/// own reservation marker, read through the build controller), with the name made up.
+/// A reservations file holding `host` (also by an alias) for someone until `until`.
 fn answer(host: &str, until: &str) -> Value {
-    json!([{
-        "host": host, "machine": host, "reserved": true,
-        "reservation": {
-            "id": format!("host-marker:{host}"), "kind": "host-marker",
-            "held": "reserved: fleet lease lease-x: iOS proof pairs",
-            "owner": "holder@example.com", "hosts": [host], "worker": host,
-            "from": "2026-12-11T11:47:36Z", "until": until, "open_ended": false,
-            "why": "host reservation marker (reserved): fleet lease lease-x: iOS proof pairs",
-            "source": "build controller (cmux-ci workers, worker-reported reservation.json)"
-        }
-    }])
+    json!({"reservations": [{
+        "hosts": [host], "owner": "holder@example.com", "until": until,
+        "id": format!("lease:{host}"), "why": "proof pairs"
+    }]})
 }
 
 fn ledger(host: &str) -> Ledger {
@@ -57,11 +49,11 @@ fn host<'a>(v: &'a Value, name: &str) -> &'a Value {
     v["hosts"].as_array().unwrap().iter().find(|h| h["name"] == name).unwrap()
 }
 
-/// The 2026-12-13 mac-a case: the least-loaded host is one the reserved-host guard's ledger
-/// reserves (a host marker the registry's `reservations` never lists). The pick passes it over
-/// for the next host and says who holds it; before, it returned the reserved host.
+/// The least-loaded host is one the reservations file reserves (the registry never lists it as
+/// reserved). The pick passes it over for the next host and says who holds it; before, it
+/// returned the reserved host.
 #[test]
-fn pick_skips_a_host_the_guards_ledger_reserves() {
+fn pick_skips_a_host_the_reservations_file_reserves() {
     let reg = registry();
     let both = [c("roomy", 60.0, 0.5), c("tight", 12.0, 4.0)];
 
@@ -76,30 +68,29 @@ fn pick_skips_a_host_the_guards_ledger_reserves() {
         refused.starts_with("reserved for holder@example.com until 2999-01-01T00:00:00Z"),
         "{v:#}"
     );
-    assert!(refused.contains("host-marker:roomy"), "{refused}");
+    assert!(refused.contains("lease:roomy"), "{refused}");
     // `dispatch --machine auto` and `new --machine auto` weigh with the same engine.
     let v = crate::placement::place_demoting(&both, &[], Some(&reg), Work::Agent);
     assert_eq!(v["pick"], "tight", "{v:#}");
 }
 
-/// `held` and `reserved` (a named `--machine`, a move, the rebalancer) read the ledger too, by
+/// `held` and `reserved` (a named `--machine`, a move, the rebalancer) read the file too, by
 /// name or alias, and for a machine the registry does not list.
 #[test]
 fn held_and_reserved_read_the_ledger_by_name_or_alias() {
     let reg = registry();
     set_for_test(Some(ledger("roomy")));
-    let wait = Duration::ZERO;
     for name in ["roomy", "ROOMY-MINI.local"] {
         let held = crate::placement::held(Some(&reg), name).unwrap_or_default();
         assert!(held.starts_with("reserved for holder@example.com"), "{name}: {held}");
-        assert!(crate::placement::reserved(Some(&reg), name, wait).is_some(), "{name}");
+        assert!(crate::placement::reserved(Some(&reg), name).is_some(), "{name}");
     }
     assert!(crate::placement::held(Some(&reg), "tight").is_none());
-    assert!(crate::placement::reserved(Some(&reg), "tight", wait).is_none());
+    assert!(crate::placement::reserved(Some(&reg), "tight").is_none());
 
     set_for_test(Some(ledger("elsewhere")));
-    assert!(crate::placement::reserved(Some(&reg), "elsewhere", wait).is_some());
-    assert!(crate::placement::reserved(None, "elsewhere", wait).is_some());
+    assert!(crate::placement::reserved(Some(&reg), "elsewhere").is_some());
+    assert!(crate::placement::reserved(None, "elsewhere").is_some());
     assert!(crate::placement::held(None, "elsewhere").is_some());
 }
 
@@ -111,15 +102,15 @@ fn reserved_is_the_registry_reservation_or_the_ledger_only() {
     let mut reg = registry();
     reg["reservations"] = json!([{"id": "lucas-2026-12-05", "owner": "lucasr1b",
         "hosts": ["tight"], "from": "2026-12-05T00:00:00Z", "until": "2999-01-01T00:00:00Z"}]);
-    let r = crate::placement::reserved(Some(&reg), "tight", Duration::ZERO).unwrap();
+    let r = crate::placement::reserved(Some(&reg), "tight").unwrap();
     assert_eq!(r, "reserved for lucasr1b until 2999-01-01T00:00:00Z (lucas-2026-12-05)");
     reg["machines"]["roomy"]["hold"] = json!("disk work");
     assert!(crate::placement::held(Some(&reg), "roomy").is_some());
-    assert!(crate::placement::reserved(Some(&reg), "roomy", Duration::ZERO).is_none());
+    assert!(crate::placement::reserved(Some(&reg), "roomy").is_none());
 }
 
 /// An entry past its `until` holds nothing, and a question about another time (a fixed clock)
-/// is the registry's alone: the ledger says what is reserved now.
+/// is the registry's alone: the file says what is reserved now.
 #[test]
 fn a_lapsed_entry_or_another_time_holds_nothing() {
     let reg = registry();
@@ -130,23 +121,25 @@ fn a_lapsed_entry_or_another_time_holds_nothing() {
     assert_eq!(crate::placement::place(&both, Some(&reg), Work::Agent)["pick"], "roomy");
 
     set_for_test(Some(ledger("roomy")));
-    assert!(for_now(0, Duration::ZERO).is_none());
+    assert!(for_now(0).is_none());
     let hosts = crate::placement::lane_hosts_at(Some(&reg), 0).unwrap();
     assert!(crate::placement::registry_lanes(&hosts, "roomy").unwrap().get("_held").is_none());
     let hosts = crate::placement::lane_hosts_at(Some(&reg), crate::store::now_ms()).unwrap();
     assert!(crate::placement::registry_lanes(&hosts, "roomy").unwrap().get("_held").is_some());
 }
 
-/// A reader's answer that is not the ledger's shape is no ledger, never "nothing is reserved";
-/// a row the reader marks not reserved is left out.
+/// A file that is not the reservations' shape is no ledger, never "nothing is reserved"; the
+/// bare list reads like the object.
 #[test]
-fn parse_takes_only_the_readers_shape() {
+fn parse_takes_only_the_files_shape() {
     assert!(Ledger::parse(&json!({"error": "x"})).is_none());
     assert!(Ledger::parse(&json!([1])).is_none());
-    assert!(Ledger::parse(&json!([{"reserved": true, "reservation": {"owner": "x"}}])).is_none());
+    assert!(Ledger::parse(&json!([{"owner": "x"}])).is_none());
+    assert!(Ledger::parse(&json!([{"hosts": [], "owner": "x"}])).is_none());
     assert_eq!(Ledger::parse(&json!([])), Some(Ledger::default()));
-    let free = json!([{"host": "a", "machine": "a", "reserved": false, "reservation": null}]);
-    assert_eq!(Ledger::parse(&free), Some(Ledger::default()));
+    assert_eq!(Ledger::parse(&json!({"reservations": []})), Some(Ledger::default()));
+    let bare = answer("roomy", "2999-01-01T00:00:00Z")["reservations"].clone();
+    assert_eq!(Ledger::parse(&bare), Some(ledger("roomy")));
     let l = ledger("Roomy.local");
     assert_eq!(l.entry(&["roomy".into()], 0).unwrap().owner, "holder@example.com");
 }
@@ -163,15 +156,16 @@ fn the_named_host_refusal_names_the_holder_and_the_next_host() {
     assert!(line.contains("`acpmux machine pick` says why"), "{line}");
 }
 
-/// The reader is the guard's own (`fleet_reservations.py`), or a file holding its answer.
+/// The file is read as written, and a file that is not JSON is no ledger.
 #[test]
-fn a_file_source_is_read_as_the_readers_answer() {
-    let dir = std::env::temp_dir().join(format!("acpmux-ledger-{}", std::process::id()));
+fn the_file_is_read_as_written() {
+    let dir = std::env::temp_dir().join(format!("acpmux-reservations-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("ledger.json");
+    let path = dir.join(FILE);
     std::fs::write(&path, answer("roomy", "2999-01-01T00:00:00Z").to_string()).unwrap();
-    assert_eq!(read(&Source::File(path.clone())), Some(ledger("roomy")));
+    assert_eq!(read(&path), Some(ledger("roomy")));
     std::fs::write(&path, "not json").unwrap();
-    assert_eq!(read(&Source::File(path)), None);
+    assert_eq!(read(&path), None);
+    assert_eq!(read(&dir.join("missing.json")), None);
     let _ = std::fs::remove_dir_all(dir);
 }

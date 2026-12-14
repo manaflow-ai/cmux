@@ -168,19 +168,16 @@ pub async fn resolve(
 }
 
 /// A command-line `new --machine HOST` (`Target::Host`) on a machine reserved for someone
-/// (`placement::reserved`: the registry's `reservations` and the reserved-host guard's ledger,
-/// `placement/reservation_ledger.rs`) stops before anything starts there, naming the holder and
-/// the host the pick would use instead (`reserved_refusal`). `reserved_ok` (`--reserved-ok`):
-/// the holder said yes, so it starts. Before, a named host skipped every reservation: the guard
-/// refused ssh to a reserved fleet host while a session went there anyway
-/// (2026-12-13).
+/// (`placement::reserved`: acpmux's reservations file, `placement/reservation_ledger.rs`)
+/// stops before anything starts there, naming the holder and the host the pick would use
+/// instead (`reserved_refusal`). `reserved_ok` (`--reserved-ok`): the holder said yes, so it
+/// starts. Before, a named host skipped every reservation (2026-12-13).
 pub async fn refuse_reserved(client: &Client, host: &str, reserved_ok: bool) -> Result<()> {
     if reserved_ok || host.eq_ignore_ascii_case("local") {
         return Ok(());
     }
     let registry = crate::placement::load_registry();
-    let wait = crate::placement::reservation_ledger::CLI_WAIT;
-    let Some(why) = crate::placement::reserved(registry.as_ref(), host, wait) else {
+    let Some(why) = crate::placement::reserved(registry.as_ref(), host) else {
         return Ok(());
     };
     let next = client
@@ -199,7 +196,7 @@ pub fn reserved_refusal(host: &str, why: &str, next: Option<&str>) -> String {
         None => "no other host has room now (`acpmux machine pick` says why)".to_owned(),
     };
     format!(
-        "not started: {host} is {why}, and the reserved-host guard refuses work there; {next}. \
+        "not started: {host} is {why}, so new work is not started there; {next}. \
          Pass --reserved-ok only once the holder has said yes"
     )
 }

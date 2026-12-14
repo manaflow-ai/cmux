@@ -1,57 +1,29 @@
-//! The fleet's reservation ledger, read the way the reserved-host guard reads it: leo-workspace's
-//! `tools/fleet_reservations.py --json`, the one reader `reach`, `reserved_host_guard.py`, `wt`
-//! and lane-place share. Besides the registry's dated `reservations` entries (which
-//! `placement::held_at` already reads itself), it holds what only the build controller and HQ
-//! know: a host's own reservation marker or a lease on it (`host-marker`), a controller pool hold
-//! (`controller-hold`) and HQ's owner-only hosts (`owner-only`).
+//! Machine reservations acpmux reads from its own home: `reservations.json` lists machines
+//! reserved for someone (who, until when, why), and placement treats each as held, so
+//! `acpmux machine pick`, `new --machine auto` and the daemon's placer pass it over, and a named
+//! `new --machine HOST` on it is refused unless `--reserved-ok` says the holder agreed.
 //!
-//! 2026-12-13 22:08Z: `cmux agent machine pick` (and `new --machine auto`) chose mac-a while its
-//! worker's reservation.json held it for holder@example.com (a fleet lease for iOS proof pairs), and
-//! the reserved-host guard refused ssh there: placement read only the registry's dated entries, so
-//! the host the guard calls reserved looked free to it. Placement (`placement::lane_hosts`,
-//! `placement::held`, `placement::reserved`) now asks this ledger too, so pick, `auto` and a named
-//! `--machine` all refuse what the guard refuses, naming the holder.
+//! Whoever reserves a machine writes the file (by hand, or a tool that knows about leases):
+//! acpmux only reads it. With no file nothing more is held than before.
 //!
-//! The read: `python3 -I fleet_reservations.py --json` (every active reservation, already
-//! resolved to registry machine names), from ws-sync's deployed tools, else a leo-workspace
-//! checkout in the home folder; `ACPMUX_RESERVATION_LEDGER` names another reader script (`.py`) or
-//! a file holding its JSON, and `0`/`off` turns the read off. With no reader (a machine outside
-//! the fleet, a cloud VM) nothing more is held than the registry says, as before. An answer is kept
-//! [`TTL`] and refreshed off the caller's thread: a slow controller read (the guard's deadline is
-//! 45 s) never stalls a pick, and while a refresh runs, or after one fails, the last answer still
-//! holds, as the guard keeps its last cached controller answer. Only a process with no answer yet
-//! waits, and only for a bounded time ([`DAEMON_WAIT`], [`CLI_WAIT`]). Holds are facts about now:
-//! a question about another time (a fixed-clock test, `--at`) is the registry's alone
-//! ([`for_now`]), as `fleet_reservations.py` asks the controller only about now.
+//! The file: `{"reservations": [{"hosts": ["NAME", ...], "owner": "WHO", "until": "<RFC 3339>",
+//! "id": "ID", "why": "TEXT"}, ...]}` (or the bare list). `hosts` matches a machine by name or
+//! alias, any case (`placement::canonical`); an entry past its `until` holds nothing, and one
+//! with no `until` holds until it is removed. `ACPMUX_RESERVATIONS_FILE` names another file;
+//! `0` or `off` turns the read off.
+//!
+//! Reservations are facts about now: a question about another time (a fixed-clock test, `--at`)
+//! is the registry's alone ([`for_now`]).
 
 use serde_json::Value;
-use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
 
-/// The environment variable that names the ledger's reader: a `.py` script run as
-/// `python3 -I SCRIPT --json`, or a file holding that JSON; `0` or `off`: no ledger.
-pub const ENV: &str = "ACPMUX_RESERVATION_LEDGER";
-
-/// How long one answer stands before the next read starts.
-pub const TTL: Duration = Duration::from_secs(60);
-/// The longest one read may take (the reader's own controller deadline is 45 s).
-// timeout: one ledger read is a bounded controller call; a hung read must not stall machine picks.
-const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a daemon with no answer yet waits for its first one.
-// timeout: the daemon starts picks without the ledger past this; the next read refreshes it.
-pub const DAEMON_WAIT: Duration = Duration::from_secs(5);
-/// How long a command-line `new --machine HOST` waits for an answer before it starts.
-// timeout: a command-line start proceeds without the ledger past this rather than hang.
-pub const CLI_WAIT: Duration = Duration::from_secs(30);
+/// The environment variable that names the reservations file; `0` or `off`: none is read.
+pub const ENV: &str = "ACPMUX_RESERVATIONS_FILE";
+/// The file's name in acpmux's home (`config::home`).
+pub const FILE: &str = "reservations.json";
 /// How far a question's time may be from the clock and still be about now.
 const NOW_SLACK_MS: u64 = 5 * 60 * 1000;
-
-/// Where the reader lives, under the home folder, first found first.
-const READERS: [&str; 2] = [
-    ".local/share/ws-sync/deploy/tools/fleet_reservations.py",
-    "Projects/leo-workspace/tools/fleet_reservations.py",
-];
 
 /// One active reservation: the machines it holds (`placement::canonical`), whom for, until when.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,34 +55,31 @@ impl Entry {
     }
 }
 
-/// Every reservation the guard's reader called active when it was read.
+/// Every reservation in the file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ledger {
     entries: Vec<Entry>,
 }
 
 impl Ledger {
-    /// The ledger in `fleet_reservations.py --json`'s answer: a list of `{host, machine,
-    /// reserved, reservation: {id, owner, until, why, held, kind}}`. `None`: not that shape (a
-    /// failed or partial read, which never says "nothing is reserved").
-    pub fn parse(rows: &Value) -> Option<Ledger> {
-        let rows = rows.as_array()?;
+    /// The reservations in `doc` (`{"reservations": [...]}` or the bare list). `None`: not that
+    /// shape, or an entry with no host, which never reads as "nothing is reserved".
+    pub fn parse(doc: &Value) -> Option<Ledger> {
+        let rows = doc.get("reservations").unwrap_or(doc).as_array()?;
         let mut entries = Vec::new();
         for row in rows {
             let row = row.as_object()?;
-            if row.get("reserved").and_then(Value::as_bool) == Some(false) {
-                continue;
-            }
-            let Some(r) = row.get("reservation").filter(|r| r.is_object()) else { continue };
             let text = |v: Option<&Value>| {
                 v.and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
             };
-            let mut hosts: Vec<String> = ["host", "machine"]
+            let mut hosts: Vec<String> = row
+                .get("hosts")?
+                .as_array()?
                 .iter()
-                .filter_map(|k| text(row.get(*k)))
+                .filter_map(|h| text(Some(h)))
                 .map(|h| crate::placement::canonical(&h))
                 .collect();
             hosts.dedup();
@@ -119,10 +88,10 @@ impl Ledger {
             }
             entries.push(Entry {
                 hosts,
-                owner: text(r.get("owner")).unwrap_or_else(|| "someone".into()),
-                until: text(r.get("until")),
-                id: text(r.get("id")).unwrap_or_else(|| "a reservation".into()),
-                why: text(r.get("why")).or_else(|| text(r.get("held"))).unwrap_or_default(),
+                owner: text(row.get("owner")).unwrap_or_else(|| "someone".into()),
+                until: text(row.get("until")),
+                id: text(row.get("id")).unwrap_or_else(|| "a reservation".into()),
+                why: text(row.get("why")).unwrap_or_default(),
             });
         }
         Some(Ledger { entries })
@@ -140,122 +109,46 @@ impl Ledger {
     }
 }
 
-/// Where the ledger comes from.
-#[derive(Clone, Debug, PartialEq)]
-enum Source {
-    Script(PathBuf),
-    File(PathBuf),
-}
-
-fn source() -> Option<Source> {
-    if cfg!(test) && std::env::var_os(ENV).is_none() {
-        return None; // a test never reads this machine's real ledger; it sets one (`set_for_test`)
-    }
+/// The reservations file this process reads: `ACPMUX_RESERVATIONS_FILE`, else `reservations.json`
+/// in acpmux's home. `None`: turned off.
+pub fn path() -> Option<PathBuf> {
     match std::env::var_os(ENV) {
         Some(v) if v == "0" || v == "off" => None,
-        Some(v) if !v.is_empty() => {
-            let path = PathBuf::from(v);
-            Some(if path.extension().is_some_and(|e| e == "py") {
-                Source::Script(path)
-            } else {
-                Source::File(path)
-            })
-        }
-        _ => {
-            let home = dirs::home_dir()?;
-            READERS.iter().map(|p| home.join(p)).find(|p| p.is_file()).map(Source::Script)
-        }
+        Some(v) if !v.is_empty() => Some(PathBuf::from(v)),
+        _ => Some(crate::config::home().join(FILE)),
     }
 }
 
-fn python() -> &'static str {
-    if std::path::Path::new("/usr/bin/python3").is_file() { "/usr/bin/python3" } else { "python3" }
+/// The reservations in the file at `path`. `None`: missing, unreadable or not its shape.
+pub fn read(path: &Path) -> Option<Ledger> {
+    Ledger::parse(&serde_json::from_slice(&std::fs::read(path).ok()?).ok()?)
 }
 
-/// One read of `source`, bounded by [`READ_TIMEOUT`]. `None`: it failed or answered no ledger.
-fn read(source: &Source) -> Option<Ledger> {
-    let bytes = match source {
-        Source::File(path) => std::fs::read(path).ok()?,
-        Source::Script(path) => {
-            // The child leads its own process group and is ended with it at the bound.
-            let done = cmux_process::Command::new(python())
-                .arg("-I")
-                .arg(path)
-                .arg("--json")
-                .stdin(cmux_process::Stdio::null())
-                .stderr(cmux_process::Stdio::null())
-                .output_within(READ_TIMEOUT)
-                .ok()?;
-            // A named host that is reserved exits 1; with none named the answer is the list.
-            done.stdout
-        }
-    };
-    Ledger::parse(&serde_json::from_slice(&bytes).ok()?)
-}
-
-#[derive(Default)]
-struct State {
-    ledger: Option<Ledger>,
-    read_at: Option<Instant>,
-    reading: bool,
-}
-
-static STATE: Mutex<State> = Mutex::new(State { ledger: None, read_at: None, reading: false });
-static READ: Condvar = Condvar::new();
-
-/// The ledger now: the last answer, refreshed off this thread once it is [`TTL`] old. With no
-/// answer yet, waits up to `wait` for the first. `None`: no reader here, or none answered yet.
-pub fn load(wait: Duration) -> Option<Ledger> {
+/// The reservations now ([`path`], [`read`]): a small local file, read on each question.
+pub fn load() -> Option<Ledger> {
     if let Some(l) = test_override() {
         return l;
     }
-    let source = source()?;
-    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let stale = state.read_at.is_none_or(|at| at.elapsed() >= TTL);
-    if stale && !state.reading {
-        state.reading = true;
-        let spawned =
-            std::thread::Builder::new().name("reservation-ledger".into()).spawn(move || {
-                let ledger = read(&source);
-                let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                // A failed read keeps the last answer (it still holds) and waits TTL to try again.
-                if ledger.is_some() {
-                    state.ledger = ledger;
-                }
-                state.read_at = Some(Instant::now());
-                state.reading = false;
-                READ.notify_all();
-            });
-        if spawned.is_err() {
-            state.reading = false;
-            state.read_at = Some(Instant::now());
-        }
+    if cfg!(test) {
+        return None; // a test never reads this machine's real file; it sets one (`set_for_test`)
     }
-    if state.ledger.is_none() && state.reading {
-        let started = Instant::now();
-        while state.reading && started.elapsed() < wait {
-            let left = wait.saturating_sub(started.elapsed());
-            state = READ.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
-        }
-    }
-    state.ledger.clone()
+    read(&path()?)
 }
 
-/// [`load`] for a question about `now_ms`: `None` unless that is about now, since the ledger
-/// says what is reserved now, not at another time.
-pub fn for_now(now_ms: u64, wait: Duration) -> Option<Ledger> {
+/// [`load`] for a question about `now_ms`: `None` unless that is about now.
+pub fn for_now(now_ms: u64) -> Option<Ledger> {
     let clock = crate::store::now_ms();
-    (clock.abs_diff(now_ms) <= NOW_SLACK_MS).then(|| load(wait)).flatten()
+    (clock.abs_diff(now_ms) <= NOW_SLACK_MS).then(load).flatten()
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The ledger a test's thread reads instead (`set_for_test`): `Some(None)` reads none.
+    /// The reservations a test's thread reads instead (`set_for_test`): `Some(None)` reads none.
     static TEST_LEDGER: std::cell::RefCell<Option<Option<Ledger>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Make this test thread's placement read `ledger` as the guard's ledger.
+/// Make this test thread's placement read `ledger` as the reservations file.
 #[cfg(test)]
 pub fn set_for_test(ledger: Option<Ledger>) {
     TEST_LEDGER.with(|t| *t.borrow_mut() = Some(ledger));
