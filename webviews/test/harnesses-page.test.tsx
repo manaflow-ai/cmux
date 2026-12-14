@@ -192,7 +192,8 @@ test("the page shows each harness's state on this Mac", async () => {
     Kiro: "notInstalled",
     "Muse Code": "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
-    "GitHub Copilot": "notInstalled",
+    "GitHub Copilot CLI": "notInstalled",
+    "GitHub Copilot (OpenCode)": "notInstalled",
     OpenRouter: "notInstalled",
   });
 });
@@ -211,6 +212,7 @@ test("Sign In runs the CLI's login in a terminal tab in the chat's folder", asyn
         cwd: "/Users/you/src/cmux",
         run: true,
         keep: true,
+        beside: true,
       },
     },
   ]);
