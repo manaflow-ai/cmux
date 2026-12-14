@@ -3,17 +3,17 @@
 // The frame is an origin of its own, sandboxed without same-origin, so the HTML cannot reach the
 // pane, its bridge or acpmux; its policy allows no network connection. The frame asks for the HTML
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
-// Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
-// loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
+// Transcript renderings mount immediately so the result is visible and interactive in place. Open
+// hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { ArtifactContext } from "./artifactPreview";
-import { ChevronDown, Expand, PlayTriangle } from "./icons";
+import { ChevronDown, Expand } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
-import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
+import { RenderActionContext, useRenderFrame } from "./renderFrame";
 import { RenderPages, renderCall, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
@@ -23,25 +23,21 @@ const COLLAPSED_MAX_HEIGHT = 560;
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
   const t = useT();
   const open = useContext(ArtifactContext);
-  const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
-  const runKey = renderRunKey(sessionId, contentKey);
+  const { onAction } = useContext(RenderActionContext);
   const endpoint = renderFrameURL();
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
   const [expanded, setExpanded] = useState(false);
-  const [running, setRunning] = useState(() => ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
   useEffect(() => {
-    setRunning(ranRenders.has(runKey));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
     loads.current = 0;
-  }, [runKey, call.html]);
+  }, [call.html, call.path]);
   useEffect(() => {
-    if (!running || effectiveHtml || !call.path) return;
+    if (effectiveHtml || !call.path) return;
     let cancelled = false;
     void readRenderPage(call.path).then((html) => {
       if (!cancelled && html) setLoadedHtml(html);
@@ -49,7 +45,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     return () => {
       cancelled = true;
     };
-  }, [running, effectiveHtml, call.path]);
+  }, [effectiveHtml, call.path]);
   const openArtifact = () => {
     if (!open) return;
     if (effectiveHtml) {
@@ -63,15 +59,9 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
     });
   };
-  const run = () => {
-    rememberRanRender(runKey);
-    loads.current = 0;
-    setLeft(false);
-    setRunning(true);
-  };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;
-  const active = running && !left;
+  const active = !left;
   return (
     <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
@@ -84,18 +74,6 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
         </span>
         {/* The buttons wrap under the title in a narrow card and shrink to icons (cardFit.css). */}
         <span className="cv-fit-actions">
-          {!running && (
-            <button
-              type="button"
-              className="acpmux-review-changes acpmux-render-card-run"
-              title={t("render.run")}
-              aria-label={t("render.run")}
-              onClick={run}
-            >
-              <PlayTriangle size={10} />
-              <span className="cv-fit-label">{t("render.run")}</span>
-            </button>
-          )}
           {active && tall && (
             <button
               type="button"
@@ -149,7 +127,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
 
 /// A render tool call's card (renderCall.ts `renderPages`). A call that starts a card draws it with the
 /// card's latest page (cx-ncc.94); an update that joined an earlier card draws nothing of its own. Each
-/// page is its own card instance, so a new page waits for Run like any other.
+/// page is its own card instance and mounts immediately in the transcript.
 export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["tool"]> }) {
   const pages = useContext(RenderPages);
   const { sessionId } = useContext(RenderActionContext);

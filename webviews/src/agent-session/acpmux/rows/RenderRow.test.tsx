@@ -19,14 +19,8 @@ test("a replayed render row stays visible when its native frame is unavailable",
     kind: "render",
     items: [{ kind: "tool", text: "", tool: renderTool }],
   } as unknown as AcpmuxRow;
-  const html = renderToStaticMarkup(
-    <RenderRow
-      row={row}
-      expanded={false}
-      onToggleActivity={() => {}}
-    />,
-  );
+  const html = renderToStaticMarkup(<RenderRow row={row} expanded={false} onToggleActivity={() => {}} />);
   expect(html).toContain("acpmux-render-card");
   expect(html).toContain("Replay card");
-  expect(html).toContain("acpmux-render-card-run");
+  expect(html).not.toContain("acpmux-render-card-run");
 });

@@ -1,6 +1,6 @@
 // Tool calls that hand the transcript HTML to show live: `cmux mcp`'s `render` and T3 Code's
 // `html_render`, under whatever prefix the harness gives an MCP tool (`mcp__cmux__render`,
-// `cmux.render`, `cmux/render`). An ended turn draws each as a render card (RenderCard.tsx).
+// `cmux.render`, `cmux/render`). An ended turn draws each as an immediately interactive render card (RenderCard.tsx).
 // A harness with no render tool writes the page in a ```cmux-render fence instead (renderFence).
 // A render that names an earlier render's id updates that card in place (cx-ncc.94, `renderPages`).
 import { createContext } from "react";

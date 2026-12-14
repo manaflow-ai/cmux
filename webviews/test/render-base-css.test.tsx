@@ -79,7 +79,7 @@ const PAGE = [
   "<table><tr><th>Lane</th></tr><tr><td>fast</td></tr></table><button>Rerun</button>",
 ].join("");
 
-/// Draws a render card under `theme`, runs it, and returns what the card hands its frame.
+/// Draws a render card under `theme` and returns what the card hands its frame.
 async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: string; css: string }> {
   const { createRoot } = await import("react-dom/client");
   const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
@@ -90,7 +90,6 @@ async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: 
   act(() => root?.unmount());
   root = createRoot(host);
   act(() => root!.render(<RenderCard call={{ html, title: "Report" }} />));
-  act(() => [...host.querySelectorAll("button")].find((element) => element.textContent === "Run")!.click());
   const frame = host.querySelector("iframe")!.contentWindow!;
   const sent: unknown[] = [];
   frame.postMessage = ((message: unknown) => sent.push(message)) as never;
