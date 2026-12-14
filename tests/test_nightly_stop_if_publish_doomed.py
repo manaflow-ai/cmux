@@ -26,10 +26,13 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
-JOBS = WORKFLOW["jobs"]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path.insert(0, str(ROOT / "tests"))
 import stop_if_publish_doomed  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
+
+WORKFLOW = yaml.safe_load(nightly_source())
+JOBS = WORKFLOW["jobs"]
 
 
 def needs(job: str) -> list[str]:

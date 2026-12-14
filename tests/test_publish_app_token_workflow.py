@@ -10,12 +10,14 @@ that sends github.token, and the uploaders get GH_APP_TOKEN with GH_TOKEN as the
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
-import workflow_jobs
-from nightly_workflow_text import nightly_text
-from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source, nightly_text  # noqa: E402
+from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,  # noqa: E402
                                release_environment_jobs, unresolved_environment_jobs)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +115,7 @@ BUDGET_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_budget_wai
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = workflow_jobs.jobs(NIGHTLY)
+        cls.jobs = workflow_jobs.jobs(workflow_jobs.document(nightly_source()))  # build-nightly-app put back
 
     def test_every_release_app_job_is_classified(self) -> None:
         classified = release_app_jobs(self.jobs)

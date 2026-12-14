@@ -42,6 +42,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 from test_dev_release_product_key import git  # noqa: E402
 import nightly_release_product_reuse as nightly  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 
 def make_app(products: Path, engine: bool = True) -> None:
@@ -335,7 +336,7 @@ class Recording(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        text = write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text())
+        text = write_out_step_aliases(nightly_source())
         self.job = text[text.index("\n  build-nightly-app:\n"):text.index("\n  resolve-nightly-cmux-tui-client:\n")]
         self.lookup = self.job[self.job.index("id: nightly-product\n"):self.job.index("      - name: Compute Xcode compilation cache key")]
 
@@ -350,7 +351,7 @@ class Workflow(unittest.TestCase):
                                  f"${{{{ needs.decide.outputs.{name} }}}}")
 
     def lookup_env(self) -> dict:
-        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        doc = yaml.safe_load(nightly_source())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("id") == "nightly-product")
         return {k: str(v).strip() for k, v in (step.get("env") or {}).items()}
 
@@ -390,16 +391,20 @@ class Workflow(unittest.TestCase):
 
     def test_the_xcodebuild_step_is_skipped_on_a_hit(self):
         # Read through YAML: the step's if may be a shared anchor (`if: *same-if-1`).
-        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        doc = yaml.safe_load(nightly_source())
         build = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == "Build nightly app (Release)")
         self.assertIn("steps.nightly-product.outputs.hit != 'true'", str(build.get("if")))
 
     def test_only_nightly_yml_uses_the_nightly_lane(self):
+        # The nightly's build-nightly-app job may live in nightly-build-app.yml, the reusable workflow nightly.yml calls.
+        nightly = {"nightly.yml", "nightly-build-app.yml"}
+        users = set()
         for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
             text = workflow.read_text()
-            uses = "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text
-            with self.subTest(workflow=workflow.name):
-                self.assertEqual(uses, workflow.name == "nightly.yml")
+            if "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text:
+                users.add(workflow.name)
+        self.assertTrue(users, "no workflow uses the nightly lane")
+        self.assertLessEqual(users, nightly)
 
 
 if __name__ == "__main__":

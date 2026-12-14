@@ -5,7 +5,7 @@ keeps the verdict and the history.
 
 Leo, 2026-11-12: "we need to start freaking enforcing, like, the speed, you know?" The budget is merge to feed: from
 the landing of a nightly's head commit on feat-cmux-next (its committer time on the first-parent line) to the end of
-its appcast upload, p95 under BUDGET_MIN (30 min). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
+its appcast upload, p95 under BUDGET_MIN (15 min; Leo, 2026-12-13: "It is 15"). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
 the job-started hook (step "Set up runner") alone held jobs on the signer Mac up to 23.5 min each, so a record keeps every
 job's queue time (started - created) and hook time with its runner host, not only the stage walls.
 
@@ -115,7 +115,7 @@ HQ_REPO = "manaflow-ai/cmuxterm-hq"
 WORKFLOW = "nightly.yml"
 BRANCH = "nightly-next"
 BASE_REF = "origin/feat-cmux-next"
-BUDGET_MIN = 30.0
+BUDGET_MIN = 15.0
 SLOW_RATIO = 1.5
 SLOW_FLOOR_MIN = 1.0
 TRAILING = 20
@@ -662,10 +662,13 @@ def pr_summary(data: Optional[Dict[str, Any]], shown: int = PR_SUMMARY_ROWS) -> 
 # One record
 
 def find_job(jobs: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
-    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)")."""
+    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)"), or the
+    job of that id in a reusable workflow its caller job of the same id calls ("build-nightly-app / build-nightly-app")."""
+    called = f"{name} / {name}"
     for j in jobs:
         n = j.get("name") or ""
-        if (n == name or n.startswith(name + " (")) and j.get("conclusion") != "skipped":
+        if (n in (name, called) or n.startswith(name + " (") or n.startswith(called + " (")) \
+                and j.get("conclusion") != "skipped":
             return j
     return None
 

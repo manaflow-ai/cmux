@@ -1346,6 +1346,52 @@ class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
 
 
 class CompileStatusWorkflowParseTests(unittest.TestCase):
+    def test_moved_step_expansion_reuses_exact_text_and_tracks_dependencies(self):
+        import cmux_next_step_text as steps
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rel = "scripts/ci/cmux-next-steps/sample.sh"
+            script = root / rel
+            script.parent.mkdir(parents=True)
+            manifest = root / steps.SLOW_CHECKS
+            script.write_text("#!/bin/bash\n# header\necho one\n\ncat " + steps.SLOW_CHECKS + "\n")
+            manifest.write_text("# header\nfirst-check\n\n")
+            text = ("jobs:\n  first:\n    run: bash -e " + rel
+                    + "\n  second:\n    steps:\n      - name: sample\n        run: bash -e ../" + rel + "\n")
+            steps._inline_plan.cache_clear()
+            steps._expanded_text.cache_clear()
+            self.addCleanup(steps._inline_plan.cache_clear)
+            self.addCleanup(steps._expanded_text.cache_clear)
+            with mock.patch.object(steps, "ROOT", root):
+                def reference(raw):
+                    def old(match):
+                        indent = match.group(1) + "  "
+                        body = "".join(indent + line if line.strip() else line
+                                       for line in steps.step_body(match.group(2)).splitlines(keepends=True))
+                        return f"{match.group(1)}run: |\n{body.rstrip(chr(10))}"
+                    return steps.STEP_CALL_LINE.sub(old, raw)
+
+                expected = reference(text)
+                with mock.patch.object(steps, "step_body", wraps=steps.step_body) as read:
+                    first = steps.inline_steps(text)
+                    self.assertEqual(first, expected)
+                    self.assertIs(steps.inline_steps(text), first)
+                    self.assertEqual(read.call_count, 2)  # one fresh body read per invocation, not per occurrence
+                    self.assertEqual(steps._expanded_text.cache_info().misses, 1)
+                manifest.write_text("second-check\n")
+                updated = steps.inline_steps(text)
+                self.assertEqual(updated, reference(text))
+                self.assertNotEqual(updated, first)
+                self.assertIn("second-check", updated)
+                script.write_text("echo changed\n")
+                self.assertEqual(steps.inline_steps(text), reference(text))
+                edited = text.replace("first:", "renamed:")
+                self.assertEqual(steps.inline_steps(edited), reference(edited))
+                self.assertEqual(steps._expanded_text.cache_info().misses, 4)
+                script.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    steps.inline_steps(text)
+
     def test_selected_job_copy_is_isolated_without_copying_unrelated_jobs(self):
         class Unrelated:
             def __deepcopy__(self, memo):

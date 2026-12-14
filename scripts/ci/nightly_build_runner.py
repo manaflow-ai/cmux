@@ -136,7 +136,10 @@ DEDICATED_EVENTS = frozenset({"push"})
 # Inspect the newest RECENT_RUNS nightly-next runs together: an older-created run can execute later
 # through a full rerun or delayed dependencies, so run creation order is not admission order.
 BUILD_JOB = "build-nightly-app"
-ADMISSION_JOBS = (BUILD_JOB, "nightly-next-one", "nightly-next-build")
+# nightly.yml calls build-nightly-app from nightly-build-app.yml (a reusable workflow), so the jobs API names it
+# "build-nightly-app / build-nightly-app"; runs from before that split name it "build-nightly-app".
+BUILD_JOB_NAMES = (BUILD_JOB, f"{BUILD_JOB} / {BUILD_JOB}")
+ADMISSION_JOBS = (*BUILD_JOB_NAMES, "nightly-next-one", "nightly-next-build")
 SETUP_STEP = "Set up runner"
 CORRUPT_WORKSPACE_STEP = "Refuse a corrupt runner workspace"
 REFUSAL_HOLD = dt.timedelta(minutes=30)
@@ -177,7 +180,7 @@ def latest_admission(labels: str | Sequence[str], jobs: Sequence[Mapping[str, An
     jobs by its dedicated label and, routed by the trusted pair, by its runner label."""
     wanted = {labels} if isinstance(labels, str) else set(labels)
     decided = [job for job in jobs if isinstance(job, Mapping)
-               and (job.get("name") == BUILD_JOB or (job.get("name") in ADMISSION_JOBS and _corrupt_failed(job)))
+               and (job.get("name") in BUILD_JOB_NAMES or (job.get("name") in ADMISSION_JOBS and _corrupt_failed(job)))
                and wanted.intersection(job.get("labels") or []) and _setup(job) in ("success", "failure")
                and _stamp(job.get("started_at"))]
     return max(decided, key=lambda job: _stamp(job["started_at"]), default=None)

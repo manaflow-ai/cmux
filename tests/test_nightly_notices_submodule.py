@@ -13,7 +13,8 @@ had accepted, stapled and launch-tested each build.
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text, write_out_step_aliases
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+from nightly_workflow_text import nightly_text, write_out_step_aliases  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"

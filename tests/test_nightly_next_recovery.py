@@ -20,8 +20,9 @@ import tempfile
 import unittest
 
 import yaml
-from nightly_workflow_text import nightly_text
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+from nightly_workflow_text import nightly_text  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]

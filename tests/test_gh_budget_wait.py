@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-steps bodies back inline)
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
@@ -245,12 +246,13 @@ fi
 
     def test_every_workflow_install_names_its_job_time_limit(self) -> None:
         # A wait with no idea of the job's timeout-minutes runs into it. nightly.yml's installs are shared
-        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone.
+        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone; nightly-build-app.yml
+        # is build-nightly-app moved out of nightly.yml, with copies of those same steps.
         import yaml
         install = re.compile(r'gh_budget_wait\.sh"? --install\b(?P<rest>[^;\n]*)')
         seen = 0
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-            if path.name == "nightly.yml":
+            if path.name in ("nightly.yml", "nightly-build-app.yml"):
                 continue
             jobs = yaml.safe_load(path.read_text())["jobs"]
             for name, job in jobs.items():
@@ -349,7 +351,7 @@ fi
         # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
         import yaml
-        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text())["jobs"]
+        jobs = yaml.safe_load(nightly_source())["jobs"]
         for name in ("resolve-nightly-cmux-tui-client", "published-build"):
             spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
@@ -820,7 +822,7 @@ class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         import yaml
-        cls.jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = yaml.safe_load(nightly_source())["jobs"]
 
     def test_publish_path_jobs_install_the_wrapper_before_their_gh_calls(self) -> None:
         for name in PUBLISH_PATH:

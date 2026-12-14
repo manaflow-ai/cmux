@@ -66,7 +66,7 @@ glob (`dir/**`, `**`) or a change to the pipeline itself is left to the post-mer
 step at the merged tip (cmux-next-pr-pipeline-linux-batch.yml) and bisects a new red there. A step with
 `pr_scope = false` keeps its whole route on a pull request. An unknown diff still routes every step.
 
-`nightly` names the nightly.yml steps (`nightly.yml:<job>:<step>`) a step runs the same check as: a red there stops
+`nightly` names the nightly steps (`nightly.yml:<job>:<step>`, or a reusable nightly-*.yml it calls) a step runs the same check as: a red there stops
 the nightly's publish or reds its run, found hours after the merge (Leo, 2026-11-27: "shouldn't a build check fail
 beforehand fast like fast-fail is useful ci all stuff"). Such a step keeps its whole route under `--pr-scope`, and
 pr_router.py starts it on a landing head of the affected tier (nightly_gate_steps), so the landing fails, not the
@@ -474,9 +474,9 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `reuse` is true or false")
         if not isinstance(step.pr_scope, bool):
             raise TableError(f"step {name}: `pr_scope` is true or false")
-        if not all(isinstance(n, str) and re.fullmatch(r"nightly\.yml:[^:]+:.+", n) for n in step.nightly) or (
+        if not all(isinstance(n, str) and re.fullmatch(r"nightly(-[a-z0-9-]+)?\.yml:[^:]+:.+", n) for n in step.nightly) or (
                 step.nightly and not step.blocks):
-            raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
+            raise TableError(f"step {name}: `nightly` lists a blocking step's nightly*.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
         if step.tier == "manual" and (step.nightly or step.land_gate):

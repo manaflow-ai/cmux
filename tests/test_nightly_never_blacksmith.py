@@ -30,9 +30,10 @@ from test_nightly_trusted_routing import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 import yaml  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 ROOT = Path(__file__).resolve().parents[1]
-JOBS = yaml.safe_load(nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
+JOBS = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
 
 BLACKSMITH = "blacksmith-4vcpu-ubuntu-2404"
 # What a Blacksmith-reachable runs-on names: a literal label, a RUNNER_POOLS member, or the variables

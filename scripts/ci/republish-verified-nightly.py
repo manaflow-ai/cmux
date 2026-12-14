@@ -66,7 +66,8 @@ DSYMS = "nightly-next-dsyms-"
 
 
 def jobs_named(jobs, name, attempt):
-    return [job for job in jobs if job.get("name") == name and job.get("run_attempt") == int(attempt)]
+    # A job nightly.yml calls from a reusable workflow under the same id (build-nightly-app) is "name / name".
+    return [job for job in jobs if job.get("name") in (name, f"{name} / {name}") and job.get("run_attempt") == int(attempt)]
 
 
 def validate(run, jobs, artifacts, repo, run_id, attempt):
