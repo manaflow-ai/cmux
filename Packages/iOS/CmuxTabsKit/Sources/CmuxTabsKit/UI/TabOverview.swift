@@ -873,13 +873,19 @@ private struct IPadSelectionMark: View {
     let radius: CGFloat
     let inset: CGFloat
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // Safari's outline includes the preview shadow. Match the middle of
+    // the visible stroke in each appearance. The badge stays system blue.
+    private static let outline = TabsKitTheme.Colors.pair(0x0080F0, 0x428AF0)
 
     var body: some View {
         let diameter = theme.metrics.cardClose
         let line: CGFloat = 3
+        let blue = Color(uiColor: .systemBlue)
         Group {
             if selected {
-                Circle().fill(Color(uiColor: .systemBlue))
+                Circle().fill(blue)
                     .overlay {
                         Image(systemName: "checkmark")
                             .font(.system(size: 12, weight: .semibold))
@@ -895,7 +901,7 @@ private struct IPadSelectionMark: View {
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: radius + line, style: .continuous)
-                    .strokeBorder(Color(uiColor: .systemBlue), lineWidth: line)
+                    .strokeBorder(contrast == .increased ? blue : Self.outline, lineWidth: line)
                     .padding(-line)
             }
         }
