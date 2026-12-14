@@ -7873,6 +7873,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         },
       ),
   );
+  useEffect(() => {
+    startingSends.restoreHere();
+  }, [startingSends, snapshot.sessionId]);
   // Leo 2026-10-21 (P0): a pending folder trust question never blocks sending or steering. A prompt
   // sent while trust holds prompts (question open, or Not now) waits in the pane and goes, in order,
   // after Trust (trustHeld.ts). acpmux lets a chat whose agent already runs take prompts while the
@@ -8147,9 +8150,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         if (chips.length) {
           // A closing page writes the shown chat's at once: it may be gone before a read answers.
           const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
-          await keptAttachments
-            .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
-            .catch(() => undefined);
+          const write = keptAttachments.write(chat, [
+            ...chips,
+            ...kept.filter((chip) => !chips.some((back) => back.id === chip.id)),
+          ]);
+          // A starting send can keep the whole batch in memory until its chat returns.
+          // Never write its words alone after the attachment store refused the chips.
+          if (closing === "elsewhere") await write;
+          else await write.catch(() => undefined);
         }
         writePersistedDraft(chat, (behind ? [draft, ...text] : [...text, draft]).filter(Boolean).join("\n\n"));
       }),
