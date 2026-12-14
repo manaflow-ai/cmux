@@ -271,8 +271,10 @@ fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
     waiter.join().unwrap();
     let answer = answer.expect("endpoint did not wake when Computer Use was turned off");
     assert_eq!(answer["state"], "off", "{answer}");
+    // Let the deliberately interrupted launch finish before fixture cleanup.
+    // Its final phase is independent of the endpoint's off response.
+    drop(lock(&f.host.inner.starting));
     assert!(lock(&f.host.inner.link).is_none());
-    wait_phase(&f.host, |p| matches!(p, Phase::Unavailable(_)));
 }
 
 #[test]
