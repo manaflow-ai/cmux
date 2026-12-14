@@ -1,0 +1,8 @@
+{
+  "about": "How the iPhone asks whether the Mac still has a chat (cmux-next-ios AcpmuxHub+ChatPresence.swift). Two tests hold this file: acpmux's info_rows_tests.rs runs `ask` and `confirm` against the real daemon and checks `capabilities`, `here` and `gone`; the phone's AgentChatGoneTests checks that its hub sends exactly `ask` and `confirm` and that its stand-in Mac lists and answers nothing but what is written here. $KEY is the chat's id.",
+  "capabilities": ["info-rows-v1"],
+  "ask": {"method": "_acpmux/info", "params": {"sessionIds": ["$KEY"], "row": true}},
+  "here": {"rows": [{"sessionId": "$KEY"}], "missing": [], "rest": []},
+  "gone": {"rows": [], "missing": ["$KEY"], "rest": []},
+  "confirm": {"method": "_acpmux/info", "params": {"sessionId": "$KEY", "waitLogs": false}}
+}

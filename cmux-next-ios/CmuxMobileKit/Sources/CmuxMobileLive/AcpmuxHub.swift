@@ -2483,6 +2483,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         earlierRetryTask?.cancel()
     }
 
+    /// How many history reads in a row may be refused as an unresolved session, with the Mac
+    /// unable to say whether it has the chat, before the chat is taken as gone.
+    static let goneAfterRefusals = 5
+
     /// How long a failed attach waits before the next try: 250 ms, doubling, at most 15 s.
     static func retryDelay(afterFailures failures: Int) -> Duration {
         .milliseconds(min(15_000, 250 << min(max(failures - 1, 0), 6)))
