@@ -502,7 +502,7 @@ impl Mux {
         // respawning, not dead, until the new runtime takes its place.
         let old_runtime = state.remove_catalog_terminal(&public_id);
         let title = old_runtime.as_ref().map(|runtime| runtime.title()).filter(|t| !t.is_empty());
-        self.note_respawn_shown(registry, terminal_id, &placements, title);
+        self.note_pending_shown_in(registry, public_id.as_str(), terminal_id, title);
         for placement in &placements {
             state.surfaces.remove(placement);
         }
@@ -571,7 +571,7 @@ impl Mux {
                 prefill.map_or(AfterTurn::Nothing, |prefill| AfterTurn::Prefill(surface, prefill))
             }
             Ok(None) => {
-                self.forget_respawn_shown(&terminal_id);
+                self.forget_pending_shown(public_id.as_str());
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing
@@ -615,7 +615,7 @@ impl Mux {
                     return AfterTurn::Again(Box::new(again));
                 }
                 clear_mark();
-                self.forget_respawn_shown(&terminal_id);
+                self.forget_pending_shown(public_id.as_str());
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing

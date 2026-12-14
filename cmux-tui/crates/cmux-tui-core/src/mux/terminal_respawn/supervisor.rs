@@ -134,7 +134,6 @@ impl Mux {
         self.pending_terminals.lock().unwrap_or_else(PoisonError::into_inner).retain(
             |_, (id, pending)| id != terminal_id || *pending != PendingTerminal::Respawning,
         );
-        self.forget_respawn_shown(terminal_id);
         self.record_terminal_end(terminal_id);
         // The tabs read dead now, and an app session's owner may have nothing
         // left to keep it (server/owner_keepers.rs): tell them, as the other
