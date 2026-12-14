@@ -11,8 +11,8 @@
 # its Release compile. A DEV app compared file by file with the NIGHTLY of a near commit (2026-12-10)
 # had no Chromium Embedded Framework, no cmux Helper apps, no remote browser host, no Screen Sharing
 # helper, no optchat-chief, no cmux-mobile-host (and its LaunchAgent), and no Ghostty shell integration.
-# compile-dev-release.sh runs this when CMUX_NEXT_DEV_PRODUCT=1 (the DEV daily's compile step and its
-# build-fleet step set it); the plain app scheme compile check never does.
+# compile-dev-release.sh runs this (every caller builds the published DEV app; CMUX_NEXT_DEV_PRODUCT=0
+# opts out); the plain app scheme compile check never does.
 #
 #   dev-product-components.sh start STATE_DIR       before the compile, from the checkout: the
 #       ghostty-next submodule (shell integration), the pinned Chromium engine and remote browser

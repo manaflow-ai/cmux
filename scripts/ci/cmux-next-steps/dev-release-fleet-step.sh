@@ -37,7 +37,7 @@ export CMUX_NEXT_RUNNER=build-fleet-step
 export CMUX_NEXT_CONFIGURATION=Release CMUX_NEXT_PRODUCT_NAME="cmux NEXT DEV" \
   CMUX_NEXT_BUNDLE_ID=com.cmuxterm.app.debug.next CMUX_NEXT_CODE_SIGN_ENTITLEMENTS=cmux.next-dev.entitlements \
   CMUX_NEXT_AUTH_CALLBACK_SCHEME=cmux-next-dev CMUX_NEXT_TUI_MODE=tree CMUX_NEXT_BROWSER_DATA_IMPORT=full \
-  CMUX_NEXT_COMPILATION_CACHE=0 CMUX_NEXT_DEV_PRODUCT=1
+  CMUX_NEXT_COMPILATION_CACHE=0
 export CMUX_NEXT_SWIFT_COMPILATION_MODE="${CMUX_NEXT_SWIFT_COMPILATION_MODE:-auto}"
 export CMUX_NEXT_DEV_COMPILE_REPORT="$work/cmux-next-dev-landing/report.txt"
 mkdir -p "$work/cmux-next-dev-landing"
