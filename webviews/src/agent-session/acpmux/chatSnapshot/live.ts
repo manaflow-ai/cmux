@@ -10,14 +10,15 @@ import {
   SNAPSHOT_GLOBAL,
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_LIVE_GLOBAL,
-  SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
-  SNAPSHOT_LOAD_HOLD_QUERY,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
   setChatLoadPhase,
+  SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
+  SNAPSHOT_LOAD_HOLD_QUERY,
+  SNAPSHOT_LOAD_HOLD_STORAGE_KEY,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -34,6 +35,18 @@ type Shown = {
   chromeOnly?: boolean;
   hold?: { by: string; at: number; differs?: string };
 };
+
+export const CHAT_LOAD_CUE_RELEASE_GLOBAL = "__cmuxChatLoadCueRelease";
+
+/// A dev-only hold for screenshot captures. Production pages never keep the copy past its normal
+/// takeover decision, even when a query or environment value is accidentally carried over.
+export function chatLoadHoldForCapture(view: Pick<Window, "location">, dev = Boolean(import.meta.env?.DEV)): boolean {
+  if (!dev) return false;
+  return (
+    new URLSearchParams(view.location.search).get("chatLoadHold") === "1" ||
+    import.meta.env?.VITE_CMUX_CHAT_LOAD_HOLD === "1"
+  );
+}
 
 function shown(): Shown | undefined {
   if (typeof window === "undefined") return undefined;
@@ -169,19 +182,50 @@ export function chatSnapshotReport(): Record<string, unknown> {
 const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
 
 function snapshotLoadHoldMs(doc: Document): number {
-  const href = doc.defaultView?.location.href;
-  if (!href) return 0;
+  const view = doc.defaultView;
+  if (!view) return 0;
+  let raw: string | null = null;
   try {
-    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
-    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+    raw = new URL(view.location.href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY);
   } catch {
-    return 0;
+    raw = null;
   }
+  if (raw === null) {
+    try {
+      raw = view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
 }
 
+/// Capture-only: ctrl+option+shift+H on the page turns the hold on for the next load (9 s) or off again, so a
+/// look that can only send keys can film the loading state. Nothing else sets it, and it starts off.
+export function watchSnapshotLoadHoldChord(doc: Document = document): () => void {
+  const view = doc.defaultView;
+  if (!view) return () => {};
+  const onKey = (event: KeyboardEvent) => {
+    if (!(event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyH")) return;
+    try {
+      if (view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY)) {
+        view.localStorage.removeItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+      } else {
+        view.localStorage.setItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY, "9000");
+      }
+    } catch {
+      // Storage refused: the hold stays off.
+    }
+  };
+  view.addEventListener("keydown", onKey, true);
+  return () => view.removeEventListener("keydown", onKey, true);
+}
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
+  const globals = doc.defaultView as (Window & Record<string, unknown>) | null;
+  if (globals) delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
   // The copy's input watch (``reportChatSnapshot``) ends with the copy, however it goes, and so does
   // a takeover that waits for the live rows to fill the view (``swapChatSnapshot``).
   stopCopyInput?.();
@@ -207,6 +251,23 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   if (value) value.swappedAt = performance.now();
   performance.mark?.("cmux-chat:snapshot-swap");
   return true;
+}
+
+function removeOrHoldChatSnapshot(doc: Document, held: { ms: number; matched: boolean }, hold: boolean): void {
+  if (!hold) {
+    removeChatSnapshot(doc, held);
+    return;
+  }
+  stopCoverWait?.();
+  stopCoverWait = undefined;
+  const view = doc.defaultView;
+  if (!view) return;
+  const globals = view as Window & Record<string, unknown>;
+  if (typeof globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] === "function") return;
+  globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] = () => {
+    delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
+    removeChatSnapshot(doc, held);
+  };
 }
 
 /// The live prompt's editable, once its editor is up (MarkdownField.tsx).
@@ -540,6 +601,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
   if (typeof window !== "undefined") liveSide().drawn = true;
   if (!showsChatSnapshot()) return;
   const view = doc.defaultView ?? window;
+  const holdForCapture = chatLoadHoldForCapture(view);
   const start = performance.now();
   // When the cap's wait began: at the call, or when a page drawn from what it kept got acpmux's answer.
   let capFrom = final() ? start : undefined;
@@ -563,7 +625,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     }
     const held = { ms: waited, matched };
     if (!liveStepsBack(doc)) {
-      removeChatSnapshot(doc, held);
+      removeOrHoldChatSnapshot(doc, held, holdForCapture);
       return;
     }
     if (!root || stopCoverWait) return;
@@ -571,7 +633,8 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     let frame: number | undefined;
     const check = () => {
       frame = undefined;
-      if (!liveStepsBack(doc)) removeChatSnapshot(doc, { ms: performance.now() - start, matched });
+      if (!liveStepsBack(doc))
+        removeOrHoldChatSnapshot(doc, { ms: performance.now() - start, matched }, holdForCapture);
     };
     // Rows land as markup and move as style (VirtualTranscript places them absolutely): one read
     // per frame that changed anything, none while the page is at rest.
