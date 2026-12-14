@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49192880288",
+  "recorded_at": "2026-12-14T01:50:38Z",
+  "reason": "cmux-tui 9a386f22ed1b changes the image's cmux-tui (pinned 471f62b35af1)",
+  "dry_run": false,
+  "cmux_tui": "9a386f22ed1ba232653e33a0118b82a326e51ee6",
+  "fixes": [
+    {
+      "sha": "c32a0ae816f0ae2e734f51a4804b789f9eba7055",
+      "mergedAt": "2026-12-13T17:10:57-08:00",
+      "subject": "acpmux: a failover keeps its turn while the next agent starts (#82662)"
+    },
+    {
+      "sha": "0085b390a6eed2d88ec6affde1e7b54bc7af4084",
+      "mergedAt": "2026-12-14T01:00:54Z",
+      "subject": "acpmux: Cloud v2's bridge harness is never the This Mac default (#77993)"
+    },
+    {
+      "sha": "50f84e862009450b652d59839acc3f0247cc4ba6",
+      "mergedAt": "2026-12-14T00:45:58Z",
+      "subject": "perf(worktree-care): accelerate disk walks with macOS getattrlistbulk(2) and parallel traversal (#82705)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T01:50:38Z",
+    "snapshot_id": "sh-580adc208c514c5faa26fcd9bab46ba1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49192880288): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "497b4d6bb093d9dabf21f455afb1514e12df88b0",
+    "image": "cloud-native-auto-9a386f22-49192880288-1",
+    "revision": "ci-49192880288-1",
+    "at": "2026-12-14T01:50:38Z"
+  },
+  "rolled_back": false
+}
