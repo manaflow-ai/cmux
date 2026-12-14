@@ -343,6 +343,17 @@ def is_prompt(text: str, keys: set[str]) -> bool:
     return has_prompt_words(text) and bool(TEXT_SHAPE.search(text))
 
 
+DEFAULT_VALUE = re.compile(r"\bdefaultValue\s*:")
+DEFAULT_VALUE_REACH = 2  # lines after a key its call's defaultValue may sit on
+
+
+def has_default_value_after(lines: list[str], i: int) -> bool:
+    """Whether the call a string-table key opens on line i gives its English text in a defaultValue."""
+    if not any("localized" in line for line in lines[max(0, i - 1):i + 1]):
+        return False
+    return any(DEFAULT_VALUE.search(line) for line in lines[i:i + 1 + DEFAULT_VALUE_REACH])
+
+
 def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
     """The unmarked prompts in one file, and how many marked ones it has."""
     raw_lines = raw.split("\n")
@@ -362,6 +373,10 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
                 said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
         hit = next((s for s in said if is_prompt(s, keys)), None)
         if hit is None:
+            continue
+        if KEY_SHAPE.match(hit) and has_default_value_after(lines, i):
+            # `String(localized: "a.b", defaultValue: "Try again")`: the key and its English text are one
+            # prompt; the defaultValue line is the site that counts (and the one a mark sits above).
             continue
         if any(MARK.search(raw_lines[j]) for j in range(max(0, i - MARK_REACH), i + 1)):
             marked += 1
