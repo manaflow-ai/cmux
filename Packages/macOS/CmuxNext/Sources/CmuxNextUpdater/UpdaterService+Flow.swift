@@ -68,8 +68,10 @@ extension UpdaterService {
     /// or when the download finishes. `willRelaunch` records keep sessions.
     public func installClicked() {
         if relaunchIntoInstalledBuild() { return }
-        if case .ready = debugIndicatorPhase, controller?.stagedUpdate == nil, stagedBuild()?.isEmpty ?? true {
-            simulateUpdateRelaunch()
+        // The simulated relaunch takes the click only where this build can relaunch itself; an
+        // updater with no relaunch hook (tests, a build without the helper) installs the staged update.
+        if case .ready = debugIndicatorPhase, controller?.stagedUpdate == nil, stagedBuild()?.isEmpty ?? true,
+           simulateUpdateRelaunch() {
             return
         }
         syncFlowPhase()
