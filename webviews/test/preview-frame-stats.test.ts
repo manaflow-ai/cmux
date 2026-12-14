@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { startPreviewFrameStats } from "../src/agent-session/acpmux-preview/previewFrameStats";
+import { createPreviewFrameWindow, startPreviewFrameStats } from "../src/agent-session/acpmux-preview/previewFrameStats";
 
 function frames() {
   const queued = new Map<number, FrameRequestCallback>();
@@ -93,4 +93,13 @@ test("a new measurement starts with a fresh sampling window and clock", () => {
   assert.deepEqual(published, ["100 FPS · 10.00 ms", "50 FPS · 20.00 ms"]);
   second();
   assert.equal(f.pending(), 0);
+});
+
+test("sample storage stays bounded even when the rolling mean would still be correct", () => {
+  const window = createPreviewFrameWindow();
+  for (let i = 0; i < 10_000; i++) {
+    window.add(i < 9_940 ? 10 : 20);
+    assert.equal(window.size, Math.min(i + 1, 60));
+  }
+  assert.equal(window.average(), 20);
 });
