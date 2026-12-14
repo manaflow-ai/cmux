@@ -159,6 +159,13 @@ final class AgentTabStore {
     var localHostName: String? {
         didSet { localHostName = localHostName.flatMap(AgentMachineDisplayName.clean) }
     }
+    /// This Mac's own machine names (its kernel host name, its local host name and the name it shows), which a
+    /// `cmux agent open --host` run on it may name: that host is this Mac (`AgentLaneStore.tabSession`). Read
+    /// without DNS (``MacName``).
+    var localMachineNames: [String] {
+        let mac = MacName()
+        return Array(Set([mac.kernelHostName(), mac.hostName(), localHostName ?? ""].filter { !$0.isEmpty })).sorted()
+    }
     /// Reads this Mac's `install:<id>` (AppServices: the Cloud device id), on need.
     var resolveLocalHost: @MainActor () -> String? = { nil }
     /// This Mac's other `install:<id>` hosts (its other Cloud backends' ids, #35284), read on need.

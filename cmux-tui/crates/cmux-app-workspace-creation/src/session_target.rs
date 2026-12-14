@@ -9,7 +9,8 @@
 //! never where the tab goes:
 //!
 //! - a home agent's host (`chief:<id>`) and the host the home agent runs on stay as given;
-//! - this Mac's host, or none: this Mac's chat by acpmux's id, its harness's id or its name;
+//! - this Mac's host, one of this Mac's own machine names (`local_names`: `--host <this Mac>` run
+//!   on that machine), or none: this Mac's chat by acpmux's id, its harness's id or its name;
 //!   a plain id no chat here has, but one peer's live chat has, is that chat;
 //! - a peer's name: that peer's live chat by id, `<peer>/<id>` or `<peer>/<name>`; an id whose
 //!   chat moved (its copy there is closed, a live copy runs elsewhere) is the live copy;
@@ -57,6 +58,9 @@ pub struct SessionTargetFacts {
     pub lanes: Vec<TargetLane>,
     /// Peers this Mac mirrors beyond the lanes' (a peer whose chats are all closed).
     pub peers: Vec<String>,
+    /// This Mac's own machine names (its host name, local host name), any case: a `--host` that
+    /// names one is this Mac, never a peer to find.
+    pub local_names: Vec<String>,
 }
 
 /// Why an open binds no chat.
@@ -164,6 +168,14 @@ fn non_empty(text: Option<&str>) -> Option<String> {
     text.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
+/// Whether `name` is one of this Mac's own machine names (ASCII case-insensitive).
+fn names_this_mac(facts: &SessionTargetFacts, name: &str) -> bool {
+    facts.local_names.iter().any(|own| {
+        let own = own.trim();
+        !own.is_empty() && own.eq_ignore_ascii_case(name)
+    })
+}
+
 /// The peers the facts know: the lanes' and the listed ones, sorted, once each.
 fn known_peers(facts: &SessionTargetFacts) -> Vec<String> {
     let mut peers: Vec<String> = facts
@@ -214,9 +226,22 @@ pub fn session_target(facts: &SessionTargetFacts) -> SessionTarget {
         && let Some((prefix, rest)) = session.split_once('/')
         && !prefix.is_empty()
         && !rest.is_empty()
-        && (peers.iter().any(|peer| peer == prefix) || local_host.as_deref() == Some(prefix))
+        && (peers.iter().any(|peer| peer == prefix)
+            || local_host.as_deref() == Some(prefix)
+            || names_this_mac(facts, prefix))
     {
         (host, session) = (Some(prefix.to_owned()), rest.to_owned());
+    }
+
+    // One of this Mac's own names (`--host <this Mac>` run here): this Mac's host, so the chat
+    // opens here and the tab records this Mac's acpmux (cmux agent open run on the machine it names).
+    if let Some(named) = host.as_deref()
+        && local_host.as_deref() != Some(named)
+        && !named.starts_with(CHIEF_HOST_PREFIX)
+        && facts.chief_host.as_deref() != Some(named)
+        && names_this_mac(facts, named)
+    {
+        host = local_host.clone();
     }
 
     match host {

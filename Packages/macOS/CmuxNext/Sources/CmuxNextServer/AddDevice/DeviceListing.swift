@@ -146,3 +146,11 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
         try JSONDecoder().decode(DeviceListing.self, from: data)
     }
 }
+
+extension DeviceListing {
+    /// The acpmux peers this Mac mirrors (rows `peer:NAME`), by name, sorted: the machines `cmux agent open --host`
+    /// can name, listed in its refusal of a host that is none of them.
+    public var acpmuxPeerNames: [String] {
+        Array(Set(devices.filter { $0.id.hasPrefix("peer:") }.map(\.name).filter { !$0.isEmpty })).sorted()
+    }
+}

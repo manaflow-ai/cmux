@@ -40,6 +40,7 @@ fn facts(session: &str, host: Option<&str>) -> SessionTargetFacts {
         lanes_live: true,
         lanes: lanes(),
         peers: vec![],
+        local_names: vec!["This-Mac-Name".into()],
     }
 }
 
@@ -197,6 +198,33 @@ fn before_the_watch_lists_every_session_a_peer_chat_binds_by_its_qualified_id() 
     down.host = None;
     down.session = "cloud-demo".into();
     assert_eq!(session_target(&down), open("cloud-demo", None));
+}
+
+#[test]
+fn a_host_naming_this_mac_opens_its_chat_here() {
+    // `cmux agent open local-1 --host this-mac-name` run on that Mac: this Mac's chat, recorded
+    // with this Mac's acpmux host, never a peer lookup or an unknown host.
+    assert_eq!(
+        session_target(&facts("local-1", Some("this-mac-name"))),
+        open("local-1", Some("this-mac"))
+    );
+    assert_eq!(
+        session_target(&facts("cloud-demo", Some("This-Mac-Name"))),
+        open("local-1", Some("this-mac"))
+    );
+    assert_eq!(
+        session_target(&facts("this-mac-name/local-1", None)),
+        open("local-1", Some("this-mac"))
+    );
+    // A new session's id no lane lists yet still opens here.
+    assert_eq!(
+        session_target(&facts("fresh-id", Some("this-mac-name"))),
+        open("fresh-id", Some("this-mac"))
+    );
+    // With this Mac's acpmux host not read yet, it still opens here, with no host.
+    let mut unread = facts("local-1", Some("this-mac-name"));
+    unread.local_host = None;
+    assert_eq!(session_target(&unread), open("local-1", None));
 }
 
 #[test]

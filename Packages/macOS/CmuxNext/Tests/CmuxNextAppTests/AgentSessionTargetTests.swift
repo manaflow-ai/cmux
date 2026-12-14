@@ -1,5 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextAgentLanes
+import CmuxNextServer
 import Testing
 
 /// `cmux agent open <session> --host <peer>` (`agent.openSessionWorkspace`) and `cmux agent open-tab`: a peer's
@@ -110,5 +111,32 @@ struct AgentSessionTargetTests {
         #expect(chosen?.session == "peertwo/01a25d66")
         store.set("01a25d66", nil)
         #expect(store.peerCopies["01a25d66"] == nil)
+    }
+
+    /// `cmux agent open --host <this Mac's name>` run on that Mac opens its chat here, recorded with this Mac's acpmux
+    /// host, never refused as another machine's chat or "not a machine this Mac mirrors".
+    @Test func aHostNamingThisMacOpensItsChatHere() throws {
+        let store = Self.store()
+        let names = ["this-mac-name"]
+        #expect(try store.tabSession("local-1", host: "This-Mac-Name", localHost: "this-mac", localNames: names) == ("local-1", "this-mac"))
+        #expect(try store.tabSession("cloud-demo", host: "this-mac-name", localHost: "this-mac", localNames: names) == ("local-1", "this-mac"))
+        #expect(try store.tabSession("fresh-id", host: "this-mac-name", localHost: "this-mac", localNames: names) == ("fresh-id", "this-mac"))
+    }
+
+    /// A host that is no peer is refused naming every acpmux peer this Mac mirrors (Settings > Devices' `peer:` rows),
+    /// a peer with no live chat included, not only the peers whose chats the lanes list.
+    @Test func anUnknownHostIsRefusedNamingTheMirroredPeers() {
+        let listing = DeviceListing(network: .init(kind: "tailscale", up: true), devices: [
+            .init(id: "peer:peer-e", name: "peer-e", roles: ["runs-agents"], state: "offline"),
+            .init(id: "peer:peer-b", name: "peer-b", roles: ["runs-agents"], state: "connected"),
+            .init(id: "paired:phone-1", name: "Phone", kind: "phone", roles: ["uses-this"], state: "connected"),
+        ])
+        #expect(listing.acpmuxPeerNames == ["peer-b", "peer-e"])
+        do {
+            _ = try Self.store().tabSession("x", host: "not-a-peer", localHost: "this-mac", peers: listing.acpmuxPeerNames)
+            Issue.record("not refused")
+        } catch {
+            #expect("\(error)" == "not-a-peer is not a machine this Mac mirrors. Choose one of: peer-b, peer-c, peer-e.")
+        }
     }
 }

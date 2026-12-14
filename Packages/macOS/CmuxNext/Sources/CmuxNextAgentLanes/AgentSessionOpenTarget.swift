@@ -68,12 +68,12 @@ extension AgentLaneStore {
     }
 
     /// Reads the arguments of a tab-open action and resolves its chat before the app changes focus.
-    public func tabSession(for invocation: ActionInvocation, localHost: String?, chiefHost: String? = nil,
-                           sessionRequired: @autoclosure () -> String) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
+    public func tabSession(for invocation: ActionInvocation, localHost: String?, chiefHost: String? = nil, peers: [String] = [],
+                           localNames: [String] = [], sessionRequired: @autoclosure () -> String) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
         let session = (invocation["session"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !session.isEmpty else { throw AgentSessionOpenRefusal(description: sessionRequired()) }
         let host = invocation["host"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        return try tabSession(session, host: host, localHost: localHost, chiefHost: chiefHost)
+        return try tabSession(session, host: host, localHost: localHost, chiefHost: chiefHost, peers: peers, localNames: localNames)
     }
 
     /// The session and host `agent.openSessionTab` and `agent.openSessionWorkspace` (`cmux agent open-tab`, `cmux agent
@@ -82,12 +82,17 @@ extension AgentLaneStore {
     /// sessions are runnign what, evne if they're remote. our app should bea ble to handle the views". A peer's name in
     /// `host` (`--host <machine>`) or a `host/id` id opens that machine's chat as a remote chat (the session this Mac's
     /// acpmux mirrors; RFD 0074, one session, many views); a chat that moved opens its live copy; an id live on more than
-    /// one machine is refused with the machines; a host that is no peer is refused naming the peers. With no answer from
-    /// the library, ``swiftTabSession(_:host:localHost:)`` decides as before.
-    public func tabSession(_ session: String, host: String?, localHost: String?, chiefHost: String? = nil) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
+    /// one machine is refused with the machines; a host that is no peer is refused naming the peers (`peers`: the acpmux
+    /// peers this Mac mirrors, Settings > Devices' list, so a peer with no live chat is a choice too). A host in
+    /// `localNames` (this Mac's own machine names: `cmux agent open --host <this Mac>` run on it) opens here. With no
+    /// answer from the library, ``swiftTabSession(_:host:localHost:localNames:)`` decides as before.
+    public func tabSession(_ session: String, host: String?, localHost: String?, chiefHost: String? = nil, peers: [String] = [],
+                           localNames: [String] = []) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
         let facts = SessionTargetFacts(session: session, host: host, localHost: localHost, chiefHost: chiefHost, lanesLive: live,
-                                       lanes: factLanes(), peers: [])
-        guard let reply = Self.sessionTarget(facts) else { return try swiftTabSession(session, host: host, localHost: localHost) }
+                                       lanes: factLanes(), peers: peers, localNames: localNames)
+        guard let reply = Self.sessionTarget(facts) else {
+            return try swiftTabSession(session, host: host, localHost: localHost, localNames: localNames)
+        }
         return try reply.binding()
     }
 
@@ -111,10 +116,13 @@ extension AgentLaneStore {
 
     /// The session and host `agent.openSessionTab` binds its tab to: this Mac's chat by acpmux's id
     /// (``localSessionID(_:host:localHost:)``), and a peer's chat as the session this Mac's acpmux
-    /// mirrors, with no host (``AgentPeerSession``: the tab binds here, never there). A Chief home's
-    /// host (`chief:<home id>`) and a host that is no peer stay as given; the tab's host check
-    /// refuses the latter with its own reason.
-    func swiftTabSession(_ session: String, host: String?, localHost: String?) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
+    /// mirrors, with no host (``AgentPeerSession``: the tab binds here, never there). One of this
+    /// Mac's own names (`localNames`) is this Mac's host. A Chief home's host (`chief:<home id>`)
+    /// and a host that is no peer stay as given; the tab's host check refuses the latter with its own reason.
+    func swiftTabSession(_ session: String, host: String?, localHost: String?, localNames: [String] = []) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
+        let host = host.flatMap { named in
+            localNames.contains { $0.caseInsensitiveCompare(named) == .orderedSame } && !named.hasPrefix(ChiefHome.tabHostPrefix) ? localHost : named
+        }
         let session = try localSessionID(session, host: host, localHost: localHost)
         guard let peer = host, !peer.hasPrefix(ChiefHome.tabHostPrefix), peer != localHost else { return (session, host) }
         switch lanes.values.peerSession(session, on: peer) {
@@ -152,10 +160,13 @@ public nonisolated struct SessionTargetFacts: Encodable, Sendable {
     public var lanesLive: Bool
     public var lanes: [Lane]
     public var peers: [String]
+    /// This Mac's own machine names (`local_names`): a host that names one opens here.
+    public var localNames: [String]
 
-    public init(session: String, host: String?, localHost: String?, chiefHost: String?, lanesLive: Bool, lanes: [Lane], peers: [String]) {
+    public init(session: String, host: String?, localHost: String?, chiefHost: String?, lanesLive: Bool, lanes: [Lane], peers: [String],
+                localNames: [String] = []) {
         (self.session, self.host, self.localHost, self.chiefHost) = (session, host, localHost, chiefHost)
-        (self.lanesLive, self.lanes, self.peers) = (lanesLive, lanes, peers)
+        (self.lanesLive, self.lanes, self.peers, self.localNames) = (lanesLive, lanes, peers, localNames)
     }
 }
 
