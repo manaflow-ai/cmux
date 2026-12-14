@@ -515,6 +515,22 @@ impl Punches {
             .insert((daemon.to_owned(), lane), now);
     }
 
+    /// The punched circuit to `daemon` on `lane` ended because the far machine closed it (its
+    /// acpmux restarted, as a self-update does). That says the path carried the close, not that
+    /// the punch failed to last, so the next punch for it is not churn: before, a far restart
+    /// within `PUNCH_STABLE` of a punch counted as a miss, the hold doubled toward
+    /// `PUNCH_HOLD_MAX`, and every call to that machine rode the relay meanwhile.
+    pub(crate) fn far_closed(&self, daemon: &str, lane: CircuitLane) {
+        let key = (daemon.to_owned(), lane);
+        if self.punched_at.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).is_some() {
+            tracing::info!(
+                "hub carrier punch: {daemon}'s punched {} circuit was closed by the far machine; \
+                 the next punch is not churn",
+                lane.name()
+            );
+        }
+    }
+
     /// A punch to `daemon` on `lane` is wanted at `now`: whether it may start. One asked for
     /// within `PUNCH_STABLE` of the last that connected is churn (that link did not last): a
     /// miss, and no punch. One after a link that lasted forgets the misses.
@@ -667,6 +683,9 @@ impl HubCarrier {
             return None;
         }
         let carrier = punch.carrier.read().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        if self.direct.kept.take_far_closed(daemon, lane) {
+            punch.far_closed(daemon, lane);
+        }
         if !punch.claim(daemon, lane) {
             return None;
         }
