@@ -432,7 +432,7 @@ pub const BACKGROUND_TASKS: &str = "_acpmux/claude/background_tasks";
 /// The internal ACP request that lists the chat's own tool calls running in the foreground and
 /// how long each has run (`foreground_work.rs`), so the hub moves the long ones when the
 /// person's message waits behind them (`hub/auto_background.rs`). Answers `{work: [{toolCallId,
-/// runningMs}]}`.
+/// runningMs, subagent}]}`.
 pub const FOREGROUND_WORK: &str = "_acpmux/claude/foreground_work";
 
 /// `MUX_STEP_NOW`'s `by` when acpmux's watchdog for an unread blocker asks, not a person's Send

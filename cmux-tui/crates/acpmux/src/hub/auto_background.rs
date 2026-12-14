@@ -167,15 +167,17 @@ impl Hub {
             return answer.await;
         };
         let moving = async {
-            self.move_blocking_work(session, child, after).await;
+            self.move_blocking_work(session, child, after, false).await;
         };
         answer_once_written(written, answer, moving).await
     }
 
-    /// [`Self::answer_moving_work`] for the person's Send now (`queue_edit.rs`): the calls that
-    /// block the turn go to the background as soon as the steer is written, with no threshold.
-    /// Send now asks for the message to be read now; a foreground subagent that would die with a
-    /// stopped step is moved instead (Leo, 2026-12-13: "the send now button currently isn'tworking").
+    /// [`Self::answer_moving_work`] for the person's Send now (`queue_edit.rs`): as soon as the
+    /// steer is written, each foreground subagent goes to the background, with no threshold. Send
+    /// now stops the step so the message is read now, but never a step a foreground subagent runs
+    /// in (it would die with it, `claude_stdio` `interrupt_ends_work`); that subagent is moved
+    /// instead, and runs on. Any other call the step's stop ends, as before (Leo, 2026-12-13: "the
+    /// send now button currently isn'tworking").
     pub(super) async fn answer_moving_work_now<T>(
         &self,
         session: &Arc<Session>,
@@ -187,19 +189,20 @@ impl Hub {
             return answer.await;
         }
         let moving = async {
-            self.move_blocking_work(session, child, std::time::Duration::ZERO).await;
+            self.move_blocking_work(session, child, std::time::Duration::ZERO, true).await;
         };
         answer_once_written(written, answer, moving).await
     }
 
-    /// Moves each foreground call of `session`'s turn that has run `after` to the background, then
-    /// sleeps until the next one would; returns when none runs in the foreground (or the agent
-    /// does not say), with how many calls it moved.
+    /// Moves each foreground call of `session`'s turn that has run `after` to the background (only
+    /// subagents when `subagents_only`), then sleeps until the next one would; returns when none
+    /// runs in the foreground (or the agent does not say), with how many calls it moved.
     pub(super) async fn move_blocking_work(
         &self,
         session: &Arc<Session>,
         child: &ChildAgent,
         after: std::time::Duration,
+        subagents_only: bool,
     ) -> usize {
         let params = json!({"sessionId": session.read_meta(|m| m.agent_session_id.clone())});
         let mut moved = 0;
@@ -211,6 +214,9 @@ impl Hub {
             let mut next: Option<std::time::Duration> = None;
             for call in answer.get("work").and_then(Value::as_array).into_iter().flatten() {
                 let Some(tool) = call.get("toolCallId").and_then(Value::as_str) else { continue };
+                if subagents_only && call.get("subagent") != Some(&Value::Bool(true)) {
+                    continue;
+                }
                 let ran = std::time::Duration::from_millis(
                     call.get("runningMs").and_then(Value::as_u64).unwrap_or(0),
                 );

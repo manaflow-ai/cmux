@@ -665,7 +665,7 @@ impl Hub {
             if v["held"] == crate::claude_stdio::HELD_FOREGROUND_WORK);
         if held
             && session.backgrounds_work.load(Ordering::SeqCst)
-            && self.move_blocking_work(session, &child, std::time::Duration::ZERO).await > 0
+            && self.move_blocking_work(session, &child, std::time::Duration::ZERO, true).await > 0
         {
             return Ok(Some("now"));
         }

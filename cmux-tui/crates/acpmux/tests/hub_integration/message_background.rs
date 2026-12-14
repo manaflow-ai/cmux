@@ -228,7 +228,7 @@ async fn send_now_on_a_queued_prompt_moves_a_foreground_subagent_and_is_read_at_
     let mut pane = connect(&hub).await;
     let edit = json!({"sessionId": id, "promptId": "p-later", "op": "send_now"});
     let sent = pane.request("_acpmux/queue_edit", edit).await.unwrap();
-    assert_eq!(sent["ok"], true, "{sent}");
+    assert_eq!((sent["ok"].clone(), sent["sent"].clone()), (json!(true), json!("steer")), "{sent}");
     reply_after(&mut c, "LATER").await;
     let took = sent_at.elapsed();
     assert!(took < PROMPTLY, "the Send now waited {took:?} for the subagent");
@@ -236,6 +236,26 @@ async fn send_now_on_a_queued_prompt_moves_a_foreground_subagent_and_is_read_at_
         background_asks(&hub, &id),
         vec![json!({"subtype": "background_tasks", "tool_use_id": "toolu_work"})]
     );
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The composer queue's Send now during a foreground shell: the step's stop ends it as before,
+/// so nothing goes to the background (only a subagent, which that stop would kill, is moved).
+#[tokio::test]
+async fn send_now_on_a_queued_prompt_during_a_shell_moves_nothing() {
+    let (hub, mut c, root) = hub_with(Duration::from_secs(60)).await;
+    let (id, turn) = fg_work(&mut c, "bash", 10_000).await;
+    let queued = json!({"sessionId": id, "prompt": [{"type": "text", "text": "SOON"}],
+        "_meta": {"acpmux": {"promptId": "p-soon"}}});
+    c.send(method::SESSION_PROMPT, queued).await;
+    c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-soon").await;
+    let mut pane = connect(&hub).await;
+    let edit = json!({"sessionId": id, "promptId": "p-soon", "op": "send_now"});
+    let sent = pane.request("_acpmux/queue_edit", edit).await.unwrap();
+    assert_eq!(sent["ok"], true, "{sent}");
+    let _ = tokio::time::timeout(Duration::from_secs(15), c.response(turn)).await;
+    assert_eq!(background_asks(&hub, &id), Vec::<Value>::new());
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
