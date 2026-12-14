@@ -128,7 +128,13 @@ import UIKit
         for _ in 0 ..< 400 where !done() { await chat.frames() }
     }
 
+    /// On a route that shows the first page in one step (`ChatJumpTop.Route.cut`): the build's
+    /// default is `pages`, through each older page, since #81703 made the one-step jump a choice.
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
+        try await ChatJumpTop.$routeInThisTest.withValue(.cut) { try await showsTheFirstPageInOneStep() }
+    }
+
+    private func showsTheFirstPageInOneStep() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         // Not read ahead yet: the jump asks for the first page, and for no older page.
@@ -163,6 +169,10 @@ import UIKit
     /// older page goes in above the reader as before, and the first page is still kept, so the
     /// next jump to the top shows it at once.
     @Test func aJumpToTheNewestRowLeavesTheFirstPageAndTheNextJumpHasIt() async throws {
+        try await ChatJumpTop.$routeInThisTest.withValue(.cut) { try await leavesTheFirstPageAndTheNextJumpHasIt() }
+    }
+
+    private func leavesTheFirstPageAndTheNextJumpHasIt() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))

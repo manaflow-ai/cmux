@@ -21,7 +21,12 @@ enum ChatJumpTop {
         case pages, swap, fade, cut
     }
 
+    /// The route a test runs its chat on (nil: the build's own). The default is `pages`, so a test
+    /// of a chosen route says which, for its own task only: tests beside it keep theirs.
+    @TaskLocal static var routeInThisTest: Route?
+
     static var route: Route {
+        if let routeInThisTest { return routeInThisTest }
         #if DEBUG
         if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_JUMPTOP"] { return Route(rawValue: asked) ?? .pages }
         #endif
