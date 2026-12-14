@@ -108,7 +108,10 @@ import UIKit
     ///
     /// `offline`: the link is down the whole way up, so every ask for an older page is answered
     /// with none and older turns still on the Mac, as the chat's own source answers with no link.
-    func chatAtTop(first: Int, below: CGFloat, offline: Bool = false, toast: CGFloat? = nil) async throws -> Chat {
+    ///
+    /// `category`: the person's text size, set before the chat opens (nil: the simulator's own).
+    func chatAtTop(first: Int, below: CGFloat, offline: Bool = false, toast: CGFloat? = nil,
+                   category: UIContentSizeCategory? = nil) async throws -> Chat {
         let source = Pages()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -127,6 +130,7 @@ import UIKit
         controller.reducesMotion = { false }
         if let toast { controller.topToastHeight = { toast } }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        if let category { window.traitOverrides.preferredContentSizeCategory = category }
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
@@ -166,6 +170,28 @@ import UIKit
         let top = -scroll.adjustedContentInset.top
         if scroll.contentOffset.y < top { scroll.contentOffset.y = top }
         await chat.frames(40)
+        // With no link the line's room took the spinner's block's while the finger was down, the
+        // reader's rows held: where the list's top was when the drag began is not its top now (a
+        // line taller than the block leaves it higher). A person reading up to the end goes on to
+        // it; this finger went a distance worked out before the drag (the fleet, 2026-12-14: left
+        // 116 pt under the top, where the rows have an offset to be held by and nothing can move).
+        if offline, below == 0 {
+            let rest = controller.transcriptList.topRest - scroll.adjustedContentInset.top
+            if scroll.contentOffset.y > rest + 0.5 {
+                scroll.benchTracking = true
+                scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+                let more = scroll.contentOffset.y - rest
+                for _ in 0 ..< 6 {
+                    scroll.contentOffset.y -= more / 6
+                    await chat.frames()
+                }
+                scroll.benchTracking = false
+                scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+                let now = controller.transcriptList.topRest - scroll.adjustedContentInset.top
+                if scroll.contentOffset.y < now { scroll.contentOffset.y = now }
+                await chat.frames(40)
+            }
+        }
         try #require(!controller.surface.following)
         return chat
     }
@@ -191,11 +217,7 @@ import UIKit
     /// `toast`: how tall the screen's top toast is ("Connecting to m…", Retry). One row is 36 pt;
     /// at the larger text sizes it wraps (66) and puts Retry on a row of its own (120). The line
     /// rests under it at each, and when the height changes under a reader resting at the top.
-    ///
-    /// 240: the line's room is taller than the paging spinner's block (accessibility sizes). When the
-    /// link is back the block takes the line's place, and the reader's rows still stay (a pair,
-    /// 2026-12-14: 43 pt up at accessibility-large, 186 pt at the largest size).
-    @Test(arguments: zip([CGFloat(0), 60, 0, 0], [CGFloat(36), 66, 120, 240]))
+    @Test(arguments: zip([CGFloat(0), 60, 0], [CGFloat(36), 66, 120]))
     func theEndOfWhatThisPhoneKeptSaysOlderMessagesNeedTheMac(below: CGFloat, toast: CGFloat) async throws {
         try await ChatListEngine.$steadyInThisTest.withValue(true) {
             try await staysOnTheirRows(linkReturns: true, below: below, offline: true, toast: toast)
@@ -232,8 +254,20 @@ import UIKit
         }
     }
 
-    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat, offline: Bool = false, toast toastHeight: CGFloat? = nil) async throws {
-        let chat = try await chatAtTop(first: 179, below: below, offline: offline, toast: toastHeight)
+    /// At the largest text size the line's room is taller than the paging spinner's block: the toast
+    /// is three rows (120 pt on a pair) and the line wraps to many. When the link is back the block
+    /// would take the line's place, and a reader resting at the top, with nothing above to be held
+    /// by, went up with the difference (a pair, 2026-12-14: 43 pt at accessibility-large, 186 pt at
+    /// the largest size). Their rows stay.
+    @Test func aLineTallerThanTheSpinnersBlockLeavesTheReadersRowsWhenTheLinkIsBack() async throws {
+        try await ChatListEngine.$steadyInThisTest.withValue(true) {
+            try await staysOnTheirRows(linkReturns: true, below: 0, offline: true, toast: 120, category: .accessibilityExtraExtraExtraLarge)
+        }
+    }
+
+    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat, offline: Bool = false, toast toastHeight: CGFloat? = nil,
+                                  category: UIContentSizeCategory? = nil) async throws {
+        let chat = try await chatAtTop(first: 179, below: below, offline: offline, toast: toastHeight, category: category)
         defer { chat.window.isHidden = true }
         if offline {
             await chat.frames(20)
@@ -244,8 +278,16 @@ import UIKit
                 + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top)), "
                 + "waiting \(chat.controller.turnsWaitingAbove), turns \(chat.store.turns.count), rows \(chat.layout.items.count)"
             let pill = toastHeight ?? 36
-            #expect(top < pill + 100, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
             let note = try #require(chat.olderNote, "nothing says older messages exist: \(state)")
+            // The toast's room, the line (16 pt at the standard size) and the space under it; no more.
+            #expect(top < pill + 84 + note.frame.height, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
+            if category != nil {
+                // The case this test is for: the line's room is taller than the spinner's block.
+                try #require(chat.layout.room.before > ChatEdgeSpinners.block,
+                             "the line's room \(chat.layout.room.before) is no taller than the block: the line is \(note.frame.height) pt tall")
+                try #require(abs(chat.scroll.contentOffset.y + chat.scroll.adjustedContentInset.top) < 0.5,
+                             "the reader is not at the top before the link is back: \(state)")
+            }
             #expect(note.text == "Older messages load when m is reachable")
             #expect(chat.scroll.contentOffset.y >= -chat.scroll.adjustedContentInset.top - 0.5, "the list rests above its top: \(state)")
             #expect(!chat.controller.edgeSpinners.isShowing(.top), "no spinner turns with no link")
