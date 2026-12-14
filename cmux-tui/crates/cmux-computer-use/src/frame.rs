@@ -149,7 +149,20 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PNG_ENCODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count actual encoder invocations on the calling test thread.
+#[cfg(test)]
+pub(crate) fn png_encodes() -> usize {
+    PNG_ENCODES.with(std::cell::Cell::get)
+}
+
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    PNG_ENCODES.with(|count| count.set(count.get() + 1));
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
