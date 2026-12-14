@@ -132,6 +132,8 @@ def load_active_turns():
 
 
 active_turns = load_active_turns()
+# A restarted fake app-server records this so the retry after reconciliation can complete.
+resumed_active_threads = set()
 
 
 def save_active_turns():
@@ -269,6 +271,7 @@ for line in sys.stdin:
         turns = []
         if thread_id in active_turns:
             turns.append({"id": active_turns[thread_id], "status": "in_progress", "items": []})
+            resumed_active_threads.add(thread_id)
         thread = {"id": thread_id, "cwd": params.get("cwd"), "turns": turns}
         reply({"id": rid, "result": {"thread": thread, "model": "gpt-6.1-sol", "reasoningEffort": None,
                                      "approvalPolicy": params.get("approvalPolicy")}})
@@ -329,13 +332,14 @@ for line in sys.stdin:
         reply({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}})
         if APPROVALS:
             keep_policy(params)
-        if "codex-stuck-turn" in text:
+        if "codex-stuck-turn" in text and thread not in resumed_active_threads:
             active_turns[thread] = turn
             save_active_turns()
             reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "holding "}})
             if os.environ.get("FAKE_CODEX_STUCK_EXIT") == "1":
                 sys.exit(1)
             continue
+        resumed_active_threads.discard(thread)
         if "codex-hold" in text:
             if os.environ.get("FAKE_CODEX_PID"):
                 with open(os.environ["FAKE_CODEX_PID"], "a") as f:
