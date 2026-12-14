@@ -95,7 +95,11 @@ enum AppBrowserPage {
         case .input(let input):
             // Trusted input after the page's first load, as a script acts on the loaded document.
             _ = await awaitPendingNavigation(page, within: actionWait)
-            return try await services.browserNativeInputs.deliver(input, to: page, key: tabID)
+            let result = try await services.browserNativeInputs.deliver(input, to: page, key: tabID)
+            if let session = BrowserPageIntent.agentSession, services.daemon.store.tab(id: tabID) === tab {
+                services.agentBrowserGroups.opened(tab.surface, session: session, services: services, newTab: false)
+            }
+            return result
         case .upload(let upload):
             // The page's own file chooser takes the files (`BrowserAgentFiles`); a page without one gets them
             // through a page script (the service).

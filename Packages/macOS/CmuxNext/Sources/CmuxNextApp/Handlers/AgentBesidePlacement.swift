@@ -127,6 +127,12 @@ enum AgentBesidePlacement {
             guard let tab = store.tab(surface: surface) else {
                 return "beside-caller: the new tab did not open"
             }
+            // Only group the browser after its right-column placement has finished.
+            defer {
+                if moved, tab.kind == .browser, daemon === services.daemon {
+                    services.agentBrowserGroups.opened(surface, session: invocation.callerAgentSession, services: services)
+                }
+            }
             if let chatID, let home = services.locateTab(chatID, onMachine: machineID)?.1, home !== anchor,
                services.locateTab(model: tab)?.1 === anchor {
                 // A preceding open already docked this lone chat and left this very diff on its right.

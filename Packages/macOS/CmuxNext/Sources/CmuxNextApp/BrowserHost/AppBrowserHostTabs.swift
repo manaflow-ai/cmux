@@ -239,6 +239,10 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         guard appeared == true, let tab = services.locateTab(surface: surface) else {
             throw AutomationTabError.unavailable
         }
+        if session == nil, let id = place.groupSession,
+           let owner = AgentBrowserGroups.Owner(source: "repl", session: id, label: place.groupLabel) {
+            services.agentBrowserGroups.offer(tab, to: owner, services: services, newTab: true)
+        }
         return tab
     }
 

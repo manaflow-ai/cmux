@@ -273,7 +273,14 @@ enum TabLifecycle {
         var agentTab: (@MainActor (SurfaceID) -> Void)?
         var homePlacement = false
         if placement?.agentDriven ?? scripted {
-            agentTab = { @MainActor [weak cache, session = invocation.callerAgentSession] surface in cache?.markAgentDriven(surface: surface, session: session) }
+            let waitsForMove = invocation.besideCaller && invocation.newColumnBeside
+            let local = ctx.services.daemon(for: pane) === ctx.services.daemon
+            agentTab = { @MainActor [weak cache, weak services = ctx.services, session = invocation.callerAgentSession] surface in
+                cache?.markAgentDriven(surface: surface, session: session)
+                if local, !waitsForMove, let services {
+                    services.agentBrowserGroups.opened(surface, session: session, services: services)
+                }
+            }
         }
         let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil // An agent's tab beside its chat: selected there, or moved out (AgentBesidePlacement).
         if invocation.besideCaller {
