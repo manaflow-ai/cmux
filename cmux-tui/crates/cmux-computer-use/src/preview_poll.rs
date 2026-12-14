@@ -148,7 +148,7 @@ fn encode_with(
     previous: Option<u64>,
     encoder: impl FnOnce(u16, u16, &[u8]) -> Option<Vec<u8>>,
 ) -> Option<(u64, Vec<u8>)> {
-    let (width, height, rgba) = crate::frame::downscale(frame, long_side.max(1));
+    let (width, height, rgba) = crate::frame::downscale_pixels(frame, long_side.max(1));
     let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
     if w == 0 || h == 0 {
         return None;
