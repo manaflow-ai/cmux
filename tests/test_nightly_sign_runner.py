@@ -175,6 +175,10 @@ ROUTING_KEY = "GLAEDA_ROUTE_APP_KEY"
 ROUTING_KEY_SECRET = "${{ secrets.GLAEDA_ROUTE_APP_KEY }}"
 ROUTING_APP_ID = "${{ vars.GLAEDA_ROUTE_APP_ID }}"
 APP_TOKEN_ACTION = "actions/create-github-app-token@"
+# The org-permission fallback mint picks the bot App's key when its id is set, else the routing key: still one App
+# token mint, so the scope, failure and time rules below hold for either key.
+ROUTING_FALLBACK_KEYS = (ROUTING_KEY, "CMUX_BOT_APP_KEY")
+ROUTING_FALLBACK_APP_ID = "${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}"
 # Parser anchors: jobs that read the key today, so a reader nothing finds fails instead of passing empty.
 ROUTING_KEY_ANCHORS = {"pick-nightly-build-runner", "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client"}
 
@@ -187,9 +191,11 @@ def routing_mint_failure(step: dict) -> str | None:
     rest = {**step, "with": {key: value for key, value in with_.items() if key != "private-key"}}
     if not str(step.get("uses", "")).startswith(APP_TOKEN_ACTION) or "run" in step:
         return "reads the key outside an App token mint"
-    if with_.get("private-key") != ROUTING_KEY_SECRET or workflow_jobs.reads_secret({"steps": [rest]}, ROUTING_KEY):
-        return "reads the key outside the mint's private-key"
-    if with_.get("app-id") != ROUTING_APP_ID:
+    key = str(with_.get("private-key") or "").strip()
+    if key != ROUTING_KEY_SECRET and set(re.findall(r"secrets\.(\w+)", key)) - set(ROUTING_FALLBACK_KEYS) \
+            or workflow_jobs.reads_secret({"steps": [rest]}, ROUTING_KEY):
+        return "reads the key outside the mint's private-key, or beside a secret that is not an App key"
+    if with_.get("app-id") not in (ROUTING_APP_ID, ROUTING_FALLBACK_APP_ID):
         return f"mints with app-id {with_.get('app-id')!r}"
     if not scopes or any(value != "read" for value in scopes.values()):
         return f"asks {scopes or 'the App installation scope'}, not read scopes alone"
