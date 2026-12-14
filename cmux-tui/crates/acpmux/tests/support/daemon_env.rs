@@ -456,8 +456,15 @@ impl ReadyDaemon {
         if !matches!(self.child.try_wait(), Ok(None)) {
             return false;
         }
-        // SAFETY: the pid of the child this test spawned and has not reaped.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        {
+            // SAFETY: the pid of the child this test spawned and has not reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
@@ -595,6 +602,25 @@ pub fn sh_quote(text: impl std::fmt::Display) -> String {
 /// The `HOME` the hermetic environment gives: `<scratch>/home`.
 pub fn home(scratch: &Path) -> PathBuf {
     scratch.join("home")
+}
+
+/// The folder a test's chats run in when its scratch folder is also its daemon's `ACPMUX_HOME`:
+/// `<scratch>-chat`, beside that home and never in it. `acpmux new` refuses a current folder in
+/// acpmux's own state folder (`cli/session_folder.rs` `implicit_cwd`, #68193), so a chat folder
+/// under the scratch (`<scratch>/p`, `<scratch>/work`) failed each such test's first `new`. Only
+/// the path; [`make_chat_folder`] makes it.
+pub fn chat_folder(scratch: impl AsRef<Path>) -> PathBuf {
+    let scratch = scratch.as_ref();
+    let name = scratch.file_name().expect("a scratch folder has a name").to_string_lossy();
+    scratch.with_file_name(format!("{name}-chat"))
+}
+
+/// Makes `scratch` and its [`chat_folder`], as `create_dir_all(<scratch>/p)` made both.
+pub fn make_chat_folder(scratch: impl AsRef<Path>) {
+    let scratch = scratch.as_ref();
+    std::fs::create_dir_all(scratch).unwrap_or_else(|e| panic!("{}: {e}", scratch.display()));
+    let chat = chat_folder(scratch);
+    std::fs::create_dir_all(&chat).unwrap_or_else(|e| panic!("{}: {e}", chat.display()));
 }
 
 #[cfg(unix)]

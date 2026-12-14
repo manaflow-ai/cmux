@@ -176,7 +176,9 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.equalizeSplits", "Equalize Splits"),
         keywords: &["balance", "resize"],
-        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | CMD }),
+        // Leo 2026-10-27: "it was cmd + ctrl + shift + = to equalize the split, can we bring that to cmux
+        // next as well?" Ctrl-Cmd-= (Ghostty's equalize_splits) stays as an alias, PANE_RESIZE_ALIASES.
+        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | SHIFT | CMD }),
         category: "pane",
         symbol: "equal.square",
         surfaces: PALETTE | KEYBOARD | MENU,
