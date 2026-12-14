@@ -289,7 +289,7 @@ const Deleted = Schema.Struct({ deleted: Schema.Literal(true) })
 const MachineParams = Schema.Struct({ machine: MachineId })
 
 /** The Worker's own gates answer these for every op, before the owner sees it. */
-const GATES = ["auth.sso_required", "client.too_old", "owner.unreachable"]
+const GATES = ["auth.sso_required", "client.too_old", "owner.timed_out", "owner.unreachable"]
 const READ = ["auth.forbidden", "auth.unauthenticated", "selector.not_found", "validation.invalid", ...GATES]
 const MUTATION = [...mutationErrors, ...GATES]
 /** A provider call can fail for now or be cut off; the caller retries the same key after mutation.indeterminate. */
