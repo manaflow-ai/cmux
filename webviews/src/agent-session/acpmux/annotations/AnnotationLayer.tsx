@@ -2,16 +2,17 @@
 // AnnotationOverlay.tsx) on the agent's replies, with the chat's draft as its store. Mounted once per
 // pane (App.tsx). Annotations from a viewer (a file) are in the same draft: the transcript draws no
 // marker for them, since their words are not in it.
+import { useEffect, useState } from "react";
+import { lazyChunk } from "../../../lazyChunk";
 import { useT } from "../i18n";
 import { readAttachments } from "../attachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { COMPOSER_LABELS } from "../composerModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
-import {
-  AnnotationOverlay,
-  type AnnotationLabels,
-  type AnnotationOverlayStore,
-  type AnnotationSurface,
+import type {
+  AnnotationLabels,
+  AnnotationOverlayStore,
+  AnnotationSurface,
 } from "../../../annotations/AnnotationOverlay";
 import {
   addAnnotation,
@@ -29,6 +30,36 @@ import {
 } from "./annotationModel";
 import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
 import { useViewerAnnotationBridge } from "./viewerAnnotationBridge";
+
+type AnnotationOverlayModule = typeof import("../../../annotations/AnnotationOverlay");
+let overlayModule: AnnotationOverlayModule | undefined;
+let overlayLoad: Promise<AnnotationOverlayModule> | undefined;
+
+/** Fetches the response annotation overlay chunk once; resolves to it. */
+export const loadAnnotationOverlay = lazyChunk((): Promise<AnnotationOverlayModule> => {
+  overlayLoad ??= import("../../../annotations/AnnotationOverlay").then(
+    (module) => (overlayModule = module),
+    (error: unknown) => {
+      overlayLoad = undefined;
+      throw error;
+    },
+  );
+  return overlayLoad;
+});
+
+let overlayIdleLoad: Promise<AnnotationOverlayModule> | undefined;
+function loadAnnotationOverlayWhenIdle(): Promise<AnnotationOverlayModule> {
+  overlayIdleLoad ??= new Promise<void>((resolve) => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 2000 });
+    else setTimeout(resolve, 0);
+  })
+    .then(loadAnnotationOverlay)
+    .catch((error: unknown) => {
+      overlayIdleLoad = undefined;
+      throw error;
+    });
+  return overlayIdleLoad;
+}
 
 /** The agent's replies, as the overlay reads them. */
 const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidate> = {
@@ -53,6 +84,33 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
   useAnnotationNumberVersion();
   const numberedDraft = { ...draft, annotations: numberedAnnotations(draft.annotations, sessionId) };
   useViewerAnnotationBridge(sessionId, draft);
+  const [overlay, setOverlay] = useState(overlayModule);
+  const wanted = Boolean(sessionId) && (draft.annotations.length > 0 || draft.editing !== undefined);
+  useEffect(() => {
+    if (overlay || !sessionId) return;
+    let live = true;
+    const loadNow = () => {
+      void loadAnnotationOverlay().then(
+        (loaded) => live && setOverlay(() => loaded),
+        () => undefined,
+      );
+    };
+    if (wanted) {
+      loadNow();
+    } else {
+      void loadAnnotationOverlayWhenIdle().then(
+        (loaded) => live && setOverlay(() => loaded),
+        () => undefined,
+      );
+      doc.addEventListener("pointerup", loadNow, { once: true, passive: true });
+      doc.addEventListener("selectionchange", loadNow, { once: true });
+    }
+    return () => {
+      live = false;
+      doc.removeEventListener("pointerup", loadNow);
+      doc.removeEventListener("selectionchange", loadNow);
+    };
+  }, [doc, overlay, sessionId, wanted]);
   const labels: AnnotationLabels = {
     addToChat: t("annotation.addToChat"),
     marker: (number) => t("annotation.markerLabel", { number }),
@@ -99,13 +157,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     },
     detach: (id, attachmentId) => removeAnnotationAttachment(session, id, attachmentId),
   };
-  return (
-    <AnnotationOverlay
-      doc={doc}
-      enabled={Boolean(sessionId)}
-      surface={transcriptSurface}
-      store={store}
-      labels={labels}
-    />
-  );
+  const Overlay = overlay?.AnnotationOverlay;
+  if (!Overlay) return null;
+  return <Overlay doc={doc} enabled={Boolean(sessionId)} surface={transcriptSurface} store={store} labels={labels} />;
 }

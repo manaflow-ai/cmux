@@ -26,8 +26,25 @@ import {
   type ProjectRepo,
   belowCheckout,
 } from "./projectRepos";
-import { SourcePicker, type SourcePickerOptions } from "./SourcePicker";
+import { lazyChunk } from "../../lazyChunk";
+import type { SourcePickerOptions } from "./SourcePicker";
 import { matchesSourceQuery, menuCloudFolders } from "./sourcePickerModel";
+
+type SourcePickerModule = typeof import("./SourcePicker");
+let sourcePickerModule: SourcePickerModule | undefined;
+let sourcePickerLoad: Promise<SourcePickerModule> | undefined;
+
+/** Fetches the Add Project source picker modal chunk once. */
+export const loadSourcePicker = lazyChunk((): Promise<SourcePickerModule> => {
+  sourcePickerLoad ??= import("./SourcePicker").then(
+    (module) => (sourcePickerModule = module),
+    (error: unknown) => {
+      sourcePickerLoad = undefined;
+      throw error;
+    },
+  );
+  return sourcePickerLoad;
+});
 
 const NO_FOLDERS: FolderChoice[] = [];
 const NO_REPOS: readonly AddedRepo[] = [];
@@ -93,6 +110,7 @@ export function FolderPopover({
   const [query, setQuery] = useState("");
   const typed = query.trim();
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcePicker, setSourcePicker] = useState(sourcePickerModule);
   // Add project's page to reopen on: GitHub, after a Connect to GitHub.
   const [sourcesPage, setSourcesPage] = useState<"github">();
   // Connect to GitHub sends the person to the browser and closes the palette. If it ends connected, the palette
@@ -146,6 +164,17 @@ export function FolderPopover({
     side,
     flip,
   } = useLocationPopover({ listCap: FOLDER_MENU_LIST_CAP });
+  useEffect(() => {
+    if (sourcePicker || !sources || (!open && !sourcesOpen)) return;
+    let live = true;
+    void loadSourcePicker().then(
+      (loaded) => live && setSourcePicker(() => loaded),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, sourcePicker, sources, sourcesOpen]);
   // The filesystem root is no project; typing / still offers it as a path. A closed menu offers none: grouping thousands of folders by repo on every change cost about 7 ms a second per page at 10K chats (bench/session-scale-typing.bench.ts).
   const offered = useMemo(
     () => (open ? folders.filter((folder) => !/^\/+$/.test(folder.id) && !UUID_FOLDER.test(folder.id)) : NO_FOLDERS),
@@ -689,8 +718,8 @@ export function FolderPopover({
         />
         {extra && !cloud && <ExtraFolderList folders={extra.folders} onRemove={extra.onRemove} />}
       </Popover>
-      {sources && sourcesOpen && (
-        <SourcePicker
+      {sources && sourcesOpen && sourcePicker && (
+        <sourcePicker.SourcePicker
           open
           options={sources}
           current={current}
