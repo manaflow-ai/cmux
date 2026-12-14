@@ -810,7 +810,9 @@ class DerivedFromTheWorkflow(unittest.TestCase):
                 ("a Blacksmith variable ending on the signer",
                  "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || "
                  "'glaeda-trusted-next-signing' }}"),
-                ("a variable ending on the signer", "${{ vars.CI_NIGHTLY_SIGN_RUNNER || 'glaeda-trusted-next-signing' }}")):
+                ("a variable ending on the signer",
+                 "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_SIGN_RUNNER || "
+                 "'glaeda-trusted-next-signing' }}")):
             with self.subTest(case=label):
                 jobs = self.with_job("sign-fixture-nightly", {"runs-on": runs_on, "needs": ["decide"], "steps": steps})
                 self.assertEqual(unpicked_signing_mac_jobs(jobs), {"sign-fixture-nightly"})
