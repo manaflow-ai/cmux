@@ -7,6 +7,8 @@ mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
 mod creation_refusals;
+// A DEV build's injected faults (`dev.faults`); `crate::dev_faults_gate` turns them on.
+mod dev_faults;
 #[cfg(unix)]
 mod machine_catalog;
 
@@ -62,6 +64,11 @@ fn handle_frame(
     if mux.daemon_shutdown_requested() || mux.daemon_handoff_committed() {
         let _ = pending_handoff::reject_message_during_pending_handoff(message, writer);
         return false;
+    }
+    // A DEV build's injected daemon faults (dev_faults.rs): a delay, an injected error or no
+    // answer at all. Before the slow request log, so it records the daemon's own time only.
+    if let Some(keep_open) = dev_faults::apply(message, writer) {
+        return keep_open;
     }
     // The slow request log's record of this line, from here to its reply written
     // (diagnostics/request_log.rs). It ends on this thread, or travels with the queued request.
@@ -213,6 +220,10 @@ fn handle_frame(
     }
     #[cfg(unix)]
     if let Some(keep_open) = cloud_repos::try_handle(mux, client, line, writer) {
+        return keep_open;
+    }
+    // `dev.faults.set` and `dev.faults.get`, on the line's shared parse.
+    if let Some(keep_open) = dev_faults::try_handle(line, writer) {
         return keep_open;
     }
     let mut request = match serde_json::from_str::<Request>(message) {

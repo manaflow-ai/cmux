@@ -5,7 +5,17 @@
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
-import { CLIPBOARD_WRITE, DebugTunablesOps, type DebugSettingsState, type TunableValue } from "./types";
+import {
+  CLIPBOARD_WRITE,
+  DebugTunablesOps,
+  DevKnobsOps,
+  type DebugSettingsState,
+  type DevKnobValue,
+  type DevKnobsCatalog,
+  type DevKnobsRead,
+  type DevKnobsState,
+  type TunableValue,
+} from "./types";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
@@ -121,6 +131,26 @@ export class DebugSettingsStore {
     return this.intent(DebugTunablesOps.reset, target);
   }
 
+  /** Sets one dev knob; null resets it to its default. Rust validates it and answers the state. */
+  setKnob(key: string, value: DevKnobValue | null): Promise<void> {
+    return this.intent(DevKnobsOps.set, { key, value });
+  }
+
+  /** Applies a catalog preset (`off` resets every knob). */
+  applyPreset(preset: string): Promise<void> {
+    return this.intent(DevKnobsOps.preset, { preset });
+  }
+
+  /** Relaunches the app on a fresh empty data profile, or back on the build's own. */
+  switchProfile(action: "fresh" | "default"): Promise<void> {
+    return this.intent(DevKnobsOps.profile, { action });
+  }
+
+  /** Opens or closes the floating dev knobs HUD. */
+  showHud(open: boolean): Promise<void> {
+    return this.intent(DevKnobsOps.hud, { open });
+  }
+
   /** Copies the changed values (`json`) or Swift defaults (`swift`); the app sets the notice. */
   copy(format: "json" | "swift"): Promise<void> {
     return this.copyFrom(DebugTunablesOps.export, { format });
@@ -168,9 +198,11 @@ export class DebugSettingsStore {
     if (!this.client) return;
     const generation = ++this.generation;
     try {
-      const state = await this.client.call<DebugSettingsState>(op, params);
+      const state = await this.client.call<DebugSettingsState | null>(op, params);
       if (generation !== this.generation) return;
-      this.accept(state);
+      // A dev knobs op may answer only `{}` (a relaunch, the HUD); its state comes on `changed`.
+      if (isState(state)) this.accept(state);
+      else if (this.snapshot.error) this.set({ error: undefined });
     } catch (error) {
       // A refused search must not hold the field: the app's query shows again.
       if (op === DebugTunablesOps.viewSet) this.pendingQuery = undefined;
@@ -181,7 +213,9 @@ export class DebugSettingsStore {
   private accept(state: DebugSettingsState): void {
     // While the person types, a change event for an older query must not move the field back.
     if (this.pendingQuery === state.query) this.pendingQuery = undefined;
-    this.set({ state, query: this.pendingQuery ?? state.query, connection: "connected", error: undefined });
+    const devKnobs = state.devKnobs ? normalizeDevKnobs(state.devKnobs) : undefined;
+    const accepted = devKnobs ? { ...state, devKnobs } : state;
+    this.set({ state: accepted, query: this.pendingQuery ?? state.query, connection: "connected", error: undefined });
   }
 
   private set(patch: Partial<DebugSettingsSnapshot>): void {
@@ -190,8 +224,51 @@ export class DebugSettingsStore {
   }
 }
 
+function isState(value: unknown): value is DebugSettingsState {
+  return typeof value === "object" && value !== null && Array.isArray((value as DebugSettingsState).groups);
+}
+
 function failure(error: unknown): Partial<DebugSettingsSnapshot> {
   if (isPageError(error) && error.code === LINK_CLOSED)
     return { connection: "disconnected", error: userMessage(error) };
   return { error: userMessage(error) };
+}
+
+/**
+ * `devKnobs` with every list and map present. The app passes Rust's replies through, and an app
+ * whose Rust library predates an op answers that op with an error object instead (a DEV build on an
+ * older app FFI pin): the page then draws no knobs and says why, never a blank page.
+ */
+export function normalizeDevKnobs(raw: Partial<DevKnobsState>): DevKnobsState {
+  const catalog: Partial<DevKnobsCatalog> = isObject(raw.catalog) ? raw.catalog : {};
+  const read: Partial<DevKnobsRead> = isObject(raw.read) ? raw.read : {};
+  const sections = Array.isArray(catalog.sections) ? catalog.sections : [];
+  const notes = Array.isArray(raw.notes) ? raw.notes.filter((note) => typeof note === "string") : [];
+  if (sections.length === 0) notes.unshift(DEV_KNOBS_NO_CATALOG);
+  return {
+    catalog: {
+      version: typeof catalog.version === "number" ? catalog.version : 0,
+      sections: sections.map((section) => ({ ...section, knobs: Array.isArray(section.knobs) ? section.knobs : [] })),
+      presets: Array.isArray(catalog.presets) ? catalog.presets : [],
+    },
+    read: {
+      values: isObject(read.values) ? read.values : {},
+      changed: isObject(read.changed) ? read.changed : {},
+      preset: typeof read.preset === "string" ? read.preset : null,
+      active: read.active === true,
+      problems: Array.isArray(read.problems) ? read.problems : [],
+    },
+    processes: Array.isArray(raw.processes) ? raw.processes : [],
+    notes,
+    profile: typeof raw.profile === "string" ? raw.profile : "default",
+    file: typeof raw.file === "string" ? raw.file : null,
+  };
+}
+
+/** The note when the app's Rust answered no knob catalog. */
+export const DEV_KNOBS_NO_CATALOG =
+  "This build's Rust library has no dev knobs yet (an older app FFI); its knobs appear once it does.";
+
+function isObject<T>(value: unknown): value is T {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

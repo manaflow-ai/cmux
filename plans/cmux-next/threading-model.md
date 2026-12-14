@@ -168,6 +168,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   does not fit is dropped and counted in a `cmux: output dropped lines=<n> bytes=<b>` line; the app makes one at
   launch (`AppEnvironment.output`) and hands it to what writes lines; the quit awaits what is queued as its last
   step, `output`, for at most 250 ms, holding no thread)
+- Dev knobs (a Debug compile only): `com.cmuxterm.next.dev-knobs.write` (DevKnobsService, utility, serial: reads and
+  writes `dev-knobs.json` and the disk-fault switch beside it, checks the bundled CLI, and starts the relaunch helper
+  after the save it follows; it blocks only on those small files and one `posix_spawn`, never the main thread, which
+  queues the work and takes results back through MainDelivery; one write per knob change, the newest last)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
   started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it

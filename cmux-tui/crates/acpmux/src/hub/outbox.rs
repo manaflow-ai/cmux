@@ -1109,7 +1109,6 @@ impl OutboxState {
                         let written = f.write_all(lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
-                            #[cfg(debug_assertions)]
                             crate::store::disk_fault::sync();
                             f.sync_data()
                         });

@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 
 use super::surface::Surface;
 
+#[cfg(unix)]
+mod faults;
+#[cfg(unix)]
+mod load;
+#[cfg(unix)]
+pub(super) use load::parent_gone;
+
 const UI_LAYER_REPO_ENV: &str = "CMUX_UI_LAYER_REPO";
 
 /// The branch a launcher whose script this checkout predates runs from (fresh_fallback).
@@ -70,6 +77,12 @@ pub(super) fn run_if_requested(args: &[String], surface: Surface) -> Option<i32>
     // `cmux dev stress-mock`: hundreds of mock Codex chats in a tagged DEV app (stress_mock.rs).
     #[cfg(unix)]
     if let Some(code) = super::stress_mock::run_if_requested(args, surface) {
+        return Some(code);
+    }
+    // The Dev Knobs' helpers (cmux-config `dev_knobs.rs`): `cmux dev load` holds CPU and memory
+    // load for the app, `cmux dev faults` sets the daemon's injected faults. Hidden: not in help.
+    #[cfg(unix)]
+    if let Some(code) = load::run_if_requested(args).or_else(|| faults::run_if_requested(args)) {
         return Some(code);
     }
     LAUNCHERS.iter().find_map(|launcher| {
