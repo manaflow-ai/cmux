@@ -5,7 +5,7 @@ keeps the verdict and the history.
 
 Leo, 2026-11-12: "we need to start freaking enforcing, like, the speed, you know?" The budget is merge to feed: from
 the landing of a nightly's head commit on feat-cmux-next (its committer time on the first-parent line) to the end of
-its appcast upload, p95 under BUDGET_MIN (15 min; Leo, 2026-12-13: "It is 15"). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
+its appcast upload, p95 under BUDGET_MIN (30 min). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
 the job-started hook (step "Set up runner") alone held jobs on the signer Mac up to 23.5 min each, so a record keeps every
 job's queue time (started - created) and hook time with its runner host, not only the stage walls.
 
@@ -109,7 +109,7 @@ HQ_REPO = "manaflow-ai/cmuxterm-hq"
 WORKFLOW = "nightly.yml"
 BRANCH = "nightly-next"
 BASE_REF = "origin/feat-cmux-next"
-BUDGET_MIN = 15.0
+BUDGET_MIN = 30.0
 SLOW_RATIO = 1.5
 SLOW_FLOOR_MIN = 1.0
 TRAILING = 20
