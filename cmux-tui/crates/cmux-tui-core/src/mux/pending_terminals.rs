@@ -136,10 +136,13 @@ impl Mux {
     /// Drop a stale `Adopting` marker when an adoption thread ends.
     #[cfg(any(unix, windows))]
     pub(super) fn clear_adopting_marker(&self, terminal_id: &str) {
-        self.pending_terminals
-            .lock()
-            .unwrap()
-            .retain(|_, (id, pending)| id != terminal_id || *pending != PendingTerminal::Adopting);
+        self.pending_terminals.lock().unwrap().retain(|public_id, (id, pending)| {
+            let keep = id != terminal_id || *pending != PendingTerminal::Adopting;
+            if !keep {
+                self.forget_pending_shown(public_id);
+            }
+            keep
+        });
     }
 
     /// Forget the recorded end of a terminal that is gone (closed).
@@ -185,6 +188,8 @@ impl Mux {
             .lock()
             .unwrap()
             .insert(public_id.as_str().to_string(), (terminal_id.to_string(), pending));
+        // Its tabs list the title and directory it had meanwhile (terminal_respawn/shown.rs).
+        self.note_pending_shown(public_id.as_str(), terminal_id);
     }
 
     /// Forget a pending marker. Returns whether one was present. A respawn's
@@ -193,8 +198,13 @@ impl Mux {
     pub(super) fn clear_pending_terminal(&self, terminal_id: &str) -> bool {
         let mut pending = self.pending_terminals.lock().unwrap();
         let before = pending.len();
-        pending
-            .retain(|_, (id, marker)| id != terminal_id || *marker == PendingTerminal::Respawning);
+        pending.retain(|public_id, (id, marker)| {
+            let keep = id != terminal_id || *marker == PendingTerminal::Respawning;
+            if !keep {
+                self.forget_pending_shown(public_id);
+            }
+            keep
+        });
         pending.len() != before
     }
 
