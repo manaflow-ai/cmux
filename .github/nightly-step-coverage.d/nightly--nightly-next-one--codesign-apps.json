@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Codesign apps",
+  "nightly_only": "codesigns with Developer ID identity"
+}

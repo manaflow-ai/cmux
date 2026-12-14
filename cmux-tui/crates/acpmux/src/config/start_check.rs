@@ -25,7 +25,7 @@ impl Config {
     /// after it loads config.json; it checks its listener where it binds it (it may come from
     /// `--listen`).
     pub(crate) fn settings_refusal(&self) -> Result<()> {
-        crate::wireguard::enabled_settings(self).map(drop)
+        crate::wireguard_config::enabled_settings(self).map(drop)
     }
 
     /// `websocket.listen` on a network address without `websocket.allowInsecureNetwork`: the

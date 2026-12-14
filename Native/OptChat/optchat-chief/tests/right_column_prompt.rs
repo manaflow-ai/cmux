@@ -151,14 +151,8 @@ fn the_default_chief_makes_no_group_for_its_own_work() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(!flat.contains("Chief's workspaces"), "{name}");
         assert!(!flat.contains("`Group: "), "{name}");
-        assert!(
-            flat.contains("Every subagent gets a normal sidebar workspace"),
-            "{name}"
-        );
-        assert!(
-            flat.contains("set `chief.subagentSidebar` to `never`"),
-            "{name}"
-        );
+        assert!(flat.contains("Every subagent gets a normal sidebar workspace"), "{name}");
+        assert!(flat.contains("set `chief.subagentSidebar` to `never`"), "{name}");
     }
     let spawn = optchat_chief::prompt::SPAWN_DESCRIPTION;
     assert!(!spawn.contains("Chief's workspaces"), "{spawn}");

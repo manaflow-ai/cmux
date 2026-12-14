@@ -131,21 +131,19 @@ extension CEFTab {
         applyPageBackground()
     }
 
-    /// A real page committed, or a page opened this tab (a popup,
-    /// target=_blank): Chromium's white default from now on, kept across tab
-    /// moves and popups (fork API 12).
-    ///
-    /// - Parameter settled: the tab already holds a painted document, so no
-    ///   event of ours will settle it. A tab adopted after Chromium created
-    ///   and loaded it (a popup, a `target=_blank` window) has no
-    ///   `OnLoadStart`/`OnLoadEnd` of its own.
-    func reachedFirstRealPage(settled: Bool = false) {
+    func reachedFirstRealPage() {
         guard !pastFirstRealPage else { return }
         pastFirstRealPage = true
-        if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
-        if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
+    }
+
+    /// A browser Chromium created for a page-opened tab may already have a document, while its
+    /// adoption has not delivered any load events to cmux. Keep its first frame on the pane ground
+    /// until the document background read answers, just as a normal navigation does.
+    func adoptPageBackground() {
+        reachedFirstRealPage()
+        documentDidPaint()
     }
 
     /// The tab's view moved or its theme scope changed: a page still on
@@ -162,22 +160,22 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
-    func applyPageBackground() {
+    func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
-        guard let browser = browserID, let shim = runtime.shim else { return }
-        let clear = showsPaneGround
+        guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }
+        let clear = showsPaneGround, sameBrowser = sentBackgroundBrowser == browser, sentClear = sameBrowser && seeThroughSent
         // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
         // already see-through gets no color on a theme or window background change. (The old color that
         // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
-        if !clear || !seeThroughSent {
-            if let pageThemeSurface {
-                _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-            } else {
-                _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+        if targetBrowser != nil || !clear || !sentClear {
+            let argb = pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB
+            if targetBrowser != nil || !sameBrowser || sentBackgroundARGB != argb {
+                _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
         }
-        if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
-        seeThroughSent = clear
+        if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
+            _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
+        }
     }
 
     /// The shared host view under the page window takes this tab's page

@@ -879,7 +879,7 @@ async fn measure(
     // Live before the change: a mark sent now reaches A.
     let live = format!("{tag}-live");
     let from = ca.len();
-    let _ = w.mark(&live).await;
+    drop(w.mark(&live).await);
     echo_at(&ca, from, &live, CONTENT_BOUND).await.ok_or("the live mark never reached A")?;
     marks.push(live);
 
@@ -899,7 +899,7 @@ async fn measure(
             tokio::time::sleep(Duration::from_secs(60).min(hold.saturating_sub(started.elapsed())))
                 .await;
             let m = format!("{tag}-hold-{k}");
-            let _ = w.mark(&m).await;
+            drop(w.mark(&m).await);
             marks.push(m);
             k += 1;
         }
@@ -931,7 +931,7 @@ async fn measure(
     if end > start + Duration::from_secs(1) {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let m = format!("{tag}-during");
-        let _ = w.mark(&m).await;
+        drop(w.mark(&m).await);
         marks.push(m);
     }
     tokio::time::sleep_until(end).await;

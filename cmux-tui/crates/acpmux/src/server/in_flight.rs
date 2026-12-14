@@ -96,6 +96,12 @@ impl Owed {
             self.count.fetch_add(1, Ordering::SeqCst);
         }
     }
+
+    fn unmark(&self) {
+        if self.on.swap(false, Ordering::SeqCst) {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Drop for Owed {
@@ -340,11 +346,20 @@ impl InFlight {
         let Some(claim) = ticket.claim.as_ref() else {
             return true;
         };
+        // Owed before the entry leaves the map, so a check that reads the map and then the count
+        // ([`Self::quiet`]) never sees neither: a fence pushed then would leave the answer behind.
+        ticket.owed.mark();
         let sends = self.claim(claim);
-        if sends {
-            ticket.owed.mark();
+        if !sends {
+            ticket.owed.unmark();
         }
         sends
+    }
+
+    /// Whether no request is in flight and every answer [`Self::finish`] took is queued: the map
+    /// is read before the count, and [`Self::finish`] counts an answer before it takes it off.
+    pub(crate) fn quiet(&self) -> bool {
+        self.is_idle() && self.owed() == 0
     }
 
     /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until

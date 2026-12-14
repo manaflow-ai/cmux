@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The machines lifecycle (lifecycle-flows-audit part 3) walked on one side instance of cmux NEXT, through its
-control socket, with a screenshot after every step. machines-lifecycle-walk.sh sets up the app, the "remote" (an
+control socket, with a screenshot after every step and a frame every 2 s (frames/, for the video). Both come
+from the app's own window.screenshot, so a fleet step needs no Screen Recording grant. machines-lifecycle-walk.sh sets up the app, the "remote" (an
 sshd of this run's own on 127.0.0.1, its sessions under a HOME of their own) and the ssh alias; this file walks:
 
   1 add       remote.connect to the alias, then remote.install (the confirmed install the Add Machine card runs)
@@ -14,7 +15,7 @@ sshd of this run's own on 127.0.0.1, its sessions under a HOME of their own) and
 
 Prints one `MLW step=NAME pass=0|1 ms=N {...}` line per step and writes results.jsonl next to the shots.
 """
-import argparse, json, os, signal, socket, subprocess, sys, time
+import argparse, json, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 
@@ -48,7 +49,8 @@ class Walk:
         self.machine = None
 
     def act(self, action, target=None, focus=True, **args):
-        params = {"action": action, "args": args, "focus": focus, "origin": "script", "confirm": True}
+        # A destructive action (remote.forget) reads confirm from its arguments, as the CLI's --confirm sends it.
+        params = {"action": action, "args": args, "focus": focus, "origin": "script"}
         if target:
             params["target"] = target
         reply = call(self.o.socket, "action.run", params, timeout=120)
@@ -76,10 +78,39 @@ class Walk:
             time.sleep(0.25)
         return False, int((time.monotonic() - start) * 1000), last
 
+    def grab(self, path):
+        """The front window, captured by the app itself (no Screen Recording grant needed)."""
+        reply = call(self.o.socket, "action.run", {"action": "window.screenshot", "args": {"out": str(path)},
+                                                    "focus": False, "origin": "script"}, timeout=30)
+        return path.is_file(), reply
+
     def shot(self, name):
         path = self.out / f"{name}.png"
-        subprocess.run(["screencapture", "-x", str(path)], check=False)
+        ok, reply = self.grab(path)
+        if not ok:
+            self.log(f"shot {name} failed: {json.dumps(reply)[:300]}")
         return path.name
+
+    def film(self, every=2.0):
+        """A frame every `every` s into frames/ until stop_film; the .sh turns them into walk.mp4."""
+        frames = self.out / "frames"
+        frames.mkdir(exist_ok=True)
+        self.filming = threading.Event()
+
+        def run():
+            n = 0
+            while not self.filming.is_set():
+                started = time.monotonic()
+                if self.grab(frames / f"{n:05d}.png")[0]:
+                    n += 1
+                self.filming.wait(max(0.0, every - (time.monotonic() - started)))
+        self.filmer = threading.Thread(target=run, daemon=True)
+        self.filmer.start()
+
+    def stop_film(self):
+        if getattr(self, "filmer", None):
+            self.filming.set()
+            self.filmer.join(timeout=35)
 
     def record(self, step, ok, ms, row, note=""):
         shot = self.shot(step)
@@ -118,6 +149,14 @@ def main():
     o = parser.parse_args()
     w = Walk(o)
     w.shot("0-start")
+    w.film()
+    try:
+        return walk(w, o)
+    finally:
+        w.stop_film()
+
+
+def walk(w, o):
 
     # 1 add: what Add Machine's Connect runs, then its install (the card confirms it; the socket passes confirm).
     start = time.monotonic()
@@ -172,7 +211,7 @@ def main():
 
     # 7 remove.
     start = time.monotonic()
-    w.act("remote.forget", target=w.target())
+    w.act("remote.forget", target=w.target(), confirm=True)
     ok, _, row = w.wait(lambda r: r is None, 30)
     w.record("7-remove", ok, int((time.monotonic() - start) * 1000), row)
     print(f"MLW exit={w.status}")

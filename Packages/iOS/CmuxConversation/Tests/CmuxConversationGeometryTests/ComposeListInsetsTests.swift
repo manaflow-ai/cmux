@@ -22,7 +22,7 @@ import Testing
         #expect(underNotice.top - underField.top == 38)
     }
 
-    /// Typed matches hide the message bar: the rows run to the keyboard.
+    /// Without the message bar (a conversation under To: has its own) the rows run to the keyboard.
     @Test func withoutTheMessageBarTheRowsRunToTheKeyboard() {
         #expect(ComposeListInsets(list: list, topBarBottom: 122, bottomBarTop: nil).bottom == 0)
     }
