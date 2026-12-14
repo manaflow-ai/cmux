@@ -16,6 +16,8 @@ workspace = true
 testing = ["dep:rcgen"]
 
 [dependencies]
+cmux-relay-snapshot.workspace = true
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 cmux-egress.workspace = true
 anyhow.workspace = true
 async-trait = "0.1"
@@ -62,6 +64,7 @@ core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
 [dev-dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
 cmux-egress = { workspace = true, features = ["capture"] }
 cmux-mobile-link = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
