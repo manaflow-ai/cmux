@@ -1514,11 +1514,38 @@ impl Mirrors {
         };
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
+        // A Full the floor refuses rolls up the increments instead (repack::fit_full), or the
+        // mirror only ever grows by a pack a fill.
+        let plan = if plan == Consolidate::Full {
+            let room = crate::room::space(dir)
+                .map(|(avail, total)| avail.saturating_sub(crate::room::floor_bytes(total)));
+            match fit_full(&sizes, pack_bytes(dir), room) {
+                Consolidate::Full => Consolidate::Full,
+                other => {
+                    eprintln!(
+                        "git-cache: {} Full repack does not fit above the floor: {other:?} instead",
+                        dir.display()
+                    );
+                    other
+                }
+            }
+        } else {
+            plan
+        };
+        let keep_pack = match plan {
+            Consolidate::Increments => match largest_pack(dir) {
+                Some(name) => Some(name),
+                None => return,
+            },
+            _ => None,
+        };
         // A repack writes its new pack beside the old ones before it drops them.
         let need = match plan {
             Consolidate::None => return,
             Consolidate::Full => pack_bytes(dir),
-            Consolidate::Geometric => sizes.iter().sum::<u64>().saturating_sub(largest),
+            Consolidate::Geometric | Consolidate::Increments => {
+                sizes.iter().sum::<u64>().saturating_sub(largest)
+            }
         };
         if !crate::room::has_room_for(dir, need) {
             eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
@@ -1543,6 +1570,10 @@ impl Mirrors {
                 cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
             }
             Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"]),
+            // The base pack stays as it is; only what the others add beside it is written.
+            Consolidate::Increments => cmd
+                .args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"])
+                .arg(format!("--keep-pack={}", keep_pack.as_deref().unwrap_or_default())),
             _ => cmd.args(["repack", "-d", "-q", "--geometric=2"]),
         };
         if status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(dir))).await {
@@ -1658,7 +1689,9 @@ mod busy_tests {
 
 #[path = "mirror_repack.rs"]
 mod repack;
-use repack::{Consolidate, after_fill, claim_repack, consolidation, pack_sizes};
+use repack::{
+    Consolidate, after_fill, claim_repack, consolidation, fit_full, largest_pack, pack_sizes,
+};
 
 #[cfg(test)]
 mod tests {
