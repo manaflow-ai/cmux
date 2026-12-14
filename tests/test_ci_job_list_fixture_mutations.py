@@ -174,8 +174,25 @@ class PreFixReader:
         return stack
 
 
+_CURRENT_DOCUMENT = workflow_jobs.document
+_CURRENT_INHERITING = workflow_jobs.inheriting
+
+
+@functools.lru_cache(maxsize=512)
+def _current_document(text: str) -> dict:
+    return workflow_jobs.document(text)
+
+
+def _fixture_document(path: Path) -> dict:
+    # A fresh suite runs each fixture. Never answer a patched reader with a current parse.
+    if workflow_jobs.document is not _CURRENT_DOCUMENT or workflow_jobs.inheriting is not _CURRENT_INHERITING:
+        return workflow_jobs.document(path)
+    # Copy the whole graph together so Job.document and inherited_env point into this fixture.
+    return copy.deepcopy(_current_document(path.read_text(encoding="utf-8")))
+
+
 def _documents() -> dict[str, dict]:
-    return {path.name: workflow_jobs.document(path) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
+    return {path.name: _fixture_document(path) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
 
 
 class KeychainListFixtures(unittest.TestCase):
@@ -650,6 +667,38 @@ class PreFixMutation(unittest.TestCase):
                     found = outcome(run_fixture(module, cls, red))
                 print(f"pre-fix reader: {label}: {red}: {found}", file=sys.stderr)
                 self.assertTrue(found.startswith("red"), f"{label}: {red} stays green with the pre-fix reader")
+
+    def test_document_scans_reuse_only_unchanged_current_reads(self) -> None:
+        import tempfile
+
+        _current_document.cache_clear()
+        self.addCleanup(_current_document.cache_clear)
+        text = ("env: {PIN: fixture}\njobs:\n  a:\n    runs-on: linux\n"
+                "    steps: &steps [{run: echo original}]\n    mirrors: *steps\n")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys.modules[__name__], "ROOT", Path(tmp)):
+            path = ROOT / ".github/workflows/example.yml"
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            with mock.patch.object(yaml, "load", wraps=yaml.load) as parse:
+                first = _documents()[path.name]
+                first["jobs"]["a"]["steps"][0]["run"] = "edited"
+                first["env"]["PIN"] = "changed"
+                second = _documents()[path.name]
+                self.assertEqual(parse.call_count, 1)
+                job = second["jobs"]["a"]
+                self.assertIs(job.document, second)
+                self.assertIs(job.inherited_env, second["env"])
+                self.assertEqual(job.inherited_env["PIN"], "fixture")
+                self.assertIs(job["steps"], job["mirrors"])
+                self.assertEqual(job["steps"][0]["run"], "echo original")
+                path.write_text(text.replace("original", "updated"), encoding="utf-8")
+                self.assertEqual(_documents()[path.name]["jobs"]["a"]["steps"][0]["run"], "echo updated")
+                self.assertEqual(parse.call_count, 2)
+            with mock.patch.object(workflow_jobs, "inheriting", side_effect=lambda doc: doc):
+                self.assertIs(type(_documents()[path.name]["jobs"]["a"]), dict)
+            with PreFixReader.patched():
+                self.assertIs(type(_documents()[path.name]["jobs"]["a"]), dict)
+            self.assertIsInstance(_documents()[path.name]["jobs"]["a"], workflow_jobs.Job)
 
     def test_pre_fix_reader_reuses_exact_text_and_isolates_mutations(self) -> None:
         text = ("jobs:\n  a:\n    runs-on: cache-fixture\n"

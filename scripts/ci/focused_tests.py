@@ -795,10 +795,11 @@ def distinctive(path: str) -> str | None:
     return name
 
 
-def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
-    """NAMES_DATA False (python_tests_reading_changes.py): a test that only spells a data path (outside
-    BASENAME_DIRS: a lockfile, a manifest, a doc) is not selected for it; its readers are, through test_reads()."""
-    swift_tests, registry = SwiftTests(root), lanes(root)
+def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: bool = False) -> dict:
+    """NAMES_DATA False: a test that only spells a data path (outside BASENAME_DIRS) is not selected for it;
+    its readers are, through test_reads(). PYTHON_ONLY returns just the identical ``python`` rows, without
+    constructing the language graphs the Python-only CI step would otherwise discard."""
+    swift_tests, registry = (None if python_only else SwiftTests(root)), lanes(root)
     users = None
     corpus = python_tests(root)
     extra = json.loads((root / EXTRA).read_text(encoding="utf-8")).get("rules", []) if (root / EXTRA).is_file() else []
@@ -814,7 +815,7 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
     corpus_web = None  # WebTests, read on the first webviews change
     py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
     test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
-    next_tests, next_files = cmux_next_tests(root, files)
+    next_tests, next_files = ([], set()) if python_only else cmux_next_tests(root, files)
     next_package = "Packages/macOS/CmuxNext"
     swift_deferred = ""
     if next_files and next_tests is None:
@@ -826,52 +827,54 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
             swift.setdefault((next_package, target), "cmux_next_route.py")
     for path in files:
         hit = path in next_files and bool(next_tests is None or next_tests)
-        if path.startswith(WEB):
-            if corpus_web is None:
-                corpus_web = WebTests(root)
-            for distance, test in corpus_web.for_file(path):
-                rel = test[len(WEB):]
-                if rel not in web or web[rel][0] > distance:
-                    web[rel] = (distance, "changed" if test == path else f"imports {path[len(WEB):]} ({distance} hop{'s' if distance > 1 else ''})")
+        if not python_only:
+            if path.startswith(WEB):
+                if corpus_web is None:
+                    corpus_web = WebTests(root)
+                for distance, test in corpus_web.for_file(path):
+                    rel = test[len(WEB):]
+                    if rel not in web or web[rel][0] > distance:
+                        web[rel] = (distance, "changed" if test == path else f"imports {path[len(WEB):]} ({distance} hop{'s' if distance > 1 else ''})")
+                    hit = True
+            manifest = native_manifest(root, path)
+            if manifest:
+                native.setdefault(manifest, path)
                 hit = True
-        manifest = native_manifest(root, path)
-        if manifest:
-            native.setdefault(manifest, path)
-            hit = True
         if path.startswith(tuple(d + "/" for d in PYTHON_TEST_DIRS)) and Path(path).name.startswith("test_") and path.endswith(".py"):
             if (root / path).is_file():
                 python.setdefault(path, "changed")
                 hit = True
-        package = swift_package_root(root, path)
-        if package and package != next_package:
-            if len(swift_tests.imports(package)) > SWIFT_CAP:
-                swift_deferred = swift_deferred or f"{path} selects every test target of {package}"
-            else:
-                for target in swift_tests.imports(package):
-                    swift.setdefault((package, target), f"{path} changed")
-            hit = True
-        found = None if path in next_files else swift_package(root, path)
-        if found:
-            package, kind, target = found
-            if kind == "Tests":
-                selected = [(package, target)]
-            else:
-                if users is None:
-                    users = dependents(root)
-                selected = [(user, test) for user in sorted(users.get(package, {package}))
-                            for test in swift_tests.for_source(user, target)]
-            for key in selected:
-                swift.setdefault(key, path)
-            hit = hit or bool(selected)
-        if path.startswith("cmux-tui/"):
-            cargo.append(path)
-            hit = True
-        else:
-            if outside is None:
-                outside = cargo_outside_reads(root)
-            if any(path == ref or path.startswith(ref + "/") for ref in outside):
+        if not python_only:
+            package = swift_package_root(root, path)
+            if package and package != next_package:
+                if len(swift_tests.imports(package)) > SWIFT_CAP:
+                    swift_deferred = swift_deferred or f"{path} selects every test target of {package}"
+                else:
+                    for target in swift_tests.imports(package):
+                        swift.setdefault((package, target), f"{path} changed")
+                hit = True
+            found = None if path in next_files else swift_package(root, path)
+            if found:
+                package, kind, target = found
+                if kind == "Tests":
+                    selected = [(package, target)]
+                else:
+                    if users is None:
+                        users = dependents(root)
+                    selected = [(user, test) for user in sorted(users.get(package, {package}))
+                                for test in swift_tests.for_source(user, target)]
+                for key in selected:
+                    swift.setdefault(key, path)
+                hit = hit or bool(selected)
+            if path.startswith("cmux-tui/"):
                 cargo.append(path)
                 hit = True
+            else:
+                if outside is None:
+                    outside = cargo_outside_reads(root)
+                if any(path == ref or path.startswith(ref + "/") for ref in outside):
+                    cargo.append(path)
+                    hit = True
         if reads is None:
             # Data-only changes need the module inventory for helper reads, not
             # the reverse import graph (which reads every Python source).
@@ -903,17 +906,22 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
                 for test in rule.get("python", []):
                     python.setdefault(test, f"{EXTRA}: {rule['prefix']}")
                 hit = True
+        if python_only:
+            continue
         if not hit and is_doc(path):
             docs.append(path)  # a plans/ or docs/ file no test names
         elif not hit:
             unmapped.append(path)
+    python_rows = [{"path": p, "lane": registry.get(p, ("", False))[0], "serial": registry.get(p, ("", False))[1], "why": why}
+                   for p, why in sorted(python.items())]
+    if python_only:
+        return {"python": python_rows}
     # A module most of the suite reaches would make the car's guard the whole web suite: keep the
     # nearest WEB_CAP tests (by import distance, then name). The candidate's web tier runs the rest.
     nearest = sorted(web.items(), key=lambda item: (item[1][0], item[0]))[:WEB_CAP]
     return {
         "files": files,
-        "python": [{"path": p, "lane": registry.get(p, ("", False))[0], "serial": registry.get(p, ("", False))[1], "why": why}
-                   for p, why in sorted(python.items())],
+        "python": python_rows,
         "swift": [] if swift_deferred or len(swift) > SWIFT_CAP else
                  [{"package": p, "filter": t, "why": why} for (p, t), why in sorted(swift.items())],
         "swift_deferred": swift_deferred or (f"{len(swift)} Swift test targets (over {SWIFT_CAP})" if len(swift) > SWIFT_CAP else ""),

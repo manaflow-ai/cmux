@@ -71,6 +71,74 @@ class IndexedReadsTests(unittest.TestCase):
 
 
 class ReadsSelectTests(unittest.TestCase):
+    def test_legacy_focused_tests_api_still_works(self) -> None:
+        """The overlay can run against a cmux tree before the matching planner API lands."""
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/data.md": "x\n",
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_data.py"\nlane = "linux-guard"\n'
+            ),
+            "tests/test_data.py": 'P = ROOT / "docs" / "data.md"\n',
+        })
+        inventory = ["docs/data.md", "tests/test-execution.d/a.toml", "tests/test_data.py"]
+        old_python_modules = focused_tests.python_modules
+        old_test_reads = focused_tests.test_reads
+
+        def legacy_python_modules(checkout: Path) -> dict[str, list[str]]:
+            return old_python_modules(checkout)
+
+        def legacy_test_reads(checkout: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+            return old_test_reads(checkout, corpus, modules)
+
+        def legacy_plan(checkout: Path, files: list[str], names_data: bool = True) -> dict:
+            return {"python": [{"path": "tests/test_data.py", "lane": "linux-guard"}]}
+
+        with mock.patch.object(focused_tests, "tracked_inventory", return_value=inventory), \
+             mock.patch.object(focused_tests, "python_modules", new=legacy_python_modules), \
+             mock.patch.object(focused_tests, "test_reads", new=legacy_test_reads), \
+             mock.patch.object(focused_tests, "plan", new=legacy_plan):
+            self.assertEqual(step.derived_inputs(root), ["docs/data.md"])
+            self.assertEqual(step.select(["docs/data.md"], root), [{"path": "tests/test_data.py", "lane": "linux-guard"}])
+
+    def test_python_only_plan_preserves_rows_without_unrelated_language_graphs(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/data.md": "x",
+            "webviews/src/view.ts": "export const value = 1;",
+            "webviews/test/view.test.ts": 'import "../src/view";\n',
+            "scripts/ci/helper.py": "pass\n",
+            "tests/test_direct.py": 'P = ROOT / "docs" / "data.md"\n',
+            "tests/test_import.py": "import helper\n",
+            "tests/test_named.py": 'P = "scripts/ci/helper.py"\n',
+            "tests/test_registry.py": 'P = "tests/test-execution.d"\n',
+            "tests/test_extra.py": "pass\n",
+            "scripts/ci/focused-tests-extra.json": (
+                '{"rules":[{"prefix":"Resources/demo/","python":["tests/test_extra.py"]}]}'
+            ),
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_direct.py"\nlane = "linux-guard"\nserial = true\n'
+                '[[test]]\npath = "tests/test_import.py"\nlane = "macos"\n'
+            ),
+        })
+        changed = ["docs/data.md", "webviews/src/view.ts", "scripts/ci/helper.py",
+                   "tests/test_direct.py", "tests/test-execution.d/a.toml", "Resources/demo/input"]
+        full = focused_tests.plan(root, changed, names_data=False)["python"]
+        self.assertTrue({"tests/test_direct.py", "tests/test_import.py", "tests/test_named.py",
+                         "tests/test_registry.py", "tests/test_extra.py"}.issubset(
+                             {row["path"] for row in full}))
+        with contextlib.ExitStack() as stack:
+            for name in ("WebTests", "SwiftTests", "cmux_next_tests", "native_manifest",
+                         "swift_package_root", "swift_package", "dependents", "cargo_outside_reads"):
+                stack.enter_context(mock.patch.object(focused_tests, name,
+                                                      side_effect=AssertionError(name + " was called")))
+            self.assertEqual(focused_tests.plan(root, changed, names_data=False, python_only=True),
+                             {"python": full})
+            self.assertEqual(step.select(changed, root),
+                             [row for row in full if row["lane"] == step.LANE])
+
     def test_changed_files_preserve_exact_git_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -685,7 +753,7 @@ class ReplayOutputTests(unittest.TestCase):
             launcher = scripts / Path(step.__file__).name
             launcher.write_bytes(Path(step.__file__).read_bytes())
             (scripts / "focused_tests.py").write_text(
-                "def plan(root, files, *, names_data):\n"
+                "def plan(root, files, *, names_data, python_only=False):\n"
                 "    return {'python': [{'path': 'tests/test_gate.py', 'lane': 'linux-guard',"
                 " 'why': 'x' * 9000}]}\n"
             )

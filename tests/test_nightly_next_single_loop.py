@@ -96,11 +96,37 @@ def main() -> int:
                 failures.append(f"retry-nightly-next must run only after a failed nightly-next build ({term})")
         if (retry.get("permissions") or {}).get("actions") != "write":
             failures.append("retry-nightly-next dispatches nightly.yml: it needs actions: write")
+        steps = retry.get("steps", [])
+        mint_index = next((i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"), None)
+        if mint_index is None:
+            failures.append("retry-nightly-next must mint a release App token before dispatching")
+        else:
+            mint = steps[mint_index]
+            if mint.get("uses") != "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1":
+                failures.append("retry-nightly-next must use the pinned release App token action")
+            token_permissions = mint.get("with") or {}
+            if token_permissions.get("permission-actions") != "write":
+                failures.append("retry-nightly-next's release App token needs actions: write")
+            if token_permissions.get("permission-contents") != "read":
+                failures.append("retry-nightly-next's release App token needs contents: read")
+        install_index = next((i for i, step in enumerate(steps) if "gh_app_token.sh --install" in str(step.get("run", ""))), None)
+        if install_index is None:
+            failures.append("retry-nightly-next must install the release App gh wrapper")
+        elif mint_index is not None and install_index <= mint_index:
+            failures.append("retry-nightly-next must install the release App gh wrapper after minting it")
+        else:
+            install_env = steps[install_index].get("env") or {}
+            if "steps.retry-gh-app-token.outputs.token" not in str(install_env.get("GH_APP_TOKEN", "")):
+                failures.append("retry-nightly-next must pass the minted release App token to the gh wrapper")
+            if install_env.get("GH_FALLBACK_TOKEN") != "${{ github.token }}":
+                failures.append("retry-nightly-next must keep github.token as the gh wrapper fallback")
         body = "\n".join(str(step.get("run", "")) for step in retry.get("steps", []))
         # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
         for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
             body += "\n" + (ROOT / script).read_text()
-        for piece in ("git/ref/heads/nightly-next", '"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
+        if "head=$(ref_sha nightly-next)" not in body and "git/ref/heads/nightly-next" not in body:
+            failures.append("retry-nightly-next must read the nightly-next head before dispatch")
+        for piece in ('"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
                       "gh workflow run nightly.yml"):
             if piece not in body:
                 failures.append(f"retry-nightly-next must check the head, cap at two and dispatch ({piece})")
@@ -109,8 +135,9 @@ def main() -> int:
         if "nightly_next_unsigned_run" in body:
             failures.append("retry-nightly-next must build the head again, never resume this run's unsigned app")
         runs_on = workflow_jobs.single_runs_on(retry)
-        if "blacksmith" in runs_on.lower() or "ubuntu-24.04' ||" in runs_on.replace("'ubuntu-24.04' || vars", ""):
-            failures.append("retry-nightly-next stays on the nightly mini")
+        expected = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+        if runs_on != expected:
+            failures.append("retry-nightly-next must use the reserved NIGHTLY control runner, with Ubuntu only for forks")
 
     # A loop run's group ends at the GitHub release: the deltas, notes and comments are dispatched.
     dispatch = JOBS.get("dispatch-published-in")
@@ -144,7 +171,10 @@ def main() -> int:
     # step as no holder (LEAVE_SLOT_STEP in scripts/ci/nightly_next_rolling.py).
     if leave.get("name") != "Leave the build slot to a newer nightly-next push":
         failures.append("main's rolling rule finds the waiting run by this step's name; keep it")
-    if "inputs.nightly_next_loop_retry != ''" not in leave_if or "github.event_name == 'push' ||" not in leave_if:
+    # Follow the shared decision through both ends. A push-only producer would strand loop retries.
+    push_like = " ".join(str(JOBS["decide"]["outputs"].get("push_like", "")).split())
+    if ("needs.decide.outputs.push_like == 'true'" not in leave_if
+            or "github.event_name == 'push' || inputs.nightly_next_loop_retry != ''" not in push_like):
         failures.append("every push run and loop retry reaches the leave-slot step (the script decides whether it waits)")
     if "github.ref == 'refs/heads/nightly-next'" not in leave_if:
         failures.append("only nightly-next runs leave the build slot")

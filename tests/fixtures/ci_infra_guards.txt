@@ -576,6 +576,7 @@ tests/test_nightly_next_same_sha.py
 tests/test_nightly_next_rolling_dmg_identity.py
 tests/test_nightly_next_signer_admission.py
 tests/test_nightly_next_signer_pick.py
+tests/test_nightly_next_single_loop.py
 tests/test_nightly_next_supersede.py
 tests/test_nightly_next_supersede_queued.py
 tests/test_nightly_next_tail_off_push_group.py

@@ -82,8 +82,20 @@ while :; do
       exit 0
     fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"
-    if gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries"; then
+    if dispatch=$(gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries" 2>&1); then
+      printf '%s\n' "$dispatch"
       exit 0
+    fi
+    printf '%s\n' "$dispatch" >&2
+    # Run 49398687440 spent its last attempt 100 s before the local reserve reopened. Extend only the
+    # last sleep for a reachable reset. The next iteration still checks the head and competing builds.
+    reserve='held for NIGHTLY attest and publish until ([1-9][0-9]{9}) \(scripts/ci/api_call_log/gh,'
+    if [ "$((attempt + 1))" -eq "${#backoff[@]}" ] && [[ "$dispatch" =~ $reserve ]]; then
+      delay=$((BASH_REMATCH[1] + 2 - $(date +%s)))
+      extra=$((delay - backoff[attempt]))
+      if [ "$extra" -gt 0 ] && [ "$extra" -le 300 ] && [ "$extra" -le "$GH_BUDGET_WAIT_MAX_SECONDS" ]; then
+        backoff[$attempt]=$delay
+      fi
     fi
     what="the dispatch"
   else
