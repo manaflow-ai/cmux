@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// Frames a turn keeps before its end (whose frame always comes).
 pub(crate) const MAX_FRAMES: usize = 24;
@@ -60,6 +61,8 @@ const LOOK_REPL_SESSION: &str = "acpmux-turn-frames-look";
 const INDEX: &str = "frames.json";
 /// One app-window or simulator capture, run to answer.
 const WINDOW_LIMIT: Duration = Duration::from_secs(20);
+/// An opted-in history read waits this long for capture to settle before asking the caller to retry.
+const READ_WAIT: Duration = Duration::from_secs(30);
 /// The largest capture read back (a 6.9" simulator's PNG is about 3 MB).
 pub(super) const MAX_CAPTURE_BYTES: u64 = 8 << 20;
 /// After a call that launches a Mac app, frames this long after it (its window takes a moment, and
@@ -107,6 +110,10 @@ struct Turn {
     /// A capture is running; the next asked waits in `again`.
     capturing: bool,
     again: Option<&'static str>,
+    /// The turn ended and its final capture has yet to be admitted to the queue.
+    ending: bool,
+    /// Created only when an opted-in history reader needs to wait.
+    settle_waiter: Option<watch::Sender<bool>>,
     /// Bumped by each edit or shell call, so only a burst's last schedules the frame.
     debounce: u64,
     /// The tool kind of each call this turn, by id (`tool_call_update` records often omit it).
@@ -124,6 +131,20 @@ struct Turn {
     /// The Mac app the turn last ran ([`turn_frames_native::runs_mac_app`]): with no agent-driven
     /// page or simulator, frames are of its front window.
     mac_app: Option<String>,
+}
+
+impl Turn {
+    fn capture_pending(&self) -> bool {
+        self.live || self.ending || self.capturing
+    }
+
+    fn notify_settled(&mut self) {
+        if !self.capture_pending()
+            && let Some(waiter) = self.settle_waiter.take()
+        {
+            waiter.send_replace(true);
+        }
+    }
 }
 
 /// Paths a turn keeps to match a `cmux live` loop's tree.
@@ -384,6 +405,8 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
             live: true,
             capturing: false,
             again: None,
+            ending: false,
+            settle_waiter: None,
             debounce: 0,
             kinds: HashMap::new(),
             chrome: false,
@@ -536,6 +559,7 @@ pub(super) fn turn_ended(session: &Session, turn: &str) {
         match all.get_mut(&session.id).filter(|t| t.id == turn) {
             Some(t) => {
                 t.live = false;
+                t.ending = true;
                 true
             }
             None => false,
@@ -543,6 +567,10 @@ pub(super) fn turn_ended(session: &Session, turn: &str) {
     };
     if ours {
         ask(&session.id, turn, "turn-end");
+        if let Some(t) = turns().get_mut(&session.id).filter(|t| t.id == turn) {
+            t.ending = false;
+            t.notify_settled();
+        }
     }
 }
 
@@ -550,6 +578,7 @@ pub(super) fn turn_ended(session: &Session, turn: &str) {
 pub(super) fn turn_refused(session: &Session, turn: &str) {
     if let Some(t) = turns().get_mut(&session.id).filter(|t| t.id == turn) {
         t.live = false;
+        t.notify_settled();
     }
 }
 
@@ -586,6 +615,7 @@ fn ask(session: &str, turn_id: &str, trigger: &'static str) {
     if tokio::runtime::Handle::try_current().is_err() {
         if let Some(turn) = turns().get_mut(session).filter(|t| t.id == turn_id) {
             turn.capturing = false;
+            turn.notify_settled();
         }
         return;
     }
@@ -614,6 +644,7 @@ fn run_captures(
             Some(next) => trigger = next,
             None => {
                 turn.capturing = false;
+                turn.notify_settled();
                 return;
             }
         }
@@ -777,8 +808,10 @@ fn keep(
     turn.frames.push(frame.clone());
     shape::kept(session, turn_id, outline);
     let index = serde_json::to_vec(&turn.frames).unwrap_or_default();
-    drop(all);
+    // A replacement turn drops the old watch sender. Publish the small disk index before it can
+    // wake a historical reader that no longer has access to this turn's in-memory frames.
     let _ = crate::home_fs::write(dir.join(INDEX), index);
+    drop(all);
     if frame.index == 0 {
         // A new turn's folder: the oldest turns and chats go.
         if let Some(chat) = dir.parent() {
@@ -827,12 +860,29 @@ fn read_index(dir: &Path) -> Vec<Frame> {
         .unwrap_or_default()
 }
 
+/// A watcher of a current turn's unfinished capture. Replacing or deleting the turn drops the
+/// sender, releasing its readers as well. Subscribe under the same lock as capture completion.
+fn pending_capture(session: &str, turn_id: &str) -> Option<watch::Receiver<bool>> {
+    let mut all = turns();
+    let turn = all.get_mut(session).filter(|t| t.id == turn_id && t.capture_pending())?;
+    Some(turn.settle_waiter.get_or_insert_with(|| watch::channel(false).0).subscribe())
+}
+
 /// `_acpmux/turn_frames`:
-/// - `{sessionId, turnId}`: the turn's frames, thumbnails only (`{frames: [...]}`);
+/// - `{sessionId, turnId}`: the turn's frames, thumbnails only (`{frames, pending}`); an opted-in
+///   `waitForSettled: true` history read waits for the turn's captures, up to READ_WAIT. A reply
+///   with `pending: true` must be retried before caching as a complete list.
 /// - `{sessionId, turnId, index}`: that frame with its `full` picture;
 /// - `{sessionId, sinceSeq}`: the chat's newest frame after `sinceSeq` with its `full` picture, or
-///   none (`{frames, seq, turnId, live}`), for the live preview window.
+///   none (`{frames, seq, turnId, live, pending}`), for the live preview window.
 pub(crate) async fn turn_frames(session: &str, params: &Value) -> Value {
+    if params.get("waitForSettled").and_then(Value::as_bool) == Some(true)
+        && params.get("index").is_none()
+        && let Some(turn_id) = params.get("turnId").and_then(Value::as_str)
+        && let Some(mut pending) = pending_capture(session, turn_id)
+    {
+        let _ = tokio::time::timeout(READ_WAIT, pending.changed()).await;
+    }
     let session = session.to_owned();
     let params = params.clone();
     tokio::task::spawn_blocking(move || read(&session, &params))
@@ -841,34 +891,44 @@ pub(crate) async fn turn_frames(session: &str, params: &Value) -> Value {
 }
 
 fn read(session: &str, params: &Value) -> Value {
-    let base = root();
+    read_at(&root(), session, params)
+}
+
+fn read_at(base: &Path, session: &str, params: &Value) -> Value {
     if let Some(turn) = params.get("turnId").and_then(Value::as_str) {
-        let Some(dir) = turn_dir(&base, session, turn) else {
-            return json!({"sessionId": session, "turnId": turn, "frames": []});
+        let Some(dir) = turn_dir(base, session, turn) else {
+            return json!({"sessionId": session, "turnId": turn, "frames": [], "pending": false});
         };
         let index = params.get("index").and_then(Value::as_u64).map(|i| i as usize);
-        let frames: Vec<Value> = read_index(&dir)
+        // The current turn's in-memory list is authoritative. The disk index is needed only
+        // for historical turns; an unsuccessful index write cannot hide committed current frames.
+        let current = turns()
+            .get(session)
+            .filter(|t| t.id == turn)
+            .map(|t| (t.frames.clone(), t.capture_pending()));
+        let (listed, pending) = current.unwrap_or_else(|| (read_index(&dir), false));
+        let frames: Vec<Value> = listed
             .iter()
             .filter(|f| index.is_none_or(|i| f.index == i))
             .filter_map(|f| frame_value(&dir, f, index.is_some()))
             .collect();
-        return json!({"sessionId": session, "turnId": turn, "frames": frames});
+        return json!({"sessionId": session, "turnId": turn, "frames": frames, "pending": pending});
     }
     let since = params.get("sinceSeq").and_then(Value::as_u64).unwrap_or(0);
-    let (turn_id, live, newest) = {
+    let (turn_id, live, pending, newest) = {
         let all = turns();
         let Some(turn) = all.get(session) else {
-            return json!({"sessionId": session, "frames": [], "seq": since, "live": false});
+            return json!({"sessionId": session, "frames": [], "seq": since, "live": false, "pending": false});
         };
         let newest = turn.frames.iter().rev().find(|f| f.seq > since).cloned();
-        (turn.id.clone(), turn.live, newest)
+        (turn.id.clone(), turn.live, turn.capture_pending(), newest)
     };
     let seq = newest.as_ref().map_or(since, |f| f.seq);
-    let frames: Vec<Value> = match (turn_dir(&base, session, &turn_id), &newest) {
+    let frames: Vec<Value> = match (turn_dir(base, session, &turn_id), &newest) {
         (Some(dir), Some(frame)) => frame_value(&dir, frame, true).into_iter().collect(),
         _ => Vec::new(),
     };
-    json!({"sessionId": session, "turnId": turn_id, "frames": frames, "seq": seq, "live": live})
+    json!({"sessionId": session, "turnId": turn_id, "frames": frames, "seq": seq, "live": live, "pending": pending})
 }
 
 /// `_acpmux/turn_frames {sessionId, look: true}`: a frame now (kept as `look` when the page moved),
