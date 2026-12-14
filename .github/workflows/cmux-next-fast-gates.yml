@@ -2568,8 +2568,20 @@ jobs:
           fi
           if [[ "$stopped" == true ]]; then
             state=pending
-            description="base $BASE; stopped (gates ${GATES:-none}, ratchet ${RATCHET:-none}, compile ${COMPILE:-none}, locks ${LOCKS:-none}, swift tests ${SWIFT_TESTS:-none}, app ${SWIFT_APP:-none}), no verdict"
-            description=${description:0:140}  # GitHub refuses a status description over 140 characters
+            # Name only the jobs that did not pass or skip, and cut that list, never the tail: GitHub refuses a status
+            # description over 140 characters, and the whole list cut at 140 lost "), no verdict", the words land-judge's
+            # STOPPED_PENDING reads (cmux#83108: "base <sha>; stopped (gates success, ... swift tests skipped,").
+            parts=""
+            for kv in "gates:${GATES:-none}" "ratchet:${RATCHET:-none}" "compile:${COMPILE:-none}" "locks:${LOCKS:-none}" \
+                      "swift tests:${SWIFT_TESTS:-none}" "app:${SWIFT_APP:-none}"; do
+              v=${kv##*:}
+              [[ "$v" == success || "$v" == skipped ]] && continue
+              parts+="${parts:+, }${kv%%:*} $v"
+            done
+            parts=${parts:-gates ${GATES:-none}}
+            lead="base $BASE; stopped ("
+            tail="), no verdict"
+            description="$lead${parts:0:$((140 - ${#lead} - ${#tail}))}$tail"
           fi
           # A receipt audit (scripts/ci/ci_receipt.py): the gates disagree with a receipt that already posted success.
           if [[ "${RECEIPT_AUDIT:-}" == true && "$state" == failure ]]; then
