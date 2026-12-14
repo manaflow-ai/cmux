@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{
     CallContext, Engine, TargetApp, ToolOutput, args_f64, args_str, contains, lock, need_f64,
-    parse_delivery,
+    parse_delivery, screenshot_pixel_point,
 };
 use crate::desktop::{PointerTarget, Window};
 use crate::policy::PolicyConfig;
@@ -54,7 +54,7 @@ impl Engine {
             lock(&self.seen).get(&(ctx.session.clone(), key)).map(|(g, _)| *g).ok_or_else(
                 || ToolOutput::error("invalid_arguments", "take a display screenshot first"),
             )?;
-        let point = geometry.to_global(x, y);
+        let point = screenshot_pixel_point(&geometry, x, y, "point_outside_screenshot")?;
         let window = self
             .windows()?
             .into_iter()

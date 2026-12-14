@@ -817,8 +817,12 @@ impl Engine {
                 let app = self.act_on(&config, ctx, &window, delivery, true)?;
                 self.sync_preview_window(ctx, &window, &app);
                 let g = self.pixel_geometry(ctx, &window)?;
-                let from = g.to_global(need_f64(args, "from_x")?, need_f64(args, "from_y")?);
-                let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
+                let from = window_pixel_point(
+                    &g, &window, need_f64(args, "from_x")?, need_f64(args, "from_y")?,
+                )?;
+                let to = window_pixel_point(
+                    &g, &window, need_f64(args, "to_x")?, need_f64(args, "to_y")?,
+                )?;
                 self.glide(ctx, from);
                 let out = self
                     .desktop
@@ -1305,10 +1309,15 @@ impl Engine {
                 element_id: element.to_string(),
             });
         }
-        let point = match (args_f64(args, "x"), args_f64(args, "y")) {
-            (Some(x), Some(y)) => self.pixel_geometry(ctx, window)?.to_global(x, y),
-            // Scroll with no point: the window's center, in points.
-            _ => center(&window.frame),
+        // Only an entirely omitted point means scroll at the window center.
+        // A partial or malformed coordinate pair must never select a fallback.
+        let point = if args.get("x").is_none() && args.get("y").is_none() {
+            center(&window.frame)
+        } else {
+            let x = need_f64(args, "x")?;
+            let y = need_f64(args, "y")?;
+            let g = self.pixel_geometry(ctx, window)?;
+            window_pixel_point(&g, window, x, y)?
         };
         Ok(PointerTarget::Point { window_id: window.id.clone(), point })
     }
@@ -2077,6 +2086,43 @@ fn center(r: &Rect) -> Point {
 
 fn contains(r: &Rect, p: Point) -> bool {
     p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height
+}
+
+/// Screenshot coordinates are half-open: the right and bottom edges are outside.
+fn screenshot_pixel_point(
+    g: &Geometry,
+    x: f64,
+    y: f64,
+    code: &'static str,
+) -> Result<Point, ToolOutput> {
+    if !(x >= 0.0 && y >= 0.0 && x < f64::from(g.width) && y < f64::from(g.height)) {
+        return Err(ToolOutput::error(
+            code,
+            format!(
+                "Point is outside the latest {}x{} screenshot. Take a new screenshot and use its pixels.",
+                g.width, g.height
+            ),
+        ));
+    }
+    Ok(g.to_global(x, y))
+}
+
+fn window_pixel_point(
+    g: &Geometry,
+    window: &Window,
+    x: f64,
+    y: f64,
+) -> Result<Point, ToolOutput> {
+    let p = screenshot_pixel_point(g, x, y, "point_outside_window")?;
+    // The captured extent and the current window may differ by the resize
+    // tolerance. Never dispatch to a point outside the current window.
+    if !contains(&window.frame, p) {
+        return Err(ToolOutput::error(
+            "point_outside_window",
+            "Point is outside the current window. Take a new screenshot of it.",
+        ));
+    }
+    Ok(p)
 }
 
 fn rewrite_frames(e: &mut Element, g: &Geometry) {
