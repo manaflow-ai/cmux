@@ -396,7 +396,9 @@ pub fn tracked_prefixes(root: &Path, prefixes: &[String]) -> Result<BTreeSet<Str
     let mut remaining = 0usize;
     for prefix in &normalized {
         if let Some(&b) = prefix.first() {
-            first_bytes[usize::from(b)] = true;
+            if let Some(slot) = first_bytes.get_mut(usize::from(b)) {
+                *slot = true;
+            }
             remaining += 1;
         }
     }
@@ -407,7 +409,7 @@ pub fn tracked_prefixes(root: &Path, prefixes: &[String]) -> Result<BTreeSet<Str
         let Some(&b0) = entry.path.first() else {
             return;
         };
-        if !first_bytes[usize::from(b0)] {
+        if !first_bytes.get(usize::from(b0)).copied().unwrap_or(false) {
             return;
         }
         for (idx, prefix) in normalized.iter().enumerate() {
