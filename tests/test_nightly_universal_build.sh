@@ -44,7 +44,7 @@ import sys
 p = sys.argv[1]
 clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
 text = open(p).read()
-control = clause.replace("inputs.rc_dry", "startsWith(github.ref, '"'"'refs/heads/rc/'"'"') || inputs.rc_dry")
+control = clause.replace("rc-dry/", "rc")
 decision = "(needs.decide.outputs.rc_dry_run == '"'"'true'"'"') && " + clause.split(" && ", 1)[1]
 for route in (clause, control, decision):
     text = text.replace("${{ " + route, "${{ ")
