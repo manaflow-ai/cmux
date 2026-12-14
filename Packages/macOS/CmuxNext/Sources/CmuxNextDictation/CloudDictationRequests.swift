@@ -2,7 +2,8 @@ public import Foundation
 
 /// Pure HTTP request builders and response parsers for direct cloud dictation
 /// transcription via OpenAI Audio Transcriptions and Gemini `generateContent`.
-public enum CloudDictationAPI {
+public struct CloudDictationAPI {
+    public init() {}
     public static let openAIPrimaryModel = "gpt-4o-mini-transcribe"
     public static let openAIFallbackModel = "whisper-1"
     public static let geminiModel = "gemini-2.5-flash"
