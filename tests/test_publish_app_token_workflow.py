@@ -276,7 +276,7 @@ class WorkflowTests(unittest.TestCase):
                 # the workflow commit, by the digest that producer reported.
                 admit = next(s for s in steps if s.get("id") == "signer-scripts")
                 self.assertIn("WANT_SHA256", admit.get("env", {}), name)
-                self.assertIn("git archive", admit["run"], name)
+                self.assertIn('archive -o "$t" "$GITHUB_SHA"', admit["run"], name)
             else:  # the job's own checkout is the workflow commit
                 checkout = next(s for s in steps if "actions/checkout" in str(s.get("uses", "")))
                 self.assertIn(checkout.get("with", {}).get("ref", "${{ github.sha }}"), ("${{ github.sha }}",), name)
