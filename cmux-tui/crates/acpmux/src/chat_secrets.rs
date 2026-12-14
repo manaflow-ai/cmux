@@ -144,11 +144,12 @@ pub fn move_offers_on() -> bool {
     cfg!(test) || crate::session_manifest::on()
 }
 
-/// Whether a move may offer `name`: one a chat secret may have, and never a login's (a login
-/// goes as the finish's credential, `agent_credentials::NAMES`).
+/// Whether a move may offer `name`: one a chat secret may have, and never a provider login or
+/// auth credential (`agent_credentials::NAMES` or `agent_credentials::UNSET`).
 pub fn offerable(name: &str) -> bool {
     crate::login_env::machine_env_name_allowed(name)
         && !crate::agent_credentials::NAMES.contains(&name)
+        && !crate::agent_credentials::UNSET.contains(&name)
 }
 
 /// Values a move offers. Its `Debug` prints names only, so no log or panic shows a value.

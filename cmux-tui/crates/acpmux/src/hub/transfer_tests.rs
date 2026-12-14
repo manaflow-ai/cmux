@@ -284,3 +284,6 @@ async fn a_staged_import_that_failed_is_not_loaded_at_the_next_start() {
     assert!(!marker.exists(), "the next start left the failed import's marker");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[path = "transfer_auth_boundary_tests.rs"]
+mod auth_boundary_tests;
