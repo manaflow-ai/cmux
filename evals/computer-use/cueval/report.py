@@ -68,11 +68,19 @@ th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-
 """
 
 
-def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
+def render(out_dir: str, title: str = "cmux Computer Use evals", run_ids: list[str] | None = None) -> str:
     rows = _load(os.path.join(out_dir, "results.jsonl"))
     tool = _load(os.path.join(out_dir, "tool-tier.jsonl"))
+    if run_ids:
+        selected = set(run_ids)
+        rows = [r for r in rows if r.get("run_id") in selected]
+        # --runs selects agent runs. Tool-tier receipts have a separate scope.
+        tool = []
     parts = [f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              f"<title>CU eval report</title><style>{CSS}</style></head><body><h1>{html.escape(title)}</h1>"]
+    if run_ids:
+        parts.append(f"<p class=mut>Selected agent runs: {html.escape(', '.join(run_ids))}. "
+                     "Tool tier omitted for this agent-run selection.</p>")
     if rows:
         meta = sorted({(r["agent"], r["model"], r["platform"], r.get("prereg", "")[:12]) for r in rows})
         parts.append("<p class=mut>" + "; ".join(
@@ -137,7 +145,7 @@ def render(out_dir: str, title: str = "cmux Computer Use evals") -> str:
             parts.append(f"<tr><td><code>{c}</code></td>{''.join(cells)}</tr>")
         parts.append("</table>")
     if not rows and not tool:
-        parts.append("<p>No results yet.</p>")
+        parts.append("<p>No agent results for the selected run IDs.</p>" if run_ids else "<p>No results yet.</p>")
     parts.append("</body></html>")
     path = os.path.join(out_dir, "report.html")
     with open(path, "w") as f:
@@ -166,8 +174,9 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
     rows = [r for r in _load(os.path.join(out_dir, "results.jsonl")) if r.get("tier") == "agent"]
     calls = _load(os.path.join(out_dir, "calls.jsonl"))
     if run_ids:
-        rows = [r for r in rows if r["run_id"] in run_ids]
-        calls = [c for c in calls if c["run_id"] in run_ids]
+        selected = set(run_ids)
+        rows = [r for r in rows if r.get("run_id") in selected]
+        calls = [c for c in calls if c.get("run_id") in selected]
     if not rows:
         return "no agent results"
     out = []
