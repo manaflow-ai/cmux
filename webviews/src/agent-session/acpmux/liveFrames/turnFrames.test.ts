@@ -59,3 +59,16 @@ test("request params", () => {
   expect(latestFrameParams("s", 3)).toEqual({ sessionId: "s", sinceSeq: 3 });
   expect(frameFullParams("s", "t", 2)).toEqual({ sessionId: "s", turnId: "t", index: 2 });
 });
+
+test("readLatest retries an advertised sequence until its picture arrives", () => {
+  const asked = 4;
+  const unavailable = readLatest({ frames: [], seq: 9 }, asked);
+  expect(unavailable).toEqual({ frame: undefined, seq: asked });
+  const recovered = readLatest({ frames: [{ index: 2, thumb: PNG }], seq: 9 }, unavailable.seq);
+  expect(recovered.frame?.index).toBe(2);
+  expect(recovered.seq).toBe(9);
+});
+
+test("readLatest cannot consume the sequence of a pictureless frame", () => {
+  expect(readLatest({ frames: [{ index: 2 }], seq: 9 }, 4)).toEqual({ frame: undefined, seq: 4 });
+});
