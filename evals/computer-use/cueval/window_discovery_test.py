@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: MIT
 """Bounded fixture readiness polling, without a desktop or real sleeps."""
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from . import platform_env as penv
+if __package__:
+    from . import platform_env as penv
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import platform_env as penv
 
 
 class Clock:
