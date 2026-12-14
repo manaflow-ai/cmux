@@ -755,14 +755,61 @@ fn a_menu_item_target_presses_a_menu_command_in_one_batch() {
     assert_eq!(step(&out, 1)["status"], "done", "{}", out.body);
     let matched = step(&out, 1)["target"]["matched"].as_str().unwrap_or_default().to_string();
     assert!(matched.contains("menu_item \"Save\""), "{matched}");
-    assert!(
+    assert_eq!(
         d.events()
             .iter()
-            .any(|ev| matches!(ev, Event::Click { element: Some(el), .. } if el == "ms")),
+            .filter(|ev| matches!(ev, Event::Click { element: Some(el), .. } if el == "ms"))
+            .count(),
+        1,
         "{:?}",
         d.events()
     );
     // A target with no menu role reads the window alone: no menu item.
     let out = batch(&e, json!([{"action": "click", "target": {"label": "Save"}}]));
     assert_eq!(step(&out, 0)["code"], "target_not_found", "{}", out.body);
+}
+
+/// Two menu commands with the same title in different menus must never be
+/// resolved by picking the first command.
+#[test]
+fn ambiguous_menu_item_targets_never_press_either_item() {
+    let mut root = doc(false, "", "Save");
+    let menu = |id: &str, name: &str, item_id: &str, child_id: &str| {
+        let mut item = el(item_id, "menu_item", "Save");
+        item.actions = vec!["press".into()];
+        let child = Element { children: vec![item], ..el(child_id, "menu", "") };
+        Element { children: vec![child], ..el(id, "menu_bar_item", name) }
+    };
+    root.children.push(Element {
+        children: vec![menu("mf", "File", "ms1", "m1"), menu("me", "Edit", "ms2", "m2")],
+        ..el("mb", "menu_bar", "")
+    });
+    identify(&mut root, 1);
+    let d = desktop_with(root);
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "failed", "{}", out.body);
+    assert_eq!(step(&out, 0)["code"], "ambiguous_element", "{}", out.body);
+    assert_eq!(out.body["stopped_at"]["code"], "ambiguous_element");
+    assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+/// Menu discovery must respect the same observation policy as window
+/// controls, including when the agent has not looked at the window before.
+#[test]
+fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let before = walks(&d);
+    let out = e.call(
+        &ctx(),
+        "batch",
+        &json!({"window_id": "2", "actions": [{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]}),
+    );
+    assert_eq!(step(&out, 0)["code"], "app_denied", "{}", out.body);
+    assert_eq!(walks(&d), before);
+    assert!(d.events().is_empty(), "{:?}", d.events());
 }
