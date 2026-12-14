@@ -10,10 +10,13 @@ public nonisolated struct PaneTabRowMenuItem: Equatable, Sendable {
     public let separatorBefore: Bool
     public let url: String?
     public let children: [PaneTabRowMenuItem]
+    /// Never drawn, but found by id: `pane.tabRowTools.openMenu {menuItemId}` opens its children alone
+    /// (the agent chat's Continue In…, which a bare `/continue` and the palette open; not a row of "...").
+    public let hidden: Bool
 
     public init(id: String, label: String, enabled: Bool = true, checked: Bool? = nil,
                 role: String? = nil, separatorBefore: Bool = false, children: [PaneTabRowMenuItem] = [],
-                url: String? = nil) {
+                url: String? = nil, hidden: Bool = false) {
         self.id = id
         self.label = label
         self.enabled = enabled
@@ -22,6 +25,7 @@ public nonisolated struct PaneTabRowMenuItem: Equatable, Sendable {
         self.separatorBefore = separatorBefore
         self.url = url
         self.children = children
+        self.hidden = hidden
     }
 }
 

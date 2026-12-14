@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { setLinkScheme } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import { drawnMenuRows } from "../header/chatHeaderToolsModel";
+import { nativeChatMenu } from "../header/nativeMenuBindings";
 import { chatMenuItems, type ChatMenuDeps } from "./chatMenu";
 
 const t = ((key: string) => key) as ChatMenuDeps["t"];
@@ -152,6 +153,33 @@ describe("one chat menu for every agent", () => {
     expect(handoff !== "separator" && handoff?.children?.map((child) => child.key)).toEqual(["codex"]);
     // It sits after every group, so the drawn menu never ends on a line.
     expect(drawnMenuRows(items).at(-1)).not.toBe("separator");
+  });
+
+  test("the native menu gets Hand off to… hidden, so /continue's openMenu still finds its agents", () => {
+    const calls: string[] = [];
+    const scope = globalThis as { window?: unknown };
+    const savedWindow = scope.window;
+    const record = (method: string) => (params: Record<string, unknown>) => {
+      calls.push(`${method}:${String(params.harness)}`);
+      return Promise.resolve(undefined);
+    };
+    scope.window = {
+      cmuxAcpmuxActions: {
+        "chat.switchModel": record("chat.switchModel"),
+        "chat.handoff.prepare": record("chat.handoff.prepare"),
+      },
+    };
+    try {
+      const binding = nativeChatMenu(chatMenuItems(buildDeps()));
+      const handoff = binding?.items.find((item) => item.id === "continue");
+      expect(handoff?.hidden).toBe(true);
+      expect(handoff?.children?.map((child) => child.id)).toEqual(["continue/codex"]);
+      expect(binding?.items.filter((item) => !item.hidden).map((item) => item.id)).not.toContain("continue");
+      binding?.invoke("continue/codex");
+      expect(calls).toEqual(["chat.switchModel:codex"]);
+    } finally {
+      scope.window = savedWindow;
+    }
   });
 
   test("a turn running or nothing answered yet disables Fork and Copy rows instead of dropping them", () => {

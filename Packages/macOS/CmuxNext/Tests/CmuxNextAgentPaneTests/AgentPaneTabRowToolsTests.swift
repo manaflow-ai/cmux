@@ -42,6 +42,23 @@ import Testing
         ]) == .unsupported("pane.tabRowTools.openMenu"))
     }
 
+    /// Continue In…'s row reaches the host hidden: found by `openMenu {menuItemId}`, never drawn.
+    @Test func decodesHiddenMenuRows() throws {
+        let raw: [String: Any] = [
+            "id": "chat-menu", "symbol": "ellipsis", "label": "Chat actions", "enabled": true, "toggled": false,
+            "menu": [
+                ["id": "fork", "label": "Fork", "enabled": true],
+                ["id": "continue", "label": "Hand off to…", "enabled": true, "hidden": true,
+                 "children": [["id": "continue/codex", "label": "Codex", "enabled": true]]],
+            ],
+        ]
+        let tool = try #require(AgentPaneTabRowTools.list([raw])?.first)
+        #expect(tool.menu.map(\.hidden) == [false, true])
+        #expect(tool.menu.last?.children.map(\.id) == ["continue/codex"])
+        #expect(AgentPaneTabRowTools.list([["id": "x", "symbol": "x", "label": "x", "enabled": true, "toggled": false,
+                                             "menu": [["id": "a", "label": "a", "enabled": true, "hidden": "yes"]]]]) == nil)
+    }
+
     @Test func decodesAbsentOptionalBadgeAndRole() throws {
         let raw: [String: Any] = [
             "id": "review", "symbol": "checkmark", "label": "Review", "enabled": true, "toggled": false,

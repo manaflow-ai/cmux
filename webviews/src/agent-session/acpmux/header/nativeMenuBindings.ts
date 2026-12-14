@@ -24,8 +24,6 @@ export function nativeChatMenu(rows: readonly ChatMenuItem[]): NativeMenuBinding
       separatorBefore = items.length > 0;
       continue;
     }
-    // Only a web menu opened on it draws an `expandOnly` row's children (chatHeaderToolsModel.ts).
-    if (row.expandOnly) continue;
     if (items.length >= 32 || ++count > 256 || !validId(row.key)) return;
     const id = row.key;
     const item: NativeRowMenuItem = {
@@ -33,9 +31,11 @@ export function nativeChatMenu(rows: readonly ChatMenuItem[]): NativeMenuBinding
       label: nativeMenuText(row.label),
       enabled: row.disabled !== true,
       ...(row.destructive ? { role: "destructive" } : {}),
-      ...(separatorBefore ? { separatorBefore: true } : {}),
+      // An `expandOnly` row (Continue In…) goes to the host hidden: a bare `/continue` and the palette open
+      // its children through `pane.tabRowTools.openMenu {menuItemId}`, which finds it by id.
+      ...(row.expandOnly ? { hidden: true } : separatorBefore ? { separatorBefore: true } : {}),
     };
-    separatorBefore = false;
+    if (!row.expandOnly) separatorBefore = false;
     if (row.children) {
       if (row.children.length > 32 || (count += row.children.length) > 256) return;
       if (row.children.some((child) => !validId(`${id}/${child.key}`))) return;

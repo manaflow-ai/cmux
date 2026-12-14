@@ -41,6 +41,7 @@ export function NativeRowMenuPopup({ request }: { request: NativeRowPopupRequest
 function nativeRows(items: readonly NativeRowMenuItem[], pick: (item: NativeRowMenuItem) => void): ReactNode[] {
   const nodes: ReactNode[] = [];
   items.forEach((item, index) => {
+    if (item.hidden) return;
     if (item.separatorBefore && index > 0) nodes.push(<MenuSeparator key={`separator-${item.id}`} />);
     if (item.children?.length) {
       nodes.push(
