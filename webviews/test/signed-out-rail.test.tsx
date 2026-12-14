@@ -95,7 +95,7 @@ async function mount(start: {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   // acpmux's harness list: what `_acpmux/models` reports for each catalog harness.
   const acpmux: Snapshot["catalog"] = BUNDLED_MODEL_CATALOG.harnesses
@@ -320,7 +320,7 @@ test("the running chat's own harness keeps its models", async () => {
 });
 
 test("Starred lists no model of a signed-out harness", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const first = (id: string) => BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === id)!.models[0]!.id;
   const [codexModel, claudeModel] = [first("codex"), first("claude")];
   // The picker reads its stars when it mounts.
