@@ -142,6 +142,11 @@ import UIKit
             settled = scroll.contentSize.height == last ? settled + 1 : 0
             last = scroll.contentSize.height
         }
+        // Every turn held is in the list: one still waiting for its heights goes in above the
+        // reader later, and the list asks for no older page until it has (a loaded host measured
+        // the oldest turn after the drag, 2026-12-14, and the list never asked).
+        for _ in 0 ..< 600 where controller.turnsWaitingAbove > 0 { await chat.frames() }
+        try #require(controller.turnsWaitingAbove == 0, "\(controller.turnsWaitingAbove) turns still wait for their heights")
         // A finger drags up and lifts `below` points under the top of what is held: 0 is the very
         // top, the session line in sight; 60 has the oldest turn's prompt at the top of the screen.
         scroll.benchDecelerating = false
@@ -192,7 +197,8 @@ import UIKit
             let top = try #require(chat.layout.top(of: first))
             let state = "asks \(chat.source.asks), needs the Mac \(chat.store.olderNeedsMac), status \(chat.store.summary.status), "
                 + "older \(chat.store.hasEarlierHistory), loading \(chat.store.isLoadingEarlier), on disk \(chat.store.turnsOnDisk), "
-                + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top))"
+                + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top)), "
+                + "waiting \(chat.controller.turnsWaitingAbove), turns \(chat.store.turns.count), rows \(chat.layout.items.count)"
             #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
             let note = try #require(chat.olderNote, "nothing says older messages exist: \(state)")
             #expect(note.text == "Older messages load when m is reachable")
