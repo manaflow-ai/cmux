@@ -71,7 +71,6 @@ const BACKFILL_META_KEY: &str = "journal_segment_reducer_packs_backfill";
 /// under another key, so an older build that opens the registry later (a
 /// rollback) finds no position, walks the segments again and writes the rows
 /// it reads from: its reads of a packed segment are slow only until then.
-
 pub(crate) const REDUCER_RECORDS_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS journal_segment_reducer_records (
        sequence INTEGER PRIMARY KEY NOT NULL CHECK(sequence > 0),

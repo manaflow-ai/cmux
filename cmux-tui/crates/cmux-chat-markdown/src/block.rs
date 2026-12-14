@@ -24,21 +24,39 @@ pub(crate) fn split_lines(text: &str) -> Vec<Line> {
     let lf = text.bytes().filter(|&b| b == b'\n').count();
     let mut out = Vec::with_capacity(lf.saturating_add(1));
     let mut rest = text;
-    while let Some(pos) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
-        let Some((line, tail)) = rest.split_at_checked(pos) else {
-            break;
-        };
+    while let Some((line, tail)) = next_line(rest) {
         out.push(line_of(line));
-        rest = tail
-            .strip_prefix("\r\n")
-            .or_else(|| tail.strip_prefix('\n'))
-            .or_else(|| tail.strip_prefix('\r'))
-            .unwrap_or_default();
-    }
-    if !rest.is_empty() {
-        out.push(line_of(rest));
+        rest = tail;
     }
     out
+}
+
+/// A borrowed line and the remaining text, using the parser's line endings.
+fn next_line(text: &str) -> Option<(&str, &str)> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(pos) = text.bytes().position(|b| b == b'\n' || b == b'\r') else {
+        return Some((text, ""));
+    };
+    let (line, tail) = text.split_at_checked(pos)?;
+    let rest = tail
+        .strip_prefix("\r\n")
+        .or_else(|| tail.strip_prefix('\n'))
+        .or_else(|| tail.strip_prefix('\r'))
+        .unwrap_or_default();
+    Some((line, rest))
+}
+
+/// Skip complete source lines without allocating their Unicode scalars.
+pub(crate) fn line_suffix(mut text: &str, from: usize) -> &str {
+    for _ in 0..from {
+        let Some((_, rest)) = next_line(text) else {
+            return "";
+        };
+        text = rest;
+    }
+    text
 }
 
 fn line_of(s: &str) -> Line {

@@ -118,6 +118,8 @@ import tempfile
 import time
 import unicodedata
 from typing import Mapping
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
 # glaeda's mini-fleet manifest on the mini (glaeda-cmux-runner installs it) and the keys of its disk
@@ -169,7 +171,7 @@ def bonsplit_commit(workspace: Path) -> str:
     commit: an object built against one bonsplit never links against another.
     """
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["git", "-C", str(workspace), "rev-parse", "HEAD:vendor/bonsplit"],
             capture_output=True, text=True, timeout=60, check=True,
         )
@@ -182,7 +184,7 @@ def toolchain_parts(workspace: Path) -> tuple[str, str, str]:
     """The Xcode and Swift versions (DEVELOPER_DIR's) and the vendored bonsplit commit."""
     versions = []
     for command in (["xcodebuild", "-version"], ["swift", "-version"]):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+        result = run_bounded(command, capture_output=True, text=True, timeout=60, check=True)
         versions.append(result.stdout + result.stderr)
     return versions[0], versions[1], bonsplit_commit(workspace)
 
@@ -317,6 +319,21 @@ def disk_limits_gib(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> tuple[floa
     return limits[0], limits[1]
 
 
+def job_growth_bytes(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> int:
+    """What glaeda already reserved for this job when it admitted it (disk.job_growth_gib)."""
+    return int(disk_limits_gib(manifests)[1] * 1024**3)
+
+
+def root_admission_reserve_bytes(estimate: int) -> int:
+    """The free space a new shared root of ESTIMATE bytes must leave besides itself. The root is this job's own
+    build, which glaeda already admitted against its floor plus one job's growth, and the per-workspace fallback
+    writes the same bytes: so the part of the root within that growth needs no room twice. The lease asked
+    floor + growth + a whole root (76 GiB free at a measured 26 GiB root, 30 + 20 + 26), refused on minis
+    resting under it, and sent the job to a cold per-workspace build of the same size (seed_fits' argument).
+    SHARED_ROOT_DOUBLE_RESERVE (2026-12-13)."""
+    return max(0, disk_reserve_bytes() - job_growth_bytes() - min(estimate, job_growth_bytes()))
+
+
 def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -365,7 +382,7 @@ def job_worker_pid(pid: int | None = None) -> int:
     pid = os.getpid() if pid is None else pid
     for _ in range(64):
         try:
-            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+            out = run_bounded(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
                                  timeout=10, check=True).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return 0
@@ -566,7 +583,7 @@ def same_file(source: Path, target: Path, size: int) -> bool:
 
 def source_files(workspace: Path) -> list[str]:
     """What a shared root mirrors: the checkout's tracked and untracked (not ignored) files, and .git."""
-    listed = subprocess.run(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
+    listed = run_bounded(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"
@@ -641,10 +658,45 @@ def real_directory(source: Path, relative: str, made: set[str], listings: dict[s
         made.add(walked)
 
 
+# APFS clonefile(2), CLONE_NOFOLLOW: a mirrored file shares the checkout's blocks instead of copying them, so a
+# shared root's source costs no new disk (Leo, 2026-12-13: "apfs clones should help. these need to be on everywhere").
+CLONE_NOFOLLOW = 0x0001
+
+
+def clone_into(origin: Path, target: Path, mode: int) -> bool:
+    """Replace TARGET with an APFS clone of ORIGIN (mode MODE, its time now, as a copy's), or False where the
+    volume or OS has no clonefile (another filesystem, Linux): the caller copies. The clone is made inside a
+    directory this call creates (mkdtemp), so no path the checkout may name takes it."""
+    try:
+        import ctypes
+        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
+    except (OSError, AttributeError):
+        return False
+    staging = tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
+    staged = os.path.join(staging, "f")
+    try:
+        if clonefile(os.fsencode(origin), os.fsencode(staged), CLONE_NOFOLLOW) != 0:
+            return False
+        if not stat.S_ISREG(os.lstat(staged).st_mode):
+            return False  # ORIGIN changed to something else under the walk: the copy reads it again
+        os.chmod(staged, mode)
+        os.utime(staged)  # written now, so newer than any build, as copy_into's is
+        os.replace(staged, target)
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        with contextlib.suppress(OSError):
+            os.rmdir(staging)
+
+
 def copy_into(origin: Path, target: Path, mode: int) -> None:
-    """Replace TARGET with a copy of ORIGIN (mode MODE). The copy is staged in a file this call creates
+    """Replace TARGET with a copy of ORIGIN (mode MODE): an APFS clone where the volume has them (clone_into),
+    else a copy staged in a file this call creates
     exclusively (O_EXCL never opens an existing path, a link included) and written and chmodded through
     its descriptor, so no path the checkout may name takes the write; a failed copy leaves no staged file."""
+    if clone_into(origin, target, mode):
+        return
     fd, staged = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as out, open(origin, "rb") as source:
@@ -838,7 +890,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
                 prune(scratch, sizes=sizes, room=estimate)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
-            if free_bytes(scratch) - disk_reserve_bytes() - pending * estimate < estimate:
+            if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
             fd = take(target)
             if fd is None:
