@@ -618,6 +618,37 @@ fn wait_for_disappears_and_values() {
     );
 }
 
+/// A single visible match in an incomplete tree may have another match
+/// beyond the read limit. No following step may run on that evidence.
+#[test]
+fn a_truncated_tree_cannot_prove_a_unique_wait_target() {
+    let mut tree = doc(true, "notes.txt", "Save");
+    tree.children.extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_contains": "notes", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        let message = step(&out, 0)["message"].as_str().unwrap_or_default();
+        assert!(message.contains("cannot establish a unique match"), "{message}");
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    // A later complete observation can establish the same condition.
+    *d.tree.lock().unwrap() = Some(doc(true, "notes.txt", "Save"));
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
 /// A value read cut short says so when the wait times out: text past the cut
 /// can never match.
 #[test]
