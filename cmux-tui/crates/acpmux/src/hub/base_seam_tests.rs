@@ -54,7 +54,7 @@ mod wire_size {
 
 mod placement_sign_in {
     use super::json;
-    use crate::placement_sign_in::*;
+    use crate::placement::sign_in::*;
 
     const NOW: u64 = 1_000_000_000_000;
     const MIN: u64 = 60_000;
