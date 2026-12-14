@@ -238,7 +238,7 @@ describe("AnnotationOverlay", () => {
     expect(hiddenAnchor!.style.visibility).toBe("hidden");
   });
 
-  test("keeps bottom anchor fixed and avoids textarea scroll jumps while growing 1 -> 2 -> 5 -> 1 lines", () => {
+  test("keeps bottom anchor fixed and avoids textarea scroll jumps while growing 1 -> 2 -> 5 -> 1 lines", async () => {
     const win = setupDom();
     const doc = win.document;
     const scroller = doc.getElementById("scroller")!;
@@ -281,10 +281,10 @@ describe("AnnotationOverlay", () => {
     let mockScrollHeight = 24;
     Object.defineProperty(field, "scrollHeight", { get: () => mockScrollHeight, configurable: true });
     const valueSetter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
-    const typeText = (text: string, heightPx: number, strayScrollTop = 0) => {
+    const typeText = async (text: string, heightPx: number, strayScrollTop = 0) => {
       mockScrollHeight = heightPx;
       field.scrollTop = strayScrollTop;
-      act(() => {
+      await act(async () => {
         valueSetter.call(field, text);
         field.dispatchEvent(new win.Event("input", { bubbles: true }));
         field.dispatchEvent(new win.Event("change", { bubbles: true }));
@@ -292,7 +292,7 @@ describe("AnnotationOverlay", () => {
     };
 
     // 1 -> 2 lines: bottom anchor top does not shift, rows becomes 2, stray scrollTop cleared, not scrollable.
-    typeText("first line\nsecond line", 48, 24);
+    await typeText("first line\nsecond line", 48, 24);
     expect(anchor.style.top).toBe(initialTop);
     expect(anchor.dataset.side).toBe("above");
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("2");
@@ -300,14 +300,14 @@ describe("AnnotationOverlay", () => {
     expect(field.scrollTop).toBe(0);
 
     // 2 -> 5 lines: caps at 4 visible rows, enables scroll, preserves scrollTop, bottom anchor still fixed.
-    typeText("1\n2\n3\n4\n5", 120, 24);
+    await typeText("1\n2\n3\n4\n5", 120, 24);
     expect(anchor.style.top).toBe(initialTop);
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("4");
     expect(field.hasAttribute("data-scrollable")).toBe(true);
     expect(field.scrollTop).toBe(24);
 
     // 5 -> 1 line: shrinks cleanly back to 1 row, clears scrollTop and scrollable, bottom anchor still fixed.
-    typeText("one", 24, 24);
+    await typeText("one", 24, 24);
     expect(anchor.style.top).toBe(initialTop);
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("1");
     expect(field.hasAttribute("data-scrollable")).toBe(false);
