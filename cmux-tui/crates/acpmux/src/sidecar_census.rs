@@ -1201,8 +1201,9 @@ fn helper_relay(
     {
         return None;
     }
-    let at = rest.iter().position(|w| own_helper(w, harness_programs))?;
-    Some((rest[at].clone(), rest[at + 1..].to_vec()))
+    let mut words = rest.iter().skip_while(|w| !own_helper(w, harness_programs));
+    let helper = words.next()?.clone();
+    Some((helper, words.cloned().collect()))
 }
 
 /// The leader's own program when it is a native harness program by absolute path, not an
