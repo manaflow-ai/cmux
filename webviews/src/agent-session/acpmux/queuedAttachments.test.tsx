@@ -2,7 +2,7 @@
 // pasted/dropped local image files, inline base64 images, stand-in attaching images, oversized
 // original links, Strip vs Inline attachment modes, non-image file attachments, and edit/restore.
 import { afterEach, expect, test } from "bun:test";
-import { act, createRef } from "react";
+import { act, createRef, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
@@ -467,4 +467,80 @@ test("a pane-held document restores from its original draft instead of its byte-
     await actTurn();
   });
   expect(pulled).toEqual([[attachment]]);
+});
+
+test("a listing can neither open an editor nor replace a queued prompt on pull", async () => {
+  const handle = createRef<ComposerQueueHandle>();
+  const edited: string[] = [];
+  const pulled: string[] = [];
+  const container = await renderQueue(
+    [
+      { id: "q-cut", prompt: "a".repeat(200) + "…", previewOnly: true },
+      { id: "q-flat", prompt: "first second", previewOnly: true },
+      { id: "q-ready", prompt: "first\n  second" },
+    ],
+    {
+      handle,
+      onCancelEdit: async (id) => {
+        edited.push(id);
+        return true;
+      },
+      onPullAll: async (items) => {
+        pulled.push(...items.map((item) => item.text));
+        return items.map(() => true);
+      },
+    },
+  );
+  const row = container.querySelector<HTMLElement>('[data-prompt-id="q-cut"]')!;
+  const button = row.querySelector<HTMLButtonElement>('[data-action="cancel-edit"]')!;
+  expect(button.disabled).toBe(true);
+  await act(async () => {
+    button.click();
+    row.dispatchEvent(new row.ownerDocument.defaultView!.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actTurn();
+  });
+  expect(edited).toEqual([]);
+  expect(row.querySelector("textarea")).toBeNull();
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual(["first\n  second"]);
+  expect(container.querySelector('[data-prompt-id="q-flat"]')).not.toBeNull();
+});
+
+test("restarting effects keeps complete prompts editable and eligible for Arrow Up", async () => {
+  const container = installDom();
+  const handle = createRef<ComposerQueueHandle>();
+  const actions: string[] = [];
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <StrictMode>
+        <ComposerQueue
+          handle={handle}
+          chat="chat-1"
+          queue={[{ id: "q-1", prompt: "full text" }]}
+          t={t}
+          onCancelEdit={async () => {
+            actions.push("edit");
+            return false;
+          }}
+          onPullAll={async () => {
+            actions.push("pull");
+            return [false];
+          }}
+        />
+      </StrictMode>,
+    );
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-action="cancel-edit"]')!.click();
+    await actTurn();
+  });
+  await act(async () => {
+    handle.current?.pullAllToComposer();
+    await actTurn();
+  });
+  expect(actions).toEqual(["edit", "pull"]);
 });
