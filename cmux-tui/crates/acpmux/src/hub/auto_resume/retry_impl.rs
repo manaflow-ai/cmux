@@ -18,6 +18,7 @@ impl Hub {
         turn: super::TurnInfo,
     ) -> Result<(), RpcError> {
         self.resume_before_turn();
+        self.warm_prompt_stops(session);
         let mut pending = session.auto_resume.lock();
         // Transfer replacement seals the old instance before staging its store. Reject before
         // installing a TurnInfo so a fired retry cannot start against the incoming journal.
@@ -417,7 +418,12 @@ impl Hub {
     /// continues held: back through the earlier attempts at `root` to the turn the connection
     /// first cut. A failed attempt writes no record of its own when the prompts behind it were
     /// already held, so its continuation finds them on the turn before.
-    pub(super) fn held_by(&self, session: &Session, root: &str, cut_turn: &str) -> Vec<String> {
+    pub(in crate::hub) fn held_by(
+        &self,
+        session: &Session,
+        root: &str,
+        cut_turn: &str,
+    ) -> Vec<String> {
         let mut paused: HashMap<String, Vec<String>> = HashMap::new();
         // An attempt's turn, and the turn it continues.
         let mut continues: HashMap<String, String> = HashMap::new();

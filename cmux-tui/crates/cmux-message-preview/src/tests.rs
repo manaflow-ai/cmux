@@ -91,6 +91,34 @@ fn lines_say_each_lines_words_and_a_table_once() {
 }
 
 #[test]
+fn block_markers_and_line_endings_keep_preview_words() {
+    let words = Words::english();
+    for newline in ["\n", "\r\n", "\r"] {
+        let md = ["> # Heading ##", "- [x] **Done**", "- - -", "= = =", "é 😀"]
+            .join(newline);
+        assert_eq!(MessagePreview::new(&md).text(&words), "Heading Done é 😀");
+    }
+    assert_eq!(
+        MessagePreview::new("a\n- - -\n\t* * *\n= = =\n_ _ _\nb").text(&words),
+        "a b"
+    );
+    assert_eq!(
+        MessagePreview::new("a\n> > ## Heading ###\n+ [X] Task\nb").text(&words),
+        "a Heading Task b"
+    );
+}
+
+#[test]
+fn preview_lines_keep_the_existing_fence_marker_rules() {
+    let words = Words::english();
+    let md = "before\n```sh\n| cell |\n~~~\n**literal**\n```\nafter\n~~~\n# literal\n~~~";
+    assert_eq!(
+        lines(md, &words),
+        ["before", "| cell |", "**literal**", "after", "# literal"]
+    );
+}
+
+#[test]
 fn hostile_input_never_panics_and_reads_in_one_pass() {
     for text in [
         "[", "![", "![a](", "`", "``a`", "<", "<>", "\\", "|\n|", "|-|\n", "# ", "*", "~~",

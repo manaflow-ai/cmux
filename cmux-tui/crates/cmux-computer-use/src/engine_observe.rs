@@ -313,7 +313,8 @@ impl Engine {
     pub(super) fn window_changes(&self, window_id: &str, before: &[String]) -> Vec<String> {
         let Some(after) = self.window_ids_over_target(window_id) else { return Vec::new() };
         let mut lines = Vec::new();
-        for id in after.iter().filter(|id| !before.contains(id)) {
+        let (opened, closed) = crate::desktop::window_id_delta(before, &after);
+        for id in opened {
             // A window the call opened is its session's ([`crate::leases`]).
             crate::leases::adopt(id);
             let title = self.desktop.window(id).ok().flatten().map(|w| w.title).unwrap_or_default();
@@ -324,7 +325,7 @@ impl Engine {
             };
             lines.push(format!("+ window {id}{title} opened over it (window_id {id})"));
         }
-        for id in before.iter().filter(|id| !after.contains(id)) {
+        for id in closed {
             lines.push(format!("- window {id} closed"));
         }
         lines
@@ -439,15 +440,15 @@ impl Engine {
                         None => {
                             let elements = if truncated {
                                 format!(
-                                    "No change in the part of window {window_id} this look read; past the element limit it is unknown (get_ui_tree with a larger max_nodes reads further)"
+                                    "No change in window {window_id}'s read elements; limit reached (raise max_nodes in get_ui_tree)."
                                 )
                             } else {
-                                format!("No change in window {window_id}'s elements since your last look")
+                                format!("No change in window {window_id}'s elements")
                             };
                             let pixels = match pixels {
-                                Pixels::Changed => ", but its pixels changed (see the screenshot): something the tree does not describe moved, such as scrolled or drawn content. Effects outside this window (another app, a file, the clipboard) are not seen here.",
-                                Pixels::Same => ", and its pixels look the same as in your last screenshot of it. Effects outside this window (another app, a file, the clipboard) are not seen here.",
-                                Pixels::Unknown => "; whether its pixels changed is unknown (no earlier screenshot of it to compare). Effects outside this window (another app, a file, the clipboard) are not seen here.",
+                                Pixels::Changed => "; pixels changed (see screenshot): scrolled or drawn content may differ. This look excludes outside-window effects.",
+                                Pixels::Same => "; pixels look the same as last screenshot. This look excludes outside-window effects.",
+                                Pixels::Unknown => "; whether its pixels changed is unknown (no prior screenshot). This look excludes outside-window effects.",
                                 Pixels::NotRead => " (full: true shows the whole tree). Effects outside this window are not seen here.",
                             };
                             parts.push(format!("{elements}{pixels}"));

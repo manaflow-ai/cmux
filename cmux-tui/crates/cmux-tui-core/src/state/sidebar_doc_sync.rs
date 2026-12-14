@@ -400,8 +400,7 @@ fn placed_member_before(
     Ok(doc.list_entries(section, Some(parent)).and_then(|list| {
         list.iter()
             .map(|(_, id)| id)
-            .filter(|id| doc.item(id).is_some_and(Item::pinned_in_group))
-            .next_back()
+            .rfind(|id| doc.item(id).is_some_and(Item::pinned_in_group))
             .cloned()
     }))
 }
