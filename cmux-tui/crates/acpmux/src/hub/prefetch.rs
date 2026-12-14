@@ -384,7 +384,7 @@ static SECRET_PATTERNS: std::sync::LazyLock<Vec<regex::Regex>> = std::sync::Lazy
         r#"(?m)^\s*(?:[0-9]+\t)?(?:export\s+)?[A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CONSUMER_KEY|APP_KEY|AUTH_KEY)[A-Z0-9_]*\s*=\s*([^\s"'#$]{12,})"#,
     ]
     .iter()
-    .map(|p| regex::Regex::new(p).expect("secret pattern"))
+    .filter_map(|p| regex::Regex::new(p).ok()) // every one compiles: prefetch_tests every_secret_pattern_compiles
     .collect()
 });
 
@@ -394,7 +394,7 @@ pub fn secret_spans(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut out: Vec<std::ops::Range<usize>> = Vec::new();
     for re in SECRET_PATTERNS.iter() {
         for c in re.captures_iter(text) {
-            let m = c.get(1).or_else(|| c.get(0)).expect("a match");
+            let Some(m) = c.get(1).or_else(|| c.get(0)) else { continue };
             out.push(m.range());
         }
     }

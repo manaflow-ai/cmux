@@ -315,3 +315,9 @@ fn never_attaches_a_file_whose_text_holds_a_secret() {
         }
     }
 }
+
+#[test]
+fn every_secret_pattern_compiles() {
+    // The pattern list drops one that fails to compile rather than panic the hub; this keeps all 11.
+    assert_eq!(SECRET_PATTERNS.len(), 11);
+}
