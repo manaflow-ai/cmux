@@ -143,15 +143,16 @@ import Testing
     /// A hostd started before the app connected to its Chief owner hears where the owner listens once the app
     /// does (pair run V9, 2026-12-14: hostd kept a socket it had worked out and refused every Chief channel).
     /// A new hostd hears the app's latest word first; an older read never replaces a newer one.
-    @Test func hostdHearsWhereTheChiefOwnerListensAfterItStarted() async throws {
+    @Test(.timeLimit(.minutes(1))) func hostdHearsWhereTheChiefOwnerListensAfterItStarted() async throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
+        // A control line's keys are sorted (`MobileHostLaunch.anyLine`): `socket` comes before `type`.
         let script = try Self.script(in: directory, body: """
         while read line; do
           case "$line" in
             *'"socket":null'*) echo '{"type":"unpaired","phone_device_id":"chief-not-connected"}' ;;
-            *'"type":"chief"'*owner.sock*) echo '{"type":"unpaired","phone_device_id":"chief-at-owner"}' ;;
-            *'"type":"chief"'*moved.sock*) echo '{"type":"unpaired","phone_device_id":"chief-moved"}' ;;
+            *owner.sock*'"type":"chief"'*) echo '{"type":"unpaired","phone_device_id":"chief-at-owner"}' ;;
+            *moved.sock*'"type":"chief"'*) echo '{"type":"unpaired","phone_device_id":"chief-moved"}' ;;
           esac
         done
         """)
