@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
-import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { galleryFrame, openGalleryStage, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { FRAME_MS, installCaretTrace, judgeCaret, type CaretTrace } from "./support/caretFrames";
 
@@ -52,10 +52,7 @@ await requireBrowserLane("composer-caret-frames.browser.test.ts", async () => {
   async function stage(engine: string, variant: string): Promise<Page> {
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const page = await browsers.get(engine)!.newPage({ viewport: { width: 1000, height: 760 } });
-    await page.goto(`http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: 1000 })}`);
-    await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
-      timeout: 90_000,
-    });
+    await openGalleryStage(page, `http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: 1000 })}`);
     await page.waitForSelector(`${FIELD}[contenteditable='true']`);
     await installCaretTrace(page);
     await page.evaluate(() => window.cmuxAcpmuxComposer?.({ attachmentView: "inline" }));

@@ -125,6 +125,9 @@ export function inlineCaretPlugin(): Plugin {
       caret.className = "acpmux-md-caret";
       caret.setAttribute("aria-hidden", "true");
       let field: HTMLElement | null = null;
+      // Anchor the bar to the same box as the text. During growth the editor changes its
+      // position inside the field without changing size, so it need not send a resize.
+      const root = view.dom.closest<HTMLElement>(".acpmux-md-root");
       let stopFieldEvents: (() => void) | undefined;
       let last = "";
       const hide = () => {
@@ -146,7 +149,7 @@ export function inlineCaretPlugin(): Plugin {
         if (!(block instanceof HTMLElement)) return hide();
         if (!field) {
           field = view.dom.closest<HTMLElement>(".acpmux-md-field") ?? view.dom.parentElement;
-          field?.append(caret);
+          (root ?? field)?.append(caret);
           if (field) {
             const redraw = () => {
               last = "";
@@ -175,15 +178,16 @@ export function inlineCaretPlugin(): Plugin {
               observed.add(chip);
               observer.observe(chip);
             }
-        const box = field.getBoundingClientRect();
-        const scale = field.offsetWidth > 0 ? box.width / field.offsetWidth || 1 : 1;
+        const anchor = root ?? field;
+        const box = anchor.getBoundingClientRect();
+        const scale = anchor.offsetWidth > 0 ? box.width / anchor.offsetWidth || 1 : 1;
         const place = caretPlace(view, block, scale);
         if (!place) return hide();
         // In the field's scrolled content, so a scroll carries the caret with the text.
         const width = parseFloat(getComputedStyle(caret).width) || 2;
-        // Viewport px back to the field's own CSS px, where its absolute children are placed.
-        const left = (place.x - box.left) / scale - width / 2 - field.clientLeft + field.scrollLeft;
-        const top = (place.top - box.top) / scale - field.clientTop + field.scrollTop;
+        // Convert the selection to the CSS coordinates of the bar's containing block.
+        const left = (place.x - box.left) / scale - width / 2 - anchor.clientLeft + anchor.scrollLeft;
+        const top = (place.top - box.top) / scale - anchor.clientTop + anchor.scrollTop;
         const height = (place.bottom - place.top) / scale;
         const color = getComputedStyle(view.dom).caretColor;
         const key = `${left}:${top}:${height}:${color}`;
