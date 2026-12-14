@@ -155,7 +155,7 @@ class Host:
 
 
 LEAVING_THE_SIGNER = {"sign-live-code-variant", "nightly-next-pkg", "generate-nightly-deltas",
-                      "recover-nightly-next-notarization"}
+                      "recover-nightly-next-notarization", "build-sign-notarize-nightly"}
 
 
 class NightlyJobSdkroot(unittest.TestCase):
