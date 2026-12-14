@@ -376,6 +376,7 @@ mod remote_host_grants;
 mod resolve;
 mod root_help;
 mod scope_help;
+use scope_help::unknown_scope;
 mod screen_help;
 #[cfg(unix)]
 mod script;
@@ -1552,36 +1553,6 @@ fn parse_command(
         }
     }
     Ok(ParsedCommand::Command { global, plan })
-}
-
-fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
-    // A scope the root help lists whose own dispatcher did not take these
-    // words (`cmux identify zzz`, `cmux device zzz`): the scope is real, the
-    // words are not; name its help (docs/cli-conventions.md in cmuxterm-hq).
-    if surface == Surface::Cmux
-        && listed_scope(crate::localization::catalog().local_server.cmux_root_help, scope)
-    {
-        return UsageError::new(format!(
-            "unknown or incomplete {scope} command; run `cmux {scope} --help` for its commands"
-        ));
-    }
-    // The resource parser owns only part of the public CLI. Its typo hints
-    // should include the same visible scopes as root help (and completion),
-    // including scopes handled by earlier dispatchers. Keep this advisory:
-    // adding a suggestion does not change the command's execution path.
-    let root_scopes = if surface == Surface::Cmux {
-        completion::rows(crate::localization::catalog().local_server.cmux_root_help)
-    } else {
-        Vec::new()
-    };
-    let candidates: Vec<&str> = if root_scopes.is_empty() {
-        surface.scopes().to_vec()
-    } else {
-        root_scopes.iter().map(String::as_str).collect()
-    };
-    let suggestion = internal::classic_verbs::resource_command(scope)
-        .or_else(|| suggestion(scope, &candidates));
-    UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
 }
 
 /// Whether `help` (a root help text) lists `scope` as a scope row: two

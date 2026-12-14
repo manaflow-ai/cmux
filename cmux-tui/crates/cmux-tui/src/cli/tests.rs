@@ -903,25 +903,6 @@ fn cmux_refuses_cmux_tui_only_scopes_by_name_in_every_spelling() {
     assert!(!failure.error.0.contains("projection"), "{}", failure.error);
 }
 
-#[test]
-fn unknown_scope_suggests_public_scopes_owned_by_early_dispatchers() {
-    for (typo, expected) in [
-        ("comptuer-use", "computer-use"),
-        ("customzie", "customize"),
-        ("workfow", "workflow"),
-        ("wrkspace", "workspace"),
-    ] {
-        let Err(failure) = parse(&strings(&["help", typo]), Surface::Cmux) else {
-            panic!("accepted unknown help topic {typo}");
-        };
-        assert!(failure.error.0.contains(&format!("`{expected}`")), "{}", failure.error);
-    }
-    let error = unknown_scope("projecton", Surface::Cmux);
-    assert!(!error.0.contains("`projection`"), "{error}");
-    let error = unknown_scope("projecton", Surface::CmuxTui);
-    assert!(error.0.contains("`projection`"), "{error}");
-}
-
 /// Round 1 of the agent benchmark (T1, T11): the `cmux` on a cmux-tui pane's
 /// PATH had no `session` scope, so `cmux session current snapshot` (the whole
 /// topology) and `cmux session current stop` worked only as `cmux-tui`.
