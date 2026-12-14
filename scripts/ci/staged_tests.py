@@ -341,6 +341,13 @@ def merge_parent(repo: str, details: dict) -> str | None:
     return parents[0] if len(parents) == 2 and parents[1] == head and FULL_SHA.fullmatch(parents[0]) else None
 
 
+def merge_blob_oid(entry: dict) -> str | None:
+    """Return a contents response's blob SHA when GitHub did not inline the file."""
+    encoding = entry.get("encoding")
+    oid = entry.get("sha")
+    return oid if encoding in {"base64", "none"} and isinstance(oid, str) and FULL_SHA.fullmatch(oid) else None
+
+
 def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str, str | None, dict[str, bytes]]:
     """(head sha, base sha, changed test bytes); with infra, read only guarded tests that differ from its copy.
     The bytes are those of GitHub's merge commit (the head merged onto the base branch, what the land gate runs) and
@@ -372,8 +379,9 @@ def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str
         merge = details["merge_commit_sha"]
         try:
             entries = {name: gh_json(f"repos/{repo}/contents/{name}?ref={merge}") for name in out}
-            if all(e.get("encoding") == "base64" and e.get("sha") for e in entries.values()):
-                out = {name: e["sha"] for name, e in entries.items()}
+            oids = {name: merge_blob_oid(entry) for name, entry in entries.items()}
+            if all(oid is not None for oid in oids.values()):
+                out = oids
             else:
                 base = None
         except SystemExit:
