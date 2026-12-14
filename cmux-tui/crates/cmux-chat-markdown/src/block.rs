@@ -903,3 +903,27 @@ fn definitions(text: &str, refs: &mut Refs) -> String {
     }
     join(r, end)
 }
+
+#[cfg(test)]
+mod plain_paragraph_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_and_canonical_equivalence_keep_paragraphs_plain() {
+        for (display, source, rich) in [
+            ("hello world", "hello world", false),
+            ("a b", "a\t\nb", false),
+            ("é", "e\u{301}", false),
+            ("e\u{301}", "é", false),
+            ("K", "\u{212a}", false),
+            ("a\u{a0}b", "a b", true),
+            ("😀", "😀\t", false),
+            ("abc", "abd", true),
+            ("a\rb", "ab", true),
+            ("", " \t\n", false),
+        ] {
+            let text = Text { string: display.to_owned(), spans: Vec::new() };
+            assert_eq!(paragraph_is_rich(&text, source), rich, "{display:?} / {source:?}");
+        }
+    }
+}
