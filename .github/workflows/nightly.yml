@@ -481,7 +481,6 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
-            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
@@ -2324,6 +2323,7 @@ jobs:
         if: steps.sign_daemon.outcome == 'success'
         continue-on-error: true
         env:
+          API_CALL_LOG_RESERVE: "on"
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmuxd-remote.sigstore.json"
       - name: Report a missing daemon attestation

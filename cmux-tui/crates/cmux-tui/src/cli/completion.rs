@@ -10,7 +10,9 @@
 //! `Commands:` list), the rest from the options `cmux SCOPE VERB --help` shows. A help is read by
 //! running this binary, so nothing is listed twice; a help that fails or is slow completes nothing.
 
-use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use cmux_process::{Command, Stdio};
 
 use super::OutputMode;
 
@@ -64,6 +66,10 @@ const HELP_TOPICS: &[&str] = &["start", "shorthands", "keys"];
 
 /// Set on the process that reads a help for a Tab: it prints a help or exits.
 const HELP_READER_ENV: &str = "CMUX_COMPLETE_HELP";
+
+/// A cold or overloaded help process gets a second to answer. The shared
+/// process runner owns termination, reaping and bounded output drain.
+const HELP_READ_LIMIT: Duration = Duration::from_secs(1);
 
 /// In a help reader, `Some(2)` for anything but a help: a launcher (which runs a checkout's
 /// script before it reads `--help`) or words that do not end in `--help` never run.
@@ -232,17 +238,20 @@ pub(super) fn read_help(args: &[&str]) -> Option<String> {
     let mut command = Command::new(exe);
     #[cfg(unix)]
     if let Some(name) = std::env::args_os().next() {
-        std::os::unix::process::CommandExt::arg0(&mut command, name);
+        command.arg0(name);
     }
-    let out = command
+    command
         .args(args)
         .arg("--help")
         .env("CMUX_CLI_STEP", "1")
         .env(HELP_READER_ENV, "1")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    read_help_output(&mut command, HELP_READ_LIMIT)
+}
+
+fn read_help_output(command: &mut Command, limit: Duration) -> Option<String> {
+    let out = command.output_within(limit).ok()?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     (out.status.success() && !text.trim().is_empty()).then_some(text)
 }
@@ -312,3 +321,7 @@ pub(super) fn options(help: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "completion_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "completion_probe_tests.rs"]
+mod probe_tests;

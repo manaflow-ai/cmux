@@ -340,7 +340,6 @@ jobs:
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
             scripts/ci/job_reuse.py
             scripts/ci/cmux_next_route.py
             scripts/ci/cmux_next_rust_inputs.py
@@ -379,8 +378,6 @@ jobs:
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
-            scripts/ci/git_tree.py
             scripts/ci/job_reuse.py
             scripts/ci/cmux_next_route.py
             scripts/ci/cmux_next_rust_inputs.py
@@ -430,8 +427,6 @@ jobs:
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
-            scripts/ci/git_tree.py
             scripts/ci/job_reuse.py
             scripts/ci/cmux_next_route.py
             scripts/ci/cmux_next_rust_inputs.py
@@ -4965,6 +4960,7 @@ jobs:
         if: steps.sign_adopted.outcome == 'success'
         continue-on-error: true
         env:
+          API_CALL_LOG_RESERVE: "on"  # the reserve is for this call; without it the shim held the store itself
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
       - *drop-mirror-store-step
