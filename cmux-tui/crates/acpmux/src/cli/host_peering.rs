@@ -145,6 +145,14 @@ fn same_ssh_url(a: &str, b: &str) -> bool {
     }
 }
 
+/// Whether two `ssh://` URLs name the same user and host, whatever their ports.
+fn same_ssh_host(a: &str, b: &str) -> bool {
+    match (crate::peer::ssh_target(a), crate::peer::ssh_target(b)) {
+        (Ok(a), Ok(b)) => a.destination.eq_ignore_ascii_case(&b.destination),
+        _ => false,
+    }
+}
+
 /// A peer name passed to a remote CLI: letters, digits, `.`, `_` and `-`,
 /// not starting with `-`.
 pub(crate) fn checked_name(name: &str) -> Result<&str, &'static str> {
@@ -227,6 +235,38 @@ pub(crate) async fn peer_step(
         },
     };
     match named(&peers, name) {
+        // The same machine at another port. A URL naming no port follows the machine's listener
+        // record (`peer::tunnel_target`): nothing to move. One naming an old port is repointed.
+        Some(p) if same_ssh_host(text(p, "url"), &url) && !same_ssh_url(text(p, "url"), &url) => {
+            let have = text(p, "url");
+            if crate::peer::ssh_target(have).is_ok_and(|h| h.port == crate::peer::SSH_PEER_PORT) {
+                return match (connected(p), fix) {
+                    (true, _) => {
+                        result(Step::Peer, StepState::Ok, format!("{name} at {have}, connected"))
+                    }
+                    (false, false) => {
+                        // retry-prompt-ok: --fix forces a reconnect of the peer, which drops its live sessions.
+                        fail(format!("{name} at {have} is not connected{}", last_error(p)))
+                            .with_fix("Check again with --fix to reconnect it.")
+                    }
+                    (false, true) => settle(
+                        io.rpc(
+                            "_acpmux/peer_reconnect",
+                            json!({"name": name, "wait": true, "force": true}),
+                        )
+                        .await,
+                    ),
+                };
+            }
+            if !fix {
+                return fail(format!(
+                    "{name} points at {have}, but the daemon on {} listens at {url}",
+                    t.host
+                ))
+                .with_fix(format!("Check again with --fix to point {name} at {url}."));
+            }
+            settle(io.rpc("_acpmux/peer_add", add_params(name, &url, lend || lends_github(p))).await)
+        }
         Some(p) if !same_ssh_url(text(p, "url"), &url) => {
             fail(format!("{name} is already the peer at {}", text(p, "url"))).with_fix(format!(
                 "Pick another name for this machine, or remove that peer first (`acpmux machine rm {name}`)."
@@ -235,6 +275,7 @@ pub(crate) async fn peer_step(
         Some(p) if connected(p) && (!fix || !lend || lends_github(p)) => {
             result(Step::Peer, StepState::Ok, format!("{name} at {url}, connected"))
         }
+        // retry-prompt-ok: --fix forces a reconnect of the peer, which drops its live sessions.
         Some(p) if !fix => fail(format!("{name} at {url} is not connected{}", last_error(p)))
             .with_fix("Check again with --fix to reconnect it."),
         // Enrolled again, after it was added without GitHub: added again with it, under its own

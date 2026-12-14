@@ -5,10 +5,10 @@ fn machine_id_takes_vm_and_machine_forms() {
     for form in
         ["machine:vm_55575f236c97ed2e811d", "vm:vm_55575f236c97ed2e811d", "vm_55575f236c97ed2e811d"]
     {
-        assert_eq!(super::machine_id(form).as_deref(), Some("vm_55575f236c97ed2e811d"), "{form}");
+        assert_eq!(machine_id(form).as_deref(), Some("vm_55575f236c97ed2e811d"), "{form}");
     }
-    assert_eq!(super::machine_id("vm:"), None);
-    assert_eq!(super::machine_id("vm:a b"), None);
+    assert_eq!(machine_id("vm:"), None);
+    assert_eq!(machine_id("vm:a b"), None);
 }
 use super::*;
 

@@ -3,7 +3,6 @@ import { isEffortOption } from "./heldOptions";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
-import bundledCatalog from "../../../../web/data/model-catalog/snapshot.json";
 import currentFamilies from "../../../../web/data/model-catalog/current-families.json";
 import { agentName } from "./agents";
 import type { AcpmuxSnapshot } from "./model";
@@ -154,6 +153,8 @@ export type PickerHarness = {
   unavailable?: string;
   /** `unavailable` is only a failed model probe: the harness may still run. */
   probeFailed?: boolean;
+  /** acpmux is retrying a failed model probe: unknown, so the picker says Checking…, not Unavailable. */
+  checking?: true;
   defaultModel?: string;
   docsUrl?: string;
   /** The catalog harness whose releases a profile the catalog does not map runs ("claude-sr2" runs
@@ -172,6 +173,16 @@ type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configO
 
 const providerHarnesses: CatalogHarness[] = [
   {
+    id: "muse",
+    // l10n-allow: a product's name
+    name: "Muse Code",
+    brand: "meta",
+    families: ["muse", "muse-code"],
+    modelSource: "probe",
+    docsUrl: "https://dev.meta.ai/docs/muse-code",
+    models: [],
+  },
+  {
     id: "grok",
     // l10n-allow: a product's name
     name: "Grok Build",
@@ -186,9 +197,19 @@ const providerHarnesses: CatalogHarness[] = [
     ],
   },
   {
+    id: "github-copilot-cli",
+    // l10n-allow: product name
+    name: "GitHub Copilot CLI",
+    brand: "copilot",
+    families: ["github-copilot-cli", "copilot"],
+    modelSource: "probe",
+    docsUrl: "https://docs.github.com/copilot/how-tos/copilot-cli/install-copilot-cli",
+    models: [],
+  },
+  {
     id: "github-copilot",
     // l10n-allow: a product's name
-    name: "GitHub Copilot",
+    name: "GitHub Copilot (OpenCode)",
     brand: "opencode",
     families: ["github-copilot"],
     modelSource: "catalog",
@@ -212,8 +233,107 @@ const providerHarnesses: CatalogHarness[] = [
   },
 ];
 
-function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
+/** Probe-only CLI install rows mirrored from snapshot.json (verified in model-catalog-lazy-bundle.test.ts)
+ *  so withProviderHarnesses preserves newly supported CLIs even before the 250 kB bundled snapshot loads. */
+export const PROBE_HARNESS_STUBS: readonly CatalogHarness[] = [
+  {
+    id: "opencode",
+    name: "OpenCode",
+    brand: "opencode",
+    families: ["opencode"],
+    modelSource: "probe",
+    docsUrl: "https://opencode.ai/docs",
+    models: [],
+  },
+  {
+    id: "pi",
+    name: "Pi",
+    brand: "pi",
+    families: ["pi"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/earendil-works/pi",
+    models: [],
+  },
+  {
+    id: "prime",
+    name: "Prime Intellect",
+    brand: "prime",
+    families: ["prime"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/PrimeIntellect-ai/prime-agent",
+    models: [],
+  },
+  {
+    id: "omp",
+    name: "oh-my-pi",
+    brand: "omp",
+    families: ["omp"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/can1357/oh-my-pi",
+    models: [],
+  },
+  {
+    id: "grok",
+    name: "Grok",
+    brand: "grok",
+    families: ["grok"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    brand: "cursor",
+    families: ["cursor"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "hermes",
+    name: "Hermes Agent",
+    brand: "hermes",
+    families: ["hermes"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/NousResearch/hermes-agent",
+    models: [],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    brand: "deepseek",
+    families: ["deepseek"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "openclaw",
+    name: "OpenClaw",
+    brand: "openclaw",
+    families: ["openclaw"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/openclaw/openclaw",
+    models: [],
+  },
+  {
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    families: ["kiro"],
+    modelSource: "probe",
+    docsUrl: "https://kiro.dev/docs/cli/acp/",
+    models: [],
+  },
+];
+
+export function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
   const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
+  // The network feed can predate a newly supported CLI (for example Kiro).
+  // Preserve its install row without reviving models removed by the feed.
+  for (const bundled of bundledCatalogFallback?.harnesses ?? PROBE_HARNESS_STUBS) {
+    if (bundled.modelSource === "probe" && !bundled.models.length && !byId.has(bundled.id)) {
+      byId.set(bundled.id, bundled);
+    }
+  }
   for (const fallback of providerHarnesses) {
     const harness = byId.get(fallback.id);
     if (!harness) byId.set(fallback.id, fallback);
@@ -225,15 +345,34 @@ function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
         models: fallback.models,
       });
   }
+  const provider = byId.get("github-copilot");
+  if (provider?.name === "GitHub Copilot" && provider.brand === "opencode")
+    byId.set(provider.id, { ...provider, name: "GitHub Copilot (OpenCode)" });
   return [...byId.values()];
 }
 
-/** The catalog bundled with the page: what the picker shows before the host answers, and offline. */
-export const BUNDLED_MODEL_CATALOG: ModelCatalog = {
-  ...(bundledCatalog as ModelCatalog),
+/** Empty placeholder catalog while a first-launch page fetches the host or bundled catalog. */
+export const EMPTY_MODEL_CATALOG: ModelCatalog = {
+  schemaVersion: 1,
+  generatedAt: "",
+  source: "snapshot",
+  harnesses: [],
+  models: {},
+  providers: {},
   delivery: "bundled",
-  harnesses: withProviderHarnesses((bundledCatalog as ModelCatalog).harnesses),
 };
+
+let bundledCatalogFallback: ModelCatalog | undefined;
+
+/** Registers the lazily loaded bundled catalog so identity recovery and cold-start fallback can read it. */
+export function registerBundledCatalogFallback(catalog: ModelCatalog): void {
+  bundledCatalogFallback = catalog;
+}
+
+/** Returns the bundled catalog if already loaded, else undefined. */
+export function getBundledCatalogFallback(): ModelCatalog | undefined {
+  return bundledCatalogFallback;
+}
 
 const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -472,6 +611,37 @@ export function buildPickerCatalog({
     acpmux.filter((entry) => !entry.folder && entry.pickable === false).map((entry) => entry.id),
   );
   acpmux = acpmux.filter((entry) => !entry.folder && !isModelRouterKind(entry.kind));
+  // OpenCode exposes a shared menu. Provider tabs must keep the qualified
+  // launch id and its own variants, never another provider's default.
+  const shared = acpmux.find((row) => row.id === "opencode" && !row.endpoint && !row.unavailable);
+  acpmux = acpmux.map((row) => {
+    if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
+    const belongs = (id: string) => id.startsWith(row.id + "/");
+    const live =
+      session?.harness === row.id
+        ? session.configOptions?.find((option) => option.category === "model" || option.id === "model")?.options
+        : undefined;
+    if (live?.length && live.some((option) => option.value.includes("/"))) {
+      const previous = new Map(row.models.map((model) => [model.id, model]));
+      const models = live
+        .filter((option) => belongs(option.value))
+        .map(({ value, name }) => previous.get(value) ?? { id: value, name: name || value });
+      return { ...row, models, topModels: models.map(({ id }) => id) };
+    }
+    const own = row.models.filter((model) => belongs(model.id));
+    const source = own.length || row.topModels !== undefined || !shared ? row : shared;
+    const models = source === row ? own : source.models.filter((model) => belongs(model.id));
+    // Named, non-OpenCode profiles may report native ids. Keep their explicit
+    // unqualified choices, but never borrow a different provider's ids.
+    if (
+      !models.length &&
+      row.models.length &&
+      row.models.every((model) => !model.id.includes("/") && !isDefaultChoice(model))
+    )
+      return row;
+    if (!models.length && !row.models.length && row.topModels === undefined) return row;
+    return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
+  });
   const layered = applyUserLayer(catalog, user);
   const join: Join = {
     catalog: layered,
@@ -634,10 +804,15 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
       (chosen === undefined || entryPickable(chosen)),
     ...(chosen?.unavailable ? { unavailable: chosen.unavailable } : {}),
     ...(chosen?.probeFailed ? { probeFailed: true } : {}),
+    ...(chosen?.checking ? { checking: true as const } : {}),
     ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
     topModels: menuModels(chosen?.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live
+      ? offered.map((model) =>
+          !runs || model.id === runs || model.release === runs ? withLiveOptions(model, live) : model,
+        )
+      : offered,
   };
 }
 
@@ -715,9 +890,14 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     pickable: entryPickable(entry),
     ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
     ...(entry.probeFailed ? { probeFailed: true } : {}),
+    ...(entry.checking ? { checking: true as const } : {}),
     ...(kin ? { kin: kin.id } : {}),
     topModels: menuModels(entry.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live
+      ? offered.map((model) =>
+          !runs || model.id === runs || model.release === runs ? withLiveOptions(model, live) : model,
+        )
+      : offered,
   };
 }
 
@@ -958,6 +1138,12 @@ function addSessionModels(
   if (current) choices.push({ id: current });
   for (const choice of choices) {
     if (!choice.id) continue;
+    if (
+      (harnessId === "openrouter" || harnessId === "github-copilot") &&
+      choice.id.includes("/") &&
+      !choice.id.startsWith(harnessId + "/")
+    )
+      continue;
     const existing = models.find((model) => model.id === choice.id);
     if (existing) {
       // The running session can receive its provider's new list before the background probe.
@@ -1076,7 +1262,8 @@ function userDeclaresModel(id: string, profileId: string | undefined, harnessId:
 /** Recover identity metadata even when the host's catalog predates the daemon's bundle.
  * A newer catalog's real metadata wins; missing metadata never verifies account availability. */
 function catalogIdentity(id: string, harnessId: string, join: Join): HarnessModel | undefined {
-  const model = [join.sourceCatalog, BUNDLED_MODEL_CATALOG]
+  const catalogs = bundledCatalogFallback ? [join.sourceCatalog, bundledCatalogFallback] : [join.sourceCatalog];
+  const model = catalogs
     .map((catalog) =>
       catalog.harnesses.find((harness) => harness.id === harnessId)?.models.find((row) => row.id === id),
     )
@@ -1143,11 +1330,10 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
     .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));
   // An adapter can list one set for every model (Claude Code's): the model's own levels bound it.
   // Levels the profile declared or the user set (none included) are only narrowed, never widened.
-  const narrowed =
-    offered && (model.efforts.length > 0 || model.own?.efforts)
+  const efforts =
+    offered && (model.efforts.length > 0 || model.effortsDeclared)
       ? offered.filter((value) => model.efforts.includes(value))
       : offered;
-  const efforts = narrowed && (narrowed.length > 0 || model.own?.efforts) ? narrowed : offered;
   // An adapter can offer fast mode for every model too (Claude Code's, honored on a few): a model
   // the catalog describes keeps its own, and so does one whose profile or user set it.
   const fast =
@@ -1156,13 +1342,14 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
     options.some((option) => option.id === "fast" || option.id === "fast_mode" || option.id === "fast-mode");
   return {
     ...model,
-    ...(efforts && efforts.length > 0 ? { efforts } : {}),
+    ...(efforts && (efforts.length || model.effortsDeclared) ? { efforts, effortsDeclared: true } : {}),
+    ...(efforts && model.defaultEffort && !efforts.includes(model.defaultEffort) ? { defaultEffort: undefined } : {}),
     ...(fast ? { fast: true } : {}),
   };
 }
 
 function familyOf(entry: AcpmuxHarness): string {
-  return (entry as AcpmuxHarness & { family?: string }).family ?? agentKey(entry.id) ?? entry.id;
+  return entry.family ?? (entry.id === "github-copilot" ? entry.id : (agentKey(entry.id) ?? entry.id));
 }
 
 function isCatalogHarness(value: unknown): value is CatalogHarness {

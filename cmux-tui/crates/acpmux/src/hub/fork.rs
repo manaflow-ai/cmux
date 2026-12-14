@@ -1738,16 +1738,10 @@ impl Hub {
 }
 
 /// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
-/// option, whatever the harness calls it (`reasoning_effort` in Codex).
+/// option, whatever the harness calls it (`reasoning_effort` in Codex, `thinking_level` in
+/// Antigravity, `thought_level` in Pi).
 fn chat_effort(m: &SessionMeta) -> Option<String> {
-    super::model_options::current_effort(m).or_else(|| {
-        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
-        opts.iter()
-            .filter(|o| {
-                o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
-            })
-            .find_map(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
-    })
+    super::model_options::current_effort(m)
 }
 
 /// Whether `m`'s effort option lists `effort` as a value.
