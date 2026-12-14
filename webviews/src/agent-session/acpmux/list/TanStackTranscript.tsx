@@ -954,7 +954,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getItemKey: getRowKey,
     itemKeyVersion,
     getItemGap: getRowGap,
-    itemGapToken: estimate,
     measureElement: measureRowElement,
     followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
