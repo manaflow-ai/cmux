@@ -53,10 +53,10 @@ CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag my-feature
   Use the tagged build for Swift changes that need a native build.
 - `reload.sh --tag <tag>` builds a tagged Debug app and prints its path. Add
   `--launch` to open it, or `--build-only` to only compile.
-  `CMUX_DEV_BACKEND_MODE=local` points it at the local dev origin; without it a
-  tagged build expects the maintainers' shared backend and stops. See
-  [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md) for cache
-  reuse and Release variants.
+  NEXT defaults to local backend mode when no backend is explicitly configured.
+  The example sets `CMUX_DEV_BACKEND_MODE=local` explicitly to make that choice
+  clear. See [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md)
+  for cache reuse and Release variants.
 - `reload.sh` skips emitting the app's Swift module to make rebuilds a little
   faster, except on Xcode 26.2 and 26.3, where that build stops at the module merge
   with `error: type mismatch of function ... but used in a swift module as ...`.
