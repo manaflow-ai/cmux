@@ -275,12 +275,18 @@ mod tests {
     use super::*;
 
     fn state(wait_us: u64) -> SenderState {
+        slow(wait_us, 0)
+    }
+
+    /// A route whose packets have waited `wait_us` for feedback, on a path
+    /// that takes `delay_us` from a packet to its feedback.
+    fn slow(wait_us: u64, delay_us: u64) -> SenderState {
         SenderState {
             target_bps: 1_000_000,
             in_flight_bytes: 0,
             congested: false,
             loss: 0.0,
-            feedback_delay_us: 0,
+            feedback_delay_us: delay_us,
             keyframe_requests: 0,
             packets_sent: 0,
             nacks_received: 0,
@@ -443,6 +449,127 @@ mod tests {
         let later = t + Duration::from_millis(700);
         assert!(!f.table.check_stall(later));
         assert_eq!(f.table.target(later), Some(f.wg));
+    }
+
+    /// A 1.5 Mbit/s link with 150 ms each way answers in 300 to 650 ms
+    /// (verify M3, 2026-12-14): after a pause the first packet's feedback
+    /// takes that long, and the fixed 500 ms called it a stall, 6 to 7 times
+    /// a minute. A route is given as long as its own path takes to answer.
+    #[test]
+    fn a_slow_path_is_given_as_long_as_it_takes_to_answer() {
+        let mut f = fixture();
+        let start = Instant::now();
+        f.table.decide(true, start);
+        // The path answers in 300 ms; 600 ms and 900 ms without an answer are late, not a stall.
+        for wait_ms in [600u64, 900] {
+            f.webrtc_state.send_replace(slow(wait_ms * 1000, 300_000));
+            let t = start + Duration::from_millis(wait_ms);
+            assert!(!f.table.check_stall(t), "{wait_ms} ms on a path that answers in 300 ms");
+            assert_eq!(f.table.target(t), Some(f.webrtc));
+        }
+        // Well past what the path takes: stalled, as before.
+        f.webrtc_state.send_replace(slow(1_300_000, 300_000));
+        let t = start + Duration::from_millis(1300);
+        assert!(f.table.check_stall(t));
+        assert_eq!(f.table.target(t), Some(f.wg));
+    }
+
+    /// The media session's track has no delay of its own before it carried
+    /// video: it goes by the tunnel's, which crosses the same network.
+    #[test]
+    fn a_route_with_no_delay_of_its_own_goes_by_the_other_routes() {
+        let mut f = fixture();
+        let start = Instant::now();
+        f._wg_state.send_replace(slow(0, 400_000));
+        f.table.decide(true, start);
+        f.webrtc_state.send_replace(slow(700_000, 0));
+        let t = start + Duration::from_millis(700);
+        assert!(!f.table.check_stall(t), "the tunnel beside it answers in 400 ms");
+        f.webrtc_state.send_replace(slow(1_500_000, 0));
+        assert!(f.table.check_stall(start + Duration::from_millis(1500)));
+    }
+
+    /// However slow the path, a route that does not answer is found.
+    #[test]
+    fn a_dead_route_is_found_within_three_seconds_on_any_path() {
+        let mut f = fixture();
+        let start = Instant::now();
+        f.table.decide(true, start);
+        f.webrtc_state.send_replace(slow(3_100_000, 2_000_000));
+        assert!(f.table.check_stall(start + Duration::from_millis(3100)));
+    }
+
+    /// Feedback that comes after the route was called stalled says the path
+    /// was slow, not dead: the route is usable again at once instead of
+    /// after the backoff, it is given that long from then on, and the
+    /// backoff its stall doubled is undone.
+    #[test]
+    fn a_stalled_route_that_answers_late_is_usable_again_at_once() {
+        let mut f = fixture();
+        let start = Instant::now();
+        f.table.decide(true, start);
+        f.webrtc_state.send_replace(state(600_000));
+        let t = start + Duration::from_millis(600);
+        assert!(f.table.check_stall(t));
+        f.table.decide(true, t);
+        assert_eq!(f.table.current, Some(f.wg));
+        // 200 ms later the answer is there: 800 ms after the packets went out.
+        f.webrtc_state.send_replace(state(0));
+        let answered = t + Duration::from_millis(200);
+        assert!(!f.table.check_stall(answered));
+        assert_eq!(f.table.target(answered), Some(f.webrtc), "not after the 1 s backoff");
+        f.table.decide(true, answered);
+        assert_eq!(f.table.current, Some(f.webrtc));
+        // The same wait is no stall the next time.
+        f.webrtc_state.send_replace(state(800_000));
+        let again = answered + Duration::from_millis(800);
+        assert!(!f.table.check_stall(again));
+        // A real stall still is one, and waits the shortest backoff.
+        f.webrtc_state.send_replace(state(1_300_000));
+        let dead = answered + Duration::from_millis(1300);
+        assert!(f.table.check_stall(dead));
+        assert_eq!(f.table.next_retry(dead), Some(dead + STALL_BACKOFF_MIN));
+    }
+
+    /// A stalled route that stays silent waits out its backoff as before.
+    #[test]
+    fn a_stalled_route_that_stays_silent_waits_out_its_backoff() {
+        let mut f = fixture();
+        let start = Instant::now();
+        f.table.decide(true, start);
+        f.webrtc_state.send_replace(state(600_000));
+        let t = start + Duration::from_millis(600);
+        assert!(f.table.check_stall(t));
+        f.table.decide(true, t);
+        f.webrtc_state.send_replace(state(900_000));
+        let later = t + Duration::from_millis(300);
+        assert!(!f.table.check_stall(later));
+        assert_eq!(f.table.target(later), Some(f.wg));
+        assert_eq!(f.table.next_retry(later), Some(t + STALL_BACKOFF_MIN));
+    }
+
+    /// A route that was lost and came back before video moved (its health
+    /// flapped, or it answered late) missed the frames dropped meanwhile:
+    /// the phone's decoder has no reference for a P frame, so the route
+    /// gets nothing before a keyframe.
+    #[test]
+    fn after_a_dropped_frame_the_route_that_came_back_waits_for_a_keyframe() {
+        let mut f = fixture();
+        let now = Instant::now();
+        f.table.decide(true, now);
+        f.webrtc_health.send_replace(false);
+        // The tunnel is the target, at a keyframe; this P frame is dropped.
+        assert!(matches!(f.table.decide(false, now).0, Decision::Drop));
+        f.webrtc_health.send_replace(true);
+        let back = now + Duration::from_millis(300);
+        let (decision, ask, _) = f.table.decide(false, back);
+        assert!(matches!(decision, Decision::Drop), "a P frame after a gap: {decision:?}");
+        assert!(ask, "the source is asked for a keyframe");
+        let (decision, _, switch) = f.table.decide(true, back + Duration::from_millis(20));
+        assert_eq!(sent_on(&decision), Some(f.webrtc));
+        assert_eq!(switch, None, "the route never changed");
+        // From the keyframe on, P frames flow again.
+        assert_eq!(sent_on(&f.table.decide(false, back + Duration::from_millis(40)).0), Some(f.webrtc));
     }
 
     #[test]
