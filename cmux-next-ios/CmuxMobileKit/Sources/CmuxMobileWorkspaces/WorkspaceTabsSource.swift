@@ -388,6 +388,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
+        // A terminal the Mac lists under another tab id is the same tab: before the hold reads it as closed.
+        followMovedTerminals(in: published)
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,

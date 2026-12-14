@@ -505,7 +505,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// an upload under way and its draft all stay; no second session is made for the new id.
     func sameTerminal(from oldID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
-        if !id.isEmpty { return } // red: the page is not moved yet
         // Only a live page moves: a placeholder has no session of the Mac's terminal to keep.
         guard oldID != id, hosts[oldID] != nil, liveTabs.contains(oldID), hostMacs[oldID] == workspace.macID else { return }
         // A host made for the new id before the move was known (its card): the page on screen stays.
