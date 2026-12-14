@@ -610,13 +610,16 @@ review_receipt_gate() {
   receipt_err=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-receipt.XXXXXX")
   tmp_files+=("$receipt_err")
   receipt_out=$(python3 "$script_dir/ci/review_receipt.py" "${receipt_args[@]}" 2>"$receipt_err") || receipt_status=$?
-  if [ "$receipt_status" -eq 3 ]; then
-    refuse_rate_limited "reading the reviews of $ref: $(sed 's/^rate-limited: //' "$receipt_err")"
+  # Exit 4: no SHIP receipt, or reviews unread (slow, rate-limited). Leo, 2026-12-13: "stop ... needing
+  # reviews". Only a review that says wait refuses; GitHub's branch protection is the gate otherwise.
+  if [ "$receipt_status" -eq 4 ] || [ "$receipt_status" -eq 3 ]; then
+    printf 'note: no review receipt needed for %s: %s\n' "$ref" "$(head -c 400 "$receipt_err")" >&2
+    return 0
   fi
   if [ "$receipt_status" -ne 0 ]; then
     refuse \
       "not merged: $ref: $(cat "$receipt_err")" \
-      'get an independent review of the exact head and post its receipt (after a base merge, of the new head); --override cannot waive the review receipt'
+      'a review on this head says wait: answer it, or post a newer SHIP of the exact head; --override cannot waive a review that says wait'
   fi
   printf 'note: review receipt on %s: %s\n' "$sha" "${receipt_out#receipt=}" >&2
 }

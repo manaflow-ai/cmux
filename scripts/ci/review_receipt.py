@@ -527,6 +527,18 @@ def unwrap(payload: dict) -> dict:
     return payload
 
 
+# A review gates a merge only by saying wait. Leo, 2026-12-13: "stop ... needing reviews", "you can just click
+# the ... merge button". A pull request GitHub had CLEAN was refused "cannot read the reviews of #N (reading the reviews took over 60s)"; "--override
+# cannot waive the review receipt". Exit NO_RECEIPT (4) is a head with no SHIP receipt or reviews that could not be
+# read: gh-merge-green notes it and merges on GitHub's own gate (branch protection, required checks). A review that
+# says wait on this head (BLOCK, FIX, HOLD, a change request, newer than any SHIP) and a moved head still exit 1.
+NO_RECEIPT = 4
+
+
+class NoReceipt(Exception):
+    """No SHIP receipt on the head, or the reviews could not be read: noted, never a refusal."""
+
+
 def main(argv: list[str] | None = None, run: Runner = _gh) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("repo")
@@ -538,20 +550,29 @@ def main(argv: list[str] | None = None, run: Runner = _gh) -> int:
         if args.pr_file:
             pr = unwrap(json.loads(Path(args.pr_file).read_text()))
         else:
-            pr = read_pr(args.repo, args.number, run)
+            try:
+                pr = read_pr(args.repo, args.number, run)
+            except (Refused, ValueError, OSError) as error:
+                raise NoReceipt(f"{error}; GitHub's branch protection is the gate") from None
         pr = {**pr, "repo": args.repo}  # trusted() reads a bot's verdict by the repo (_receipt_bot)
         head = pr.get("headRefOid") or ""
         if head != args.sha:
             raise Refused(f"the head is {head or 'unknown'}, not {args.sha}; review and merge the current head")
         who, why = decide(pr, args.sha)
+        if not who and review_state(pr)[0] not in ("blocked", "held") and not (
+                (newest := newest_independent(pr)) and newest[1] == "block"):
+            raise NoReceipt(f"{why}; no review says wait, so GitHub's branch protection is the gate")
         if not who:
             raise Refused(f"{why}: after an independent review of this head, comment "
                           f"'Review (subagent, correctness first): SHIP at {args.sha}'. A newer BLOCK, FIX, hold "
                           "or change request on any head wins over an older SHIP, and a base merge (merge-main.sh or "
                           "update-branch) makes a new head that needs its own receipt; a carried SHIP never counts")
     except RateLimited as error:
-        print(f"rate-limited: {error}", file=sys.stderr)
-        return 3
+        print(f"no review receipt read (rate-limited: {error}); GitHub's branch protection is the gate", file=sys.stderr)
+        return NO_RECEIPT
+    except NoReceipt as error:
+        print(error, file=sys.stderr)
+        return NO_RECEIPT
     except (Refused, ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
