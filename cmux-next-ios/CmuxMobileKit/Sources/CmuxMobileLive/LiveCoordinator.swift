@@ -1168,8 +1168,6 @@ public final class LiveCoordinator {
                 self?.applyLinks()
             }
         }
-        // A dial that just began for Chief's Mac is known now, before its phase is published.
-        publishChiefLink()
     }
 
     /// The screens show these Macs' data now (the Workspaces list, the Feed,
@@ -1261,7 +1259,6 @@ public final class LiveCoordinator {
         // Another team or signed out: Chief has no Mac.
         chiefHomeID = nil
         chiefOffline()
-        publishChiefLink()
         lastShown = [:]
         expiryTask?.cancel()
         expiryTask = nil

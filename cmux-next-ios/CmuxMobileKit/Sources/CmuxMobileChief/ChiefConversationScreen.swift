@@ -227,7 +227,7 @@ struct ChiefBarTrailing: UIViewRepresentable {
     /// The root's top toast shows: it says why Chief is not answering, so the header's
     /// "Connecting…" line stays off (one thing said once).
     @ObservationIgnored var toastShows = false {
-        didSet { container?.toastSaysWhy = toastShows }
+        didSet { container?.conversation.connectionStatusHidden = toastShows }
     }
 }
 
@@ -323,7 +323,7 @@ struct ChiefConversationController: UIViewControllerRepresentable {
         container.root = root
         container.screenLink = link
         link.container = container
-        container.toastSaysWhy = root != nil && link.toastShows
+        conversation.connectionStatusHidden = root != nil && link.toastShows
         configure(conversation)
         #if DEBUG
         ChiefDemoHook.shared.controller = conversation
@@ -424,7 +424,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         installSendGate()
         observeSceneActivation()
         observeAvailability()
-        updateNotConnected()
         installPageMenu()
         installSlashSuggestions()
     }
@@ -539,12 +538,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         withObservationTracking {
             _ = session.barItem
             _ = session.isConnected
-            // What the not-connected state reads beside the store (``updateNotConnected()``).
-            _ = session.isLinkOpening
-            _ = session.isReconnecting
-            _ = session.macName
-            _ = session.macID
-            _ = session.status
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.updateAvailability()
@@ -573,42 +566,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         for recognizer in sendButton?.gestureRecognizers ?? [] where recognizer is UILongPressGestureRecognizer {
             recognizer.isEnabled = sends
         }
-        updateNotConnected()
-    }
-
-    /// No Mac connected and none of the conversation kept on this phone: the conversation's place
-    /// says so (``ChiefSession/notConnected``), in the system's content-unavailable look. With
-    /// anything kept, the conversation shows it and nothing is said here.
-    private func updateNotConnected() {
-        let state = session.notConnected
-        let retries = state != nil && session.canRetryConnecting
-        guard state != notConnectedShown || retries != notConnectedRetries else { return }
-        notConnectedShown = state
-        notConnectedRetries = retries
-        // Try Again dials the Mac's link again; the spinner shows while that try runs.
-        var tryAgain: (@MainActor () -> Void)?
-        if retries {
-            let session = session
-            tryAgain = { [weak session] in session?.retryConnecting() }
-        }
-        conversation.unavailableContent = state?.configuration(tryAgain: tryAgain)
-        updateConnectionStatusHidden()
-    }
-
-    /// What ``updateNotConnected()`` last applied.
-    private var notConnectedShown: ChiefNotConnected?
-    private var notConnectedRetries = false
-
-    /// The root's top toast says why Chief is not answering (``ChiefScreenLink/toastShows``).
-    var toastSaysWhy = false {
-        didSet { updateConnectionStatusHidden() }
-    }
-
-    /// The header's "Connecting…" line stays off while the screen says why Chief is not there
-    /// somewhere else: the root's toast, or "Not Connected" in the conversation's place (the
-    /// header would say the opposite of it). One thing said once.
-    private func updateConnectionStatusHidden() {
-        conversation.connectionStatusHidden = toastSaysWhy || notConnectedShown != nil
     }
 
     /// With the Mac offline (the Mac Chief on its cloud copy), the bar's Ask

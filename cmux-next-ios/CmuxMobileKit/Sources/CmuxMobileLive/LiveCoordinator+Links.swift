@@ -1406,8 +1406,6 @@ extension LiveCoordinator {
     /// with the conversation this phone keeps for it.
     func chiefFollowsFocus() {
         let home = chiefHome()
-        // Whichever Mac that is now: whether a link to it is opening.
-        defer { publishChiefLink() }
         guard chiefMacID != home else { return }
         guard let home else {
             // No Mac at all (none listed, none focused): Chief has none.
@@ -1423,8 +1421,8 @@ extension LiveCoordinator {
             let session = ChiefSession.shared
             let moved = session.macID != home
             if moved {
-                // The name shows in "Waiting for <Mac>…" and "Not Connected to <Mac>": this Mac's,
-                // or none when the phone knows no name for it.
+                // The name shows in "Waiting for <Mac>…": this Mac's, or none when the phone
+                // knows no name for it.
                 let name = sessions[home]?.name ?? listedMacName(home)
                 session.macName = name?.isEmpty == false ? name : nil
                 session.macID = home
@@ -1438,28 +1436,6 @@ extension LiveCoordinator {
             guard let self, self.chiefHome() == owner.macID, owner.servedLink === link else { return }
             await self.startChief(link, on: owner)
         }
-    }
-
-    /// Tells Chief whether a link to its Mac is being opened now (``ChiefSession/isLinkOpening``):
-    /// the first dial of a link, or a link that is up while Chief's channel opens on it. A dial
-    /// that failed and is tried again is not, nor a Mac that is offline: with nothing of the
-    /// conversation kept on the phone, Chief says it is not connected then, in place of a spinner
-    /// that would turn for as long as the Mac is away.
-    func publishChiefLink() {
-        let owner = chiefHomeID.flatMap { sessions[$0] }
-        let opening: Bool
-        switch owner?.link.phase {
-        case .connecting(_, attempt: 1)?, .connected?: opening = true
-        default: opening = false
-        }
-        let session = ChiefSession.shared
-        if session.isLinkOpening != opening { session.isLinkOpening = opening }
-        // Chief's "Not Connected" carries Try Again (``retryChief()``) from the moment Chief has a Mac.
-        if chiefHomeID != nil, session.reconnect == nil { session.reconnect = { [weak self] in self?.retryChief() } }
-        // A Try Again that dialed ends when the dial does (a link that came up ends it when Chief
-        // has opened on it, ``startChief(_:on:)``).
-        if case .connecting? = owner?.link.phase { return }
-        if !chiefStarting || owner?.servedLink == nil { session.endReconnect() }
     }
 
     /// `waitsForLink`: the link of Chief's Mac dropped and is coming back (sends wait in Chief's
@@ -1592,22 +1568,15 @@ extension LiveCoordinator {
         }
     }
 
-    /// Try Again, on Chief's unavailable toast and on its "Not Connected" state: the Chief channel
-    /// again, on the link of Chief's Mac that is up now. Without one, that Mac's link is dialed
-    /// now (a waiting one redials, one that reads offline dials anyway), and Chief opens on it
-    /// when it is served.
+    /// Try Again on Chief's unavailable bar: the Chief channel again, on the link of
+    /// Chief's Mac that is up now. Without one, the bar says so.
     func retryChief() {
-        let home = chiefHome()
-        guard let owner = home.flatMap({ sessions[$0] }), let link = owner.servedLink else {
-            // As for a surface of that Mac opening: its link is taken and dialed now, whatever
-            // presence or an earlier failure says (``openSurface(macID:)``).
-            if let home { openSurface(macID: home) }
-            // The try ends here unless a dial is under way now.
-            publishChiefLink()
-            return
-        }
         // One open at a time: the one running now ends the try.
         guard !chiefStarting else { return }
+        guard let owner = chiefHome().flatMap({ sessions[$0] }), let link = owner.servedLink else {
+            ChiefSession.shared.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
+            return
+        }
         // Try Again opens it again, on the same link too.
         chiefLink = nil
         Task { [weak self] in await self?.startChief(link, on: owner) }
@@ -1904,7 +1873,6 @@ extension LiveCoordinator {
         wakeWorkspacesRefusalRetry(session)
         updateTerminalsOffline(session)
         updateLinkStatus()
-        if session.macID == chiefHomeID { publishChiefLink() }
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }
