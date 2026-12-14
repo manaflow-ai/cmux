@@ -262,15 +262,23 @@ impl Brain {
             let agents = self.agents.clone();
             let tx = self.tx.clone();
             let asked = key.clone();
+            // The runner waits for this answer before it decides the session
+            // (`Interrupt::settled_moved_work`): the brain hears it on its
+            // queue, which may be after the turn ended.
+            let interrupt = self.interrupt.clone();
+            interrupt.ask_move();
+            let answer = interrupt.clone();
             let spawned = std::thread::Builder::new()
                 .name("steer-background".into())
                 .spawn(move || {
                     let moved = agents.background_work(&session) == Ok(true);
+                    answer.answer_move(moved);
                     let _ = tx.send(Input::SteerBackgrounded { key: asked, moved });
                 });
             match spawned {
                 Ok(_) => return,
                 Err(e) => {
+                    interrupt.answer_move(false);
                     (self.log)(&format!(
                         "moving the turn's work to the background failed: {e}"
                     ));
