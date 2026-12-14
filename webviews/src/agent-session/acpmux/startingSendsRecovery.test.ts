@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sendBehind, type BehindSendResult } from "./composer/sendBehind";
+import { isBehindSend, sendBehind, settleAllBehindSend, type BehindSendResult } from "./composer/sendBehind";
 import { StartingSends, type StartingPlace, type StartingSend } from "./startingSends";
 
 function gate<T>() {
@@ -68,3 +68,69 @@ for (const mode of ["stay", "leave", "started", "another new chat", "already ret
     expect(sends.busy).toBe(false);
   });
 }
+
+test("a failed upload comes back with the draft and still requires repair", async () => {
+  const link = { id: crypto.randomUUID(), kind: "link" as const, name: "x.txt", size: 1, mimeType: "text/plain" };
+  const ready = { ...link, id: crypto.randomUUID(), path: "/tmp/ready.txt" };
+  const upload = gate<BehindSendResult>();
+  sendBehind(link.id, upload.promise);
+  let place = { chat: "A", visit: 1 };
+  const drafts: StartingSend[] = [];
+  const sends = new StartingSends(
+    () => {},
+    () => {},
+    () => place,
+    {
+      started: () => undefined,
+      alreadyReturned: () => false,
+      saveDrafts: async (rows) => drafts.push(...rows),
+    },
+  );
+  sends.add("compare", [link, ready], async () => Promise.reject(new Error("refused")));
+  await tick();
+  place = { chat: "C", visit: 2 };
+  upload.finish({ error: "interrupted" });
+  await tick();
+  expect(drafts[0]?.sentIn.chat).toBe("A");
+  const files = drafts[0]!.attachments;
+  expect(files.map((file) => file.id)).toEqual([link.id, ready.id]);
+  expect(isBehindSend(files[0]!)).toBe(true);
+  expect(await settleAllBehindSend(files)).toEqual({ error: "interrupted", attachments: [ready] });
+});
+
+test("a rejected draft save preserves only that chat's batch and allows the next send", async () => {
+  let place = { chat: "A", visit: 1 };
+  const saved: string[] = [];
+  const local: string[] = [];
+  const sent: string[] = [];
+  const sends = new StartingSends(
+    () => {},
+    (text) => local.unshift(text),
+    () => place,
+    {
+      started: () => undefined,
+      alreadyReturned: () => false,
+      saveDrafts: async (rows) => {
+        if (rows[0]?.sentIn.chat === "A") throw new Error("draft unavailable");
+        saved.push(...rows.map((row) => row.text));
+      },
+    },
+  );
+  sends.add("one", [], async () => Promise.reject(new Error("refused")));
+  sends.add("two", [], async (text) => sent.push(text));
+  place = { chat: "B", visit: 2 };
+  sends.add("three", [], async (text) => sent.push(text));
+  place = { chat: "C", visit: 3 };
+  await tick();
+  sends.add("four", [], async (text) => sent.push(text));
+  await tick();
+  expect(sent).toEqual(["four"]);
+  expect(saved).toEqual(["three"]);
+  expect(local).toEqual([]);
+  expect(sends.busy).toBe(true);
+  place = { chat: "A", visit: 4 };
+  sends.restoreHere();
+  sends.restoreHere();
+  expect(local).toEqual(["one", "two"]);
+  expect(sends.busy).toBe(false);
+});
