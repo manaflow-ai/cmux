@@ -48,8 +48,10 @@ pub(super) fn token_from(
 ) -> Option<String> {
     ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
-        .find_map(|name| env(name).map(|value| value.trim().to_owned()).filter(valid))
-        .or_else(|| gh().map(|value| value.trim().to_owned()).filter(valid))
+        .find_map(|name| {
+            env(name).map(|value| value.trim().to_owned()).filter(|token| valid(token))
+        })
+        .or_else(|| gh().map(|value| value.trim().to_owned()).filter(|token| valid(token)))
 }
 
 /// A token goes into a header: one line of printable ASCII.
