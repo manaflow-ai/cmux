@@ -191,6 +191,15 @@ impl Engine {
         lock(&self.observe.walked).retain(|(s, _), _| s != session);
     }
 
+    /// Discard every session's prior view on a machine-wide revocation.
+    /// Keep the desktop's element registry and the acting-call retry journal
+    /// separate from the session-specific observation history.
+    pub(super) fn forget_all_session_seen(&self) {
+        lock(&self.observe.seen).clear();
+        lock(&self.observe.shown).clear();
+        lock(&self.observe.walked).clear();
+    }
+
     /// Records the fingerprints of the window's latest walk as shown to the
     /// agent (merged: a look cut short keeps what it did not reach), keeping
     /// at most [`SEEN_WINDOWS`] windows per session.
