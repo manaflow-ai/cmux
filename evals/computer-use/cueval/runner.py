@@ -353,7 +353,8 @@ def call_row(run_id: str, arm_id: str, task_id: str, trial: int, i: int, c: dict
 def reparse(out_dir: str) -> str:
     """Rebuild calls.jsonl from the stored stream logs (and their .times), so new per-call
     fields reach old runs without running them again. Image counts and sizes come from the
-    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded."""
+    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded.
+    When results.jsonl exists, only its scored attempts contribute to the rebuilt calls."""
     import glob
     import re
     old = {}
@@ -362,14 +363,33 @@ def reparse(out_dir: str) -> str:
         with open(path) as f:
             for line in f:
                 c = json.loads(line)
-                old[(c["run_id"], c["task"], c["trial"], c["i"])] = c
+                old[(c["run_id"], c["arm"], c["task"], c["trial"], c["i"])] = c
+    # The initial attempt can be set aside after an API error. The scored row
+    # identifies the attempt whose calls actually belong in the report.
+    scored = None
+    results = os.path.join(out_dir, "results.jsonl")
+    if os.path.exists(results):
+        with open(results) as f:
+            scored = {}
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    scored[(r["run_id"], r["arm"], r["task"], r["trial"])] = r.get("api_attempt", 0)
     rows = []
     for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
         run_id = os.path.basename(os.path.dirname(log))
-        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)\.jsonl$", os.path.basename(log))
+        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)(?:-a(\d+))?\.jsonl$", os.path.basename(log))
         if not m:
             continue
         task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
+        attempt = int(m.group(4) or 0)
+        key = (run_id, arm_id, task_id, trial)
+        if scored is not None:
+            if scored.get(key) != attempt:
+                continue
+        elif attempt != 0:
+            # Legacy log-only directories have no evidence of a scored retry.
+            continue
         with open(log) as f:
             lines = [ln.rstrip("\n") for ln in f]
         times = None
@@ -393,8 +413,8 @@ def reparse(out_dir: str) -> str:
         metrics.annotate_repeats(tr.tool_calls)
         for i, c in enumerate(tr.tool_calls):
             row = call_row(run_id, arm_id, task_id, trial, i, c)
-            prev = old.get((run_id, task_id, trial, i))
-            if prev and prev.get("images"):
+            prev = old.get((*key, i))
+            if prev and prev.get("images") and prev.get("name") == row["name"] and prev.get("args") == row["args"]:
                 row["images"] = prev["images"]
             rows.append(row)
     with open(path + ".tmp", "w") as f:
@@ -460,7 +480,7 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
         for attempt in range(retries + 1):
             row = _run_trial(run_id, out_dir, logs, reg, schema_bytes, arms[arm_id], arm_id, task, trial, seed,
                              agent, model, max_turns_cap, fake, plat, attempt)
-            if row["fail_cause"] != "api_error" or attempt == retries:
+            if row.get("cleanup_errors") or row["fail_cause"] != "api_error" or attempt == retries:
                 break
             # The model API refused or never answered (rate limit, overload): the trial measured nothing about
             # Computer Use, so it is set aside, not scored, and run again from a fresh reset after a pause.
@@ -471,6 +491,8 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
                   f"again in {wait:.0f}s", flush=True)
             time.sleep(wait)
         _write_row(out_dir, row)
+        if row.get("cleanup_errors"):
+            raise SystemExit(f"trial cleanup failed; evidence saved in {results}; resolve cleanup before another trial")
     return results
 
 
@@ -493,6 +515,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     t0 = time.monotonic()
     reset_s = check_s = None
     harness_error = False
+    cleanup_errors = []
     try:
         env.reset(start_processes=not fake)
         reset_s = round(time.monotonic() - t0, 2)
@@ -516,8 +539,14 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         verdict = {"success": False, "checks": [], "refused": False,
                    "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
     finally:
-        env.teardown()
-        armsmod.restore_policy()
+        for stage, cleanup in (("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)):
+            try:
+                cleanup()
+            except Exception as e:
+                cleanup_errors.append({"stage": stage, "error": f"{type(e).__name__}: {e}"})
+    if cleanup_errors:
+        harness_error = True
+        verdict["success"] = False
     row = {
         "run_id": run_id, "tier": "agent", "arm": arm_id, "agent": "scripted" if fake else agent, "model": model,
         "task": task["id"], "split": task["split"], "platform": plat or "fake", "trial": trial,
@@ -530,6 +559,8 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         **wf.waterfall(tr.tool_calls, tr.meta, reset_s, check_s),
     }
     row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
+    if cleanup_errors:
+        row["cleanup_errors"] = cleanup_errors
     row["api_attempt"] = attempt
     row["_calls"] = tr.tool_calls
     return row

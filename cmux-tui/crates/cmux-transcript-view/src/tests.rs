@@ -126,6 +126,33 @@ fn layout_wraps_to_the_width_and_stops_at_the_top() {
 }
 
 #[test]
+fn new_glyph_metrics_invalidate_hidden_row_wraps_at_the_same_width() {
+    let mut transcript = Transcript::new();
+    transcript.message(&chunk("agent_message_chunk", Some("a"), "aa bb cc"));
+    transcript.message(&chunk("agent_message_chunk", Some("b"), "d"));
+    let lines = transcript.layout(&view(10.0, 100.0), &Advance::fixed(1.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["aa bb cc", "d"]);
+
+    // The older row is outside the viewport when the metrics change.
+    let lines = transcript.layout(&view(10.0, 10.0), &Advance::fixed(2.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["d"]);
+    let lines = transcript.layout(&view(10.0, 100.0), &Advance::fixed(2.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["aa bb", "cc", "d"]);
+}
+
+#[test]
+fn non_ascii_advance_changes_rewrap_the_same_viewport() {
+    let mut transcript = Transcript::new();
+    transcript.message(&chunk("agent_message_chunk", Some("a"), "éé éé"));
+    let narrow = Advance::new(&[1.0; 95], 1.0);
+    let wide = Advance::new(&[1.0; 95], 3.0);
+    let lines = transcript.layout(&view(10.0, 100.0), &narrow);
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["éé éé"]);
+    let lines = transcript.layout(&view(10.0, 100.0), &wide);
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["éé", "éé"]);
+}
+
+#[test]
 fn wrap_breaks_a_word_wider_than_the_line_and_keeps_hard_breaks() {
     let text = "abcdefghij x\nyz";
     let lines: Vec<_> = wrap(text, 4.0, &Advance::fixed(1.0))

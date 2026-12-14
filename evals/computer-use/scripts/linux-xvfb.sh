@@ -39,6 +39,7 @@ fi
 if [ -n "${CUEVAL_CUA_DRIVER_BIN:-}" ] || bin=$(python3 -I arms/resolve_cua_driver.py fetch 2>/dev/null | tail -1); then
   "${CUEVAL_CUA_DRIVER_BIN:-$bin}" telemetry disable >/dev/null 2>&1 || true
 fi
+python3 fixtures/test_person_focus.py -v 2>&1 | tee "$out/person-focus.txt" || status=1
 python3 -m cueval selftest --out "$out/selftest" 2>&1 | tee "$out/selftest.txt" || status=1
 for arm in "${arms[@]}"; do
   python3 -m cueval tools --arm "$arm" --out "$out/tools" 2>&1 | tee "$out/tools-$arm.txt" || status=1
