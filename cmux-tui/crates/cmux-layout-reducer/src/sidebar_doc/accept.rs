@@ -6,8 +6,9 @@
 //! The rules are the reducer's (`place`): an app section takes nothing
 //! (`provider_owned`), a group takes a group only while the tree stays within
 //! [`MAX_GROUP_DEPTH`] levels (`nesting`), and a workspace or group of
-//! machine A does not land in machine B's section or in a tree of machine
-//! B's workspaces (`cross_machine`). A row that is dragged, or anything under
+//! machine A does not land loose in machine B's section (`cross_machine`).
+//! A group takes workspaces of any machine: a Cloud machine's beside this
+//! Mac's, each keeping its own machine. A row that is dragged, or anything under
 //! a dragged group, refuses with `self`.
 //!
 //! A dragged group lands beside a row only at its own level or above
@@ -31,7 +32,7 @@
 //! top sections, refuses everywhere. Pin, Unpin and Add to Top are menu
 //! actions. Links, tabs and apps are not in the tier.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -123,41 +124,19 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
     result
 }
 
-/// The machine of each group tree one drag has asked about, by root id.
-type TreeMachines<'a> = HashMap<&'a str, Option<&'a str>>;
-
-/// The machine of a group's tree, from its first workspace that is not
-/// dragged. Every row of a tree asks the same question, so the answer is
-/// kept per root (`trees`): one walk per tree, not one per row (base: a drag
-/// start walked a 100-member group once for each of its rows).
-fn group_machine<'a>(
-    doc: &'a Doc,
-    dragged: &Dragged,
-    group: &str,
-    trees: &mut TreeMachines<'a>,
-) -> Option<&'a str> {
-    let root = doc.root(doc.item(group)?);
-    *trees.entry(root.id.as_str()).or_insert_with(|| {
-        doc.descendants(root)
-            .into_iter()
-            .filter(|child| !dragged.keys.contains(&child.id))
-            .find_map(|child| child.body.workspace().map(|r| r.session_id.as_str()))
-    })
-}
-
 /// Whether the dragged items may land among the children of `parent` (or at
 /// the top level) of `section`.
-fn can_place<'a>(
-    doc: &'a Doc,
+fn can_place(
+    doc: &Doc,
     dragged: &Dragged,
     section: &str,
     parent: Option<&str>,
-    trees: &mut TreeMachines<'a>,
 ) -> Result<(), Refusal> {
     let Some(target) = doc.section(section) else {
         // A stand-in machine section (no stored section yet).
         return match section.strip_prefix(MACHINE_SECTION_PREFIX) {
             Some(_) if dragged.top => Err(Refusal::Pinned),
+            Some(_) if parent.is_some() => Ok(()),
             Some(session) if dragged.machines.iter().all(|m| m == session) => Ok(()),
             Some(_) => Err(Refusal::CrossMachine),
             None => Err(Refusal::UnknownSection),
@@ -178,7 +157,9 @@ fn can_place<'a>(
     {
         return Err(Refusal::Pinned);
     }
-    if let Some(machine) = target.kind.machine()
+    // Loose in a machine's section: only that machine's. Into a group: any machine's.
+    if parent.is_none()
+        && let Some(machine) = target.kind.machine()
         && dragged.machines.iter().any(|m| m != machine)
     {
         return Err(Refusal::CrossMachine);
@@ -189,14 +170,6 @@ fn can_place<'a>(
             if level + dragged.group_height > MAX_GROUP_DEPTH {
                 return Err(Refusal::Nesting);
             }
-        }
-        if dragged.machines.len() > 1 {
-            return Err(Refusal::CrossMachine);
-        }
-        if let Some(group_machine) = group_machine(doc, dragged, parent, trees)
-            && dragged.machines.iter().any(|m| m != group_machine)
-        {
-            return Err(Refusal::CrossMachine);
         }
     }
     Ok(())
@@ -215,7 +188,6 @@ fn beside(dragged: &Dragged, parent: Option<&str>) -> Result<(), Refusal> {
 /// keys of unplaced live workspaces).
 pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String, Acceptance> {
     let dragged = dragged(doc, rows, items);
-    let mut trees = TreeMachines::new();
     let mut table = BTreeMap::new();
     for row in rows {
         if dragged.keys.contains(&row.key)
@@ -233,13 +205,12 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
             continue;
         }
         let (sides, into) = if row.kind == "section" {
-            (Err(Refusal::InvalidTarget), can_place(doc, &dragged, &row.section, None, &mut trees))
+            (Err(Refusal::InvalidTarget), can_place(doc, &dragged, &row.section, None))
         } else {
-            let sides = beside(&dragged, row.parent.as_deref()).and_then(|()| {
-                can_place(doc, &dragged, &row.section, row.parent.as_deref(), &mut trees)
-            });
+            let sides = beside(&dragged, row.parent.as_deref())
+                .and_then(|()| can_place(doc, &dragged, &row.section, row.parent.as_deref()));
             let into = if row.kind == "group" && row.item.is_some() {
-                can_place(doc, &dragged, &row.section, Some(&row.key), &mut trees)
+                can_place(doc, &dragged, &row.section, Some(&row.key))
             } else {
                 Err(Refusal::InvalidTarget)
             };

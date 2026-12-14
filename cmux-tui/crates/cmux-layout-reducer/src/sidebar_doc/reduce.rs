@@ -275,7 +275,9 @@ impl Tx<'_> {
 
 fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<(), Refusal> {
     // A stale op applies to the document as it is now ([`super::stale`]); nothing left to do is no refusal.
-    let Some(op) = super::stale::rebase(tx.doc, op) else { return Ok(()) };
+    let Some(op) = super::stale::rebase(tx.doc, op) else {
+        return Ok(());
+    };
     match op.as_ref() {
         Op::Move { items, to } => {
             place(tx, items, to)?;
@@ -628,7 +630,6 @@ pub(super) fn validate_placement(
         return Err(Refusal::ProviderOwned);
     }
     let target_machine = section.kind.machine().map(str::to_string);
-    let mut parent_machine = None;
     let mut parent_level = 0;
     if let Some(parent) = &to.parent {
         let group = doc.item(parent).ok_or(Refusal::UnknownItem)?;
@@ -642,17 +643,7 @@ pub(super) fn validate_placement(
             return Err(Refusal::InvalidTarget);
         }
         parent_level = doc.group_level(group);
-        let root = doc.root(group);
-        parent_machine = doc
-            .descendants(root)
-            .into_iter()
-            .filter(|child| {
-                !moved_set.contains(&child.id)
-                    && !doc.ancestors(child).iter().any(|a| moved_set.contains(&a.id))
-            })
-            .find_map(|child| child.body.workspace().map(|r| r.session_id.clone()));
     }
-    let mut moved_machine: Option<String> = None;
     for id in moved {
         let item = doc.item(id).ok_or(Refusal::UnknownItem)?;
         if to.parent.is_some()
@@ -661,18 +652,14 @@ pub(super) fn validate_placement(
         {
             return Err(Refusal::Nesting);
         }
-        if let Some(machine) = doc.item_machine(item) {
-            if target_machine.as_ref().is_some_and(|target| *target != machine)
-                || parent_machine.as_ref().is_some_and(|group| *group != machine)
-            {
-                return Err(Refusal::CrossMachine);
-            }
-            if to.parent.is_some() {
-                match &moved_machine {
-                    Some(previous) if *previous != machine => return Err(Refusal::CrossMachine),
-                    _ => moved_machine = Some(machine),
-                }
-            }
+        // Loose in a machine's section: only that machine's workspace. A group holds workspaces
+        // of any machine (each keeps its own), so a group, and anything into a group, lands anywhere.
+        if to.parent.is_none()
+            && item.body.workspace().is_some()
+            && let Some(machine) = doc.item_machine(item)
+            && target_machine.as_ref().is_some_and(|target| *target != machine)
+        {
+            return Err(Refusal::CrossMachine);
         }
     }
     Ok(())
@@ -1021,7 +1008,9 @@ fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), 
 
 fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
     for reference in refs {
-        let Some(item) = tx.doc.workspace_item(reference).cloned() else { continue };
+        let Some(item) = tx.doc.workspace_item(reference).cloned() else {
+            continue;
+        };
         if tx.doc.section(&item.section).is_some_and(|section| section.keeps_closed) {
             continue;
         }
@@ -1032,7 +1021,9 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
             if tx.doc.list_len(&item.section, Some(parent.as_str())) != 0 {
                 break;
             }
-            let Some(group) = tx.doc.item(&parent) else { break };
+            let Some(group) = tx.doc.item(&parent) else {
+                break;
+            };
             emptied = group.parent.clone();
             tx.remove_item(&parent);
         }
@@ -1067,7 +1058,9 @@ fn forget_machine(tx: &mut Tx, session: &str) {
     for (section, parent) in parents {
         let mut emptied = Some(parent);
         while let Some(parent) = emptied {
-            let Some(group) = tx.doc.item(&parent) else { break };
+            let Some(group) = tx.doc.item(&parent) else {
+                break;
+            };
             if tx.doc.list_len(&section, Some(parent.as_str())) != 0 {
                 break;
             }
@@ -1274,7 +1267,9 @@ fn remove_section(tx: &mut Tx, id: &str) -> Result<(), Refusal> {
     }
     let top: Vec<ItemId> = tx.doc.list(id, None).map(|item| item.id.clone()).collect();
     for item_id in top {
-        let Some(item) = tx.doc.item(&item_id) else { continue };
+        let Some(item) = tx.doc.item(&item_id) else {
+            continue;
+        };
         match tx.doc.item_machine(item) {
             Some(machine) => {
                 let target = ensure_machine_section(tx, &machine);

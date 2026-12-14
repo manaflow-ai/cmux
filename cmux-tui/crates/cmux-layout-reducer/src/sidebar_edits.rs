@@ -36,8 +36,8 @@ pub use names::{
     NamedGroup, NamedRow, group_named, predecessor, same_group_name, valid_group_name,
 };
 pub use order::{
-    Direction, GroupMove, can_move, group_index, groups_toggled_by_collapsing_others,
-    joinable_groups, keyboard_target,
+    Direction, GroupMove, can_move, can_move_saved, group_index,
+    groups_toggled_by_collapsing_others, joinable_groups, keyboard_target,
 };
 pub use placement::{PersonalPlacement, global_index, personal_placements};
 
@@ -338,6 +338,10 @@ pub enum Request {
         sections: Vec<Section>,
         ids: Vec<String>,
         group: String,
+        /// The machine of each workspace `sections` leaves out (a closed
+        /// chat's), by id, from its saved record ([`can_move_saved`]).
+        #[serde(default)]
+        machines: BTreeMap<String, String>,
     },
     JoinableGroups {
         sections: Vec<Section>,
@@ -392,8 +396,8 @@ pub fn respond(request: &Request) -> serde_json::Result<Vec<u8>> {
         Request::GroupsToggledByCollapsingOthers { sections, keeping } => {
             serde_json::to_vec(&groups_toggled_by_collapsing_others(keeping, sections))
         }
-        Request::CanMove { sections, ids, group } => {
-            serde_json::to_vec(&can_move(ids, group, sections))
+        Request::CanMove { sections, ids, group, machines } => {
+            serde_json::to_vec(&can_move_saved(ids, group, sections, machines))
         }
         Request::JoinableGroups { sections, id } => {
             serde_json::to_vec(&joinable_groups(id, sections))
@@ -492,8 +496,23 @@ pub fn tree_order(ids: &[String], sections: &[Section]) -> Vec<String> {
 }
 
 /// Whether a workspace may live in a section: a machine's section holds only that machine's.
+/// A group is the exception ([`can_join`]): its members keep their own machines.
 pub fn can_place(workspace: &Workspace, section: &Section) -> bool {
     section.id.machine().is_none_or(|machine| machine == workspace.machine)
+}
+
+/// Whether a workspace may join a group in `section`: a group holds workspaces of any machine, a
+/// Cloud machine's beside this Mac's, and each member keeps its own `machine` (its actions go to
+/// that machine). Groups live only in machine sections ([`reorder`]), so any known workspace may
+/// join one there. A workspace whose machine reads stale (a closed chat's restored row) is no
+/// longer refused for it.
+pub fn can_join(_workspace: &Workspace, section: &Section) -> bool {
+    section.id.machine().is_some()
+}
+
+/// [`can_join`] for a drop into a group, else [`can_place`].
+fn accepts(workspace: &Workspace, section: &Section, into_group: bool) -> bool {
+    if into_group { can_join(workspace, section) } else { can_place(workspace, section) }
 }
 
 // MARK: Edits
@@ -521,8 +540,11 @@ fn reorder(ids: &[String], position: &Position, sections: &mut [Section], prunes
     if ordered.is_empty() {
         return false;
     }
-    let placeable =
-        ordered.iter().filter_map(|id| workspace(id, sections)).all(|ws| can_place(ws, target));
+    let into_group = position.group.is_some();
+    let placeable = ordered
+        .iter()
+        .filter_map(|id| workspace(id, sections))
+        .all(|ws| accepts(ws, target, into_group));
     if !placeable {
         return false;
     }
@@ -541,9 +563,15 @@ fn reorder(ids: &[String], position: &Position, sections: &mut [Section], prunes
 }
 
 fn move_to_group(ids: &[String], group: &str, sections: &mut [Section]) -> bool {
-    let Some((s, n)) = locate_group(group, sections) else { return false };
-    let Some(section) = sections.get(s) else { return false };
-    let Some(Node::Group { group: found }) = section.nodes.get(n) else { return false };
+    let Some((s, n)) = locate_group(group, sections) else {
+        return false;
+    };
+    let Some(section) = sections.get(s) else {
+        return false;
+    };
+    let Some(Node::Group { group: found }) = section.nodes.get(n) else {
+        return false;
+    };
     let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let remaining = found
         .members
@@ -566,12 +594,18 @@ fn move_to_group(ids: &[String], group: &str, sections: &mut [Section]) -> bool 
 /// (`group_index`'s coordinates), so its own subgroups before that slot
 /// move the block up by their count.
 fn reorder_group(group: &str, index: i64, sections: &mut [Section]) -> bool {
-    let Some((s, n)) = locate_group(group, sections) else { return false };
-    let Some(section) = sections.get_mut(s) else { return false };
+    let Some((s, n)) = locate_group(group, sections) else {
+        return false;
+    };
+    let Some(section) = sections.get_mut(s) else {
+        return false;
+    };
     let mut subtree: HashSet<&str> = HashSet::from([group]);
     let mut moving = vec![false; section.nodes.len()];
     for (at, node) in section.nodes.iter().enumerate() {
-        let Node::Group { group: listed } = node else { continue };
+        let Node::Group { group: listed } = node else {
+            continue;
+        };
         let inside =
             at == n || listed.parent.as_deref().is_some_and(|parent| subtree.contains(parent));
         if inside && let Some(flag) = moving.get_mut(at) {
@@ -612,9 +646,13 @@ fn create_group(
         .filter(|target| ordered.iter().any(|id| id == target))
         .or(ordered.first().map(String::as_str));
     let Some(first) = first else { return false };
-    let Some(anchor) = locate(first, sections) else { return false };
+    let Some(anchor) = locate(first, sections) else {
+        return false;
+    };
     let s = anchor.section;
-    let Some(home) = sections.get(s) else { return false };
+    let Some(home) = sections.get(s) else {
+        return false;
+    };
     if home.id.machine().is_none() || locate_group(id, sections).is_some() {
         return false;
     }
@@ -645,7 +683,9 @@ fn create_group(
         collapsed: false,
         members: removed.into_iter().map(|workspace| Member::Workspace { workspace }).collect(),
     };
-    let Some(home) = sections.get_mut(s) else { return false };
+    let Some(home) = sections.get_mut(s) else {
+        return false;
+    };
     let at = clamp(index.unwrap_or(wire(insertion)), home.nodes.len());
     home.nodes.insert(at, Node::Group { group });
     prune_empty_groups(sections, Some(id), &held);
@@ -653,9 +693,15 @@ fn create_group(
 }
 
 fn ungroup(id: &str, sections: &mut [Section]) -> bool {
-    let Some((s, n)) = locate_group(id, sections) else { return false };
-    let Some(section) = sections.get_mut(s) else { return false };
-    let Node::Group { group } = section.nodes.remove(n) else { return false };
+    let Some((s, n)) = locate_group(id, sections) else {
+        return false;
+    };
+    let Some(section) = sections.get_mut(s) else {
+        return false;
+    };
+    let Node::Group { group } = section.nodes.remove(n) else {
+        return false;
+    };
     let loose: Vec<Node> = group
         .members
         .into_iter()
@@ -670,9 +716,15 @@ fn ungroup(id: &str, sections: &mut [Section]) -> bool {
 }
 
 fn close_group(id: &str, sections: &mut [Section]) -> bool {
-    let Some((s, n)) = locate_group(id, sections) else { return false };
-    let Some(section) = sections.get_mut(s) else { return false };
-    let Some(Node::Group { group }) = section.nodes.get_mut(n) else { return false };
+    let Some((s, n)) = locate_group(id, sections) else {
+        return false;
+    };
+    let Some(section) = sections.get_mut(s) else {
+        return false;
+    };
+    let Some(Node::Group { group }) = section.nodes.get_mut(n) else {
+        return false;
+    };
     if group.pinned {
         group.members.retain(|member| matches!(member, Member::Item { .. }));
         group.collapsed = true;
@@ -836,7 +888,9 @@ fn groups_with_members(sections: &[Section]) -> HashSet<String> {
 }
 
 fn mutate_group(id: &str, sections: &mut [Section], body: impl FnOnce(&mut Group)) -> bool {
-    let Some((s, n)) = locate_group(id, sections) else { return false };
+    let Some((s, n)) = locate_group(id, sections) else {
+        return false;
+    };
     let Some(Node::Group { group }) =
         sections.get_mut(s).and_then(|section| section.nodes.get_mut(n))
     else {
