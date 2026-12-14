@@ -1332,7 +1332,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
            offset <= max(0, layout.room.before - was) - collectionView.adjustedContentInset.top + 0.5 {
             restsAtTopAfterReload = true
         }
-        let before = older ? quietTopRoom ?? ChatEdgeSpinners.block - first : 0
+        // The line left with older turns still to come (the link is back): its room stays until a
+        // page goes in above. At the larger text sizes the line's room is taller than the spinner's
+        // block, and a reader resting at the top, with nothing above to be held by, went up with
+        // the difference (a pair, 2026-12-14: 43 pt, and 186 pt at the largest size).
+        let firstID = layout.items.first?.id
+        if quietTopRoom != nil || !older {
+            lineRoomLeft = nil
+        } else if let was = lineRoomWas {
+            lineRoomLeft = (was, firstID)
+        } else if let left = lineRoomLeft, left.first != firstID {
+            lineRoomLeft = nil
+        }
+        let before = older ? quietTopRoom ?? max(ChatEdgeSpinners.block - first, lineRoomLeft?.room ?? 0) : 0
         let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
         if length != nil {
             // As long as the whole chat: the room for the turns not held is the block, and more.
@@ -1350,7 +1362,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The spinner's block giving way to the line's (the link dropped) takes the room at once: a
         // reader resting at the top has the block in sight (`topRest`), and their rows come up to
         // the line. Lower down the reload holds their rows, as for any change above them.
-        if older, room.before < layout.room.before { blockGaveWay = true }
+        if older, quietTopRoom != nil, room.before < layout.room.before { blockGaveWay = true }
         layout.room = room
     }
 
@@ -1361,6 +1373,38 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var restsAtTopAfterReload = false
     /// The line's room kept before the rows in the spinner's block's place (`keepEdgeBlocks`).
     private var quietTopRoom: CGFloat?
+    /// The room of a line that left while older turns are still to come, kept until a page goes
+    /// in above `first` (the list's first row then).
+    private var lineRoomLeft: (room: CGFloat, first: String?)?
+    /// The person's text size and the transcript's own (its zoom), as the screen's traits said them
+    /// at their last change (`textSizeChanged`); nil: none yet, the list's own traits are right.
+    private var textSizes: (system: UIContentSizeCategory, rows: UIContentSizeCategory)?
+    /// The text size changed under a reader resting at the top beside the line: they stay at the
+    /// top through the reloads that follow (the rows take their new heights over several), until
+    /// they move (`readerMoved`), the chat follows, or the line leaves.
+    private var holdsTopRest = false
+
+    /// The reader rests at the list's top with the line in sight.
+    private var restsAtTopRest: Bool {
+        quietTopRoom != nil && !collectionView.isDragging && !collectionView.isDecelerating
+            && abs(collectionView.contentOffset.y - (topRest - collectionView.adjustedContentInset.top)) <= 0.5
+    }
+
+    /// The person's text size changed (`system`; `rows`: the transcript's, its zoom from it). The
+    /// screen's traits have the new size when this is called and the list's views do not yet
+    /// (UIKit hands a view its traits before its next layout), so the sizes are said here: read
+    /// off the list's views, the room came out as before and the line stayed under a toast that
+    /// had grown (a pair, 2026-12-14).
+    func textSizeChanged(system: UIContentSizeCategory, rows: UIContentSizeCategory) {
+        textSizes = (system, rows)
+        edgeSpinners.setNoteSize(rows)
+        guard quietTopRoom != nil else { return }
+        if restsAtTopRest { holdsTopRest = true }
+        reload()
+    }
+
+    /// The reader moved the list, or something moved it for them: nothing keeps them at the top.
+    func readerMoved() { holdsTopRest = false }
     /// The screen's top toast's height, when something else knows it (tests); nil: measured
     /// (`ChatEdgeSpinners.toastHeight`).
     var topToastHeight: (() -> CGFloat)?
@@ -1369,7 +1413,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// by the screen, at the person's own text size (never the chat's zoom, which is on the list).
     private func topToast() -> CGFloat {
         if let topToastHeight { return topToastHeight() }
-        let category = (collectionView.superview ?? collectionView).traitCollection.preferredContentSizeCategory
+        let category = textSizes?.system ?? (collectionView.superview ?? collectionView).traitCollection.preferredContentSizeCategory
         return ChatEdgeSpinners.toastHeight(store.connectingLine, width: collectionView.bounds.width, category: category)
     }
 
@@ -2335,6 +2379,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             restsAtTopAfterReload = false
             if !collectionView.isDragging, !collectionView.isDecelerating {
                 collectionView.contentOffset.y = topRest - collectionView.adjustedContentInset.top
+            }
+        }
+        if holdsTopRest {
+            if quietTopRoom == nil || surface.following || collectionView.isDragging || collectionView.isDecelerating {
+                holdsTopRest = false
+            } else {
+                let rest = topRest - collectionView.adjustedContentInset.top
+                if abs(collectionView.contentOffset.y - rest) > 0.5 { collectionView.contentOffset.y = rest }
             }
         }
         if blockGaveWay {

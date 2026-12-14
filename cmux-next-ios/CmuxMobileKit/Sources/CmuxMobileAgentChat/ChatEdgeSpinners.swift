@@ -106,6 +106,12 @@ final class ChatEdgeSpinners {
         return note.sizeThatFits(CGSize(width: max(0, width - 2 * Self.noteMargin), height: .greatestFiniteMagnitude)).height.rounded(.up)
     }
 
+    /// The line's type at text size `category`, set when the size changes: the label takes its own
+    /// from its traits only before its next layout, and its room is measured before then.
+    func setNoteSize(_ category: UIContentSizeCategory) {
+        note.font = .preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+    }
+
     /// The line's frame in the list's content, when drawn.
     var noteFrame: CGRect? { note.isHidden ? nil : note.frame }
 

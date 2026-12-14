@@ -396,9 +396,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // The person's own text size changed: a chat's zoom steps from the new size.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatTranscriptController, _: UITraitCollection) in
+            // The screen's top toast is drawn at that size and the line at the transcript's: the room
+            // kept under the toast follows, measured at the sizes the screen's traits say now.
+            let system = controller.traitCollection.preferredContentSizeCategory
+            controller.list.textSizeChanged(system: system, rows: controller.appliedDisplay?.category(system: system) ?? system)
             if let display = controller.appliedDisplay { controller.applyDisplay(display) }
-            // The screen's top toast is drawn at that size: the room kept under it follows.
-            controller.list.topToastChanged()
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsetAdjustmentBehavior = .never
@@ -1767,6 +1769,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             endSendScroll()
             scrollView.contentOffset.y = drawn
         }
+        list.readerMoved()
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()
@@ -1894,6 +1897,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
         #endif
         // A jump ends the reader's own drag and fling first, before its layout pass.
+        list.readerMoved()
         scrollView.haltScrollMomentum()
         endFoldHold(force: true)
         guard !toTop else {
@@ -2456,6 +2460,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     static let findBarClearance: CGFloat = 64
 
     func scrollTranscript(toContentY y: CGFloat, animated: Bool) {
+        list.readerMoved()
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
         endFoldHold(force: true)
@@ -2536,6 +2541,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // A flick's momentum kept moving the page under the animation, so Jump to Bottom
         // stopped short (Leo, 2026-11-12). Stop it first; the move starts from where it is now.
         scrollView.haltScrollMomentum()
+        list.readerMoved()
         if animated, !reducesMotion() {
             // A long jump animated the offset across pages SwiftUI had not drawn yet (a
             // blank band and stale fragments for ~300 ms). Cut to one screen short of the
