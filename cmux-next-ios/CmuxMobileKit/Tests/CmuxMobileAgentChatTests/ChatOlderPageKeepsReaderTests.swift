@@ -112,11 +112,13 @@ import UIKit
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
         store.apply(.earlierHistory(true))
+        store.apply(.batch((first ..< 200).flatMap { Self.tall($0) }))
         if offline {
+            // After the turns, as the chat's own source says it once its kept copy is in (a turn's
+            // end sets the chat idle).
             store.apply(.status(.disconnected))
             source.onAsk = { [weak store] in store?.apply(.earlierPage([], hasEarlier: true)) }
         }
-        store.apply(.batch((first ..< 200).flatMap { Self.tall($0) }))
         let controller = ChatTranscriptController(
             placement: .owned, surface: AgentChatSurface(), store: store,
             empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
