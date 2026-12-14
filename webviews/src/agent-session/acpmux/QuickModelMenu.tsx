@@ -811,7 +811,7 @@ export function QuickModelMenu({
         )
       )}
       {!query && shown?.logIn && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.logIn?.()}>
+        <MenuItem className="acpmux-quick-item" closeOnClick={!shown.logInKeepsOpen} onSelect={() => shown.logIn?.()}>
           <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
         </MenuItem>
       )}

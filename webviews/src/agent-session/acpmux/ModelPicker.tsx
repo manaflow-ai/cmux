@@ -1651,7 +1651,12 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
         ...((status === "unavailable" || (status === "checking" && !shown.length && !more.length)) && catalogRefresh
-          ? { logIn: refreshCatalog, logInLabel: t("picker.refreshCatalog") }
+          ? {
+              logIn: refreshCatalog,
+              logInLabel: t(refreshStatus === "fetching" ? "picker.catalogRefreshing" : "picker.refreshCatalog"),
+              // Refresh shows its result in this tab: the menu stays open (it closed on every press).
+              logInKeepsOpen: true as const,
+            }
           : {}),
         ...(missing ? { notInstalled: true } : {}),
         ...(missing && entry.id === "vercel-ai-gateway" ? { setUpLabel: t("permission.external.openSettings") } : {}),

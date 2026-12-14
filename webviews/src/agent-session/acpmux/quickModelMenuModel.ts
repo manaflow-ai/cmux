@@ -202,6 +202,8 @@ export type QuickFamily = {
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
   logInLabel?: string;
+  /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
+  logInKeepsOpen?: true;
   /// Sets up a harness this machine does not have (its Install… row).
   setUp?(): void;
   setUpLabel?: string;

@@ -2010,7 +2010,7 @@ function Columns({
                 openAdd("accounts");
                 return;
               }
-              close();
+              if (!owner?.logInKeepsOpen) close();
               if (owner?.logIn) owner.logIn();
               else auth?.onLogin?.();
             }}
@@ -2056,7 +2056,7 @@ function Columns({
                     openAdd("accounts");
                     return;
                   }
-                  close();
+                  if (!owner?.logInKeepsOpen) close();
                   if (owner?.logIn) owner.logIn();
                   else auth?.onLogin?.();
                 }}
@@ -2688,7 +2688,7 @@ function Columns({
                         className="acpmux-cols-row acpmux-cols-unlock"
                         data-cloud-connect=""
                         onPick={() => {
-                          close();
+                          if (!shown.logInKeepsOpen) close();
                           shown.logIn?.();
                         }}
                       >
@@ -2750,7 +2750,7 @@ function Columns({
                             openAdd("models");
                             return;
                           }
-                          close();
+                          if (!shown.logInKeepsOpen) close();
                           shown.logIn?.();
                         }}
                       >

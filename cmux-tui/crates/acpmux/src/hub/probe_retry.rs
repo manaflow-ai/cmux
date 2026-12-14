@@ -918,9 +918,9 @@ mod tests {
         ));
     }
 
-    /// The Nightly daemon's own words (2026-12-14 daemon.log): Kiro, Grok and OpenRouter answer a
-    /// probe at once with a refusal only the person can clear. Retrying it read as Checking… with
-    /// no action, over and over ("kiro cli is always stuck on Checking"); it stands at once, as a
+    /// The Nightly daemon's own words (2026-12-14 daemon.log): Kiro, Cursor, Grok and OpenRouter
+    /// answer a probe at once with a refusal only the person can clear. Retrying it read as
+    /// Checking… with no action ("kiro cli is always stuck on Checking"); it stands at once, as a
     /// sign-in the picker offers, and a picker read still probes it again after
     /// [`FAILED_REPROBE_AGE`], so a sign-in in the terminal shows within a minute.
     #[test]
@@ -932,6 +932,7 @@ mod tests {
                  or run `kiro-cli login` first. Then reconnect to start the Kiro agent.",
             ),
             ("grok", "Authentication required (code -32000)"),
+            ("cursor", "Authentication required. Please run 'agent login' (code -32000)"),
             ("openrouter", "Connect OpenRouter in Models"),
         ] {
             let mut state = ProbeState::default();
