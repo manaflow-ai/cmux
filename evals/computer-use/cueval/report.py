@@ -175,26 +175,9 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
                    key=str)
     out.append("runs: " + ", ".join(sorted({r["run_id"] for r in rows})))
     out.append("agent/model: " + "; ".join(f"claude {a} model {m} (--model {mm})" for a, m, mm in metas))
-    hdr = (f"{'task':28} {'ok':>5} {'p50 wall':>8} {'p50 agent':>9} {'p50 think':>9} {'p50 tool':>8} {'p50 calls':>9} "
-           f"{'p50 turns':>9} {'p50 tok':>8} {'p50 img tok':>11} {'no_eff':>6} {'rep':>4} {'cost':>7}")
-    out += ["", hdr, "-" * len(hdr)]
-    tasks = sorted({r["task"] for r in rows})
-    tot = defaultdict(list)
-    for t in tasks + ["ALL"]:
-        rs = [r for r in rows if r["task"] == t] if t != "ALL" else rows
-        ok = sum(r["success"] for r in rs)
-        tok = [(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs if r.get("input_tokens") is not None]
-        line = (f"{t:28} {ok:>2}/{len(rs):<2} {_f(_q([r['wall_s'] for r in rs], .5), '{:.1f}'):>8} "
-                f"{_f(_q([r.get('agent_wall_s') for r in rs], .5), '{:.1f}'):>9} "
-                f"{_f(_q([r.get('think_time_s') for r in rs], .5), '{:.1f}'):>9} "
-                f"{_f(_q([r.get('tool_time_s') for r in rs], .5), '{:.1f}'):>8} "
-                f"{_f(_q([r['steps'] for r in rs], .5)):>9} {_f(_q([r.get('turns') for r in rs], .5)):>9} "
-                f"{_f(_q(tok, .5)):>8} {_f(_q([r.get('image_est_tokens') for r in rs], .5)):>11} "
-                f"{sum(r.get('no_effect') or 0 for r in rs):>6} {sum(r.get('repeats') or 0 for r in rs):>4} "
-                f"{_f(sum(r.get('cost_usd') or 0 for r in rs), '${:.2f}'):>7}")
-        if t == "ALL":
-            out.append("-" * len(hdr))
-        out.append(line)
+    from .arm_summary import task_tables
+    out.extend(task_tables(rows))
+    out += ["", "Pooled tool diagnostics for selected runs (descriptive only):"]
     # per tool
     by = defaultdict(list)
     for c in calls:
