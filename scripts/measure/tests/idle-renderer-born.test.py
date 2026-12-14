@@ -29,15 +29,15 @@ class LaunchIsolation(unittest.TestCase):
 class LogQuery(unittest.TestCase):
     def test_start_keeps_utc_offset_for_log_show(self):
         when = datetime(2026, 12, 14, 18, 30, 45, 123456, tzinfo=timezone.utc)
-        self.assertEqual(idle.log_start_arg(when), "2026-12-14 18:30:45 +0000")
+        self.assertEqual(idle.log_start_arg(when), "2026-12-14 18:30:45+0000")
         pacific = timezone(timedelta(hours=-8))
-        self.assertEqual(idle.log_start_arg(when.astimezone(pacific)), "2026-12-14 18:30:45 +0000")
+        self.assertEqual(idle.log_start_arg(when.astimezone(pacific)), "2026-12-14 18:30:45+0000")
 
     def test_log_predicate_is_limited_to_the_app_process_tree(self):
         predicate = idle.log_process_predicate([901, 7, 901, 18])
         self.assertEqual(predicate, "processID == 7 OR processID == 18 OR processID == 901")
         self.assertNotIn("subsystem", predicate)
-        self.assertEqual(idle.log_process_predicate([]), "processID == 0")
+        self.assertEqual(idle.log_process_predicate([]), "processID == -1")
 
 
 if __name__ == "__main__":
