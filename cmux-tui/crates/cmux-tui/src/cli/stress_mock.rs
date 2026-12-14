@@ -841,7 +841,7 @@ impl Link {
 /// Ctrl-C (SIGINT) or SIGTERM, the two ways a shell or a supervisor stops `run`. Both are
 /// listened for from the call on (not from the first poll), so a signal that comes before the
 /// watcher task runs still stops the run.
-fn stop_signal() -> impl std::future::Future<Output = ()> {
+fn stop_signal() -> impl Future<Output = ()> {
     #[cfg(unix)]
     let listeners = {
         use tokio::signal::unix::{SignalKind, signal};

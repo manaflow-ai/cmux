@@ -3,7 +3,6 @@ import { isEffortOption } from "./heldOptions";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
-import bundledCatalog from "../../../../web/data/model-catalog/snapshot.json";
 import currentFamilies from "../../../../web/data/model-catalog/current-families.json";
 import { agentName } from "./agents";
 import type { AcpmuxSnapshot } from "./model";
@@ -234,11 +233,103 @@ const providerHarnesses: CatalogHarness[] = [
   },
 ];
 
-function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
+/** Probe-only CLI install rows mirrored from snapshot.json (verified in model-catalog-lazy-bundle.test.ts)
+ *  so withProviderHarnesses preserves newly supported CLIs even before the 250 kB bundled snapshot loads. */
+export const PROBE_HARNESS_STUBS: readonly CatalogHarness[] = [
+  {
+    id: "opencode",
+    name: "OpenCode",
+    brand: "opencode",
+    families: ["opencode"],
+    modelSource: "probe",
+    docsUrl: "https://opencode.ai/docs",
+    models: [],
+  },
+  {
+    id: "pi",
+    name: "Pi",
+    brand: "pi",
+    families: ["pi"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/earendil-works/pi",
+    models: [],
+  },
+  {
+    id: "prime",
+    name: "Prime Intellect",
+    brand: "prime",
+    families: ["prime"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/PrimeIntellect-ai/prime-agent",
+    models: [],
+  },
+  {
+    id: "omp",
+    name: "oh-my-pi",
+    brand: "omp",
+    families: ["omp"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/can1357/oh-my-pi",
+    models: [],
+  },
+  {
+    id: "grok",
+    name: "Grok",
+    brand: "grok",
+    families: ["grok"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    brand: "cursor",
+    families: ["cursor"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "hermes",
+    name: "Hermes Agent",
+    brand: "hermes",
+    families: ["hermes"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/NousResearch/hermes-agent",
+    models: [],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    brand: "deepseek",
+    families: ["deepseek"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "openclaw",
+    name: "OpenClaw",
+    brand: "openclaw",
+    families: ["openclaw"],
+    modelSource: "probe",
+    docsUrl: "https://github.com/openclaw/openclaw",
+    models: [],
+  },
+  {
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    families: ["kiro"],
+    modelSource: "probe",
+    docsUrl: "https://kiro.dev/docs/cli/acp/",
+    models: [],
+  },
+];
+
+export function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
   const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
   // The network feed can predate a newly supported CLI (for example Kiro).
   // Preserve its install row without reviving models removed by the feed.
-  for (const bundled of (bundledCatalog as ModelCatalog).harnesses) {
+  for (const bundled of bundledCatalogFallback?.harnesses ?? PROBE_HARNESS_STUBS) {
     if (bundled.modelSource === "probe" && !bundled.models.length && !byId.has(bundled.id)) {
       byId.set(bundled.id, bundled);
     }
@@ -260,12 +351,28 @@ function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
   return [...byId.values()];
 }
 
-/** The catalog bundled with the page: what the picker shows before the host answers, and offline. */
-export const BUNDLED_MODEL_CATALOG: ModelCatalog = {
-  ...(bundledCatalog as ModelCatalog),
+/** Empty placeholder catalog while a first-launch page fetches the host or bundled catalog. */
+export const EMPTY_MODEL_CATALOG: ModelCatalog = {
+  schemaVersion: 1,
+  generatedAt: "",
+  source: "snapshot",
+  harnesses: [],
+  models: {},
+  providers: {},
   delivery: "bundled",
-  harnesses: withProviderHarnesses((bundledCatalog as ModelCatalog).harnesses),
 };
+
+let bundledCatalogFallback: ModelCatalog | undefined;
+
+/** Registers the lazily loaded bundled catalog so identity recovery and cold-start fallback can read it. */
+export function registerBundledCatalogFallback(catalog: ModelCatalog): void {
+  bundledCatalogFallback = catalog;
+}
+
+/** Returns the bundled catalog if already loaded, else undefined. */
+export function getBundledCatalogFallback(): ModelCatalog | undefined {
+  return bundledCatalogFallback;
+}
 
 const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -1155,7 +1262,8 @@ function userDeclaresModel(id: string, profileId: string | undefined, harnessId:
 /** Recover identity metadata even when the host's catalog predates the daemon's bundle.
  * A newer catalog's real metadata wins; missing metadata never verifies account availability. */
 function catalogIdentity(id: string, harnessId: string, join: Join): HarnessModel | undefined {
-  const model = [join.sourceCatalog, BUNDLED_MODEL_CATALOG]
+  const catalogs = bundledCatalogFallback ? [join.sourceCatalog, bundledCatalogFallback] : [join.sourceCatalog];
+  const model = catalogs
     .map((catalog) =>
       catalog.harnesses.find((harness) => harness.id === harnessId)?.models.find((row) => row.id === id),
     )

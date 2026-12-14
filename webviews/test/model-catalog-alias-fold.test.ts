@@ -6,7 +6,8 @@
 // - a session that reports running the pinned release (`summary.model`) with no model option keeps
 //   that release's row, so the running model is listed and checked.
 import { expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 
 /** A Claude Code profile the catalog does not map (Leo's claude-sr2), listing `opus` and the release. */
