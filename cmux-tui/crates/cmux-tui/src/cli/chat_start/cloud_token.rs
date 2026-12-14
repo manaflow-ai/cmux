@@ -83,10 +83,11 @@ pub(super) fn split(
             }
             _ => {
                 kept.push(word.clone());
-                if inline.is_none() && takes_value.contains(&flag) {
-                    if let Some(value) = words.next() {
-                        kept.push(value.clone());
-                    }
+                if inline.is_none()
+                    && takes_value.contains(&flag)
+                    && let Some(value) = words.next()
+                {
+                    kept.push(value.clone());
                 }
             }
         }
@@ -161,10 +162,10 @@ pub(crate) unsafe fn take_from_args(args: &[String]) {
 /// when they are malformed or the credential they name could not be read.
 pub(super) fn strip(words: &[String]) -> Result<Vec<String>, UsageError> {
     let (flags, kept) = split(words, super::TAKES_VALUE)?;
-    if flags.any() {
-        if let Some(error) = REFUSED.get() {
-            return Err(UsageError::new(error.clone()));
-        }
+    if flags.any()
+        && let Some(error) = REFUSED.get()
+    {
+        return Err(UsageError::new(error.clone()));
     }
     Ok(kept)
 }
