@@ -7674,17 +7674,17 @@ jobs:
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
-      - name: Select Xcode for nightly-next deltas
-        if: &deltas-needed steps.deltas-needed.outputs.needed == 'true'
+      - &next-deltas-xcode
+        name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
       # Why: 2026-12-13-nightly-next-deltas-l8242.md
-      - name: Select the SDK of the selected Xcode
-        if: *deltas-needed
+      - &next-deltas-sdk
+        name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
       - name: Isolate the downloaded artifact
-        if: *deltas-needed
+        if: &deltas-needed steps.deltas-needed.outputs.needed == 'true'
         id: delta-input
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh"
       - name: Read the build's DMG from the feed
@@ -7749,13 +7749,8 @@ jobs:
       - *next-deltas-tooling
       - name: Claim the whole Mac for signing
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
-      - name: Select Xcode for nightly-next deltas
-        working-directory: .nightly-next-deltas
-        run: ./scripts/select-ci-xcode.sh
-      # Why: 2026-12-13-nightly-next-deltas-l8242.md
-      - name: Select the SDK of the selected Xcode
-        shell: bash
-        run: *select-configured-macos-sdk
+      - *next-deltas-xcode
+      - *next-deltas-sdk
       - name: Download the prebuilt deltas
         uses: *a-download-v4
         with:
