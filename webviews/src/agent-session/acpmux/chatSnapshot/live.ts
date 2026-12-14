@@ -15,6 +15,7 @@ import {
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
+  chatLoadCueHold,
   setChatLoadPhase,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
@@ -179,7 +180,7 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
-  setChatLoadPhase(doc, "loaded");
+  if (chatLoadCueHold(doc) !== "loading") setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
