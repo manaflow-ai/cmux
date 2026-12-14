@@ -170,18 +170,28 @@ async function mount(id: string, session: string, first: Draw) {
   return { host, root, render };
 }
 
+/** The live line holds a seat at the foot of the sent turn's room, fixed once per prompt and pane height
+ *  (TanStackTranscript.tsx `data-pin-live`): its place depends on the send, by design, so no fresh mount has it. */
+const seated = (id: string, rows: ReadonlyMap<string, AcpmuxRow>) => {
+  const row = rows.get(id);
+  return id.endsWith("-live") || row?.below === true || row?.kind === "typing";
+};
+
 /** Each drawn row's pitch to the drawn row after it, keyed `id>nextId`, read off the rows' virtual tops. */
-function pitches(host: Element): Map<string, number> {
+function pitches(host: Element, rows: ReadonlyMap<string, AcpmuxRow>): Map<string, number> {
   const drawn = [...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")]
     .map((node) => ({ id: node.dataset.rowId!, top: px(node.style.top) }))
     .sort((a, b) => a.top - b.top);
   const out = new Map<string, number>();
-  for (let i = 0; i + 1 < drawn.length; i += 1)
-    out.set(`${drawn[i]!.id}>${drawn[i + 1]!.id}`, drawn[i + 1]!.top - drawn[i]!.top);
+  for (let i = 0; i + 1 < drawn.length; i += 1) {
+    const [a, b] = [drawn[i]!, drawn[i + 1]!];
+    if (seated(b.id, rows)) continue;
+    out.set(`${a.id}>${b.id}`, b.top - a.top);
+  }
   return out;
 }
 
-type Stale = { step: number; pair: string; live: number; fresh: number };
+type Stale = { step: number; pair: string; kinds: string; live: number; fresh: number };
 type Receipt = { scenario: string; steps: number; drawn: number; virtualMs: number; wallMs: number; stale: Stale[] };
 
 async function replay(scenario: SimScenario): Promise<Receipt> {
@@ -208,13 +218,16 @@ async function replay(scenario: SimScenario): Promise<Receipt> {
       await act(async () => notifyResizes());
     }
     drawn += 1;
+    const byId = new Map(rows.map((row) => [row.id, row]));
     const fresh = await mount("b", `${session}-fresh-${index}`, draw);
-    const want = pitches(fresh.host);
+    const want = pitches(fresh.host, byId);
     await act(async () => fresh.root.unmount());
-    for (const [pair, got] of pitches(live.host)) {
+    for (const [pair, got] of pitches(live.host, byId)) {
       const expected = want.get(pair);
-      if (expected !== undefined && Math.abs(expected - got) > 0.5)
-        stale.push({ step: index, pair, live: got, fresh: expected });
+      if (expected === undefined || Math.abs(expected - got) <= 0.5) continue;
+      const [a, b] = pair.split(">");
+      const kinds = `${byId.get(a!)?.kind ?? "?"}>${byId.get(b!)?.kind ?? "?"}`;
+      stale.push({ step: index, pair, kinds, live: got, fresh: expected });
     }
   }
   if (live) await act(async () => live!.root.unmount());
@@ -258,6 +271,10 @@ afterAll(() => {
     `chat-sim regap: ${receipts.length} chats, ${steps} drawn steps, ${(virtualMs / 60_000).toFixed(1)} min of chat in ` +
       `${(wallMs / 1000).toFixed(1)} s (${(virtualMs / Math.max(1, wallMs)).toFixed(1)}x real time), ${staleCount} stale pitches`,
   );
+  const byKinds = new Map<string, number>();
+  for (const r of receipts) for (const s of r.stale) byKinds.set(s.kinds, (byKinds.get(s.kinds) ?? 0) + 1);
+  for (const [kinds, n] of [...byKinds].sort((a, b) => b[1] - a[1]).slice(0, 20))
+    console.log(`chat-sim regap: stale ${kinds} x${n}`);
   if (process.env.CHAT_SIM_REGAP_OUT)
     writeFileSync(process.env.CHAT_SIM_REGAP_OUT, JSON.stringify({ virtualMs, wallMs, steps, receipts }, null, 1));
 });
@@ -266,7 +283,9 @@ for (const name of names)
   test(`chat replay ${name}: every row stands where a fresh mount of the same rows puts it`, async () => {
     const receipt = await replay(scenarioNamed(name));
     receipts.push(receipt);
-    const first = receipt.stale.slice(0, 5).map((s) => `step ${s.step} ${s.pair}: ${s.live}px, fresh ${s.fresh}px`);
+    const first = receipt.stale
+      .slice(0, 5)
+      .map((s) => `step ${s.step} ${s.kinds} ${s.pair}: ${s.live}px, fresh ${s.fresh}px`);
     expect(first, `${receipt.stale.length} stale pitches in ${name}`).toEqual([]);
     expect(receipt.drawn).toBeGreaterThan(0);
   });
