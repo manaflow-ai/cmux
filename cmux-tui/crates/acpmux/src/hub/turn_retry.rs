@@ -245,7 +245,78 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
+/// The longest one turn may spend retrying its model request with no sign of the model between
+/// (`turn_heard` ends the count). Every answered retry (a 429, a 409, a 5xx) restarts the stalled
+/// count (`turn_retrying`), and Claude Code starts its 14 tries over with each new request, so
+/// nothing else bounded a turn behind a route that kept refusing: on Leo's Mac, 2026-12-01, three
+/// turns sat open 17 to 23 h in `turn_retrying` with no terminal event, and 140 of 320 retried
+/// turns failed. The longest retried turn that did complete waited 50 min.
+pub(super) const RETRY_WINDOW_MS: u64 = 90 * 60 * 1000;
+
+/// Per chat, the turn retrying its model request and when its retries began.
+static RETRY_SINCE: std::sync::LazyLock<
+    StdMutex<std::collections::HashMap<String, (String, u64)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether a turn whose retries began at `since` has spent its `window` at `now` (all ms).
+pub(super) fn retry_window_spent(since: u64, now: u64, window: u64) -> bool {
+    now.saturating_sub(since) >= window
+}
+
 impl Hub {
+    /// A turn that retries its model request for [`RETRY_WINDOW_MS`] without the model answering
+    /// once ends failed, naming what the route kept answering (module docs).
+    pub(super) fn end_retry_window(&self, session: &Arc<Session>, retry: &Value) {
+        let Some(turn) = session.turn() else { return };
+        // The model's sign (`turn_heard`) clears the silent mark: the count starts again.
+        let continuing = session
+            .silent_turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            .is_some_and(|id| id == turn.turn_id);
+        let now = crate::store::now_ms();
+        let since = {
+            let mut map = RETRY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+            let entry =
+                map.entry(session.id.clone()).or_insert_with(|| (turn.turn_id.clone(), now));
+            if !continuing || entry.0 != turn.turn_id {
+                *entry = (turn.turn_id.clone(), now);
+            }
+            entry.1
+        };
+        if !retry_window_spent(since, now, RETRY_WINDOW_MS) {
+            return;
+        }
+        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"retryWindow": {
+            "attempt": retry.get("attempt"), "windowMs": RETRY_WINDOW_MS, "spentMs": now - since,
+            "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
+        self.force_retry_end(
+            session,
+            answer,
+            "the agent's model requests kept failing past the retry window",
+        );
+    }
+
+    /// The error a turn ended for a spent retry window fails with (`finish_turn`).
+    pub(super) fn retry_window_error(answer: &Value) -> Option<RpcError> {
+        let ended = answer.pointer("/_meta/acpmux/retryWindow")?;
+        let mins = ended["windowMs"].as_u64().unwrap_or(RETRY_WINDOW_MS) / 60_000;
+        let what = match (ended["errorStatus"].as_u64(), ended["error"].as_str()) {
+            (Some(status), Some(error)) => format!(" (last answer {status} {error})"),
+            (Some(status), None) => format!(" (last answer {status})"),
+            _ => String::new(),
+        };
+        let text = format!(
+            "The model API kept refusing the agent's requests for {mins} min{what} and never              answered, so acpmux ended the turn instead of waiting out the agent's retries. \
+             Retry when the route is back."
+        );
+        Some(
+            RpcError::new(-32000, text)
+                .with_data(json!({"detail": "retry_window", "windowMs": ended["windowMs"]})),
+        )
+    }
+
     /// Claude Code retries a model request the API refused for its sign-in (module docs): at the
     /// [`SIGN_IN_REFUSED_END_ATTEMPT`]th retry, `session`'s turn ends failed with that refusal.
     pub(super) fn end_sign_in_refused(&self, session: &Arc<Session>, retry: &Value) {
