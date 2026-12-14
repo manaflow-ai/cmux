@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49181358862",
+  "recorded_at": "2026-12-14T00:13:02Z",
+  "reason": "cmux-tui 527b634b6201 changes the image's cmux-tui (pinned 353e7f50b1ea)",
+  "dry_run": false,
+  "cmux_tui": "527b634b62015dfb8283d931bae41a27f196ab49",
+  "fixes": [
+    {
+      "sha": "527b634b62015dfb8283d931bae41a27f196ab49",
+      "mergedAt": "2026-12-13T23:31:50Z",
+      "subject": "cmux-tui artifacts: a branch dispatch builds darwin only, under a variant key (RFD 0275) (#79734)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T00:13:02Z",
+    "snapshot_id": "sh-a60fcb9947414486a220d0d67da93bba",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49181358862): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9cae93d75c53610111e091e267102aae1c025cd3",
+    "image": "cloud-native-auto-527b634b-49181358862-1",
+    "revision": "ci-49181358862-1",
+    "at": "2026-12-14T00:13:02Z"
+  },
+  "rolled_back": false
+}
