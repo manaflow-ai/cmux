@@ -42,7 +42,12 @@ extension AgentTabStore {
     func terminalFolder(of key: String, machine: String? = nil, on daemon: DaemonService? = nil) -> String? {
         let scoped = resolvedKey(tabKey(key, machine: machine ?? daemon?.machineID))
         if let daemon, !daemon.isLocal { return daemonForTabScoped(scoped) === daemon && remoteMachineID(of: scoped.key, machine: scoped.machine) == daemon.machineID ? views[scoped]?.model.terminalFolder : nil }
-        let candidate = views[scoped].map(\.model.terminalFolder) ?? NewTerminalFolderPolicy.localPageFolder(newTabPages[scoped]?.page.cwd, agentHomes: Self.agentHomes)
+        let candidate = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: views[scoped]?.model.pickedAgentHome == true,
+            viewFolder: views[scoped]?.model.terminalFolder,
+            pageCwd: newTabPages[scoped]?.page.cwd,
+            agentHomes: Self.agentHomes
+        )
         guard let folder = candidate, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, folderPresence.lastKnownDirectory(folder) else { return nil }
         return folder
     }
