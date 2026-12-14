@@ -382,13 +382,9 @@ pub(crate) async fn extract_client_slice(slice: &ClientSlice) -> Result<PathBuf,
 }
 
 /// Returns the cached copy of `payload`, downloading it first when needed.
-/// Bootstraps in this process share one download; the cache holds only files
-/// that matched the pin.
+/// Bootstraps in this process share cache validation and downloads; the cache
+/// holds only files that matched the pin.
 pub(crate) async fn fetch_published(payload: &PublishedPayload) -> Result<PathBuf, BootstrapError> {
-    if is_cached(payload).await {
-        touch(&payload.cache_path);
-        return Ok(payload.cache_path.clone());
-    }
     let mut receiver = {
         let mut downloads = downloads();
         if let Some(receiver) = downloads.get(&payload.cache_path) {
@@ -398,8 +394,17 @@ pub(crate) async fn fetch_published(payload: &PublishedPayload) -> Result<PathBu
             downloads.insert(payload.cache_path.clone(), receiver.clone());
             let payload = payload.clone();
             tokio::spawn(async move {
-                let _entry = DownloadEntry(payload.cache_path.clone());
-                let _ = sender.send(Some(download(&payload).await));
+                let entry = DownloadEntry(payload.cache_path.clone());
+                let result = if is_cached(&payload).await {
+                    touch(&payload.cache_path);
+                    Ok(payload.cache_path.clone())
+                } else {
+                    download(&payload).await
+                };
+                // A subsequent request must revalidate rather than reuse a
+                // completed result that is still registered in the map.
+                drop(entry);
+                let _ = sender.send(Some(result));
             });
             receiver
         }
@@ -679,5 +684,4 @@ mod tests {
         assert_eq!(fetch_published(&payload).await.unwrap(), cache_path);
         assert_eq!(std::fs::read(&cache_path).unwrap(), bytes);
     }
-
 }
