@@ -95,8 +95,21 @@ function appendMetadata(left: PromptHeads, right: PromptHeads): PromptHeads {
   ats.set(left.ats);
   ats.set(right.ats, left.length);
   const ids = new Array<string>(length).fill("");
-  for (let index = 0; index < left.length; index += 1) ids[index] = promptId(left, index) ?? "";
-  for (let index = 0; index < right.length; index += 1) ids[left.length + index] = promptId(right, index) ?? "";
+  const seen = new Set<string>();
+  for (let index = 0; index < left.length; index += 1) {
+    const id = promptId(left, index);
+    if (id && !seen.has(id)) {
+      ids[index] = id;
+      seen.add(id);
+    }
+  }
+  for (let index = 0; index < right.length; index += 1) {
+    const id = promptId(right, index);
+    if (id && !seen.has(id)) {
+      ids[left.length + index] = id;
+      seen.add(id);
+    }
+  }
   const promptIds = joined(ids);
   const hasIds = ids.some(Boolean);
   const others = left.others || right.others ? new Uint8Array(length) : undefined;
@@ -117,8 +130,9 @@ function appendMetadata(left: PromptHeads, right: PromptHeads): PromptHeads {
 
 function metadataPrefix(heads: PromptHeads, end: number): PromptHeads {
   const prefix = end > 0 ? metadata(spliced(heads, 0, end, new Map(), [])) : PromptHeads.EMPTY;
+  const priorCount = logicalLength(heads) - heads.length;
   const prior = heads.omitted ?? PromptHeads.EMPTY;
-  const unknown = Math.max(0, heads.totalLength === undefined ? 0 : heads.totalLength - heads.length - prior.length);
+  const unknown = Math.max(0, priorCount - prior.length);
   return appendMetadata(appendMetadata(unknownMetadata(unknown), prior), prefix);
 }
 
@@ -126,6 +140,24 @@ function countOthers(heads: PromptHeads): number {
   let count = 0;
   if (heads.others) for (const value of heads.others) count += value;
   return count;
+}
+
+function metadataOthers(heads: PromptHeads): number {
+  return countOthers(heads);
+}
+
+function personMetadata(heads: PromptHeads): PromptHeads {
+  const omittedCount = logicalLength(heads) - heads.length;
+  if (omittedCount <= 0) return PromptHeads.EMPTY;
+  const omitted = heads.omitted ?? PromptHeads.EMPTY;
+  const unknownCount = Math.max(0, omittedCount - omitted.length);
+  const knownOthers = metadataOthers(omitted);
+  const unknownOthers = Math.max(0, Math.min(unknownCount, (heads.omittedOthers ?? knownOthers) - knownOthers));
+  const unknownPeople = unknownCount - unknownOthers;
+  const people: PromptHead[] = [];
+  for (let index = 0; index < omitted.length; index += 1)
+    if (Number.isFinite(omitted.seqs[index]) && !isOthers(omitted, index)) people.push(PromptHeads.head(omitted, index));
+  return appendMetadata(unknownMetadata(unknownPeople), metadata(of(people)));
 }
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
@@ -366,13 +398,20 @@ export const PromptHeads = {
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
   /// shouldnt appear in the scroll rail anymore"). `heads` itself when it holds no one else's.
   persons(heads: PromptHeads): PromptHeads {
-    if (!heads.omittedOthers && !heads.others?.subarray(0, heads.length).includes(1)) return heads;
+    if (!heads.omittedOthers && !heads.others?.subarray(0, heads.length).includes(1) && !heads.omitted) return heads;
     const cached = personsOf.get(heads);
     if (cached) return cached;
     const kept: PromptHead[] = [];
     for (let index = 0; index < heads.length; index += 1)
       if (!isOthers(heads, index)) kept.push(PromptHeads.head(heads, index));
-    const persons = withPrefix(of(kept), logicalLength(heads) - heads.length - (heads.omittedOthers ?? 0));
+    const omitted = personMetadata(heads);
+    const omittedOthers = heads.omittedOthers ?? metadataOthers(heads.omitted ?? PromptHeads.EMPTY);
+    const persons = withPrefix(
+      of(kept),
+      logicalLength(heads) - heads.length - omittedOthers,
+      0,
+      omitted.length ? omitted : undefined,
+    );
     personsOf.set(heads, persons);
     return persons;
   },
@@ -420,7 +459,12 @@ export const PromptHeads = {
     }
     if (bySeq.size === 0 && replies.size === 0 && start === 0) {
       if (end === heads.length) return heads;
-      return withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers);
+      return withPrefix(
+        { ...heads, length: end },
+        logicalLength(heads) - heads.length,
+        heads.omittedOthers,
+        heads.omitted,
+      );
     }
     // Every added prompt newer than the last kept one (a window's shed prompts after the index's): splice the
     // columns, a head object only for each added prompt. 2.2 ms a shed at 10k prompts as heads (RFD 0199 §1).
@@ -429,7 +473,12 @@ export const PromptHeads = {
     // prefix is outside the result.  Starting at zero keeps that prefix in the logical range.
     const omitted = start === 0 ? logicalLength(heads) - heads.length : 0;
     if (end === start || added.length === 0 || added[0]!.seq > heads.seqs[end - 1]!)
-      return withPrefix(spliced(heads, start, end, replies, added), omitted, heads.omittedOthers);
+      return withPrefix(
+        spliced(heads, start, end, replies, added),
+        omitted,
+        heads.omittedOthers,
+        start === 0 ? heads.omitted : undefined,
+      );
     const list: PromptHead[] = [];
     promptHeadsStats.mergedHeads += end - start;
     for (let index = start; index < end; index += 1) {
@@ -439,7 +488,7 @@ export const PromptHeads = {
     }
     list.push(...bySeq.values());
     list.sort((a, b) => a.seq - b.seq);
-    return withPrefix(of(list), omitted, heads.omittedOthers);
+    return withPrefix(of(list), omitted, heads.omittedOthers, start === 0 ? heads.omitted : undefined);
   },
   /// Each prompt as one head, oldest first (a `merged` of two indexes).
   *heads(heads: PromptHeads): Generator<PromptHead> {
@@ -452,7 +501,12 @@ export const PromptHeads = {
     const end = countBefore(heads, seq);
     return end === heads.length
       ? heads
-      : withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers);
+      : withPrefix(
+          { ...heads, length: end },
+          logicalLength(heads) - heads.length,
+          heads.omittedOthers,
+          heads.omitted,
+        );
   },
   /// Retain the newest `max` heads while preserving the logical count for a count-only rail prefix.
   tail(heads: PromptHeads, max: number): PromptHeads {
@@ -460,10 +514,12 @@ export const PromptHeads = {
     const start = Math.max(0, heads.length - max);
     let omittedOthers = heads.omittedOthers ?? 0;
     if (heads.others) for (let index = 0; index < start; index += 1) omittedOthers += heads.others[index]!;
+    const omitted = metadataPrefix(heads, start);
     return withPrefix(
       spliced(heads, start, heads.length, new Map(), []),
       logicalLength(heads) - heads.length + start,
       omittedOthers,
+      omitted,
     );
   },
   /// Where the prompt at `seq` is, or -1.

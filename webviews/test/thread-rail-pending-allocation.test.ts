@@ -122,3 +122,21 @@ test("count-only prefixes keep retained earlier and later heads at stable rail i
   expect(rows.keyIndex("bounded-rail#user-20")).toBe(9);
   expect(rows.keyIndex("bounded-rail#user-21")).toBe(10);
 });
+
+test("bounded later prefixes keep compact identity keys after held rows", () => {
+  const later = PromptHeads.tail(
+    PromptHeads.of(
+      Array.from({ length: 6 }, (_, index) => ({
+        seq: index + 20,
+        at: index,
+        text: `Newer ${index}`,
+        promptId: `new-${index}`,
+      })),
+    ),
+    2,
+  );
+  const read = minimapTurns(held(1), "later-keys");
+  const rows = turnRows(read.turns, read.pendingCount!, "later-keys", PromptHeads.EMPTY, later);
+  expect(rows.at(rows.heldStart + read.turns.length)!.key).toBe("later-keys#prompt-new-0");
+  expect(rows.keyIndex("later-keys#prompt-new-0")).toBe(rows.heldStart + read.turns.length);
+});

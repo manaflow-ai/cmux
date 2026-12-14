@@ -80,6 +80,33 @@ test("rail key lookup finds an indexed prompt by its promptId key", () => {
   expect(rows.keyIndex("chat#prompt-missing")).toBeUndefined();
 });
 
+test("bounded older prompts retain compact identity keys without text or replies", () => {
+  const bounded = PromptHeads.tail(PromptHeads.of(heads(8)), 3);
+  const rows = turnRows([], 0, "chat", bounded);
+  const older = rows.at(0)!;
+  expect(older.key).toBe("chat#prompt-p-0");
+  expect(older.prompt).toBe("");
+  expect(older.reply).toEqual([]);
+  expect(rows.keyIndex(older.key)).toBe(0);
+  expect(rows.at(4)!.key).toBe("chat#prompt-p-4");
+  expect(PromptHeads.text(bounded.omitted!, 0)).toBe("");
+  expect(PromptHeads.reply(bounded.omitted!, 0)).toBe("");
+});
+
+test("person-only bounded rails retain keys for known people in the omitted prefix", () => {
+  const all = heads(8, false);
+  all[0]!.others = true;
+  all[3]!.others = true;
+  all[5]!.others = true;
+  const bounded = PromptHeads.persons(PromptHeads.tail(PromptHeads.of(all), 2));
+  const rows = turnRows([], 0, "chat", bounded);
+  expect(rows.length).toBe(5);
+  expect(rows.at(0)!.key).toBe("chat#prompt-p-1");
+  expect(rows.at(1)!.key).toBe("chat#prompt-p-2");
+  expect(rows.at(2)!.key).toBe("chat#prompt-p-4");
+  expect(rows.keyIndex("chat#prompt-p-4")).toBe(2);
+});
+
 // RFD 0199 §1: a shed appends to the index without rebuilding it. Heads built a merge stay the shed's 30 at 1k and 10k.
 test("an append merge builds a head only for each shed prompt, at 1k and 10k", () => {
   for (const count of [1_000, 10_000]) {
