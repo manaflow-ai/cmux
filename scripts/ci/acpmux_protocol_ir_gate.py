@@ -25,6 +25,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# Python -I does not put repository helpers on sys.path.
+sys.path.insert(0, str(ROOT / "scripts" / "cmux-next"))
+import git_batch
+
 SPEC = "cmux-tui/crates/acpmux/spec/"
 PROTOCOL_DIR = "cmux-tui/crates/acpmux/src/protocol/"
 # Crates whose types reach the IR: acpmux and its own acpmux-* crates, and cmux-wallpaper (feature "schema").
@@ -37,9 +41,16 @@ ALWAYS = (
 )
 
 
-def git_show(rev: str, path: str) -> str:
-    proc = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{path}"], capture_output=True, text=True)
-    return proc.stdout if proc.returncode == 0 else ""
+def changed_ir_inputs(paths: list[str], base: str) -> list[str]:
+    """Read candidate schemas at both revisions in a batch, including deleted schemas."""
+    candidates = [path for path in paths if SCHEMA_CRATES.match(path)
+                  and path not in ALWAYS and not path.startswith(PROTOCOL_DIR)]
+    blobs = git_batch.cat_file(ROOT, [f"{rev}:{path}" for rev in ("HEAD", base) for path in candidates])
+
+    def read(rev: str, path: str) -> str:
+        return (blobs[f"{rev}:{path}"] or b"").decode("utf-8", errors="replace")
+
+    return ir_inputs(paths, lambda path: read("HEAD", path), lambda path: read(base, path))
 
 
 def ir_inputs(paths: list[str], read_head, read_base) -> list[str]:
@@ -66,7 +77,7 @@ def main(argv: list[str]) -> int:
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--no-renames", "--name-only", args.base, "HEAD"],
                              capture_output=True, text=True, check=True).stdout
         paths = [line for line in out.splitlines() if line]
-    hits = ir_inputs(paths, lambda p: git_show("HEAD", p), lambda p: git_show(args.base, p))
+    hits = changed_ir_inputs(paths, args.base)
     if not hits:
         print("acpmux protocol IR: no IR input changed (no schema type, protocol module or spec file); nothing to build")
         return 1 if args.list else 0
