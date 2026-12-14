@@ -2,6 +2,7 @@
 // Boots a single real gallery entry inside cmux's sandboxed RenderCard (`cmux-agent://render/frame`)
 // with real WebTheme.bootstrapScript, real Ghostty dark/light themes, real scrollers.ts, live
 // variant switching, live dark/light toggling, and a compact preview bar.
+import { type ReactNode, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import themes from "virtual:cmux-gallery/themes";
 import webThemeBootstrap from "virtual:cmux-gallery/web-theme";
@@ -171,6 +172,21 @@ function applyThemeForScheme(scheme: Scheme, darkTheme: GhosttyTheme, lightTheme
   return context;
 }
 
+function markVariantReady(entry: string, variant: string): void {
+  const dataset = document.documentElement.dataset;
+  dataset.galleryEntry = entry;
+  dataset.galleryVariant = variant;
+  dataset.galleryCardReady = "1";
+}
+
+/** Publish the selected variant only after its React tree has committed. */
+function VariantCommit({ entry, variant, children }: { entry: string; variant: string; children: ReactNode }) {
+  useLayoutEffect(() => {
+    markVariantReady(entry, variant);
+  }, [entry, variant]);
+  return children;
+}
+
 /** Boots a single gallery entry into `#cmux-card-app` with optional interactive preview bar. */
 export async function bootGalleryCard(
   entry: GalleryEntry,
@@ -191,11 +207,13 @@ export async function bootGalleryCard(
     const darkTheme = findTheme(config.darkThemeName, DEFAULT_DARK_THEME);
     const lightTheme = findTheme(config.lightThemeName, DEFAULT_LIGHT_THEME);
     const variantNames = Object.keys(entry.variants);
-    let currentVariant =
-      config.initialVariant && Object.hasOwn(entry.variants, config.initialVariant)
-        ? config.initialVariant
-        : (variantNames[0] ?? "");
-    if (!currentVariant) throw new Error(`Gallery entry ${entry.id} defines no variants.`);
+    if (variantNames.length === 0) throw new Error(`Gallery entry ${entry.id} defines no variants.`);
+    if (config.initialVariant !== undefined && !Object.hasOwn(entry.variants, config.initialVariant)) {
+      throw new Error(
+        `Gallery entry ${entry.id} has no variant ${JSON.stringify(config.initialVariant)}. Choose: ${variantNames.join(", ")}.`,
+      );
+    }
+    let currentVariant = config.initialVariant ?? variantNames[0]!;
 
     let currentScheme: Scheme = detectInitialScheme(config.initialScheme);
     let schemeOverriddenByUser = config.initialScheme !== "auto";
@@ -301,9 +319,11 @@ export async function bootGalleryCard(
           merged.theme = currentScheme;
         }
         reactRoot.render(
-          <UiProvider container={stageRoot} dir={languageDirection(ctx.env.locale)}>
-            <Component {...merged} />
-          </UiProvider>,
+          <VariantCommit entry={entry.id} variant={currentVariant}>
+            <UiProvider container={stageRoot} dir={languageDirection(ctx.env.locale)}>
+              <Component key={currentVariant} {...merged} />
+            </UiProvider>
+          </VariantCommit>,
         );
       };
 
@@ -334,6 +354,7 @@ export async function bootGalleryCard(
       const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog);
       await mountHost(entry.variants[currentVariant], ctx);
       applyCardMediaScheme(currentScheme);
+      markVariantReady(entry.id, currentVariant);
       themeBtn.addEventListener("click", () => {
         currentScheme = currentScheme === "dark" ? "light" : "dark";
         schemeOverriddenByUser = true;
@@ -343,10 +364,6 @@ export async function bootGalleryCard(
     } else {
       throw new Error(`No gallery card host wired for ${entry.id} (host: ${entry.host}).`);
     }
-
-    document.documentElement.dataset.galleryCardReady = "1";
-    document.documentElement.dataset.galleryEntry = entry.id;
-    document.documentElement.dataset.galleryVariant = currentVariant;
   } catch (error) {
     document.documentElement.dataset.galleryCardReady = "error";
     const pre = document.createElement("pre");
