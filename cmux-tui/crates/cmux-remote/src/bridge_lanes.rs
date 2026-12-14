@@ -171,7 +171,12 @@ async fn send_lane(
         match queued {
             Queued::Packets(packets, held) => {
                 for packet in packets {
-                    send_logging_slow(remote, lane, packet).await?;
+                    // What waits behind the send, read only when it is slow.
+                    let backlog = || Backlog {
+                        lines: queue.len(),
+                        bytes: BYTES_PER_LANE.saturating_sub(held.semaphore().available_permits()),
+                    };
+                    send_logging_slow(remote, lane, packet, backlog).await?;
                 }
                 drop(held);
             }
@@ -183,10 +188,18 @@ async fn send_lane(
     Ok(())
 }
 
+/// What a lane holds behind its current send: the queued entries (lines, input packets and
+/// flushes) and the encoded bytes of the lines not sent yet, the current one with them.
+struct Backlog {
+    lines: usize,
+    bytes: usize,
+}
+
 async fn send_logging_slow(
     remote: &ServiceStream,
     lane: Lane,
     packet: Bytes,
+    backlog: impl Fn() -> Backlog,
 ) -> Result<(), BridgeError> {
     let bytes = packet.len();
     let started = tokio::time::Instant::now();
@@ -195,13 +208,24 @@ async fn send_logging_slow(
     let result = match tokio::time::timeout(SLOW_SEND, &mut send).await {
         Ok(result) => result,
         Err(_) => {
-            tracing::warn!(?lane, bytes, "a mux lane send has waited {} ms", SLOW_SEND.as_millis());
+            let queued = backlog();
+            tracing::warn!(
+                ?lane,
+                bytes,
+                queued_lines = queued.lines,
+                queued_bytes = queued.bytes,
+                "a mux lane send has waited {} ms",
+                SLOW_SEND.as_millis()
+            );
             let result = send.await;
+            let queued = backlog();
             tracing::warn!(
                 ?lane,
                 bytes,
                 waited_ms = started.elapsed().as_millis(),
                 ok = result.is_ok(),
+                queued_lines = queued.lines,
+                queued_bytes = queued.bytes,
                 "a slow mux lane send ended"
             );
             result
