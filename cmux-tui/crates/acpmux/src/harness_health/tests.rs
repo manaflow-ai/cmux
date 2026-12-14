@@ -670,3 +670,34 @@ fn live_models_cache_version_and_version_change_detection() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A fresh OpenClaw install answers every ACP start with `ACP bridge failed: connect ECONNREFUSED
+/// 127.0.0.1:18789`: its ACP command only bridges to a local Gateway, and nothing starts one until
+/// `openclaw onboard` runs (install sweep, 2026-12-13). That refusal is setup the person still owes,
+/// not a broken install or a network drop: the row reads signed out and offers its onboarding.
+#[test]
+fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
+    let subject = |family: &str, error: &str| Subject {
+        copilot_cli: false,
+        codex_cli: false,
+        id: family.into(),
+        program: format!("/nonexistent/{family}"),
+        family: family.into(),
+        check: vec![],
+        env: BTreeMap::new(),
+        login: None,
+        unresolved: vec![],
+        probe_error: Some(error.into()),
+    };
+    let home = std::path::Path::new("/nonexistent-home");
+    let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
+    let row = super::local(subject("openclaw", refused), home);
+    assert_eq!(row.auth, Auth::SignedOut);
+    assert_eq!(row.login.as_deref(), Some("openclaw onboard"));
+    assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
+    // Another harness's refused connection is still a network failure, never a sign-in.
+    assert_ne!(super::local(subject("opencode", refused), home).auth, Auth::SignedOut);
+    // Nor is OpenClaw's own model provider refusing a turn: only the bridge to its Gateway is setup.
+    let provider = "API Error: Connection refused (ECONNREFUSED)";
+    assert_ne!(super::local(subject("openclaw", provider), home).auth, Auth::SignedOut);
+}

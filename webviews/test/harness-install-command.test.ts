@@ -80,10 +80,11 @@ test("without npm, Install runs each vendor's own installer", () => {
     code: 0,
     log: ["curl -fsSL https://opencode.ai/install", "bash <echo installer>"],
   });
-  expect(run(INSTALL_COMMANDS.gemini!, false)).toEqual({
-    code: 0,
-    log: ["brew install gemini-cli"],
-  });
+  // Gemini has no installer of its own: Node from nodejs.org, then npm, never Homebrew.
+  const gemini = run(INSTALL_COMMANDS.gemini!, false);
+  expect(gemini.code).toBe(0);
+  expect(gemini.log.filter((line) => line.startsWith("brew "))).toEqual([]);
+  expect(gemini.log.at(-1)).toBe("npm install -g @google/gemini-cli");
   expect(INSTALL_COMMANDS.muse).toContain("dev.meta.ai/install.sh");
 });
 
@@ -136,10 +137,11 @@ test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capabl
       code: 0,
       log: [`npm install -g --engine-strict ${packages}`],
     });
-    expect(run(INSTALL_COMMANDS[id]!, false)).toEqual({
-      code: 0,
-      log: ["brew install node", `npm install -g --engine-strict ${packages}`],
-    });
+    // No npm: Node comes from nodejs.org (no Homebrew), then npm installs as above.
+    const result = run(INSTALL_COMMANDS[id]!, false);
+    expect(result.code).toBe(0);
+    expect(result.log.filter((line) => line.startsWith("brew "))).toEqual([]);
+    expect(result.log.at(-1)).toBe(`npm install -g --engine-strict ${packages}`);
   }
 });
 
@@ -170,4 +172,27 @@ test("Pi installs the maintained CLI together with its ACP adapter", () => {
     code: 0,
     log: ["npm install -g --engine-strict @earendil-works/pi-coding-agent pi-acp"],
   });
+});
+
+// Install sweep 2026-12-13: on a Mac with neither npm nor Homebrew, `brew install node` and
+// `brew install gemini-cli` fail, and OpenClaw's own installer wants Homebrew (an admin prompt
+// Install cannot show). Each npm-installed harness gets Node from nodejs.org instead: the current
+// LTS for this Mac's architecture, its archive checked against SHASUMS256.txt, unpacked into
+// ~/.local/share/cmux-node, then npm.
+for (const id of ["gemini", "openclaw", "pi", "deepseek", "github-copilot-cli"]) {
+  test(`${id} without npm or Homebrew installs Node from nodejs.org, checked, then uses npm`, () => {
+    const command = INSTALL_COMMANDS[id]!;
+    expect(command).not.toContain("brew install");
+    expect(command).toContain("https://nodejs.org/dist/index.tab");
+    expect(command).toContain("SHASUMS256.txt");
+    expect(command).toContain(".local/share/cmux-node");
+    expect(command).toContain("shasum -a 256");
+  });
+}
+
+// Hermes' full install took 570 s in the sweep: a Python runtime, ffmpeg, Node, Chromium (191 MB)
+// and cua-driver (66 MB). The browser and computer-use parts are optional (`hermes pm install`
+// adds them later), so Install skips them.
+test("Hermes installs without its optional browser and computer-use downloads", () => {
+  expect(INSTALL_COMMANDS.hermes).toContain("--non-interactive --skip-browser --skip-computer-use");
 });
