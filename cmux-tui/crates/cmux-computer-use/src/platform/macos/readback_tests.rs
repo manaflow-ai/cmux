@@ -34,10 +34,44 @@ fn a_failed_read_makes_the_baseline_unknown() {
 /// (states no change) never makes the whole hold, even when it holds.
 #[test]
 fn an_unchanged_sub_check_never_makes_any_hold() {
-    assert_eq!(any_holds(&[(false, Some(true))]), None, "already held");
-    assert_eq!(any_holds(&[(false, Some(true)), (true, Some(true))]), Some(true));
-    assert_eq!(any_holds(&[(true, None), (true, Some(false))]), None);
-    assert_eq!(any_holds(&[]), None);
+    let decide = |subs: &[(bool, Option<bool>)]| any_holds(subs, |s| s.0, |s| s.1);
+    assert_eq!(decide(&[(false, Some(true))]), None, "already held");
+    assert_eq!(decide(&[(false, Some(true)), (true, Some(true))]), Some(true));
+    assert_eq!(decide(&[(true, None), (true, Some(false))]), None);
+    assert_eq!(decide(&[]), None);
+}
+
+/// Already-matching alternatives cannot contribute evidence, and a later
+/// alternative cannot change a positive existential verdict.
+#[test]
+fn compound_readback_only_probes_relevant_alternatives_until_success() {
+    for (values, expected, expected_reads) in [
+        (
+            vec![(false, Some(true)), (true, None), (true, Some(true)), (true, Some(false))],
+            Some(true),
+            vec![1, 2],
+        ),
+        (
+            vec![(true, Some(false)), (false, Some(true)), (true, None)],
+            None,
+            vec![0, 2],
+        ),
+        (vec![(false, Some(true))], None, vec![]),
+        (vec![(true, Some(true)), (true, None)], Some(true), vec![0]),
+    ] {
+        let subs: Vec<_> = values.into_iter().enumerate().collect();
+        let reads = std::cell::RefCell::new(Vec::new());
+        let result = any_holds(
+            &subs,
+            |(_, (changed, _))| *changed,
+            |(index, (_, result))| {
+                reads.borrow_mut().push(*index);
+                *result
+            },
+        );
+        assert_eq!(result, expected);
+        assert_eq!(reads.into_inner(), expected_reads);
+    }
 }
 
 #[test]
