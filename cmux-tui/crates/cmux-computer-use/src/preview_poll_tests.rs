@@ -309,3 +309,65 @@ fn preview_poller_exits_when_its_owner_is_dropped() {
         thread.join().expect("preview poller panicked");
     }
 }
+
+#[test]
+fn delayed_stream_requests_cannot_replace_newer_windows_or_restart_stopped_preview() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let poll = PollingPreview::new();
+        // Exercise the real request admission path without starting a thread.
+        poll.shared.started.store(true, Ordering::SeqCst);
+        let previous: Vec<String> = (0..count).map(|i| format!("previous-{i}")).collect();
+        let current: Vec<String> = (0..count).map(|i| format!("current-{i}")).collect();
+
+        poll.stream(&current, 1600, 4, 3);
+        poll.stream(&previous, 960, 2, 2);
+        poll.stream(&[], 640, 1, 1);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 3);
+            assert_eq!(wanted.windows, current);
+            assert_eq!((wanted.long_side, wanted.fps), (1600, 4));
+        }
+
+        poll.stream(&[], 1600, 4, 4);
+        poll.stream(&current, 960, 2, 3);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 4);
+            assert!(wanted.windows.is_empty());
+        }
+
+        // A genuinely newer request can still resume preview.
+        poll.stream(&previous, 960, 2, 5);
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 5);
+        assert_eq!(wanted.windows, previous);
+        assert_eq!((wanted.long_side, wanted.fps), (960, 2));
+    }
+}
+
+#[test]
+fn preview_stream_request_order_survives_generation_wrap() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    let poll = PollingPreview::new();
+    poll.shared.started.store(true, Ordering::SeqCst);
+    poll.shared.wanted.lock().unwrap().generation = u64::MAX - 1;
+    let windows = vec!["fixture".to_string()];
+    poll.stream(&windows, 1600, 4, u64::MAX);
+    poll.stream(&[], 1600, 4, 0);
+    poll.stream(&windows, 960, 2, u64::MAX);
+    {
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 0);
+        assert!(wanted.windows.is_empty());
+    }
+    poll.stream(&windows, 960, 2, 1);
+    let wanted = poll.shared.wanted.lock().unwrap();
+    assert_eq!(wanted.generation, 1);
+    assert_eq!(wanted.windows, windows);
+}

@@ -847,6 +847,48 @@ test("by default the Reasoning column is as wide as its widest row, Extra High w
   expect(fit).toBeGreaterThan("Fast".length * CHAR + gap + 28 + padding);
 });
 
+test("an open menu keeps its size when names and levels change under it, and measures them at the next opening (cmux#83634)", async () => {
+  // A catalog landing, a pick the session answers with other levels, or a provider list arriving while the
+  // menu is open re-measured it and the open menu changed size under the pointer.
+  fakeLayout = installFakeLayout;
+  const calls = await openMenu();
+  const sizes = () => ({
+    width: popup().style.width,
+    tuneFit: popup().querySelector<HTMLElement>(".acpmux-cols-body")!.dataset.tuneFit,
+    fitHeight: popup().querySelector<HTMLElement>(".acpmux-cols-frame")!.dataset.fitHeight,
+  });
+  const opened = sizes();
+  expect(opened.width).toContain("em");
+  expect(Number(opened.tuneFit)).toBeGreaterThan(0);
+  const longName = "A Much Longer Model Name Than Any Other Model";
+  const routed = model("claude", "Routed", {
+    efforts: ["low", "high"],
+    offers: ["Anthropic", "A Provider With A Very Long Name"].map((provider) => ({
+      ...model("claude", `Routed-${provider}`),
+      provider,
+    })),
+  });
+  const grown = [{ ...claude, models: [...claude.models, routed, model("claude", longName)] }, codex, gemini];
+  await act(async () => {
+    root!.render(<Harness calls={calls} list={grown} startEffort="medium" />);
+  });
+  await settle();
+  await press("ArrowDown");
+  await press("ArrowDown");
+  expect(calls.open).toBe(true);
+  expect(sizes()).toEqual(opened);
+  // The next opening measures the longer name and the provider.
+  await press("Escape");
+  expect(calls.open).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+  await settle();
+  const reopened = sizes();
+  expect(Number.parseFloat(reopened.width.replace(/^min\(/, ""))).toBeGreaterThan(
+    Number.parseFloat(opened.width.replace(/^min\(/, "")),
+  );
+  expect(Number(reopened.tuneFit)).toBeGreaterThan(Number(opened.tuneFit));
+});
+
 test("arrows move the highlight without landing; Return lands it and closes", async () => {
   const calls = await openMenu();
   await press("ArrowDown");
