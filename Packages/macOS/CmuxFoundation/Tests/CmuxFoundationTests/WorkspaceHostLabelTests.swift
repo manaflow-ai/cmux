@@ -138,9 +138,13 @@ struct WorkspaceHostLabelTests {
         #expect(host.windowTitle(appendingTo: "2001:db8::1:build") == "2001:db8::1:build")
         #expect(host.windowTitle(appendingTo: "deadbeef:2001:db8::1") == "deadbeef:2001:db8::1")
         #expect(host.windowTitle(appendingTo: "2001:db8::1:abcd") == "2001:db8::1:abcd · 2001:db8::1")
+        #expect(host.windowTitle(appendingTo: "Connected to 2001:db8::1:2.") == "Connected to 2001:db8::1:2. · 2001:db8::1")
+        #expect(host.windowTitle(appendingTo: "2001:db8::1:build.") == "2001:db8::1:build.")
 
         let mapped = try #require(WorkspaceHostLabel.ssh(destination: "::ffff"))
         #expect(mapped.windowTitle(appendingTo: "::ffff:192.0.2.1") == "::ffff:192.0.2.1 · ::ffff")
+        #expect(mapped.windowTitle(appendingTo: "::ffff:192.0.2.1.") == "::ffff:192.0.2.1. · ::ffff")
+        #expect(mapped.windowTitle(appendingTo: "::ffff:255.255.255.255.example") == "::ffff:255.255.255.255.example")
 
         let linkLocal = try #require(WorkspaceHostLabel.ssh(destination: "fe80::1"))
         #expect(linkLocal.windowTitle(appendingTo: "build fe80::1%en0") == "build fe80::1%en0 · fe80::1")
