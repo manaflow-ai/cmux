@@ -241,6 +241,14 @@ Main’s rolling rule defaults to one slot. Enable `NIGHTLY_NEXT_SLOTS=2` only a
 
 The pick accepts a census up to 50 min old (CENSUS_MAX_AGE_SECONDS), not the pool's 5 min: vars are read when the run starts and the pick runs after resolve (~13 min), so on 2026-11-22 runs 44990363506, 44992267457 and 44993740115 read censuses 30, 36 and 23 min old, every pick fell back to the label alone in nightly-next-one-push-cmux15, and the second build waited for the first (run 44992267457 waited 6 min at the slot, left it, and its retry fed 8ff8e496 56 min after landing). Who holds each host still comes from the live jobs listing.
 
+
+A fresh manual NEXT publish uses the same source reservation as pushes and loop retries.
+It reserves the resolved SHA after packaging the unsigned app, then holds it through
+split signing and publication. A failed-job rerun reacquires for its current attempt
+and checks the required public appcasts before signing. The `force` dispatch input
+allows rebuilding a source the appcasts already carry. The `ManualSourceAdmission`
+tests in `tests/test_nightly_trusted_routing.py` exercise the route and the rerun.
+
 ## note-34
 
 Above `run-name: >-` in `.github/workflows/nightly.yml`.
@@ -452,7 +460,10 @@ Macs sign (cmux15, ultra1), so that tail spaces the train. When nightly-next has
 commit, a newer push is waiting and replaces this item within one build, so after the feed is written
 `newer-push-waiting.sh` sets NEWER_PUSH_WAITING and both skip: the live item stays full-only until the next one,
 and the Mac goes to the next build 6-7 min sooner. The dSYMs, variant artifacts and cleanup still run (later jobs
-and the next build's warm workspace need them). A ref read that fails keeps the tail.
+and the next build's warm workspace need them). The live ref check follows the required uploads so it sees a
+push that arrived while they were running. Git protocol v2 limits the advertisement to branches. A ref read that
+fails keeps the tail. The order and Git query are covered by
+`test_a_newer_push_takes_the_mac_after_the_feed` and `test_newer_push_waiting_reads_the_moved_ref`.
 
 ## note-52
 

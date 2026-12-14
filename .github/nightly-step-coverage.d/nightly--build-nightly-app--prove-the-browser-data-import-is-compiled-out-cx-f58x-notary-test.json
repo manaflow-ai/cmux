@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Prove the browser-data import is compiled out (cx-f58x notary test)",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly API tag finalization"
+}

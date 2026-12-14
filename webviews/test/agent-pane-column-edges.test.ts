@@ -26,7 +26,6 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
       edge: ".acpmux-composer-box",
       blocks: {
         permission: ".acpmux-asks-stack > *",
-        queue: ".acpmux-composer-queue",
       },
     },
     // The transcript's rows start where the composer's + glyph does, one column inside the card as
@@ -42,11 +41,10 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
     },
     {
       entry: "agent-pane.bottom-stack",
-      variant: "trust-permission-queue",
+      variant: "trust-declined-queue",
       edge: ".acpmux-composer-box",
       blocks: {
         "trust ask": ".acpmux-trust-ask",
-        queue: ".acpmux-composer-queue",
       },
     },
     {
@@ -161,97 +159,36 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
     expect({ missing, offenders }).toEqual({ missing: [], offenders: [] });
   });
 
-  /** Runs in the page: how the block right on the card (the strip, or the queue once a chat's first
-   *  send hid the strip, #20869) meets it, and the queue the block under it. */
-  function joins({ edge }: { edge: string }) {
-    const strip = document.querySelector(".acpmux-composer-strip");
-    const queue = document.querySelector(".acpmux-composer-queue");
-    const head = strip ?? queue;
-    const card = document.querySelector(edge);
-    if (!head || !card) return null;
-    const h = head.getBoundingClientRect();
-    const c = card.getBoundingClientRect();
-    const radius = (el: Element, corner: string) => parseFloat(getComputedStyle(el).getPropertyValue(corner)) || 0;
-    const rows = queue ? [...queue.querySelectorAll(".acpmux-queued")] : [];
-    const last = rows.at(-1)?.getBoundingClientRect();
-    const listBottom = queue?.getBoundingClientRect().bottom ?? 0;
-    const scrolls = queue ? queue.scrollHeight - queue.clientHeight > 1 : false;
-    const cap = queue ? parseFloat(getComputedStyle(queue).getPropertyValue("--acpmux-queue-max")) || 132 : 0;
-    const shownLast = rows
-      .map((row) => row.getBoundingClientRect().bottom)
-      .filter((bottom) => bottom <= listBottom + 0.5)
-      .at(-1);
-    return {
-      head: strip ? "strip" : "queue",
-      // The block stands right on the card, side by side to the half pixel.
-      left: c.left - h.left,
-      right: c.right - h.right,
-      gap: c.top - h.bottom,
-      // Where they meet nothing rounds: a rounded corner pulls the side rim in and breaks it.
-      headBottom: radius(head, "border-bottom-left-radius") + radius(head, "border-bottom-right-radius"),
-      cardTop: radius(card, "border-top-left-radius") + radius(card, "border-top-right-radius"),
-      // One rim goes round the strip and the card: the card's rim layer reaches up to the strip's
-      // top, and the strip draws none of its own. Two rims broke at the join at 1x and took two
-      // tones on focus. With no strip the layer stays on the card.
-      rimTop: strip ? c.top + (parseFloat(getComputedStyle(card, "::before").top) || 0) - h.top : 0,
-      stripRim: strip ? getComputedStyle(strip).boxShadow : "none",
-      // Every queued prompt's text starts at one edge, right after the narrow mark column (12px in,
-      // a 14px mark, an 8px gap): a "Steering" label in that column pushed every row's text right.
-      textStarts: queue
-        ? [...queue.querySelectorAll(".acpmux-queued-text")].map((el) =>
-            Math.round(el.getBoundingClientRect().left - queue.getBoundingClientRect().left),
-          )
-        : [],
-      // The queue's last row keeps room above what is under it: its descenders never touch it. A
-      // queue past its cap scrolls and rests on a whole row (ComposerQueue fitList): the rows under
-      // it are out of sight, so its last shown row ends at the list's edge. A font that wraps a
-      // prompt to two lines (CI's, at 420px) takes the steering frame past its cap.
-      // Past the cap only: a list that scrolls with its rows under `--acpmux-queue-max` sized short.
-      scrolls,
-      overCap: queue ? queue.scrollHeight > cap + 1 : false,
-      queueRoom: queue && last ? Math.round(listBottom - (scrolls ? (shownLast ?? last.bottom) : last.bottom)) : null,
-    };
-  }
-
-  test("the strip or queue and the card meet square in one rim, and the queue keeps room above", async () => {
+  test("pending prompts share the transcript and line up at both pane widths", async () => {
     const port = (vite!.httpServer!.address() as { port: number }).port;
-    const JOINS = [
-      { entry: "agent-pane.composer", variant: "queued-paused", edge: ".acpmux-composer-box" },
-      { entry: "agent-pane.composer", variant: "queued-steering", edge: ".acpmux-composer-box" },
-      // A new chat's strip, the chat's as the New Tab's, is text a few px over its card, the card's
-      // rim whole (#21133; composer-top-strip-variants.test.ts pins it), so it has no join here.
-    ];
-    const offenders: string[] = [];
     for (const width of WIDTHS) {
-      for (const frame of JOINS) {
+      for (const variant of ["queued-paused", "queued-steering"]) {
         const page = await browser!.newPage({ viewport: { width, height: 760 } });
-        await page.goto(`http://127.0.0.1:${port}${galleryFrame(frame.entry, { variant: frame.variant })}`);
-        await page.locator(frame.edge).first().waitFor({ timeout: 90_000 });
-        await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
-          timeout: 30_000,
-        });
-        const join = await page.evaluate(joins, frame);
-        await page.close();
-        const label = `${frame.entry}:${frame.variant} @${width}`;
-        if (!join) {
-          offenders.push(`${label} no strip or card`);
-          continue;
+        try {
+          await page.goto(`http://127.0.0.1:${port}${galleryFrame("agent-pane.composer", { variant })}`);
+          const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
+          await list.waitFor({ timeout: 90_000 });
+          await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
+            timeout: 30_000,
+          });
+          const { textStarts, cardRows, scrolls } = await list.evaluate((queue) => {
+            const left = queue.getBoundingClientRect().left;
+            return {
+              textStarts: [...queue.querySelectorAll(".acpmux-queued-text")].map((text) =>
+                Math.round(text.getBoundingClientRect().left - left),
+              ),
+              cardRows: document.querySelectorAll(".acpmux-composer .acpmux-queued").length,
+              scrolls: queue.scrollHeight > queue.clientHeight + 1,
+            };
+          });
+          const label = `${variant} @${width}`;
+          expect(textStarts.length, label).toBeGreaterThan(1);
+          expect(textStarts, label).toEqual(textStarts.map(() => 0));
+          expect({ cardRows, scrolls }, label).toEqual({ cardRows: 0, scrolls: false });
+        } finally {
+          await page.close();
         }
-        if (Math.abs(join.left) > 0.5 || Math.abs(join.right) > 0.5)
-          offenders.push(`${label} ${join.head} sides ${join.left}/${join.right}px off the card's`);
-        if (Math.abs(join.gap) > 0.5) offenders.push(`${label} ${join.head} ${join.gap}px from the card`);
-        if (join.headBottom || join.cardTop)
-          offenders.push(`${label} rounded join (${join.head} bottom ${join.headBottom}, card top ${join.cardTop})`);
-        if (Math.abs(join.rimTop) > 0.5)
-          offenders.push(`${label} card rim starts ${join.rimTop}px below the strip's top`);
-        if (join.stripRim !== "none") offenders.push(`${label} strip draws its own rim (${join.stripRim})`);
-        if (join.textStarts.some((x) => x > 36 || x !== join.textStarts[0]))
-          offenders.push(`${label} queued text starts at ${join.textStarts.join("/")}px`);
-        if (join.queueRoom !== null && (join.scrolls ? Math.abs(join.queueRoom) > 1 : join.queueRoom < 4))
-          offenders.push(`${label} queue room ${join.queueRoom}px${join.scrolls ? " (scrolls)" : ""}`);
-        if (join.scrolls && !join.overCap) offenders.push(`${label} queue scrolls under its cap`);
       }
     }
-    expect(offenders).toEqual([]);
   });
 });

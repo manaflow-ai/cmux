@@ -217,6 +217,23 @@ fn recomputes(window: &str) -> usize {
     super::chat_windows::RECOMPUTES.lock().unwrap().get(window).copied().unwrap_or(0)
 }
 
+/// Waits until `window` heard each session's records, at least the count given, and its task then
+/// waits with no wake pending: every recompute those records asked for has ended.
+async fn idle_after(window: &str, records: &[(&Arc<Session>, usize)]) {
+    let heard = |session: &Session| {
+        let key = (window.to_owned(), session.id.clone());
+        super::chat_windows::HEARD.lock().unwrap().get(&key).copied().unwrap_or(0)
+    };
+    let parked = || super::chat_windows::PARKED.lock().unwrap().get(window).copied();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !(records.iter().all(|(s, n)| heard(s) >= *n) && parked() == Some(true)) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the window heard the records and went idle within 30 s");
+}
+
 /// A `topLevel` window that ranks a query and counts its total reads every chat's fold, but a
 /// record moves its result only when it folds or unfolds the chat it names, or that chat is shown.
 /// A record of any other chat recomputed the window: a ranked recompute reads every chat (150 ms
@@ -251,7 +268,7 @@ async fn a_ranked_top_level_window_recomputes_only_when_a_chats_fold_moves() {
         tokio::time::sleep(Duration::from_millis(20)).await;
         hub.append(s, "mux", "status", json!({"status": "idle"}));
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    idle_after(WINDOW, &[(&parent, 1), (&two, 1), (&own, 1), (&child, 1)]).await;
     // What those recomputes sent: the totals below are read from later messages only.
     while out.try_recv().is_ok() {}
     let before = recomputes(WINDOW);
@@ -262,7 +279,7 @@ async fn a_ranked_top_level_window_recomputes_only_when_a_chats_fold_moves() {
         hub.append(unshown, "mux", "status", json!({"status": "idle"}));
         hub.append(&child, "mux", "status", json!({"status": "idle"}));
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    idle_after(WINDOW, &[(unshown, 4), (&child, 4)]).await;
     assert_eq!(recomputes(WINDOW) - before, 0, "records that move nothing recomputed the window");
 
     // Chat 1 unfolds (its own session is newest): the total counts it.

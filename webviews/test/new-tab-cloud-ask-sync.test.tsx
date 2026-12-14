@@ -108,7 +108,7 @@ test("New Tab Ask row syncs with Cloud and Auto picks and switches back cleanly 
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { NewTabComposerChips } = await import("../src/agent-session/acpmux/App");
   const { holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
 
   const claudeCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === "claude")!;
   const claudeOpus = claudeCatalog.models.find((model) => /opus/i.test(model.name))!;
@@ -242,7 +242,7 @@ test("New Tab Ask row resolves Cloud agent and model names even when that agent 
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { NewTabComposerChips } = await import("../src/agent-session/acpmux/App");
   const { holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
 
   const claudeCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === "claude")!;
   const claudeOpus = claudeCatalog.models.find((model) => /opus/i.test(model.name))!;

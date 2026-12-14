@@ -132,6 +132,8 @@ impl Hub {
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
             #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
             live_row_renders: AtomicU64::new(0),
@@ -172,6 +174,7 @@ impl Hub {
             child_tags: Default::default(),
             peer_leases: StdMutex::new(HashMap::new()),
             peer_cache_writers: StdMutex::new(HashMap::new()),
+            cold_peers: StdMutex::new(HashMap::new()),
             cache_write_gate: Arc::new(StdMutex::new(())),
             #[cfg(test)]
             cache_test_writes: AtomicU64::new(0),
@@ -245,13 +248,14 @@ impl Hub {
             importing: StdMutex::new(std::collections::HashSet::new()),
             pending_forks: Default::default(),
             retention_running: Arc::new(AtomicBool::new(false)),
+            store_pressure_memo: StdMutex::new(Default::default()),
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
             settled_by_shutdown: std::sync::RwLock::new(Default::default()),
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
-            probe_errors: StdMutex::new(HashMap::new()),
+            probe_state: StdMutex::new(Default::default()),
             clock: StdMutex::new(crate::clock::TokioClock::new()),
             idle_child: StdMutex::new(Some(IDLE_CHILD)),
             idle_policy: std::sync::atomic::AtomicU8::new(IdlePolicyKind::Static as u8),
@@ -384,6 +388,7 @@ impl Hub {
             trust_waits: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
+            inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),

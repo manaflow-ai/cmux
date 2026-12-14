@@ -168,7 +168,7 @@ fn answer(
             for change in &changes {
                 let project = change["project"].as_str().unwrap_or_default();
                 let path = change["path"].as_str().unwrap_or_default();
-                if !super::service_takes(project, path) {
+                if !service_takes(project, path) {
                     return refuse(422, "agent_home.not_allowed");
                 }
                 if !person && project.is_empty() {

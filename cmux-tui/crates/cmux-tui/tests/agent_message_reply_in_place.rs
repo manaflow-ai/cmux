@@ -12,7 +12,7 @@
 use crate::harness;
 
 /// One module, so `cargo test agent_message_reply_in_place` selects it.
-mod agent_message_reply_in_place {
+mod tests {
     use super::harness::{Daemon, delivery, refusal};
     use acpmux::config::{Config, StoreMode};
     use acpmux::hub::Hub;
