@@ -90,20 +90,37 @@ pub(super) fn outcome_window_ids(
     Some(outcome_ids(&array, exclude_pid, over))
 }
 
+fn outcome_id(d: &Cf, exclude_pid: Option<i32>, over: Option<&Rect>) -> Option<String> {
+    let id = window_id(d)?;
+    let pid = d.get("kCGWindowOwnerPID")?.as_i64()? as i32;
+    if exclude_pid == Some(pid) {
+        return None;
+    }
+    let layer = d.get("kCGWindowLayer").and_then(|v| v.as_i64()).unwrap_or(0);
+    let alpha = d.get("kCGWindowAlpha").and_then(|v| v.as_f64()).unwrap_or(1.0);
+    if !(0..=101).contains(&layer) || alpha.is_nan() || alpha <= 0.0 {
+        return None;
+    }
+    let bounds = d.get("kCGWindowBounds")?;
+    let b = |k: &str| bounds.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let width = b("Width");
+    if width.is_nan() || width < 2.0 {
+        return None;
+    }
+    // The world snapshot needs only the width; the overlap check also
+    // needs the other three bounds. Neither needs titles or on-screen flags.
+    if let Some(over) = over {
+        let frame = Rect { x: b("X"), y: b("Y"), width, height: b("Height") };
+        if !frame.intersects(over) {
+            return None;
+        }
+    }
+    Some(id.to_string())
+}
+
 fn outcome_ids(array: &Cf, exclude_pid: Option<i32>, over: Option<&Rect>) -> Vec<String> {
-    let mut ids: Vec<String> = array
-        .items()
-        .iter()
-        .filter_map(parse)
-        .filter(|w| {
-            exclude_pid != Some(w.pid)
-                && (0..=101).contains(&w.layer)
-                && w.frame.width >= 2.0
-                && w.alpha > 0.0
-                && over.is_none_or(|frame| w.frame.intersects(frame))
-        })
-        .map(|w| w.id.to_string())
-        .collect();
+    let mut ids: Vec<String> =
+        array.iter_items().filter_map(|d| outcome_id(&d, exclude_pid, over)).collect();
     ids.sort();
     ids
 }
