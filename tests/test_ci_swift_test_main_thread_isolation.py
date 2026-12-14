@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -124,6 +125,42 @@ class Limits(unittest.TestCase):
         self.assertEqual(heavy.limits(TESTS, "CmuxNextAppTests", "ClassicUpgradeHugeSimulationTests"), (1200, 1020))
         self.assertEqual(heavy.limits(TESTS, "CmuxNextAppTests", "SidebarLagTests"),
                          (heavy.HANG_SECONDS, heavy.STUCK_SECONDS))
+
+    def test_timeout_lookup_reads_each_selected_target_file_at_most_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "SomeTests"
+            target.mkdir()
+            a = target / "A.swift"
+            b = target / "B.swift"
+            a.write_text("struct LaterTests {}\n"
+                         "@Suite(.timeLimit(.minutes(15)))\nstruct LongTests {}\n"
+                         "@Suite(.timeLimit(.minutes(0)))\nstruct ZeroTests {}\n")
+            b.write_text("@Suite(.timeLimit(.minutes(12)))\nstruct LaterTests {}\n"
+                         "@Suite(.timeLimit(.minutes(20)))\nstruct LongTests {}\n"
+                         "@Suite(.timeLimit(.minutes(15)))\nstruct ZeroTests {}\n"
+                         "struct PlainTests {}\n")
+            other = root / "OtherTests"
+            other.mkdir()
+            (other / "A.swift").write_text("@Suite(.timeLimit(.minutes(99)))\nstruct LongTests {}\n")
+            suites = [("SomeTests", name) for name in
+                      ("LaterTests", "LongTests", "ZeroTests", "PlainTests", "MissingTests", "LongTests")]
+            calls = []
+            read_text = Path.read_text
+
+            def count_read(path, *args, **kwargs):
+                calls.append(path)
+                return read_text(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", count_read):
+                declared = heavy.suite_time_limits(root, suites)
+            self.assertEqual(calls, [a, b])
+            self.assertEqual(declared, {("SomeTests", "LaterTests"): 720,
+                                        ("SomeTests", "LongTests"): 900,
+                                        ("SomeTests", "ZeroTests"): 0})
+            self.assertEqual(heavy.watchdog_limits(declared["SomeTests", "LongTests"]), (1200, 1020))
+            self.assertEqual(heavy.watchdog_limits(declared.get(("SomeTests", "PlainTests"), 0)),
+                             (heavy.HANG_SECONDS, heavy.STUCK_SECONDS))
 
     def test_runs_lists_every_heavy_suite_with_its_limits(self) -> None:
         out = subprocess.run([sys.executable, "-I", str(SCRIPT), str(TESTS), "--runs"], capture_output=True, text=True,
