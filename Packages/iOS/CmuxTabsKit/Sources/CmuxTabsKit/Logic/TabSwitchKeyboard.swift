@@ -26,7 +26,6 @@ enum TabSwitchKeyboard {
     /// seen with (nil: never seen, its id is its identity).
     static func takesOverViews(old: String?, oldViewID: String?, new: String?, newViewID: String?) -> Bool {
         guard let old, let new, old != new, let newViewID else { return false }
-        _ = (newViewID, oldViewID)
-        return false // red: not told apart from a tab switch yet
+        return newViewID == (oldViewID ?? old)
     }
 }
