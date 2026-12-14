@@ -766,6 +766,40 @@ class PlanTest(unittest.TestCase):
         self.assertIn("state unavailable", text)
         stop.assert_not_called()
 
+    def test_failed_existing_copy_stop_aborts_replacement(self):
+        app = self.fake_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        for remake in (None, "another golden app"):
+            for raises in (False, True):
+                with self.subTest(remake=remake, raises=raises):
+                    side = unittest.mock.Mock()
+                    side.name = "try-test"
+                    side.exists.return_value = True
+                    side.state.return_value = {}
+                    side.running_pid.return_value = None
+                    side.run.return_value = "try-test: pid 123"
+                    side.app.return_value = app
+                    side.socket.return_value = "/tmp/try-test.sock"
+                    if raises:
+                        side.stop.side_effect = [OSError("stop failed"), []]
+                    else:
+                        side.stop.return_value = ["stop failed"]
+                    with unittest.mock.patch.object(hv, "Side", return_value=side), \
+                            unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                            unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                            unittest.mock.patch.object(hv, "reusable_copy", return_value=remake), \
+                            unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/try-test.sock"), \
+                            unittest.mock.patch.object(hv, "apply_web", return_value={}) as apply_web, \
+                            unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+                        code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                              "--repo", str(self.fx.repo), "--side", "try-test")
+                    self.assertEqual(code, hv.EXIT_FAILED)
+                    self.assertIn("stop failed", text)
+                    side.stop.assert_called_once()
+                    side.run.assert_not_called()
+                    side.remember.assert_not_called()
+                    apply_web.assert_not_called()
+
     def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
         self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
         self.assertFalse(hv.can_build_swift_app({
