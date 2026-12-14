@@ -31880,6 +31880,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
