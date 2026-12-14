@@ -1,8 +1,8 @@
 // The preview window: a floating panel inside the agent pane that shows the chat's newest frame
 // live. Drag it by its header, resize it from the corner, collapse it to a pill, expand it to
 // fill the pane, hide it. Its place, size and state persist per pane (dockState.ts). It appears
-// only once the chat has a frame, and polls for the newest one only while a turn runs and the
-// window is on screen. Pure CSS and pointer events.
+// only once the chat has a frame, and polls while a turn runs unless the window was hidden.
+// Pure CSS and pointer events.
 // Leo, 2026-11-24: "we can also drag and shrink and expand and hide the preview window".
 // Off by default (Settings > Agent Chat > Floating Turn Preview, `agentPane.display.framesPreview`, the
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
@@ -104,16 +104,16 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     if (working && !wasWorking.current && dock.mode === "hidden") dispatch({ type: "mode", mode: "pill" });
     wasWorking.current = working;
   }, [working, dock.mode]);
-  const visible = frame !== undefined && dock.mode !== "hidden";
-  // Live: poll only while a turn runs and the window shows.
+  const canPoll = dock.mode !== "hidden";
+  // An empty first read still needs live discovery while the turn runs.
   useEffect(() => {
-    if (!working || !visible) return;
+    if (!working || !canPoll) return;
     const current = poll.current;
     if (!current) return;
     const timer = setInterval(() => void current.pull(), POLL_MS);
     void current.pull();
     return () => clearInterval(timer);
-  }, [working, visible, source]);
+  }, [working, canPoll, source]);
 
   const drag = useRef<{ x: number; y: number; kind: "move" | "resize" }>(null);
   const begin = (kind: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
