@@ -129,6 +129,7 @@ export type Sample = {
   scrollTop: number;
   /// The live line's gap under the nearest drawn row above it, px (NaN: no live line drawn).
   liveGap: number;
+  liveRows?: string;
   /// Scroll offset's distance from the scroller's end, px.
   fromEnd: number;
   /// How far the reply's newest line ends over the composer card's top, px (negative: under).
@@ -329,7 +330,18 @@ const sampleFrame = () => {
     }
     if (Number.isFinite(aboveBottom)) liveGap = Math.round((liveBox.top - aboveBottom) * 10) / 10;
   }
+  let liveRows: string | undefined;
+  if (Number.isFinite(liveGap) && liveGap > 24.5 && liveBox) {
+    liveRows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")]
+      .map((row) => {
+        const rect = row.getBoundingClientRect();
+        return `${row.dataset.rowId}:${Math.round(rect.top)}-${Math.round(rect.bottom)}`;
+      })
+      .slice(-8)
+      .join(" ");
+  }
   samples.push({
+    ...(liveRows ? { liveRows } : {}),
     ...(newest &&
       readerRow?.dataset.rowId && { reader: { id: readerRow.dataset.rowId, top: newest.getBoundingClientRect().top } }),
     tail: dock - bottom,
