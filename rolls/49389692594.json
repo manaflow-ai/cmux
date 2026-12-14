@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49389692594",
+  "recorded_at": "2026-12-14T21:01:48Z",
+  "reason": "cmux-tui 956034add578 changes the image's cmux-tui (pinned adc14b57bc7d)",
+  "dry_run": false,
+  "cmux_tui": "956034add5788edbfb7058f9d65300168453a480",
+  "fixes": [
+    {
+      "sha": "2aa7e7875808f8150544600823990e0bab8eff65",
+      "mergedAt": "2026-12-14T20:10:23Z",
+      "subject": "acpmux ci wait: never call GitHub with the raw `gh auth token` (#83026)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T21:01:48Z",
+    "snapshot_id": "sh-a8d4724a8cc64a119ee20ff4b37521ac",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49389692594): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "68bbf832067393a72732a069cbbeacb81c223d78",
+    "image": "cloud-native-auto-956034ad-49389692594-1",
+    "revision": "ci-49389692594-1",
+    "at": "2026-12-14T21:01:48Z"
+  },
+  "rolled_back": false
+}
