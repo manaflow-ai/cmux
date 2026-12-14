@@ -129,3 +129,18 @@ test("a page a reply rewrites under the same title is its next version in the si
     ).map((version) => version.code),
   ).toEqual([page("<p>v1</p>"), page("<p>v2</p>")]);
 });
+
+test("a closed render fence keeps its card and inert source without a native endpoint", async () => {
+  const original = dom.window.location.href;
+  dom.reconfigure({ url: "https://example.test/replay" });
+  try {
+    await draw(REPLY);
+    const card = host.querySelector(".acpmux-render-card");
+    expect(card?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
+    expect(card?.textContent).toContain(PAGE);
+    expect(card?.querySelector("iframe, script, .acpmux-render-card-run")).toBeNull();
+    expect(host.textContent).toContain("Run it to turn the model.");
+  } finally {
+    dom.reconfigure({ url: original });
+  }
+});

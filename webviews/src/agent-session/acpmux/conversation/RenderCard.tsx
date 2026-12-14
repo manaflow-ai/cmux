@@ -9,6 +9,9 @@
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
+import { artifactGallery } from "./artifactSandbox";
+import { InlinePreview } from "./InlinePreview";
+import { PlainCodeLines } from "./StreamingCode";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
@@ -19,14 +22,38 @@ import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
 
+type RenderCardProps = { call: RenderCall; card?: string; actions?: ReactNode };
+
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
-export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
+export function RenderCard(props: RenderCardProps) {
+  const t = useT();
+  const endpoint = renderFrameURL();
+  if (endpoint) return <NativeRenderCard {...props} endpoint={endpoint} />;
+
+  // A replay still has the page even when it has no execution endpoint. Only the gallery
+  // supports passive previews here. Never read a local file or grant Run on a web origin.
+  const { call, actions } = props;
+  if (call.html && artifactGallery())
+    return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" actions={actions} />;
+  return (
+    <div className="acpmux-render-card cv-fit" data-running="false">
+      <div className="acpmux-render-card-head cv-fit-row">
+        <span className="acpmux-render-card-title cv-fit-text">{call.title ?? t("render.untitled")}</span>
+        {actions}
+      </div>
+      <div className="cv-codeblock__body">
+        <PlainCodeLines code={call.html || call.path || ""} />
+      </div>
+    </div>
+  );
+}
+
+function NativeRenderCard({ call, card, actions, endpoint }: RenderCardProps & { endpoint: string }) {
   const t = useT();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
   const contentKey = call.path ? `path:${call.path}` : call.html;
   const runKey = renderRunKey(sessionId, contentKey);
-  const endpoint = renderFrameURL();
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
@@ -123,7 +150,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {actions}
         </span>
       </div>
-      {active && endpoint && effectiveHtml && (
+      {active && effectiveHtml && (
         <div className="acpmux-render-card-well">
           <iframe
             ref={frame}
