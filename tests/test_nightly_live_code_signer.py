@@ -26,7 +26,7 @@ class LiveCodeSignerAdmission(unittest.TestCase):
         self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
         self.assertEqual(step["run"], "python3 -I scripts/live-code/yield-signer.py")
 
-        def replay(*states):
+        def replay(*states, steps=()):
             runs = [{"id": 0, "status": "in_progress"}]
             runs.extend({"id": i, "status": "queued" if status == "queued" else "in_progress"}
                         for i, (_, status) in enumerate(states, 1))
@@ -47,7 +47,7 @@ class LiveCodeSignerAdmission(unittest.TestCase):
                 name, status = states[index - 1]
                 if status == "unreadable":
                     raise subprocess.TimeoutExpired(cmd, 5)
-                return json.dumps({"jobs": [{"name": name, "status": status}]})
+                return json.dumps({"jobs": [{"name": name, "status": status, "steps": steps}]})
 
             env = {"GITHUB_RUN_ID": "0", "GITHUB_REPOSITORY": "owner/repo"}
             with patch.dict(os.environ, env), patch.object(subprocess, "check_output", read), \
@@ -61,6 +61,17 @@ class LiveCodeSignerAdmission(unittest.TestCase):
         running = (primary, "in_progress")
         self.assertEqual(replay(running, running), [300])
         self.assertEqual(replay(running, (primary, "completed")), [])
+        # 49252202619 was uploading its packed app when 49244041173 requested a signer.
+        builder = ("nightly-next-build", "in_progress")
+        pack = next(s for s in jobs[builder[0]]["steps"] if s.get("id") == "prebuild-pack")
+        packed = {"name": pack["name"], "conclusion": "success"}
+        self.assertEqual(replay(running, builder, steps=[packed]), [300])
+        self.assertEqual(replay(builder, running, steps=[packed]), [300])
+        self.assertEqual(replay(builder, steps=[packed]), [])
+        self.assertEqual(replay(running, ("nightly-next-prebuild", "in_progress"), steps=[packed]), [])
+        self.assertEqual(replay(running, (builder[0], "completed"), steps=[packed]), [])
+        for conclusion in (None, "skipped", "failure"):
+            self.assertEqual(replay(running, builder, steps=[dict(packed, conclusion=conclusion)]), [])
         self.assertEqual(replay((primary, "queued")), [300])
         self.assertEqual(replay(("pick-nightly-next-signer", "in_progress")), [300])
         self.assertEqual(replay((primary, "unreadable")), [])
