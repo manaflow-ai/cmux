@@ -1930,13 +1930,13 @@ impl Brain {
     }
 
     pub fn step(&mut self, input: Input) {
-        self.handle(input);
+        self.apply_input(input);
         // The rights desk answers the turn's tool hook from this, also while
         // the brain is busy with the next input.
         self.publish_rights();
     }
 
-    fn handle(&mut self, input: Input) {
+    fn apply_input(&mut self, input: Input) {
         match input {
             Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
