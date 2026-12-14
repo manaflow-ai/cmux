@@ -356,6 +356,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_ci_step_table.py
+          python3 tests/test_ci_steps_own_copy_loads.py
           python3 tests/test_ci_ios_fast_verdict.py
           python3 tests/test_ci_ios_fast_dispatch.py
           python3 tests/test_ios_app_build_agreement.py
