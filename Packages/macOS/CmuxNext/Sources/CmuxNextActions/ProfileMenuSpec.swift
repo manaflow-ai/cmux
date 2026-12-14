@@ -9,8 +9,9 @@
 /// Cloud, Usage (when available), Appearance › (Match System / Light / Dark), Send Feedback, Help › and
 /// Check for Updates… (the app menu's own updater action, one click away), then at the foot Switch Team ›
 /// (team switcher plus bound team management actions) and destructive red Sign Out (or plain Sign In when
-/// signed out). Signed out, no placeholder "Default" profile row is shown above the actions. A row or action the build does not register is left
-/// out, and a submenu with no row is left out (items whose feature does not exist are omitted, not disabled).
+/// signed out). Signed out, no placeholder "Default" profile row is shown above the actions. A row or action
+/// the build does not register is left out, and a submenu with no row is left out (items whose feature does
+/// not exist are omitted, not disabled).
 ///
 /// Extensions, History, Bookmarks, Downloads, Developers, New Tab and Incognito Window stay out:
 /// the browser's More (⋮) menu and the File menu own them.
@@ -51,7 +52,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Help ›: the Help menu's own rows.
     public var help: [ActionID]
     /// Check for Updates…, top-level under Help ›: the app menu's own updater action (`palette.checkForUpdates`), one
-    /// click from the footer (https://github.com/manaflow-ai/cmux/issues/82854). The account menu (`sidebar.profileMenu.style: "account"`) keeps it in Help ›.
+    /// click from the footer (https://github.com/manaflow-ai/cmux/issues/82854). The account menu
+    /// (`sidebar.profileMenu.style: "account"`) keeps it in Help ›.
     public var updates: Row
 
     public init() {
