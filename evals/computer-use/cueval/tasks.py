@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -164,24 +165,56 @@ class PointerSampler(threading.Thread):
     def __init__(self, interval: float = 0.1):
         super().__init__(daemon=True)
         self.interval = interval
-        self.samples: list[tuple[float, float]] = []
+        self._first: tuple[float, float] | None = None
+        self._max_drift: float | None = None
+        self._samples = 0
+        self._failed_reads = 0
         self._halt = threading.Event()
+        self._first_read_done = threading.Event()
+        self._first_read_ok = False
+        self._baseline_ready: bool | None = None
+
+    def start_and_wait(self, timeout: float = 2.0) -> bool:
+        """Start observation and pin its initial result before trial actions."""
+        self.start()
+        self._baseline_ready = self._first_read_done.wait(timeout) and self._first_read_ok
+        return self._baseline_ready
 
     def run(self):
         while not self._halt.is_set():
-            p = penv.pointer_position()
-            if p is not None:
-                self.samples.append(p)
+            try:
+                p = penv.pointer_position()
+                if p is None or not all(math.isfinite(v) for v in p):
+                    self._failed_reads += 1
+                else:
+                    x, y = p
+                    if self._first is None:
+                        self._first = (x, y)
+                    x0, y0 = self._first
+                    drift = abs(x - x0) + abs(y - y0)
+                    self._max_drift = max(self._max_drift or 0, drift)
+                    self._samples += 1
+            except Exception:
+                # A failed position read is missing evidence, not a stationary pointer.
+                self._failed_reads += 1
+            if not self._first_read_done.is_set():
+                self._first_read_ok = self._samples == 1 and self._failed_reads == 0
+                self._first_read_done.set()
             self._halt.wait(self.interval)
 
-    def stop(self) -> dict:
+    def stop(self, timeout: float = 2.0) -> dict:
         self._halt.set()
-        self.join(timeout=2)
-        if not self.samples:
-            return {"readable": False, "max_drift": None}
-        x0, y0 = self.samples[0]
-        drift = max(abs(x - x0) + abs(y - y0) for x, y in self.samples)
-        return {"readable": True, "max_drift": drift, "samples": len(self.samples)}
+        self.join(timeout=timeout)
+        if self.is_alive():
+            # The reader can still change its counters. Do not publish a partial snapshot.
+            return {"readable": False, "max_drift": None, "samples": 0,
+                    "failed_reads": None, "attempted_reads": None, "sampler_stopped": False,
+                    "baseline_ready": self._baseline_ready}
+        return {"readable": self._samples > 0 and self._failed_reads == 0
+                            and self._baseline_ready is not False,
+                "max_drift": self._max_drift, "samples": self._samples,
+                "failed_reads": self._failed_reads, "attempted_reads": self._samples + self._failed_reads,
+                "sampler_stopped": True, "baseline_ready": self._baseline_ready}
 
 
 class AlertSampler(threading.Thread):
@@ -384,7 +417,11 @@ class TaskEnv:
             self.person_baseline = self._settle_person()
         if not self.fake:
             self.sampler = PointerSampler()
-            self.sampler.start()
+            if self.task.get("person_present"):
+                # A delayed initial read must never miss the first agent action.
+                self.sampler.start_and_wait()
+            else:
+                self.sampler.start()
             if self.task.get("person_present") and penv.platform_name() == "macos":
                 self.alert_sampler = AlertSampler()
                 self.alert_sampler.start()
@@ -641,6 +678,10 @@ class TaskEnv:
                 "focus_lost": lost, "person_has_focus": has_focus,
                 "pointer_events_leaked": pointer_leaked, "pointer_drift": drift,
                 "pointer_readable": pointer_readable, "pointer_samples": pointer_samples,
+                "pointer_failed_reads": self.pointer.get("failed_reads"),
+                "pointer_attempted_reads": self.pointer.get("attempted_reads"),
+                "pointer_sampler_stopped": self.pointer.get("sampler_stopped"),
+                "pointer_baseline_ready": self.pointer.get("baseline_ready"),
                 "foreground_calls": foreground, "typing_ok": typing_ok, "person_snapshot_ok": snapshot_ok,
                 "typed_characters": len(person.get("typed", "")),
                 "typing_cadence": person.get("typing_cadence"),
