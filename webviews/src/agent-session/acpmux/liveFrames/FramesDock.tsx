@@ -8,15 +8,7 @@
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
-import {
-  useMemo,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  memo,
-} from "react";
+import { useMemo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, memo } from "react";
 import { useT } from "../i18n";
 import { useFramesPreviewOn } from "../chatDisplay";
 import {

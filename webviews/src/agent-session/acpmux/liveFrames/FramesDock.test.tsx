@@ -154,7 +154,10 @@ test("an active discovery never overlaps a pending first read", async () => {
 
 test("replacing a source while its first frame is pending ignores the retired result", async () => {
   let finish!: (reply: { seq: number; frame: TurnFrame }) => void;
-  const old = () => new Promise<{ seq: number; frame: TurnFrame }>((resolve) => { finish = resolve; });
+  const old = () =>
+    new Promise<{ seq: number; frame: TurnFrame }>((resolve) => {
+      finish = resolve;
+    });
   const newer = async () => ({ seq: 5, frame: { ...frame, full: "data:image/png;base64,BBBB" } });
 
   await render(<FramesDock pane="first" latest={old} working />);
