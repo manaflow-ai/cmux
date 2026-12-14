@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49287105604",
+  "recorded_at": "2026-12-14T12:45:47Z",
+  "reason": "cmux-tui 20d455e267f6 changes the image's cmux-tui (pinned 49639729f326)",
+  "dry_run": false,
+  "cmux_tui": "20d455e267f6f8a9b57eef51bb8f2233d0fedb24",
+  "fixes": [
+    {
+      "sha": "20d455e267f6f8a9b57eef51bb8f2233d0fedb24",
+      "mergedAt": "2026-12-14T04:13:35-08:00",
+      "subject": "Keep render cards visible in chat replays (ask-5ebca1a6e3) (#83045)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T12:45:47Z",
+    "snapshot_id": "sh-15a8ef4322c6465791b4d8245e54b261",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49287105604): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "273cc4cd87d15f7bef4028c1922660f0b7e0226c",
+    "image": "cloud-native-auto-20d455e2-49287105604-1",
+    "revision": "ci-49287105604-1",
+    "at": "2026-12-14T12:45:47Z"
+  },
+  "rolled_back": false
+}
