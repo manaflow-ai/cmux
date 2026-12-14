@@ -867,6 +867,7 @@ import {
   showsChatSnapshot,
   swapChatSnapshot,
   watchChatSnapshot,
+  watchSnapshotLoadHoldChord,
 } from "./chatSnapshot/live";
 import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
@@ -8800,6 +8801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (liveNow) liveReported.current = liveSession;
     // The page drew what it is under the chat's snapshot (chatSnapshot/boot.ts): it takes over at
     // the next frame in one step.
+    if (first) watchSnapshotLoadHoldChord(document);
     if (first) swapChatSnapshot(document, () => chatAnsweredRef.current);
     // A chat's first paint, unless its saved copy drew first: what moves from here is the launch's
     // settle, reported once (launchSettle.ts). Not a New Tab page's.
