@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-pkg",
-  "step": "Download published variant",
-  "plumbing": true,
-  "note": "the published variant through actions/download-artifact (run-id: the published build's run), the hand-off that needs no App mint or rate-limit wrapper on the signer"
-}
