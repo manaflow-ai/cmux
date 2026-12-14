@@ -149,10 +149,16 @@ struct WindowDockWindowTests {
                 closedWorkspaces.append(invocation.target?.id ?? "?"); return .done
             })
 
-            ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
-                CloseUndoToasts.close(in: pane, [StripTabID(tab.id)])
+            // A refused Close Workspace never reaches the recorder, so the close must also take the tab out as a
+            // pane close does (its close intent leaves the strip at once): the dock's own close, not a no-op.
+            let refused = f.services.registry.capturingRefusal {
+                ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+                    CloseUndoToasts.close(in: pane, [StripTabID(tab.id)])
+                }
             }
             #expect(closedWorkspaces.isEmpty, "the dock's last tab closed its workspace: \(closedWorkspaces)")
+            #expect(refused == nil, "the close was refused: \(refused ?? "-")")
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(tab.id), "the dock's last tab did not close as a pane close: \(pane.orderedIDs)")
             #expect(f.state.docks.dock(at: .right)?.workspace == "k0", "the right dock left")
             #expect(f.state.workspaceID == "k1", "the window left the stage for \(f.state.workspaceID ?? "-")")
         }
