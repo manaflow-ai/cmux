@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49214139176",
+  "recorded_at": "2026-12-14T05:01:22Z",
+  "reason": "cmux-tui 9bf362f4390c changes the image's cmux-tui (pinned 44f0a734ef14)",
+  "dry_run": false,
+  "cmux_tui": "9bf362f4390c1097f1d52c56533cd15752681014",
+  "fixes": [
+    {
+      "sha": "9bf362f4390c1097f1d52c56533cd15752681014",
+      "mergedAt": "2026-12-14T04:28:18Z",
+      "subject": "screen-share-vs: read the app viewer profile from the app itself (#82901)"
+    },
+    {
+      "sha": "ff8f1782de2b3d896688b3cc1bf8cfa124cd6e73",
+      "mergedAt": "2026-12-13T20:24:25-08:00",
+      "subject": "Say why a held pipe failed before its first byte, at both ends (#82907)"
+    },
+    {
+      "sha": "757e82b234e1ab3150212db3caf31c0b4f8a1857",
+      "mergedAt": "2026-12-13T20:21:05-08:00",
+      "subject": "acpmux: the lib suite green again, each failure fixed at its cause (#82370)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T05:01:22Z",
+    "snapshot_id": "sh-4464cb9efe02450594ccde5abe56c76a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49214139176): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "61f556db2a32100ff2fdcccfd23e1b1740b1bc2f",
+    "image": "cloud-native-auto-9bf362f4-49214139176-1",
+    "revision": "ci-49214139176-1",
+    "at": "2026-12-14T05:01:22Z"
+  },
+  "rolled_back": false
+}
