@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextTabs
 import Foundation
 import UiShellShootKit
 
@@ -10,7 +11,8 @@ import UiShellShootKit
 public enum UiAgentPaneScenes {
     public static func all() -> [UiShellScene] {
         #if DEBUG
-        [UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show)]
+        [UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show),
+         UiShellScene(name: "agentpane-tabrow-widths", module: "CmuxNextTabs", keeping: PaneTabRowWidthsUiScene.show)]
         #else
         []
         #endif
