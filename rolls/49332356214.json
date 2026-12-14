@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49332356214",
+  "recorded_at": "2026-12-14T16:24:57Z",
+  "reason": "cmux-tui 50fb9ad3fa16 changes the image's cmux-tui (pinned 710883d168dc)",
+  "dry_run": false,
+  "cmux_tui": "50fb9ad3fa1619bfb9d36caef6fb93cde2223826",
+  "fixes": [
+    {
+      "sha": "50fb9ad3fa1619bfb9d36caef6fb93cde2223826",
+      "mergedAt": "2026-12-14T15:43:00Z",
+      "subject": "relay: placement doc without measurements (#83411)"
+    },
+    {
+      "sha": "15405137010c190ede25de0c85930b4bb01e146a",
+      "mergedAt": "2026-12-14T15:42:31Z",
+      "subject": "computer-use: keep cursor debug diagnostics metadata-only (#83368)"
+    },
+    {
+      "sha": "5ce6103d894bab5b738b86969b23abbae8e168a3",
+      "mergedAt": "2026-12-14T15:35:56Z",
+      "subject": "Reject malformed Computer Use batch waits before acting (#83327)"
+    },
+    {
+      "sha": "da3215d6a839c841d6121cdda0d3370de66424c9",
+      "mergedAt": "2026-12-14T15:32:14Z",
+      "subject": "Computer Use: compact observation and outcome evidence on current NEXT (#83315)"
+    },
+    {
+      "sha": "0e0e02a246e2692bc2c6cb90c0da0b09df634b17",
+      "mergedAt": "2026-12-14T15:28:51Z",
+      "subject": "Isolate the CLI public layout export test oracle (#83415)"
+    },
+    {
+      "sha": "2125c26c8d03f2e3a5016820d3c32819df17e6a1",
+      "mergedAt": "2026-12-14T15:23:49Z",
+      "subject": "Report timeout-inclusive input latency with explicit sample coverage (#83413)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T16:24:57Z",
+    "snapshot_id": "sh-4be1359664734bbeb1efd412d85389bd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49332356214): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7ccd5ab4c013ae37fea3721d44b5aa2b13534ad5",
+    "image": "cloud-native-auto-50fb9ad3-49332356214-1",
+    "revision": "ci-49332356214-1",
+    "at": "2026-12-14T16:24:57Z"
+  },
+  "rolled_back": false
+}
