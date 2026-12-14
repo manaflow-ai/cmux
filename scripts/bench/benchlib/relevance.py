@@ -429,6 +429,19 @@ def runs_for(plan_: dict) -> list[dict]:
     return list(out.values())
 
 
+_BUN_FOOTER = re.compile(r"^Bun v\d+\.\d+")
+
+
+def _error_tail(text: str, limit: int = 300) -> str:
+    """Last meaningful error lines of a failing bench's output, skipping runtime version footers like `Bun v1.4.4 (Linux x64)`."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    while len(lines) > 1 and _BUN_FOOTER.match(lines[-1]):
+        lines.pop()
+    if not lines:
+        return ""
+    return " | ".join(lines[-2:])[:limit]
+
+
 def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, str, str]:
     """One run of a bench command: (status, seconds, how it was measured, detail)."""
     t = time.perf_counter()
@@ -439,11 +452,11 @@ def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, s
     except OSError as err:
         return MISSING, None, "", str(err)
     wall = time.perf_counter() - t
-    tail = (res.stderr or res.stdout).strip().splitlines()[-1:] or [""]
+    tail = _error_tail(res.stderr or res.stdout)
     if res.returncode == 127 or "No such file or directory" in res.stderr and res.returncode != 0:
-        return MISSING, None, "", tail[0][:200]
+        return MISSING, None, "", tail
     if res.returncode != 0:
-        return ERROR, None, "", f"exit {res.returncode}: {tail[0][:200]}"
+        return ERROR, None, "", f"exit {res.returncode}: {tail}"
     found = MEASURED.findall(res.stdout)
     return OK, (float(found[-1]) if found else wall), ("bench" if found else "wall"), ""
 

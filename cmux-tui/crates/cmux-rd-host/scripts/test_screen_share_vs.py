@@ -831,7 +831,7 @@ class AppViewerHelpers(unittest.TestCase):
         self.assertEqual(got, [{"id": 1, "method": "debug.mac_screen", "params": {"action": "state"}}])
         self.assertIn("error", vs.app_call(["/nonexistent.sock"], "x"))
 
-    def launch_release(self, has_state):
+    def launch_release(self, has_state, profile=None, setting=None):
         # A NIGHTLY answers system.ping but not debug.mac_screen.
         calls = []
 
@@ -839,13 +839,19 @@ class AppViewerHelpers(unittest.TestCase):
             calls.append(method)
             if method == "debug.mac_screen" or (method == "mac_screen.state" and not has_state):
                 return {"error": {"code": "method_not_found", "message": method}}
+            if method == "settings.get":
+                assert params == {"path": "remote.screenSharingProfile"}, params
+                return setting
             return {"pong": True} if method == "system.ping" else {"tabs": []}
 
         orig, vs.app_call = vs.app_call, fake_call
         orig_id, vs.app_bundle_id = vs.app_bundle_id, lambda app: "com.cmuxterm.app.nightly"
         try:
             with tempfile.TemporaryDirectory() as d:
-                a = vs.build_parser().parse_args(["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")])
+                argv = ["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")]
+                if profile:
+                    argv += ["--encode-profile", profile]
+                a = vs.build_parser().parse_args(argv)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     vs.cmd_app(a)
@@ -862,6 +868,32 @@ class AppViewerHelpers(unittest.TestCase):
     def test_launch_refuses_a_release_app_without_the_state_read(self):
         got, _ = self.launch_release(False)
         self.assertIn("is a Release build without mac_screen.state", got["error"])
+
+    def test_a_reused_app_proves_its_profile_by_reading_it(self):
+        # A pair job's side copy already runs with ultra in its own config: the launch writes
+        # nothing, and the app's own settings.get says ultra is what its offer carries.
+        got, calls = self.launch_release(True, "ultra", {"path": ["remote", "screenSharingProfile"],
+                                                          "exists": True, "value": "ultra"})
+        self.assertTrue(got["reused"])
+        self.assertEqual(calls[-1], "settings.get")
+        self.assertEqual(got["encode_profile_setting"], "ultra")
+        self.assertIs(got["encode_profile_applied"], True)
+
+    def test_a_reused_app_without_the_profile_says_not_applied(self):
+        unset, _ = self.launch_release(True, "ultra", {"exists": False, "value": None})
+        self.assertEqual(unset["encode_profile_setting"], "balanced")
+        self.assertIs(unset["encode_profile_applied"], False)
+        other, _ = self.launch_release(True, "ultra", {"exists": True, "value": "low-latency"})
+        self.assertEqual(other["encode_profile_setting"], "low-latency")
+        self.assertIs(other["encode_profile_applied"], False)
+        # Unset is the default profile, so asking for balanced is applied.
+        dflt, _ = self.launch_release(True, "balanced", {"exists": False, "value": None})
+        self.assertIs(dflt["encode_profile_applied"], True)
+
+    def test_a_failed_profile_read_keeps_what_the_launch_wrote(self):
+        got, _ = self.launch_release(True, "ultra", {"error": {"code": "method_not_found"}})
+        self.assertIs(got["encode_profile_applied"], False)  # reused: nothing written
+        self.assertIn("settings.get", got["encode_profile_setting"]["null"])
 
     def test_locate_output(self):
         self.assertEqual(vs.parse_locate("origin 812,402 cell 32 at 868,418\n"), ("812,402", 32, "868,418"))
