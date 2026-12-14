@@ -1878,8 +1878,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Shared helper to return to and pin the live edge (used by send, Jump to latest, End/Cmd-Down, and `canLoadNewer` completion).
   const pinToLatest = useCallback(
-    (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean }) => {
-      const { focused, behavior, isSend = false } = options;
+    /// `path`: what asked, for the follow trace ("jump", "end-key"; a send is "send").
+    (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean; path?: string }) => {
+      const { focused, behavior, isSend = false, path = "jump" } = options;
       const el = scroller.current;
       disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
@@ -1905,7 +1906,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       followingRef.current = true;
       setFollowingState(true);
-      followTrace.armed(isSend ? "send" : "jump", null, el?.scrollTop ?? null);
+      followTrace.armed(isSend ? "send" : path, null, el?.scrollTop ?? null);
       behindRef.current = false;
       setBehind(false);
       onFollowingChange?.(true);
@@ -2286,8 +2287,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).
   const jumpToLatest = useCallback(
-    (focused: boolean, behavior?: ScrollBehavior) => {
-      pinToLatest({ focused, behavior });
+    (focused: boolean, behavior?: ScrollBehavior, path?: string) => {
+      pinToLatest({ focused, behavior, path });
     },
     [pinToLatest],
   );
@@ -2406,7 +2407,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteInput();
       if (event.metaKey && event.key === "ArrowDown" && !event.shiftKey) {
         event.preventDefault();
-        inputHandlersRef.current.jumpToLatest(false);
+        inputHandlersRef.current.jumpToLatest(false, undefined, "end-key");
       } else if (
         event.key === "PageUp" ||
         event.key === "ArrowUp" ||
@@ -2435,7 +2436,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (event.defaultPrevented || !toLatestKey(event) || event.target !== doc.body) return;
       if (editableTarget(event.target)) return;
       event.preventDefault();
-      inputHandlersRef.current.jumpToLatest(false);
+      inputHandlersRef.current.jumpToLatest(false, undefined, "end-key");
     };
     let pressedToggleAt: { x: number; y: number } | undefined;
     let clickedToggle: HTMLElement | undefined;
@@ -2738,7 +2739,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     rows,
     sessionId,
     window: mountedWindow,
-    toLatest: () => jumpToLatest(false),
+    toLatest: (path) => jumpToLatest(false, undefined, path),
   });
 
   // Shared Find in Chat & explicit row reveal (`useListFind`, `useListReveal`).
