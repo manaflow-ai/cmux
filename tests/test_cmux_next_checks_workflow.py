@@ -1806,7 +1806,7 @@ def can_run_on_owned_runner(job: dict) -> bool:
     return False
 
 
-# A side checkout of the base's pool-token helper (tests/test_ci_infra_overlay_steps.py keeps the same set).
+# A side checkout of the base's pool-token helper (cmux-infra's tests/test_ci_infra_overlay_steps.py keeps the same set).
 AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 
 
@@ -1821,7 +1821,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
 
     CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
     # RFD 0284: the reset script is scripts/ci, so cmux-infra's ci-stable copy is laid over the checkout first
-    # (tests/test_ci_infra_overlay_steps.py). The lay only downloads into scripts/ci and touches no submodule.
+    # (.github/actions/ci-infra-lay). The lay only writes into scripts/ci and touches no submodule.
     LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 
     def is_lay(self, step: dict) -> bool:
@@ -1964,7 +1964,6 @@ class SameTreeIsAnEvent(unittest.TestCase):
         uploads = [
             step for step in route["steps"]
             if "upload-artifact" in str(step.get("uses", ""))
-            and step.get("with", {}).get("name") != "ci-infra-overlay-run"
         ]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0]["with"]["name"].startswith("cmux-next-tree-wait-"))
@@ -2812,12 +2811,6 @@ class FastTierStartsWarm(unittest.TestCase):
         self.assertNotIn("ci-cache-writer", text.replace("next-cache-writer", ""))
         for name, job in seed["jobs"].items():
             with self.subTest(job=name):
-                if name == "ci-infra-overlay":
-                    # RFD 0284's overlay caller fetches cmux-infra's scripts/ci and writes no bucket; its shape (a bare
-                    # call of ci-infra-overlay.yml, only CI_INFRA_DEPLOY_KEY) is tests/test_ci_infra_overlay_steps.py's.
-                    self.assertEqual(job.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
-                    self.assertEqual(set(job.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
-                    continue
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
                 if "uses" in job:
@@ -4743,12 +4736,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     # run's OIDC token on the public route (#78954), so id-token: write is the one grant beyond reading contents.
     CLIENT_PERMISSIONS = ({}, {"contents": "read"}, {"contents": "read", "id-token": "write"})
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
-    # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
-    # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
-    # itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/ci-infra-lay",
-                  "./.github/actions/fleet-client")
-    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
+    # action, the RFD 0284 lay of ci-stable scripts/ci (.github/actions/ci-infra-lay: no token input), the
+    # stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
+    SETUP_USES = ("actions/checkout", "./.github/actions/ci-infra-lay", "./.github/actions/fleet-client")
     INLINE_LAY_WITH = {"path": "scripts/ci"}  # .github/actions/ci-infra-lay: ci-stable itself, no token input
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
@@ -4795,9 +4785,6 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
-                        if step["uses"].startswith("actions/download-artifact"):
-                            self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
-                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
                         if step["uses"] == "./.github/actions/ci-infra-lay":
                             self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
                             self.assertEqual(step.get("with"), self.INLINE_LAY_WITH, "only ci-stable scripts/ci, no token")
