@@ -219,7 +219,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("scripts/ci/ios_fast_dispatch.py resolve", step["run"])
         for path in self.jobs["resolve"]["steps"][0]["with"]["sparse-checkout"].split():
             with self.subTest(path=path):
-                self.assertTrue((ROOT / path).is_file())
+                # A listed directory is a local action the job runs (`.github/actions/ci-infra-lay`, RFD 0284): it
+                # must hold its action.yml. Every other entry is a file the resolver reads.
+                entry = ROOT / path
+                self.assertTrue((entry / "action.yml").is_file() if entry.is_dir() else entry.is_file(), path)
 
 
 if __name__ == "__main__":
