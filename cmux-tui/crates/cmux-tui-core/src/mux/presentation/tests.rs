@@ -357,6 +357,7 @@ fn cmux_next_git_head_reads_branches_worktrees_and_detached_heads() {
             cwd: Some(nested_path.clone()),
             git_branch: Some("feature/tabs".into()),
             git_detached: false,
+            respawn_title: None,
         }
     );
     // Cache-only resolution (used under the state lock) never reads disk.

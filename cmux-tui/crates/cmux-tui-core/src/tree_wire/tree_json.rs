@@ -244,6 +244,7 @@ pub(crate) fn pane_json(
                     .map(|s| s.title())
                     .filter(|title| !title.is_empty())
                     .or_else(|| kept.and_then(|k| k.title.clone()))
+                    .or_else(|| directory.and_then(|directory| directory.respawn_title.clone()))
                     .unwrap_or_default(),
                 "size": surface.map(|s| {
                     let (c, r) = s.size();

@@ -23,6 +23,16 @@ pub(super) fn surface_directories_in_state(state: &State) -> Vec<(SurfaceId, Str
 }
 
 impl Mux {
+    /// Each placed PTY tab's git branch, from the HEAD cache only (no
+    /// filesystem read), for an in-process frontend's tree snapshot. The
+    /// caller holds the state lock, as [`Self::tree_decorations_in_state`].
+    pub fn tab_git_branches_in_state(&self, state: &State) -> HashMap<SurfaceId, String> {
+        self.resolve_tab_directories(surface_directories_in_state(state), false)
+            .into_iter()
+            .filter_map(|(surface, directory)| Some((surface, directory.git_branch?)))
+            .collect()
+    }
+
     /// The unread marker of every surface of the session.
     pub(in crate::mux) fn surface_notifications_in_state(
         &self,
@@ -140,7 +150,7 @@ impl Mux {
                 .collect::<Vec<_>>();
             (self.surface_notifications_of(&state, &surfaces), directories)
         };
-        let directories = self.resolve_tab_directories(directories, read_heads);
+        let directories = self.tab_directories(directories, read_heads);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         TreeDecorations {
@@ -185,7 +195,7 @@ impl Mux {
         let presentation = self.presentation_snapshot();
         let state = State::clone(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let notifications = self.surface_notifications_in_state(&state);
-        let directories = self.resolve_tab_directories(surface_directories_in_state(&state), true);
+        let directories = self.tab_directories(surface_directories_in_state(&state), true);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         let decorations = TreeDecorations {

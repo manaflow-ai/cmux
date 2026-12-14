@@ -76,6 +76,8 @@ impl PendingTerminal {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TabDirectory {
     pub cwd: Option<String>,
+    /// The title to list until the terminal sets one (mux/terminal_respawn/shown.rs).
+    pub respawn_title: Option<String>,
     /// Branch name, or the abbreviated commit when HEAD is detached.
     pub git_branch: Option<String>,
     pub git_detached: bool,
@@ -309,7 +311,7 @@ impl Mux {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             (self.surface_notifications_in_state(&state), surface_directories_in_state(&state))
         };
-        let directories = self.resolve_tab_directories(directories, true);
+        let directories = self.tab_directories(directories, true);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         TreeDecorations {
@@ -334,7 +336,7 @@ impl Mux {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             self.tab_tree_decorations_parts(&state, surfaces)
         };
-        decorations.directories = self.resolve_tab_directories(directories, true);
+        decorations.directories = self.tab_directories(directories, true);
         decorations
     }
 
@@ -347,7 +349,7 @@ impl Mux {
         surfaces: &[SurfaceId],
     ) -> TreeDecorations {
         let (mut decorations, directories) = self.tab_tree_decorations_parts(state, surfaces);
-        decorations.directories = self.resolve_tab_directories(directories, false);
+        decorations.directories = self.tab_directories(directories, false);
         decorations
     }
 
@@ -454,7 +456,7 @@ impl Mux {
         {
             directories.push((placing.id, directory));
         }
-        decorations.directories = self.resolve_tab_directories(directories, true);
+        decorations.directories = self.tab_directories(directories, true);
         decorations
     }
 
@@ -464,7 +466,7 @@ impl Mux {
     pub(crate) fn tree_decorations_in_state(&self, state: &State) -> TreeDecorations {
         let presentation = self.presentation_snapshot();
         let notifications = self.surface_notifications_in_state(state);
-        let directories = self.resolve_tab_directories(surface_directories_in_state(state), false);
+        let directories = self.tab_directories(surface_directories_in_state(state), false);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         TreeDecorations {
@@ -494,17 +496,7 @@ impl Mux {
         self.tab_tree_decorations_in_state(state, &surfaces)
     }
 
-    /// Each placed PTY tab's git branch, from the HEAD cache only (no
-    /// filesystem read), for an in-process frontend's tree snapshot. The
-    /// caller holds the state lock, as [`Self::tree_decorations_in_state`].
-    pub fn tab_git_branches_in_state(&self, state: &State) -> HashMap<SurfaceId, String> {
-        self.resolve_tab_directories(surface_directories_in_state(state), false)
-            .into_iter()
-            .filter_map(|(surface, directory)| Some((surface, directory.git_branch?)))
-            .collect()
-    }
-
-    fn resolve_tab_directories(
+    pub(in crate::mux) fn resolve_tab_directories(
         &self,
         directories: Vec<(SurfaceId, String)>,
         refresh: bool,
@@ -527,6 +519,7 @@ impl Mux {
                     git_branch: head.as_ref().map(|head| head.name.clone()),
                     git_detached: head.as_ref().is_some_and(|head| head.detached),
                     cwd: Some(cwd),
+                    respawn_title: None,
                 },
             );
         }
