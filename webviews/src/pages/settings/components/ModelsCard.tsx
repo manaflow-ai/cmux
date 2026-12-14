@@ -1,5 +1,5 @@
 import { useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
 import { Switch } from "../editors/ToggleEditor";
 import { useSettingsState, useStore } from "../context";
@@ -26,6 +26,7 @@ import { ModelProviderStack } from "./ModelProviderStack";
 import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { isParticle } from "../../../experiments/particleGate";
 import {
   isCloudSubscription,
   moveId,
@@ -52,7 +53,8 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
   const { models, modelsSettled, harnesses } = useSettingsState();
-  // Included models (Particle) are left out while their release flag is off.
+  // Particle is left out while its release flag is off: the Included models section, and every connection
+  // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
@@ -84,7 +86,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const startingDevice = useRef(false);
   const startingAlternative = useRef<{ cancel: "cancelChatGPT" | "cancelClaudeToken"; dismissed: boolean }>(null);
   const locked = busy || saving;
-  const connections = models?.personal.connections ?? [];
+  const allConnections = models?.personal.connections;
+  const connections = useMemo(
+    () => (allConnections ?? []).filter((c) => particleOn || !isParticle(c)),
+    [allConnections, particleOn],
+  );
   const cloudRows = connections.filter(
     (c) =>
       c.kind !== "native-login" &&
@@ -303,7 +309,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     if (locked || next.every((id, index) => id === ids[index])) return;
     const reordered = next.values();
     const visible = new Set(ids);
-    const ordered = connections
+    // Every connection, hidden ones too (a Particle one while its gate is closed), so a hidden row keeps its place.
+    const ordered = (allConnections ?? [])
       .filter(({ kind }) => kind !== "native-login")
       .map((c) => (visible.has(c.id) ? (reordered.next().value ?? c.id) : c.id));
     void rowRun({ action: "order", ids: ordered });
