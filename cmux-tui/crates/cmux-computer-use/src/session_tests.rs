@@ -26,7 +26,7 @@ fn grants_survive_a_worker_restart() {
 fn a_retried_call_returns_the_first_result() {
     let s = Sessions::open(None);
     assert_eq!(s.prior("a", "c1"), Prior::New);
-    s.begin("a", "c1");
+    s.begin("a", "c1").unwrap();
     s.remember("a", "c1", "{\"ok\":1}".into());
     assert_eq!(s.prior("a", "c1"), Prior::Finished("{\"ok\":1}".into()));
     assert_eq!(s.prior("b", "c1"), Prior::New);
@@ -36,10 +36,10 @@ fn a_retried_call_returns_the_first_result() {
 fn finished_and_interrupted_calls_survive_a_worker_restart() {
     let dir = tmpdir("calls");
     let first = Sessions::open(Some(&dir));
-    first.begin("remote:mini:s1", "done");
+    first.begin("remote:mini:s1", "done").unwrap();
     first.remember("remote:mini:s1", "done", "r".into());
     // The worker stops after this one started acting, before it answered.
-    first.begin("remote:mini:s1", "cut");
+    first.begin("remote:mini:s1", "cut").unwrap();
     drop(first);
     let second = Sessions::open(Some(&dir));
     assert_eq!(second.prior("remote:mini:s1", "done"), Prior::Finished("r".into()));
@@ -60,4 +60,22 @@ fn hostile_session_keys_stay_one_file_in_the_sessions_folder() {
     assert!(!files[0].file_name().to_string_lossy().contains('/'));
     assert!(Sessions::open(Some(&dir)).has_grant("../../etc/x", "a"));
     assert_ne!(file_name("a:b"), file_name("a_b"));
+}
+
+#[test]
+fn a_failed_start_write_is_reported_and_can_be_retried_after_repair() {
+    let dir = tmpdir("start-write");
+    let sessions = Sessions::open(Some(&dir));
+    let journal = dir.join("sessions");
+    std::fs::remove_dir_all(&journal).unwrap();
+    std::fs::write(&journal, b"blocked").unwrap();
+
+    assert!(sessions.begin("a", "c1").is_err());
+    assert_eq!(sessions.prior("a", "c1"), Prior::New);
+
+    std::fs::remove_file(&journal).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+    sessions.begin("a", "c1").unwrap();
+    assert_eq!(Sessions::open(Some(&dir)).prior("a", "c1"), Prior::Interrupted);
+    std::fs::remove_dir_all(dir).unwrap();
 }

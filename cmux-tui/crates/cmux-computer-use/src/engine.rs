@@ -391,6 +391,12 @@ impl Engine {
                     {
                         return out;
                     }
+                    // A damaged receipt is still evidence that this call ran.
+                    // Re-dispatching it could duplicate the original effect.
+                    return ToolOutput::error(
+                        "maybe_done",
+                        "The earlier action receipt could not be read. Check the target before doing it again.",
+                    );
                 }
                 Prior::Interrupted => {
                     return ToolOutput::error(
@@ -400,7 +406,14 @@ impl Engine {
                 }
                 Prior::New => {}
             }
-            self.sessions.begin(&ctx.session, call_id);
+            if self.sessions.begin(&ctx.session, call_id).is_err() {
+                let out = ToolOutput::error(
+                    "action_journal_unavailable",
+                    "Computer Use could not record the start of this action. No input was dispatched by this call.",
+                );
+                self.write_audit(ctx, name, None, &out);
+                return out;
+            }
         }
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,

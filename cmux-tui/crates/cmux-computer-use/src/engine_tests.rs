@@ -133,6 +133,50 @@ fn a_retried_call_id_does_not_click_twice() {
 }
 
 #[test]
+fn a_damaged_finished_receipt_never_redispatches_input() {
+    let d = Arc::new(FakeDesktop::standard());
+    let e = engine(d.clone(), PolicyConfig::default());
+    let args = json!({"window_id": "1", "element_id": "e1"});
+    let call = ctx(Some("damaged"));
+    let first = e.call(&call, "click", &args);
+    assert!(!first.is_error, "{}", first.body);
+    e.sessions().remember("s1", "damaged", "invalid JSON".into());
+    let retry = e.call(&call, "click", &args);
+    assert_eq!(retry.code.as_deref(), Some("maybe_done"));
+    assert_eq!(d.events().len(), 1);
+}
+
+#[test]
+fn a_click_requires_a_written_start_record() {
+    let dir = std::env::temp_dir().join(format!("cu-engine-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = Arc::new(FakeDesktop::standard());
+    let mut parts = EngineParts::new(d.clone());
+    instant_time(&mut parts);
+    parts.state_dir = Some(dir.clone());
+    let e = Engine::new(parts);
+    let journal = dir.join("sessions");
+    std::fs::remove_dir_all(&journal).unwrap();
+    std::fs::write(&journal, b"blocked").unwrap();
+
+    let args = json!({"window_id": "1", "element_id": "e1"});
+    let call = ctx(Some("journal"));
+    let refused = e.call(&call, "click", &args);
+    assert_eq!(refused.code.as_deref(), Some("action_journal_unavailable"));
+    assert!(d.events().is_empty());
+
+    std::fs::remove_file(&journal).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+    let first = e.call(&call, "click", &args);
+    assert!(!first.is_error, "{}", first.body);
+    let retry = e.call(&call, "click", &args);
+    assert!(!retry.is_error, "{}", retry.body);
+    assert_eq!(d.events().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn denied_apps_are_refused_and_redacted() {
     let d = Arc::new(FakeDesktop::standard());
     let e = engine(d.clone(), PolicyConfig::default());
@@ -997,7 +1041,7 @@ fn a_call_cut_off_by_a_restart_is_not_run_again() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // The first worker recorded the click as started, then stopped.
-    Sessions::open(Some(&dir)).begin("s1", "cut");
+    Sessions::open(Some(&dir)).begin("s1", "cut").unwrap();
     let d = Arc::new(FakeDesktop::standard());
     let mut parts = EngineParts::new(d.clone());
     instant_time(&mut parts);

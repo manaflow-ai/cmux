@@ -223,34 +223,40 @@ impl Sessions {
     }
 
     /// Records, on disk, that an acting call starts, before it acts.
-    pub fn begin(&self, key: &str, call_id: &str) {
-        self.record(key, call_id, None);
+    pub fn begin(&self, key: &str, call_id: &str) -> std::io::Result<()> {
+        self.record(key, call_id, None)
     }
 
-    /// Records, on disk, the finished call's result before it is returned.
+    /// Records the result. If persistence fails, the earlier start still
+    /// prevents replay after a restart.
     pub fn remember(&self, key: &str, call_id: &str, result: String) {
-        self.record(key, call_id, Some(result));
+        let _ = self.record(key, call_id, Some(result));
     }
 
-    fn record(&self, key: &str, call_id: &str, result: Option<String>) {
+    fn record(&self, key: &str, call_id: &str, result: Option<String>) -> std::io::Result<()> {
         let mut state = self.lock();
         let session = self.session(&mut state, key);
-        session.file.calls.retain(|c| c.id != call_id);
-        session.file.calls.push_back(CallRecord { id: call_id.to_string(), at: now(), result });
-        while session.file.calls.len() > CALL_MEMORY_MAX {
-            session.file.calls.pop_front();
+        let mut file = session.file.clone();
+        file.calls.retain(|c| c.id != call_id);
+        file.calls.push_back(CallRecord { id: call_id.to_string(), at: now(), result });
+        while file.calls.len() > CALL_MEMORY_MAX {
+            file.calls.pop_front();
         }
-        let file = session.file.clone();
-        drop(state);
-        self.persist(key, &file);
+        self.persist_checked(key, &file)?;
+        session.file = file;
+        Ok(())
     }
 
     fn persist(&self, key: &str, file: &SessionFile) {
-        if let Some(dir) = &self.dir
-            && let Ok(bytes) = serde_json::to_vec(file)
-        {
-            write_private(&dir.join("sessions").join(file_name(key)), &bytes);
+        let _ = self.persist_checked(key, file);
+    }
+
+    fn persist_checked(&self, key: &str, file: &SessionFile) -> std::io::Result<()> {
+        if let Some(dir) = &self.dir {
+            let bytes = serde_json::to_vec(file).map_err(std::io::Error::other)?;
+            write_private_checked(&dir.join("sessions").join(file_name(key)), &bytes)?;
         }
+        Ok(())
     }
 }
 
@@ -265,6 +271,10 @@ fn create_private_dir(path: &Path) {
 
 /// Writes through a temp file and a rename, 0600.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
+    let _ = write_private_checked(path, bytes);
+}
+
+fn write_private_checked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     let written = {
         #[cfg(unix)]
@@ -284,9 +294,8 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
             std::fs::write(&tmp, bytes)
         }
     };
-    if written.is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    written?;
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
