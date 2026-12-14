@@ -1325,7 +1325,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 #if canImport(CmuxMobileLinkFFI)
             stoppedPromptIDs.formUnion(ids)
             for prompt in back {
-                cancelPrompt(prompt.promptID, hub: hub)
+                if !cancelPrompt(prompt.promptID, hub: hub) {
+                    giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
+                             reason: AgentStartCopy.offline(summary.macName))
+                }
             }
 #else
             // One still uploading when Stop came is dropped when its upload ends (``sendPrompt``).
@@ -1673,8 +1676,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Cancels a prompt at the source of truth. A prompt that may have reached the Mac stays
     /// shown until `_acpmux/queue_remove` settles it; returning it immediately could duplicate a
     /// prompt that is already running.
-    private func cancelPrompt(_ promptID: String, hub: AcpmuxHub) {
-        guard let step = promptOutbox.cancel(promptId: promptID) else { return }
+    @discardableResult
+    private func cancelPrompt(_ promptID: String, hub: AcpmuxHub) -> Bool {
+        guard let step = promptOutbox.cancel(promptId: promptID) else { return false }
         switch step {
         case .returned(let done):
             finishPrompt(done, reason: AgentStartCopy.offline(summary.macName))
@@ -1697,6 +1701,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             }
         }
+        return true
     }
 
     /// The FFI outbox resolves channel refusals itself; this hook remains for the shared hub
@@ -2734,6 +2739,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         promptWake?.cancel()
         promptWake = nil
         promptOutbox.setLink(up: false, nowMs: ChatPromptClock.milliseconds(now()))
+        pumpPrompts()
 #endif
         held = []
         // A catch-up the drop ended says nothing: the next one does.
