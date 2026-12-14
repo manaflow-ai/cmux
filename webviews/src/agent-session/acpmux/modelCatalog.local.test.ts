@@ -546,3 +546,16 @@ test("a fresh provider menu replaces stale ids and preserves per-model reasoning
     expect(result.models.find((m) => m.id === other)?.efforts).toEqual(["low"]);
   }
 });
+
+test("Grok keeps each live model's own reasoning levels on its bundled identity", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [{
+    id: "grok", name: "Grok", models: [
+      { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
+      { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+    ],
+  }] });
+  const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
+  expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual(["low", "high"]);
+  expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["medium"]);
+});

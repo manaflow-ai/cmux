@@ -764,3 +764,26 @@ test("Copilot with only foreign OpenCode models offers its own login", async () 
   await act(async () => action!.click());
   expect(logins).toEqual(["opencode auth login --provider github-copilot"]);
 });
+
+test("an empty OpenRouter probe still offers Refresh while checking", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  let refreshed = 0;
+  root = createRoot(host);
+  const entry = { id: "openrouter", name: "OpenRouter", checking: true as const, models: [], pickable: true };
+  await act(async () => root!.render(
+    <ModelPicker catalog={[claude, entry]} harness="claude" model="opus" label="Opus" efforts={[]} recents={[]}
+      onLand={() => {}} onCombo={() => {}} onHarness={() => {}} onEffort={() => {}} quick={{}}
+      catalogRefresh={{ refresh: () => { refreshed++; } }} />,
+  ));
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const list = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) => /refresh/i.test(b.textContent ?? ""));
+  expect(action).toBeDefined();
+  await act(async () => action!.click());
+  expect(refreshed).toBe(1);
+});
