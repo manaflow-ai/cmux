@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49290007139",
+  "recorded_at": "2026-12-14T13:02:18Z",
+  "reason": "cmux-tui 76135d702704 changes the image's cmux-tui (pinned 20d455e267f6)",
+  "dry_run": false,
+  "cmux_tui": "76135d70270432bd16b7e810d88e85f426901b9c",
+  "fixes": [
+    {
+      "sha": "76135d70270432bd16b7e810d88e85f426901b9c",
+      "mergedAt": "2026-12-14T12:27:54Z",
+      "subject": "acpmux: retry cold archive recovery under steady disk pressure (#80654)"
+    },
+    {
+      "sha": "2b898121e207a7a261a43eec2670c544983591e0",
+      "mergedAt": "2026-12-14T12:24:23Z",
+      "subject": "acpmux: a pipe host or broker forward whose binary was replaced hands over to the new build (#82944)"
+    },
+    {
+      "sha": "502cc354e23b888a5b9d124be70c110fd5bded19",
+      "mergedAt": "2026-12-14T12:19:28Z",
+      "subject": "fix(acpmux): keep a wanted peer on the fast reconnect cap through a 150 s drop (#83163)"
+    },
+    {
+      "sha": "5a7f2655693c4843d00c8500d007671e4f3d72d8",
+      "mergedAt": "2026-12-14T12:19:21Z",
+      "subject": "acpmux: calls lane punches, bulk shares its direct connection (#83046)"
+    },
+    {
+      "sha": "0ca86188067a73f6623cf3a91c1f653705ab211f",
+      "mergedAt": "2026-12-14T12:18:32Z",
+      "subject": "perf(markdown): scan nested quote prefixes without repeated allocations (#83066)"
+    },
+    {
+      "sha": "4ddb45c1ec171bccdfc20202baf9b9774d59341d",
+      "mergedAt": "2026-12-14T12:14:13Z",
+      "subject": "fix(cmux-remote): release loss-burst test tasks after every transfer (#83056)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T13:02:18Z",
+    "snapshot_id": "sh-169c49ea107149ed86a05bfb5d32d62d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49290007139): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "680ab4158c7cbf5037f430cb4e310535820bfceb",
+    "image": "cloud-native-auto-76135d70-49290007139-1",
+    "revision": "ci-49290007139-1",
+    "at": "2026-12-14T13:02:18Z"
+  },
+  "rolled_back": false
+}
