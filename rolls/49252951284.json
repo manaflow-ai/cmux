@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49252951284",
+  "recorded_at": "2026-12-14T09:30:57Z",
+  "reason": "cmux-tui ec0aec73aba2 changes the image's cmux-tui (pinned a8d5cf20cdf2)",
+  "dry_run": false,
+  "cmux_tui": "ec0aec73aba257b47acad1d2e6652905f2be4662",
+  "fixes": [
+    {
+      "sha": "ec0aec73aba257b47acad1d2e6652905f2be4662",
+      "mergedAt": "2026-12-14T08:39:40Z",
+      "subject": "feat(next): build voice BYO provider catalog (#77482)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T09:30:57Z",
+    "snapshot_id": "sh-85d1fc10fc5e42c286b8ee5423992cd5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49252951284): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fb94cfe407b219a9cac3c3a267bedeabdefd2dc6",
+    "image": "cloud-native-auto-ec0aec73-49252951284-1",
+    "revision": "ci-49252951284-1",
+    "at": "2026-12-14T09:30:57Z"
+  },
+  "rolled_back": false
+}
