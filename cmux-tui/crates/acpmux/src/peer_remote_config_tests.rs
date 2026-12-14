@@ -87,13 +87,13 @@ fn only_a_loopback_listener_with_a_port_is_dialed() {
 fn the_tunnel_forwards_to_the_recorded_listener_unless_the_url_names_a_port() {
     let moved: SocketAddr = "127.0.0.1:62698".parse().unwrap();
     let url_port = |url: &str| ssh_target(url).unwrap().port;
-    assert_eq!(tunnel_target(url_port("ssh://cosmic-gray"), Some(moved), false), moved);
+    assert_eq!(tunnel_target(url_port("ssh://box"), Some(moved), false), moved);
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray"), None, false),
+        tunnel_target(url_port("ssh://box"), None, false),
         SocketAddr::from(([127, 0, 0, 1], SSH_PEER_PORT))
     );
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray:5000"), Some(moved), false),
+        tunnel_target(url_port("ssh://box:5000"), Some(moved), false),
         SocketAddr::from(([127, 0, 0, 1], 5000))
     );
     let argv = tunnel_argv_to("cosmic-gray", moved, 5);

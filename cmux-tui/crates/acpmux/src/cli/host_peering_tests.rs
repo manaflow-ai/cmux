@@ -425,9 +425,9 @@ async fn identity_passes_a_connected_peer_by_name() {
 async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_its_port() {
     // A peer `host setup --port 47900` made: doctor finds it by name.
     let fake = Fake::default();
-    fake.peers
-        .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue:47900", "connected": true, "githubBroker": true}));
+    fake.peers.borrow_mut().push(
+        json!({"name": "hb", "url": "ssh://box:47900", "connected": true, "githubBroker": true}),
+    );
     let t = PeerTarget { port: 47900, ..target(None) };
     let r = peer_with(&fake, &t, true).await;
     assert_eq!(
@@ -505,7 +505,7 @@ fn a_peer_url_matches_its_user_exactly_and_its_host_in_any_case() {
 /// nothing. The check without --fix still changes nothing; with it the peer is repointed.
 #[tokio::test]
 async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
-    let listening = PeerTarget { port: 49254, ..target(None) };
+    let listening = PeerTarget { port: 49254, host: "box", ..target(None) };
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
@@ -516,12 +516,10 @@ async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
     assert!(!fake.mutated_here());
     let r = peer_with(&fake, &listening, true).await;
     assert_eq!(r.state, StepState::Fixed, "{r:?}");
-    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://huge-blue:49254");
+    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://box:49254");
     // A peer whose URL names no port follows the machine's listener record: nothing to move.
     let fake = Fake::default();
-    fake.peers
-        .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue", "connected": true}));
+    fake.peers.borrow_mut().push(json!({"name": "hb", "url": "ssh://box", "connected": true}));
     assert_eq!(peer_with(&fake, &listening, false).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
     // Another machine under that name is still never overwritten.
