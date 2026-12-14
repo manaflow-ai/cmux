@@ -85,7 +85,7 @@ pub fn agent(id: &str) -> Result<(&'static str, &'static str)> {
 pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result<Value> {
     let (name, page) = agent(id)?;
     let fail = |what: String| anyhow!("{name} did not install: {what}. Install it from {page}");
-    let result = match id {
+    match id {
         "claude" => {
             if let Some(path) = claude_path() {
                 step(
@@ -209,8 +209,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
         }
         // agent() admits only AGENTS, so no other id gets here.
         other => bail!("acpmux harness install has no installer for `{other}`"),
-    };
-    result
+    }
 }
 
 fn result_line(id: &str, path: &Path) -> Result<Value> {
