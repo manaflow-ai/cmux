@@ -272,6 +272,8 @@ def label_renderers(sock: str, series: dict, pids: list[int]) -> None:
 # message can contain a tab ID and an extension notice can contain an extension ID.
 CEF_EVENTS = {
     "renderer ended ": "renderer-exit",
+    # CEFRuntime reports abnormal extension exits through the child monitor, without a tab.
+    "helper ended type=extension ": "extension-helper-exit",
     "hidden page unresponsive ": "hidden-page-unresponsive",
     "web spare window and page released": "spare-released",
     "spare page stalled:": "spare-stalled",
