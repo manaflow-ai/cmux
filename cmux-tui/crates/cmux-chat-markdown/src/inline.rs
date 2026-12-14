@@ -530,21 +530,22 @@ fn flatten(nodes: &[Node]) -> Text {
     Text { string: f.out, spans: merge(f.spans) }
 }
 
-fn merge(spans: Vec<Span>) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
-    for x in spans {
-        if let Some(l) = out.last_mut()
-            && l.location.saturating_add(l.length) == x.location
+fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    // dedup_by passes the later span first and keeps the earlier span on a match.
+    // Extend that earlier span in place, preserving its metadata and allocation.
+    spans.dedup_by(|x, l| {
+        if l.location.saturating_add(l.length) == x.location
             && l.style == x.style
             && canon_eq_opt(l.link.as_deref(), x.link.as_deref())
             && canon_eq_opt(l.image.as_deref(), x.image.as_deref())
         {
             l.length = l.length.saturating_add(x.length);
+            true
         } else {
-            out.push(x);
+            false
         }
-    }
-    out
+    });
+    spans
 }
 
 /// Trailing spaces of a line are not drawn (hard breaks are "\n"): spaces before each "\n" and
