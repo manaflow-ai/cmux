@@ -228,6 +228,13 @@ fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolOutput> {
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
 }
 
+/// A required string that may deliberately be empty (for example, clearing a field).
+fn required_string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required and must be a string"))
+}
+
 fn need_f64(args: &Value, key: &str) -> Result<f64, ToolOutput> {
     args_f64(args, key)
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
@@ -391,6 +398,12 @@ impl Engine {
                     {
                         return out;
                     }
+                    // A damaged receipt is still evidence that this call ran.
+                    // Re-dispatching it could duplicate the original effect.
+                    return ToolOutput::error(
+                        "maybe_done",
+                        "The earlier action receipt could not be read. Check the target before doing it again.",
+                    );
                 }
                 Prior::Interrupted => {
                     return ToolOutput::error(
@@ -400,7 +413,14 @@ impl Engine {
                 }
                 Prior::New => {}
             }
-            self.sessions.begin(&ctx.session, call_id);
+            if self.sessions.begin(&ctx.session, call_id).is_err() {
+                let out = ToolOutput::error(
+                    "action_journal_unavailable",
+                    "Computer Use could not record the start of this action. No input was dispatched by this call.",
+                );
+                self.write_audit(ctx, name, None, &out);
+                return out;
+            }
         }
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
@@ -514,12 +534,15 @@ impl Engine {
                 }
                 Some(changes)
             });
-            // A stalled app shows nothing new because it does nothing: one
-            // AX round-trip after the settle says it still answers.
-            let responsive = settled_ms
-                .and_then(|_| args_str(&args, "window_id"))
-                .and_then(|id| self.desktop.responsive(id));
-            self.attach_outcome(&mut out, settled_ms, signals, outside, responsive);
+            // A stalled app may show no changes. Probe its responsiveness
+            // only if the read-back and other evidence leave that question open.
+            self.attach_outcome(
+                &mut out,
+                settled_ms,
+                signals,
+                outside,
+                args_str(&args, "window_id"),
+            );
             // A retry returns the result with its outcome (not the state).
             if let Some(call_id) = acting_id {
                 self.sessions.remember(&ctx.session, call_id, retry_record(&out));
@@ -739,10 +762,8 @@ impl Engine {
             "move_pointer" => self.move_pointer(&config, ctx, args),
             "type_text" => {
                 let window = self.window(need(args, "window_id")?)?;
-                let text = args
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ToolOutput::error("invalid_arguments", "text is required"))?;
+                let text = required_string_arg(args, "text")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
                 let guarded = self.guard(ctx, "type_text", &window, args, None)?;
@@ -833,12 +854,13 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "set_value" => {
+                let value = required_string_arg(args, "value")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, false)?;
                 need(args, "element_id")?;
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
-                let value = args.get("value").and_then(Value::as_str).unwrap_or_default();
                 let out = self
                     .desktop
                     .set_value(&window.id, &element, value)
@@ -1253,6 +1275,7 @@ impl Engine {
                 width: window.frame.width as u32,
                 height: window.frame.height as u32,
                 points_per_pixel: 1.0,
+                points_per_pixel_y: 1.0,
                 origin: Point { x: window.frame.x, y: window.frame.y },
             })
     }
@@ -1276,7 +1299,8 @@ impl Engine {
                 ),
             ));
         };
-        let (w, h) = (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel);
+        let (w, h) =
+            (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel_y);
         if (w - window.frame.width).abs() > 2.0 || (h - window.frame.height).abs() > 2.0 {
             return Err(ToolOutput::error(
                 "window_resized",
@@ -1568,6 +1592,23 @@ impl Engine {
         typed: bool,
         watch: Option<&dyn Watch>,
     ) -> Option<u64> {
+        self.attach_state_with_image(ctx, window_id, app, out, mode, typed, watch, true)
+    }
+
+    /// Internal batch steps compare fresh captures but never return their
+    /// image bytes. Everything else follows the same settling path.
+    #[allow(clippy::too_many_arguments)] // each argument is one fact of the call
+    fn attach_state_with_image(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        app: &TargetApp,
+        out: &mut ToolOutput,
+        mode: SettleMode,
+        typed: bool,
+        watch: Option<&dyn Watch>,
+        include_image: bool,
+    ) -> Option<u64> {
         let s = self.settle;
         let start = (self.clock)();
         let args = json!({"window_id": window_id});
@@ -1585,7 +1626,7 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                self.wait_change(watch, signals_then.unwrap_or(0), s.floor);
+                self.wait_change(watch, signals_before.unwrap_or(0), s.floor);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
@@ -1597,7 +1638,14 @@ impl Engine {
                     }
                     let config = self.config();
                     captures += 1;
-                    match self.capture_for(&config, ctx, &args, false, Check::StillAllowed(app)) {
+                    match self.capture_for_with_image(
+                        &config,
+                        ctx,
+                        &args,
+                        false,
+                        Check::StillAllowed(app),
+                        include_image,
+                    ) {
                         Ok((shot, _)) => {
                             let elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
@@ -1648,8 +1696,15 @@ impl Engine {
                 }
                 captures = 1;
                 let config = self.config();
-                self.capture_for(&config, ctx, &forced, false, Check::StillAllowed(app))
-                    .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
+                self.capture_for_with_image(
+                    &config,
+                    ctx,
+                    &forced,
+                    false,
+                    Check::StillAllowed(app),
+                    include_image,
+                )
+                .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
             }
         };
         let (shot, elapsed) = match shot {
@@ -1705,7 +1760,7 @@ impl Engine {
         settled_ms: Option<u64>,
         signals: Option<crate::desktop::Signals>,
         outside: Option<Vec<String>>,
-        responsive: Option<bool>,
+        window_id: Option<&str>,
     ) {
         let shows = out
             .body
@@ -1795,9 +1850,11 @@ impl Engine {
             signals,
             outside,
             already,
-            responsive,
+            responsive: None,
         };
-        let verdict = crate::outcome::decide(&facts);
+        let verdict = crate::outcome::decide_with_responsiveness(&facts, || {
+            settled_ms.and(window_id).and_then(|id| self.desktop.responsive(id))
+        });
         crate::outcome::attach(&mut out.body, &facts, &verdict, no_visible_change_note);
     }
 
@@ -1834,6 +1891,18 @@ impl Engine {
         args: &Value,
         look: bool,
         check: Check<'_>,
+    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
+        self.capture_for_with_image(config, ctx, args, look, check, true)
+    }
+
+    fn capture_for_with_image(
+        &self,
+        config: &PolicyConfig,
+        ctx: &CallContext,
+        args: &Value,
+        look: bool,
+        check: Check<'_>,
+        include_image: bool,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
         // A window capture that holds only its window's pixels needs that
@@ -1969,9 +2038,12 @@ impl Engine {
             }
         }
         let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
-        let encoded =
+        let encoded = if include_image {
             frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-                .map_err(|e| ToolOutput::error("failed", e))?;
+        } else {
+            frame::process_observation_metadata(raw, &redact, frame::DEFAULT_MAX_EDGE, previous)
+        }
+        .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {
