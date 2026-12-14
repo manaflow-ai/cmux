@@ -121,6 +121,32 @@ test("a render naming an earlier render's id updates that card in place, and the
   expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 });
 
+test("Replay restarts a file demo from the displayed HTML, even if the file has gone away", async () => {
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const path = "/tmp/queued-messages-demo.html";
+  const reads: unknown[] = [];
+  setChipHost(async (method, params) => {
+    reads.push({ method, params });
+    return reads.length === 2 ? { html: FIRST } : undefined;
+  });
+  try {
+    await draw([call("file", { path })]);
+    expect(reads).toEqual([]);
+    // A failed read leaves Run available for retry.
+    await act(async () => button("Run")!.click());
+    expect(host.querySelector("iframe")).toBeNull();
+    await act(async () => button("Run")!.click());
+    const first = host.querySelector("iframe")!;
+    expect(first).not.toBeNull();
+    await act(async () => button("Replay")!.click());
+    expect(first.isConnected).toBe(false);
+    expect(host.querySelector("iframe")).not.toBeNull();
+    expect(reads).toEqual(Array(2).fill({ method: "render.load", params: { path } }));
+  } finally {
+    setChipHost(undefined);
+  }
+});
+
 test("a render without an id is its own card, as before", async () => {
   await draw([original, call("toolu_3", { html: SECOND, title: "Another clamp" })]);
   expect(cards().map((card) => card.querySelector(".acpmux-render-card-title")?.textContent)).toEqual([
@@ -290,4 +316,7 @@ test("a completed cmux_exec card survives live folds, long work and reopening, a
     await draw(rows);
     expect(host.querySelector("iframe")).toBe(frame);
   }
+  act(() => button("Replay")!.click());
+  expect(frame?.isConnected).toBe(false);
+  expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 });

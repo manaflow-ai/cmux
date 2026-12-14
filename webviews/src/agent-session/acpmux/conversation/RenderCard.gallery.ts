@@ -22,6 +22,27 @@ export default agentPaneEntry({
   // The composer and the header stay put while the card loads and sizes.
   anchors: [{ selector: ".acpmux-composer" }, { selector: ".acpmux-header" }],
   variants: {
+    replay: {
+      note: "An interactive example at its starting point. In chat, Replay resets the demo to this state.",
+      snapshot: turn(
+        "Show me how Stop & Send handles a queued message",
+        {
+          title: "Queued message demo",
+          html: `<style>
+            body { padding: 16px }
+            p { color: var(--cmux-muted); margin: 0 0 12px }
+            summary { cursor: pointer; font-weight: 600 }
+            details[open] + p { display: none }
+            details:not([open]) + p { margin: 12px 0 0 }
+          </style>
+          <p>Queued message</p>
+          <h2>Include the screenshots too.</h2>
+          <details><summary>Stop &amp; Send</summary>Current reply stopped. Message sent.</details>
+          <p>Waiting for the current reply to finish</p>`,
+        },
+        "Try Stop & Send to see the message go through immediately.",
+      ),
+    },
     chart: {
       note: "A chart the agent rendered, above its answer.",
       snapshot: turn(

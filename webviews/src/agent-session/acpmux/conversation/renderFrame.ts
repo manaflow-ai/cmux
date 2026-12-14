@@ -99,7 +99,11 @@ function createActionToken(): string {
 /// and the message carries this mount's private capability `actionToken`.
 export function useRenderFrame(
   html: string,
-  options?: { onAction?: (payload: RenderActionPayload) => Promise<void>; measureHeight?: boolean },
+  options?: {
+    onAction?: (payload: RenderActionPayload) => Promise<void>;
+    measureHeight?: boolean;
+    frameKey?: number;
+  },
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
@@ -109,6 +113,7 @@ export function useRenderFrame(
   const measureHeight = options?.measureHeight !== false;
   const actionPending = useRef(false);
 
+  // A replay needs a fresh one-shot handshake and token even when the HTML is unchanged.
   useEffect(() => {
     let sent = false;
     const actionToken = actionsEnabled ? createActionToken() : undefined;
@@ -162,6 +167,6 @@ export function useRenderFrame(
     };
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
-  }, [html, actionsEnabled, measureHeight]);
+  }, [html, actionsEnabled, measureHeight, options?.frameKey]);
   return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
 }
