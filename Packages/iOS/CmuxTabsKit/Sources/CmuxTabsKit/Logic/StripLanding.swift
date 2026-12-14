@@ -6,16 +6,44 @@ import Foundation
 /// target. A tab slides in as its own live page, laid out before it shows, so landing on it
 /// changes nothing on screen (Aziz, 2026-12-01: "the tab content shouldn't shift when i scroll
 /// to it").
+///
+/// `sides` is how many of the two pages beside the active one are mounted while the strip rests:
+/// 0 right after the page opened, then the next tab, then the previous one (`StripNeighbourWake`).
+/// A page the strip moves toward, or a tapped chip's, is mounted whatever `sides` says.
 enum StripLivePages {
-    static func indices(count: Int, active: Int, position: CGFloat? = nil, target: Int? = nil) -> [Int] {
+    static func indices(count: Int, active: Int, position: CGFloat? = nil, target: Int? = nil, sides: Int = 2) -> [Int] {
         guard count > 0 else { return [] }
-        var pages: Set<Int> = [active - 1, active, active + 1]
+        var pages: Set<Int> = [active]
+        if sides >= 1 { pages.insert(active + 1) }
+        if sides >= 2 { pages.insert(active - 1) }
         if let position, position.isFinite {
             pages.insert(Int(position.rounded(.down)))
             pages.insert(Int(position.rounded(.up)))
         }
         if let target { pages.insert(target) }
         return pages.filter { (0..<count).contains($0) }.sorted()
+    }
+}
+
+/// When the pages beside the active one mount after it opens. Each is a whole live page (an agent's
+/// transcript and composer, a terminal's hosting views and Ghostty surface), built on the main
+/// thread; mounted with the page that opens, they were about 100 ms of every workspace open's first
+/// frame (2026-12-04 hang tour: 120-330 ms blocked per agent tab open, 55-215 ms with them off). They
+/// now wait until the open has settled, then come one per frame.
+enum StripNeighbourWake {
+    /// From the page settling (the push or zoom done) to the first side page.
+    static let delay: Duration = .milliseconds(600)
+    /// Between the two side pages, so they never build in the same frame.
+    static let spacing: Duration = .milliseconds(50)
+
+    /// Raises `sides` from 0 to 2 on the schedule above, unless cancelled (the page left, or the
+    /// grid opened); `set` applies each step.
+    @MainActor static func run(_ set: @MainActor (Int) -> Void, sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
+        set(0)
+        do { try await sleep(delay) } catch { return }
+        set(1)
+        do { try await sleep(spacing) } catch { return }
+        set(2)
     }
 }
 

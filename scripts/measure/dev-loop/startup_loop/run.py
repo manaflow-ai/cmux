@@ -27,6 +27,9 @@ EXEC_SETTLE_MS = 5000  # a new process's path can still change by exec this long
 # Executables whose own name says little (Python 12.6 s, bash 1.9 s at fa3a6bd6): the watcher reads their argv once
 # (KERN_PROCARGS2) and uncovered_by_process names them by the script they run.
 INTERPRETERS = ("python", "python3", "Python", "bash", "sh", "zsh", "node", "bun", "perl", "ruby", "git", "env")
+# Tools whose CPU uncovered_cpu names with the process that ran them (`grep < bash two-pass.sh`).
+TEXT_TOOLS = ("grep", "egrep", "sed", "awk", "sort", "cut", "tr", "head", "tail", "wc", "find", "cat", "xargs", "uniq",
+              "paste")
 FRONT_WAIT_S = 10  # tab.focus to the seeded terminal tab back in front (front_drift); the app answers in well under 1 s
 LAUNCH_WAIT_S = 180  # LaunchServices' open to the app's process: a few s; 60 s once ran out (step a8b4d181c32ad2c06b3a0126)
 
@@ -36,7 +39,7 @@ def now_ms():
 
 
 def log(*parts):
-    print("[startup_loop %s]" % datetime.datetime.utcnow().strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
+    print("[startup_loop %s]" % datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------- process table (macOS libproc)
@@ -50,6 +53,12 @@ class Watcher(threading.Thread):
         self.interval, self.procs, self.live, self.lock, self.stop_flag = interval, {}, {}, threading.Lock(), False
         self.buf = (ctypes.c_int * 16384)()
         self.lib_c = ctypes.CDLL("/usr/lib/libc.dylib")
+        # CPU time of every process started since the watcher began: at first sight (from a 0 at its start) and every
+        # cpu_every-th sweep (100 ms), for uncovered_cpu.
+        self.sweeps, self.cpu_every, self.since = 0, 10, now_ms()
+        timebase = (ctypes.c_uint32 * 2)()
+        self.lib_c.mach_timebase_info(timebase)
+        self.tick_ms = (timebase[0] / timebase[1]) / 1e6 if timebase[1] else 1e-6
 
     def path(self, pid):
         buf = ctypes.create_string_buffer(4096)
@@ -69,6 +78,24 @@ class Watcher(threading.Thread):
         if os.path.basename(path) in SCRIPT_HOSTS:
             rec["script"] = self.script(pid)
         return rec
+
+    def cpu_ms(self, pid):
+        """pid's user + system CPU time in ms (PROC_PIDTASKINFO: pti_total_user, pti_total_system), None when unreadable."""
+        raw = ctypes.create_string_buffer(96)
+        if self.lib.proc_pidinfo(pid, 4, ctypes.c_uint64(0), raw, 96) != 96:
+            return None
+        import struct
+        user, system = struct.unpack_from("<QQ", raw.raw, 16)
+        return (user + system) * self.tick_ms
+
+    def sample_cpu(self, rec, t):
+        if rec["start"] < self.since:
+            return
+        ms = self.cpu_ms(rec["pid"])
+        if ms is None:
+            return
+        samples = rec.setdefault("cpu", [(rec["start"], 0.0)])
+        samples.append((t, ms))
 
     def script(self, pid):
         """The script a shell or interpreter runs: its first argument that is not an option (KERN_PROCARGS2), or ""."""
@@ -115,6 +142,7 @@ class Watcher(threading.Thread):
                     self.procs.setdefault(key, rec)
                     self.live[pid] = key
                     self.label(self.procs[key])
+                    self.sample_cpu(self.procs[key], t)
             for pid in list(self.live):
                 if pid not in pids:
                     self.procs[self.live.pop(pid)]["end"] = t
@@ -133,6 +161,10 @@ class Watcher(threading.Thread):
                     if os.path.basename(rec["path"]) in SCRIPT_HOSTS and (rec.get("script") or "-c").startswith("-c"):
                         rec["script"] = self.script(pid)  # an `sh -c "exec script.sh"` phase became the script
                     self.label(rec)
+            self.sweeps += 1
+            if self.sweeps % self.cpu_every == 0:
+                for key in list(self.live.values()):
+                    self.sample_cpu(self.procs[key], t)
 
     def run(self):
         while not self.stop_flag:
@@ -144,7 +176,7 @@ class Watcher(threading.Thread):
 
     def between(self, t0, t1):
         with self.lock:
-            return [dict(r) for r in self.procs.values() if r["start"] >= t0 - 50 and r["start"] <= t1]
+            return [dict(r, cpu=list(r.get("cpu") or [])) for r in self.procs.values() if r["start"] >= t0 - 50 and r["start"] <= t1]
 
     def find(self, path, since):
         with self.lock:
@@ -173,6 +205,21 @@ def wait_exit(pid, timeout_s):
 
 
 # ---------------------------------------------------------------- stage attribution
+
+def descendants(procs, root_pid):
+    """root_pid and the processes under it, by ppid through procs."""
+    parents = dict((r["pid"], r["ppid"]) for r in procs)
+
+    def under(pid):
+        for _ in range(64):
+            if pid == root_pid:
+                return True
+            pid = parents.get(pid)
+            if pid is None:
+                return False
+        return False
+    return [r for r in procs if under(r["pid"])]
+
 
 def classify(procs):
     """(class, start, end) spans: compile, link and sign processes of a build."""
@@ -495,7 +542,13 @@ WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload'
 # `- error:` annotation under the source excerpt Swift 6's diagnostic style prints. Not a line that merely contains the
 # word: step f6cc915354acb0e912b044bf's r4 ("exited 65") reported "3 error line(s)" that were source excerpts
 # (`35 |     static func newWorkspaceFailed(_ name: String, _ error: Error)`) and hid the real failure.
-DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error):\s|^\|?\s*`-\s*error:\s")
+# rustc's own header carries its code, `error[E0425]: cannot find value`, and names its place on the next line
+# (`  --> crates/x/src/y.rs:12:5`); cargo's `error: could not compile `crate`` is only the summary of those. Step
+# c6f0b91d (startup_loop, 2026-12-01) kept the summary for cmux-tui-core and acpmux and lost the cause.
+DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error(?:\[[A-Z]\d{4}\])?):\s|^\|?\s*`-\s*error:\s")
+DIAGNOSTIC_AT = re.compile(r"^-->\s*\S")
+DIAGNOSTIC_SUMMARY = re.compile(r"^error: (?:could not compile `|aborting due to )")
+RUSTC_DIED = re.compile(r"process didn't exit successfully|\(signal: \d+")
 FAILED_COMMAND = re.compile(r"^(?:Command \S+ failed|\*\* BUILD FAILED \*\*)")
 
 
@@ -507,7 +560,7 @@ def failure_lines(text, limit=1500):
     build_log = ""
     if logs and os.path.exists(logs[-1]):
         build_log = open(logs[-1], errors="replace").read()
-    seen, errors, failed = set(), [], []
+    seen, errors, summaries, failed = set(), [], [], []
     lines = (build_log + "\n" + text).splitlines()
     for i, raw in enumerate(lines):
         line = raw.strip()
@@ -515,12 +568,20 @@ def failure_lines(text, limit=1500):
             continue
         if DIAGNOSTIC.search(line):
             seen.add(line)
-            errors.append(line)
+            if DIAGNOSTIC_SUMMARY.match(line):
+                # A rustc that never printed a diagnostic (killed for memory, `signal: 9, SIGKILL`) leaves only cargo's
+                # `Caused by:` line under the summary: keep it, it is the cause.
+                died = [l.strip() for l in lines[i + 1:i + 4] if RUSTC_DIED.search(l)]
+                summaries.append(line + (" " + died[0][-240:] if died else ""))
+                continue
+            at = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            errors.append(line + (" " + at if DIAGNOSTIC_AT.match(at) else ""))
         elif FAILED_COMMAND.search(line) or line == "The following build commands failed:":
             seen.add(line)
             failed.append(line)
             if line == "The following build commands failed:":
                 failed += [l.strip() for l in lines[i + 1:i + 6] if l.strip()]
+    errors += summaries  # causes first; cargo's summaries only after them, so the 12 kept are never all summaries
     tail = text.strip()[-400:]
     parts = []
     if errors:
@@ -579,7 +640,8 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
     """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
     (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
     planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
-    fold into their parent."""
+    fold into their parent. A `sleep` gets a moment only when nothing else is live: reload.sh's log-cap watcher
+    forks `sleep 5` all through the reload, so as the newest process it hid the build steps that ran meanwhile."""
     parents = dict((r["pid"], r["ppid"]) for r in procs)
 
     def under(pid):
@@ -600,9 +662,82 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
         if any(s <= mid < e for _, s, e in spans):
             continue
         live = [r for r in mine if r["start"] <= mid < ends(r)]
+        live = [r for r in live if process_label(r) != "sleep"] or live
         name = process_label(max(live, key=lambda r: r["start"])) if live else "(none)"
         total[name] = total.get(name, 0.0) + (b - a)
     return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
+
+
+def uncovered_cpu(procs, spans, t0, t1, root_pid, top=16, bin_ms=100.0, idle_share=0.05):
+    """(cpu, idle, wall) for the time of [t0, t1] no compile/link/sign/quit span covers (wall ms): the CPU ms each process
+    under root_pid (reload.sh) used in it, by process_label, and the ms of it in which they all used under idle_share of
+    one core (idle: waiting, not working). uncovered_by_process gives each moment to the newest live process, busy or
+    not, so a long-lived process started late took every quiet moment after it: step 1e46ac35's base round named ibtoold
+    19 s, the CI diagnostics wrapper's heartbeat subshell 9.8 s and dev-build.py 6 s. CPU comes from the Watcher's
+    samples (at first sight from a 0 at the start, then every 100 ms), so a process's last 100 ms is not counted."""
+    parents = dict((r["pid"], r["ppid"]) for r in procs)
+    by_pid = dict((r["pid"], r) for r in procs)
+
+    def under(pid):
+        for _ in range(64):
+            if pid == root_pid:
+                return True
+            pid = parents.get(pid)
+            if pid is None:
+                return False
+        return False
+
+    def label(r):
+        # A text tool is its caller's cost: step f44df603's 4.2 s of `grep` named no script.
+        name = process_label(r)
+        parent = by_pid.get(r["ppid"])
+        return "%s < %s" % (name, process_label(parent)) if name in TEXT_TOOLS and parent else name
+    merged = []
+    for _, a, b in sorted(spans, key=lambda s: s[1]):
+        a, b = max(a, t0), min(b, t1)
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    gaps, at = [], t0
+    for a, b in merged:
+        if a > at:
+            gaps.append((at, a))
+        at = max(at, b)
+    if at < t1:
+        gaps.append((at, t1))
+
+    def overlap(a, b):
+        return sum(max(0.0, min(b, y) - max(a, x)) for x, y in gaps)
+    nbins = max(1, int(-(-(t1 - t0) // bin_ms)))
+    bins = [0.0] * nbins
+    total = {}
+    for r in procs:
+        if r["pid"] == root_pid or not under(r["pid"]):
+            continue
+        samples = r.get("cpu") or []
+        for (ta, ca), (tb, cb) in zip(samples, samples[1:]):
+            used = cb - ca
+            if tb <= ta or used <= 0:
+                continue
+            share = overlap(ta, tb)
+            if share > 0:
+                total[label(r)] = total.get(label(r), 0.0) + used * share / (tb - ta)
+            lo, hi = max(ta, t0), min(tb, t1)
+            i = int((lo - t0) // bin_ms) if hi > lo else nbins
+            while i < nbins and t0 + i * bin_ms < hi:
+                ba, bb = t0 + i * bin_ms, min(t0 + (i + 1) * bin_ms, t1)
+                bins[i] += used * max(0.0, min(hi, bb) - max(lo, ba)) / (tb - ta)
+                i += 1
+    idle = 0.0
+    for i, used in enumerate(bins):
+        ba, bb = t0 + i * bin_ms, min(t0 + (i + 1) * bin_ms, t1)
+        if used < idle_share * (bb - ba):
+            idle += overlap(ba, bb)
+    cpu = dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
+    return cpu, round(idle, 1), round(sum(b - a for a, b in gaps), 1)
 
 
 def timed(argv, cwd=None, timeout=600):
@@ -963,7 +1098,17 @@ class Loop:
                 self.finish_launch("old", old_p, old_out)  # the instance round 1 quits: its own launch is not a round
             else:
                 self.close_round(pending, self.finish_launch(pending["label"], old_p, old_out))
-            procs = self.watch.between(r0, r1)
+            # Only reload.sh's own tree: a compile anywhere else on the Mac (another build, a leftover swift-frontend)
+            # counted as this round's compile and, first in sweep's order, hid its link and sign. Step 36e026a1's r1 and
+            # r3 logged 163 s and 81 s of compile with no link or sign: 316 and 3 swift-frontends with no owner under
+            # reload.sh, while the build log held its usual 97 tasks (3 SwiftCompile CmuxNextApp).
+            seen = self.watch.between(r0, r1)
+            procs = descendants(seen, reload_pid)
+            mine = set((r["pid"], r["start"]) for r in procs)
+            stray = [r for r in seen if (r["pid"], r["start"]) not in mine]
+            if stray:
+                log(label, "outside reload.sh (not in its stages)", dict((c, round(v)) for c, v in
+                                                                         sweep(classify(stray), r0, r1).items()))
             signs = [e for c, _, e in classify(procs) if c == "sign" and e <= old_exit]
             span = quit_span(procs, reload_pid, old_exit, max(signs) if signs else r0 + 2000)
             if span is None:
@@ -971,19 +1116,22 @@ class Loop:
             spans = classify(procs) + [("quit", span[0], span[1])]
             build = sweep(spans, t0, r1)
             gaps = uncovered_by_process(procs, spans, r0, r1, reload_pid)
+            busy, idle, wall = uncovered_cpu(procs, spans, r0, r1, reload_pid)
             owners = compile_by_owner(procs, t0, r1)
             census = build_log_census(build_log)
             log(label, "compile by owner", owners, "build log", census["task_total"], "tasks", census["tasks"],
                 "script phases", census["script_phases"])
             p, outp, request, pid = self.launch(label, 3600)
             pending = {"label": label, "t0": t0, "reload": [r0, r1], "build": build, "request": request,
-                       "build_log": build_log, "procs": len(procs), "gaps": gaps, "owners": owners, "census": census}
+                       "build_log": build_log, "procs": len(procs), "gaps": gaps, "owners": owners, "census": census,
+                       "busy": busy, "idle": idle, "wall": wall}
             time.sleep(IDLE_S)
             if not alive(pid):
                 raise RuntimeError("round %s: relaunched app %d ended by itself" % (label, pid))
             self.hold_front(label)
             old_p, old_out, old_pid = p, outp, pid
             log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()), "uncovered", gaps)
+            log(label, "uncovered wall", round(wall), "idle", round(idle), "cpu by process", busy)
         os.kill(old_pid, signal.SIGTERM)
         if wait_exit(old_pid, 60) is None:
             raise RuntimeError("last relaunched app %d did not quit in 60 s" % old_pid)
@@ -1011,7 +1159,9 @@ class Loop:
                 (row.get("marks") or {}).get("first_window_frame_committed"),
             "terminal_input_accepted_ms": (row.get("marks") or {}).get("terminal_input_accepted"),
             "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"],
-            "compile_by_owner_ms": pending["owners"], "build_log_census": pending["census"]}})
+            "compile_by_owner_ms": pending["owners"], "build_log_census": pending["census"],
+            "reload_uncovered_ms": pending["wall"], "reload_uncovered_idle_ms": pending["idle"],
+            "reload_uncovered_cpu_ms": pending["busy"]}})
         log(label, "end_to_end", round(e2e), stages)
 
     def run_floors_build(self, n):
@@ -1094,7 +1244,7 @@ def main():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=args.repo, capture_output=True, text=True).stdout.strip()
     doc = {"schema": "dev-loop-ceiling/loop/v1", "loop": "startup_loop", "commit": commit or None,
            "host": socket.gethostname().split(".")[0],
-           "measured_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "measured_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "target": "cmux NEXT tagged Debug app: scripts/reload.sh --tag %s --no-global-cli-links, one-line edit of %s, "
                      "relaunch through scripts/measure/launch-ready.swift type" % (TAG, args.edit),
            "error": None, "rounds": [], "floors_ms": {}, "graph": GRAPH, "notes": []}
@@ -1131,6 +1281,14 @@ def main():
         doc["summary_p50_ms"]["reload_uncovered_by_process"] = dict(sorted(
             ((k, p50([r["detail"].get("reload_uncovered_by_process_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in names),
             key=lambda kv: -kv[1]))
+        busy = set(k for r in doc["rounds"] for k in r["detail"].get("reload_uncovered_cpu_ms", {}))
+        doc["summary_p50_ms"]["reload_uncovered_cpu"] = dict(sorted(
+            ((k, p50([r["detail"].get("reload_uncovered_cpu_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in busy),
+            key=lambda kv: -kv[1]))
+        for key in ("reload_uncovered", "reload_uncovered_idle"):
+            values = [r["detail"][key + "_ms"] for r in doc["rounds"] if key + "_ms" in r["detail"]]
+            if values:
+                doc["summary_p50_ms"][key] = p50(values)
         owners = set(k for r in doc["rounds"] for k in r["detail"].get("compile_by_owner_ms", {}))
         doc["summary_p50_ms"]["compile_by_owner"] = dict(sorted(
             ((k, p50([r["detail"].get("compile_by_owner_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in owners),
@@ -1286,12 +1444,36 @@ def self_test():
     assert quit_span(procs, 10, 78, 45) == (50, 78)
     assert quit_span(procs, 10, 78, 60) is None
     assert classify(procs) == [("sign", 31, 45)]
+    stray = [{"pid": 90, "ppid": 1, "path": "/x/swift-frontend", "name": "swift-frontend", "start": 0, "end": 100}]
+    assert classify(descendants(procs + stray, 10)) == [("sign", 31, 45)]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3": 55.0, "(none)": 31.0}, got
     procs[1]["argv"] = ["/usr/bin/python3", "-I", "/r/scripts/ci/nightly_version.py", "next-base"]
     procs[2]["argv"] = ["/usr/bin/python3", "-c", "import json"]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 31.0}, got
+    watcher = [{"pid": 20, "ppid": 10, "path": "/bin/sleep", "name": "sleep", "start": 6, "end": 11},
+               {"pid": 21, "ppid": 10, "path": "/bin/sleep", "name": "sleep", "start": 82, "end": 87}]
+    got = uncovered_by_process(procs + watcher, [("sign", 31, 45)], 0, 100, 10)
+    assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 26.0, "sleep": 5.0}, got
+    # uncovered_cpu: a lingering idle helper started last gets no CPU; the busy one gets its CPU; quiet bins are idle.
+    cpu_procs = [{"pid": 30, "ppid": 10, "path": "/bin/worker", "name": "worker", "start": 0, "end": 1000,
+                  "cpu": [(0, 0.0), (500, 450.0), (1000, 450.0)]},
+                 {"pid": 31, "ppid": 10, "path": "/bin/lingers", "name": "lingers", "start": 100, "end": None,
+                  "cpu": [(100, 0.0), (1000, 1.0)]},
+                 {"pid": 32, "ppid": 99, "path": "/bin/other", "name": "other", "start": 0, "end": None,
+                  "cpu": [(0, 0.0), (1000, 900.0)]}]
+    busy, idle, wall = uncovered_cpu(cpu_procs, [("sign", 200, 300)], 0, 1000, 10)
+    tool_procs = [{"pid": 10, "ppid": 1, "path": "/X/reload.sh", "name": "reload.sh", "start": 0, "end": 1000},
+                  {"pid": 11, "ppid": 10, "path": "/bin/bash", "name": "bash", "start": 0, "end": 1000,
+                   "argv": ["bash", "/r/scripts/live-code/lib/two-pass.sh"], "cpu": [(0, 0.0), (1000, 10.0)]},
+                  {"pid": 12, "ppid": 11, "path": "/usr/bin/grep", "name": "grep", "start": 0, "end": 1000,
+                   "cpu": [(0, 0.0), (1000, 400.0)]}]
+    assert uncovered_cpu(tool_procs, [], 0, 1000, 10)[0].get("grep < bash two-pass.sh") == 400.0, \
+        uncovered_cpu(tool_procs, [], 0, 1000, 10)
+    assert wall == 900.0, wall
+    assert busy == {"worker": 360.0, "lingers": 0.9}, busy
+    assert idle == 500.0, idle  # 500..1000: worker used nothing, lingers 0.1 ms per 100 ms
     assert process_label({"path": "/usr/bin/git", "argv": ["git", "-C", "/r", "status"]}) == "git status"
     assert process_label({"path": "/opt/homebrew/bin/bash", "argv": ["bash", "/r/scripts/ensure-ghosttykit.sh"]}) \
         == "bash ensure-ghosttykit.sh"

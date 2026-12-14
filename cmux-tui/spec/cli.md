@@ -867,6 +867,9 @@ notification clear [--terminal <term_id> | --workspace <ws_id> | --notification 
 notification ack --client <id> <notification-id>...
 notification banners
 notification open <banner-id>
+feedback
+feedback --email <email> --body <text> [--image <path> ...]
+welcome [--json]
 attention request --tab <tab_…> --reason <text>
 attention clear --tab <tab_…>
 attention next [--after <tab_…>] [--focus]
@@ -971,6 +974,26 @@ opens, and a web page's banner runs none of the page's click handler: a
 passkey, pairing, attention or Run banner acts on the person's own click, so
 opening one is `person_required`. Release
 builds serve both, so a probe can check a Nightly's banners from outside the app.
+
+`feedback` is cmux Classic's feedback verb. With no flags it opens the app's
+Send Feedback composer (`action.run sendFeedback` with `focus`, as Help > Send
+Feedback does). With `--email` and `--body` (both required, `--image` up to 10
+times, paths relative to the caller's directory) it sends the report without
+the composer through the app's `feedback.submit {email, body, image_paths}`,
+which posts what the composer's Send posts (cmux.com/api/feedback, or
+`CMUX_FEEDBACK_API_URL` in the app's environment) and answers `{submitted:
+true, attachment_count}`. A draft Send would refuse (bad email, empty or too
+long message, more than 10 images, a file that is not an image) is
+`invalid_params` and posts nothing; a failed post is `request_failed`, with the
+composer's own words. It shows nothing and moves no focus.
+
+`welcome` is cmux Classic's welcome banner, updated for cmux NEXT. It prints
+the true-color gradient logo, cmux NEXT's default keyboard shortcuts read
+directly from `cmux-action-catalog` (in the active locale), the docs/community
+links, and the footer commands (`cmux --help`, `cmux settings
+keyboard-shortcuts`, `cmux feedback`). It needs no running daemon or cmux app,
+honors `NO_COLOR` and `TERM=dumb`, adapts subtle colors to macOS dark/light
+appearance, and returns a structured JSON object under `--json`/`--jsonl`.
 
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,

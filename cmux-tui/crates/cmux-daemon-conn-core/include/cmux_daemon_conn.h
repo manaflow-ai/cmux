@@ -259,22 +259,6 @@ void cmux_retry_pacer_failed_while_missing(CmuxRetryPacer *pacer);
 void cmux_retry_pacer_refused_busy(CmuxRetryPacer *pacer);
 
 /*
- After a success that stayed healthy.
-
- # Safety
- `pacer` is NULL or points to a pacer the caller does not share during the call.
- */
-void cmux_retry_pacer_reset(CmuxRetryPacer *pacer);
-
-/*
- What woke the wait: 0 event, 1 socket, 2 timer, 3 cancelled.
-
- # Safety
- `pacer` is NULL or points to a pacer the caller does not share during the call.
- */
-void cmux_retry_pacer_woke(CmuxRetryPacer *pacer, uint32_t cause);
-
-/*
  The timed-retry budget is spent.
 
  # Safety

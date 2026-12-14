@@ -74,7 +74,7 @@ class PlanTest(unittest.TestCase):
         # cmux#55399: a cmux-tui crate change can break the iOS build; one that names the bindings, a C export or an
         # Apple target, a build.rs, or a file the planner cannot read (deleted) still takes the Mac.
         files = {
-            "cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n",
+            "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n",
             "cmux-tui/crates/cmux-rd-ffi/src/lib.rs": '#[no_mangle]\npub extern "C" fn rd() {}\n',
             "cmux-tui/crates/cmux-wg/src/tun.rs": '#[cfg(target_os = "ios")]\nfn tun() {}\n',
             "cmux-tui/crates/cmux-wg/Cargo.toml": "[target.'cfg(target_vendor = \"apple\")'.dependencies]\n",
@@ -116,11 +116,12 @@ class PlanTest(unittest.TestCase):
         # unreadable and took the Mac, so cmux#61886 (a cloud server change whose only routed files were
         # generated cmux-cloud-wire .rs) ran the ios fast verdict on 5 heads (2026-11-28 01:58-07:35Z).
         # After: the commit's text decides; a path the commit lacks (a deletion) still builds.
+        # cmux-cloud-wire left the kit's inputs with cmux#73277, so a crate the kit still reads stands in for it.
         server = {
-            "cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
-            "cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs": "pub mod ops_02;\n",
+            "cmux-tui/crates/cmux-rd-proto/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
+            "cmux-tui/crates/cmux-rd-proto/src/generated/index.rs": "pub mod ops_02;\n",
         }
-        ffi = {"cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n"}
+        ffi = {"cmux-tui/crates/cmux-rd-ffi/src/lib.rs": '#[no_mangle]\npub extern "C" fn rd() {}\n'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git = ["git", "-C", tmp, "-c", "user.email=t@t", "-c", "user.name=t"]
@@ -135,7 +136,7 @@ class PlanTest(unittest.TestCase):
             self.assertFalse(fv.affects(list(server), root=root))
             self.assertFalse(fv.plan(list(server), root=root)["run"])
             self.assertTrue(fv.affects(list(ffi), root=root))
-            self.assertTrue(fv.affects(["cmux-tui/crates/cmux-cloud-wire/src/gone.rs"], root=root))
+            self.assertTrue(fv.affects(["cmux-tui/crates/cmux-rd-proto/src/gone.rs"], root=root))
 
     def test_the_matrix_cells_run_the_tests_that_read_them(self) -> None:
         p = self.plan("cmux-next-ios/reliability-matrix/cells.json")
@@ -145,7 +146,7 @@ class PlanTest(unittest.TestCase):
 
     def test_a_base_that_named_the_bindings_builds(self) -> None:
         # A removed uniffi export changes the bindings though the head no longer names it.
-        path = "cmux-tui/crates/cmux-mobile-core/src/api.rs"
+        path = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/api.rs"
         root = self.rust_root({path: "pub fn ping() {}\n"})
         self.assertFalse(fv.plan([path], root=root)["run"])
         self.assertTrue(fv.plan([path], root=root, base_marked={path})["build"])
@@ -725,14 +726,17 @@ class WorkflowTest(unittest.TestCase):
                          "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
-        runner = self.jobs["ios-fast-runner"]
+        runner = dict(self.jobs["ios-fast-runner"])
+        # RFD 0284's lay steps (scripts/ci, and since cmux#79206 the copied tests) are not this job's own.
+        runner["steps"] = [s for s in runner["steps"]
+                           if not str(s.get("name", "")).startswith("Lay ci-stable ")]
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
-        self.assertEqual(runner["steps"][1]["id"], "plan")
-        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][1]["run"])
+        plan_index = next(i for i, step in enumerate(runner["steps"]) if step.get("id") == "plan")
+        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][plan_index]["run"])
         pick = next(s for s in runner["steps"] if s.get("id") == "pool")
         # The token mints and the pick; the markers after it follow the pick's own outputs.
-        for step in runner["steps"][2:runner["steps"].index(pick) + 1]:
+        for step in runner["steps"][plan_index + 1:runner["steps"].index(pick) + 1]:
             with self.subTest(step=step["name"]):
                 self.assertIn("steps.plan.outputs.run == 'true'", step.get("if", ""))
         for step in runner["steps"][runner["steps"].index(pick) + 1:]:
@@ -740,7 +744,13 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
-        self.assertEqual(runner["runs-on"], self.jobs["ios-runner"]["runs-on"])
+        # A secret-holding job reads no overflow switch (cmux#79871; tests/test_secret_jobs_owned_only_overflow.py).
+        self.assertEqual(
+            runner["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+            "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+            "'ubuntu-24.04' || 'cmux-linux' }}",
+        )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
         # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and
@@ -793,7 +803,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_it_is_additive(self) -> None:
         # The full matrix's ios job is unchanged and never waits on the fast check.
-        self.assertEqual(self.jobs["ios"]["needs"], ["ios-runner"])
+        self.assertNotIn("needs", self.jobs["ios"])
         self.assertNotIn("ios-fast", json.dumps({k: v for k, v in self.jobs.items() if not k.startswith("ios-fast")}))
         # No branch rule or merge gate names it.
         for path in (ROOT / ".github").rglob("*.json"):
@@ -862,6 +872,51 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
+    def test_every_ios_fast_producer_honors_the_verdict_opt_out(self) -> None:
+        # A gate and its producers must agree (hq docs/handbook/compile-missing-no-producer.md, cause 13). With
+        # vars.CI_IOS_FAST_VERDICT=0 the router posts `cmux/ios-fast` success "verdict is off"; the recovery
+        # dispatch then ran no verdict and posted error "the pr pipeline did not start" over it (cmux#82490 at
+        # 24c44d9b6bab, 2026-12-13 18:17Z), so land-judge refused a head for a check nothing would ever produce.
+        # Every workflow step that posts `cmux/ios-fast` is found here, so a new producer is held to the switch too.
+        posts = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = path.read_text()
+            if "ios_fast_verdict.py status" not in text:
+                continue
+            for job in (yaml.safe_load(text).get("jobs") or {}).values():
+                for step in job.get("steps") or ():
+                    if "ios_fast_verdict.py status" in str(step.get("run") or ""):
+                        posts.append((path.name, step))
+        self.assertGreaterEqual({name for name, _ in posts}, {"ios-fast-verdict-dispatch.yml", "pr-router.yml"})
+        # The route's own post carries pr_router.ios_status, which reads CI_IOS_FAST_VERDICT itself (checked below);
+        # every other post reads the switch through IOS_FAST_ENABLED.
+        routed = "${{ steps.route.outputs.ios_status }}"
+        for workflow, post in posts:
+            env = post.get("env") or {}
+            if env.get("STATE") == routed:
+                continue
+            self.assertIn("IOS_FAST_ENABLED", env,
+                          f"{workflow}: a step posting cmux/ios-fast must read vars.CI_IOS_FAST_VERDICT")
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_VERDICT": "0"}):
+            import pr_router
+            self.assertFalse(pr_router.ios_verdict_on())
+        posts = [(w, s) for w, s in posts if (s.get("env") or {}).get("STATE") != routed]
+        for workflow, post in posts:
+            enabled = gh_expr.condition(post["env"]["IOS_FAST_ENABLED"])
+            run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
+            for value, want in (("0", "success iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"),
+                                (None, "error No verdict: the pr pipeline did not start"),
+                                ("1", "error No verdict: the pr pipeline did not start")):
+                with self.subTest(workflow=workflow, value=value):
+                    active = gh_expr.evaluate(enabled, {"vars": {"CI_IOS_FAST_VERDICT": value}}, {})
+                    env = git_fixture_env.fixture_env({
+                        "PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE": "skipped",
+                        "FAST_GATES": "", "IOS_FAST_ENABLED": str(active).lower(),
+                        "RUN": "", "VERDICT": "", "PROOF": "", "NEED_PROOF": "true",
+                    })
+                    out = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True, check=True)
+                    self.assertTrue(out.stdout.startswith(want), out.stdout)
+
     def test_a_red_fast_gate_is_named_in_the_post(self) -> None:
         # cmux#68795: the cmux-tui compile timed out at 25 min, and ios-fast posted "the pr pipeline did not start"
         # on a head with no iOS change, which read as an iOS failure. The post names the red gate instead.
@@ -892,7 +947,8 @@ class WorkflowTest(unittest.TestCase):
                     self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
             # No answer from GitHub still posts the error, naming no gate.
             stub.write_text("#!/bin/bash\nexit 1\n")
-            out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": "failure"},
+            out = subprocess.run(["bash", "-c", run],
+                                 env={**base, "FAST_GATES": "failure", "IOS_FAST_ENABLED": "false"},
                                  capture_output=True, text=True, check=True).stdout
             self.assertTrue(out.startswith("error No verdict: fast gate 'unnamed' failed"), out)
 

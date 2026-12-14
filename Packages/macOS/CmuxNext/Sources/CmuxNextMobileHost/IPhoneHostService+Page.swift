@@ -41,6 +41,8 @@ extension IPhoneHostService {
             "pair_deny_title": .string(IPhoneHostStrings.pairDeny),
             "blocked": allowed && prompts.blocked > 0 ? .string(IPhoneHostStrings.blocked(prompts.blocked)) : .null,
             "blocked_help": .string(IPhoneHostStrings.blockedHelp),
+            // Starting cmux from a phone (`mobile.startFromPhone`) and what a sleeping Mac means.
+            "standby": standby.page(allowed: allowed, reported: state.standby),
         ]
     }
 

@@ -9,7 +9,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Leo 2026-11-23, ask c-b5d3e0efb6: "the close cross was gone. why was it gone? no good fucking reason. so what, you cant
+/// Leo 2026-11-23, ask c-b5d3e0efb6: "the close cross was gone. why was it gone? no good reason. so what, you cant
 /// close a pinned tab? no good reason for these limitations." Pinning only moves an item to the top: a pinned row in
 /// the sidebar (a Pinned block's workspace tile, a pinned workspace drawn as a list row) and a pinned tab in a pane's
 /// tab strip keep the x an unpinned one shows on hover, the ⋮ keeps its regular place and opens the regular workspace
@@ -65,9 +65,11 @@ import Testing
             let pitch = SidebarStyle.trailingSlotPitch
             #expect(abs(close.frame.midX - column) < 0.5, "\(row.titleText): the x left the column (\(close.frame.midX) vs \(column))")
             #expect(abs(more.frame.midX - (column - pitch)) < 0.5, "\(row.titleText): the more button is not one slot in from the x")
-            let unpin = try #require(SidebarHoverPinTests.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: row).first,
-                                     "\(row.titleText): no Unpin on hover")
-            #expect(abs(unpin.frame.midX - (column - 2 * pitch)) < 0.5, "\(row.titleText): Unpin is not where a row's Pin is")
+            // One pin per tile (Lucas 2026-12-01): the leading pin is its Unpin, where the pin is drawn.
+            let unpin = try #require(SidebarHoverPinTests.soleUnpin(of: row), "\(row.titleText): no Unpin on hover")
+            let square = try #require(row.pinSquareFrame, "\(row.titleText): no leading pin drawn")
+            #expect(unpin.frame.contains(CGPoint(x: square.midX, y: square.midY)), "\(row.titleText): Unpin \(unpin.frame) is not where the pin \(square) is")
+            #expect(unpin.frame.maxX <= more.frame.minX + 0.5, "\(row.titleText): Unpin overlaps the more button")
             #expect(row.moreMenuTarget(item: pin.id) == .workspaces([workspace]),
                     "\(row.titleText): the more button opens \(row.moreMenuTarget(item: pin.id)), not the workspace menu")
             _ = close.accessibilityPerformPress()

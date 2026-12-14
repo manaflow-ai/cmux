@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ios-fast-verdict-seed.yml saves the warm DerivedData pr-pipeline.yml's `ios fast verdict` restores on a hosted Mac:
+"""ios-link-ffi-cache-seed.yml's seed job (folded in from ios-fast-verdict-seed.yml) saves the warm DerivedData pr-pipeline.yml's `ios fast verdict` restores on a hosted Mac:
 the same key script, the same path at the same workspace, the same FFI. cmux#61812 (2026-11-27): with the FFI cached,
 the hosted verdict still built the kit (144 s) and the app (215 s) cold. Owned Macs keep their slot and never read it;
 pull requests only restore; the seed saves only on the feat-cmux-next push."""
@@ -18,7 +18,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-SEED = WORKFLOWS / "ios-fast-verdict-seed.yml"
+SEED = WORKFLOWS / "ios-link-ffi-cache-seed.yml"
 KEY_RUN = 'python3 -I scripts/ci/ios_fast_dd_key.py --workspace "$GITHUB_WORKSPACE"'
 
 spec = importlib.util.spec_from_file_location("ios_fast_dd_key", ROOT / "scripts/ci/ios_fast_dd_key.py")
@@ -43,15 +43,15 @@ class IosFastVerdictSeed(unittest.TestCase):
 
     def test_runs_on_the_base_push_and_saves_only_there(self):
         on = self.seed.get("on") or self.seed.get(True)
-        self.assertEqual(set(on), {"workflow_call", "workflow_dispatch"})
-        publisher = load(WORKFLOWS / "ios-link-ffi-cache-seed.yml")
-        self.assertEqual((publisher.get("on") or publisher.get(True))["push"]["branches"], ["feat-cmux-next"])
-        caller = publisher["jobs"]["derived-data"]
-        self.assertEqual(caller["uses"], f"./.github/workflows/{SEED.name}")
-        self.assertEqual(caller["needs"], ["key", "r2"])
-        self.assertIn("!cancelled()", caller["if"])
-        self.assertIn("github.event_name == 'push'", caller["if"])
-        self.assertIn("refs/heads/feat-cmux-next", caller["if"])
+        self.assertEqual(on["push"]["branches"], ["feat-cmux-next"])
+        self.assertIn("workflow_dispatch", on)
+        # The seed waits for the FFI copy job, so the Mac takes the exact FFI it prepared.
+        due = self.seed["jobs"]["seed-due"]
+        self.assertEqual(due["needs"], ["key", "r2"])
+        self.assertIn("!cancelled()", due["if"])
+        self.assertIn("needs.key.outputs.key != ''", due["if"])
+        self.assertIn("refs/heads/feat-cmux-next", due["if"])
+        self.assertEqual(self.seed["env"]["SEED_INTERVAL_MINUTES"], "240")
         job = self.seed["jobs"]["seed"]
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         # The pool the verdict overflows to: #68244 retired the blacksmith-6vcpu-macos-26 label, and the seed reads the
@@ -98,11 +98,13 @@ class IosFastVerdictSeed(unittest.TestCase):
             self.assertIn("touch -h -t 202601010000", run)
 
     def test_the_due_job_checks_the_exact_ffi_before_a_mac_is_held(self):
-        due = self.seed["jobs"]["due"]
+        due = self.seed["jobs"]["seed-due"]
         check = by_name(due["steps"], "Check for this commit's CmuxMobileLinkFFI.xcframework in R2")
         self.assertIn("steps.due.outputs.due == 'true'", check["if"])
         self.assertIn("steps.ffi.outputs.ready == 'true'", due["outputs"]["due"])
-        self.assertEqual(self.seed["jobs"]["seed"]["if"], "${{ needs.due.outputs.due == 'true' }}")
+        # !cancelled(): seed-due itself runs past a skipped r2, so seed must too, or it rarely runs.
+        self.assertEqual(self.seed["jobs"]["seed"]["if"],
+                         "${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}")
         self.assertIn("scripts/ci/ios_link_ffi_key.py", due["steps"][0]["with"]["sparse-checkout"])
         self.assertEqual(check["env"]["FFI_WAIT_MINUTES"],
                          "${{ github.event_name == 'workflow_dispatch' && (vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25') || '0' }}")
@@ -112,7 +114,7 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertEqual(r2["env"]["CI_CACHE_R2_NAMESPACE"], "any")
 
     def test_push_ffi_check_can_hit_either_archive_and_never_sleeps(self):
-        steps = self.seed["jobs"]["due"]["steps"]
+        steps = self.seed["jobs"]["seed-due"]["steps"]
         check = by_name(steps, "Check for this commit's CmuxMobileLinkFFI.xcframework in R2")["run"]
         stubs = """\
 python3() { [[ "$1" == scripts/ci/ios_link_ffi_key.py && -n "$INPUTS" ]] && echo "$INPUTS"; }
@@ -126,7 +128,7 @@ sleep() { exit 81; }
                 out.touch()
                 env = {**os.environ, "INPUTS": inputs, "HIT": hit, "GITHUB_OUTPUT": str(out),
                        "FFI_WAIT_MINUTES": "0", "CI_CACHE_R2_PUBLIC_URL": "https://cache.example"}
-                subprocess.run(["bash", "-c", stubs + check], env=env, check=True, capture_output=True)
+                subprocess.run(["bash", "-c", stubs + check], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(out.read_text(), expected)
 
     def test_the_reader_is_hosted_only_and_ordered(self):
@@ -163,7 +165,7 @@ sleep() { exit 81; }
             fw.mkdir(parents=True)
             (fw / "CmuxMobileLinkFFIFFI.h").write_text("old")
             subprocess.run(["bash", "-euo", "pipefail", "-c", branch], env={"root": str(root), "PATH": "/usr/bin:/bin"},
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertFalse((mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").exists())
             self.assertFalse(fw.parent.exists())
             self.assertTrue((mods / "SwiftShims-ABC.pcm").exists())

@@ -1770,22 +1770,27 @@
           const r = await call("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` });
           return r?.items ?? [];
         } catch (e) {
+          if (!NO_GATEWAY.has(codeOf(e)))
+            throw e;
           viaGateway = false;
           gatewayError = e;
         }
       }
-      if (!login) {
-        if (gatewayError instanceof CmuxError && gatewayError.retryable)
-          throw gatewayError;
-        const code = codeOf(gatewayError);
-        throw new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", "Connect GitHub, or set a GitHub login for the public search.", { signal: "github.pulls", gateway: code }, code !== "scope.missing");
+      if (!login || isSandboxed(gatewayError))
+        throw refusal("github.pulls", gatewayError);
+      let r;
+      try {
+        r = await call("net.fetch", {
+          url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+          method: "GET",
+          headers: { Accept: "application/vnd.github+json" },
+          body: null
+        });
+      } catch (e) {
+        if (e instanceof CmuxError && e.code === "scope.missing")
+          throw refusal("github.pulls", gatewayError, e);
+        throw e;
       }
-      const r = await call("net.fetch", {
-        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-        method: "GET",
-        headers: { Accept: "application/vnd.github+json" },
-        body: null
-      });
       if (r.status < 200 || r.status >= 300)
         throw publicFailure(r.status);
       return JSON.parse(r.body || "{}").items ?? [];
@@ -1819,23 +1824,31 @@
   var PUBLIC_DETAIL_AGE_MS = 900000;
   var PUBLIC_ROWS = 5;
   var NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"]);
-  var SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions.";
   function isSandboxed(e) {
     return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message);
   }
+  function isPreview(e) {
+    return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message);
+  }
+  var GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed.";
+  var GITHUB_PREVIEW = "Install this app to read GitHub.";
+  var GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login.";
+  function refusal(signalName, gatewayError, netError) {
+    if (gatewayError instanceof CmuxError && gatewayError.retryable)
+      return gatewayError;
+    const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError);
+    const code = codeOf(gatewayError);
+    const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN;
+    return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing");
+  }
   function publicFailure(status) {
     const limited = status === 403 || status === 429;
-    return new CmuxError("upstream.failed", limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
+    return new CmuxError("upstream.failed", limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
   }
   function githubGetter(call, signalName) {
     let viaGateway = true;
     let gatewayError = null;
-    const refused = (netError) => {
-      if (gatewayError instanceof CmuxError && gatewayError.retryable)
-        return gatewayError;
-      const code = codeOf(gatewayError);
-      return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.", { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) }, code !== "scope.missing");
-    };
+    const refused = (netError) => refusal(signalName, gatewayError, netError);
     const get = async (path) => {
       if (viaGateway) {
         try {
@@ -2029,6 +2042,36 @@
     });
     return rows.filter((r) => r.state === "open" || merged && r.state === "merged").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
+  var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  var add = (a, b) => b === null ? a : (a ?? 0) + b;
+  var ms = (v) => {
+    const n = typeof v === "string" ? Number(v) : v;
+    return typeof n === "number" && Number.isFinite(n) ? n : null;
+  };
+  async function usageMeter(_params, call) {
+    const rows = await call("chat.list", {}) ?? [];
+    const by = new Map;
+    for (const r of rows) {
+      const provider = String(r.family || r.harness || "other");
+      let p = by.get(provider);
+      if (!p)
+        by.set(provider, p = { provider, chats: 0, working: 0, tokens24h: null, costUsd24h: null, calls24h: null, limits: null });
+      p.chats++;
+      if (r.state === "working")
+        p.working++;
+      p.tokens24h = add(p.tokens24h, num(r.usage?.tokens_24h));
+      p.costUsd24h = add(p.costUsd24h, num(r.usage?.cost_usd_24h));
+      p.calls24h = add(p.calls24h, num(r.usage?.calls_24h));
+      const windows = (Array.isArray(r.limits?.windows) ? r.limits.windows : []).filter((w) => typeof w?.id === "string" && num(w.used_percent) !== null).map((w) => ({ id: w.id, usedPercent: num(w.used_percent), resetsAtMs: num(w.resets_at) === null ? null : num(w.resets_at) * 1000 }));
+      const at = ms(r.updated_ms);
+      if (windows.length && (!p.limits || (at ?? 0) > (p.limits.reportedAtMs ?? 0))) {
+        p.limits = { plan: typeof r.limits?.plan === "string" ? r.limits.plan : null, windows, chat: String(r.id), reportedAtMs: at };
+      }
+    }
+    const providers = [...by.values()].sort((a, b) => (b.tokens24h ?? -1) - (a.tokens24h ?? -1) || a.provider.localeCompare(b.provider));
+    const totals = providers.reduce((t, p) => ({ chats: t.chats + p.chats, working: t.working + p.working, tokens24h: add(t.tokens24h, p.tokens24h), costUsd24h: add(t.costUsd24h, p.costUsd24h), calls24h: add(t.calls24h, p.calls24h) }), { chats: 0, working: 0, tokens24h: null, costUsd24h: null, calls24h: null });
+    return { providers, totals };
+  }
   async function httpJson(params, call) {
     const url = String(params.url ?? "");
     const r = await call("net.fetch", {
@@ -2060,7 +2103,7 @@
       throw new CmuxError("upstream.failed", "the response is not JSON", { signal: "http.json", status: r.status }, true);
     }
   }
-  var READERS = { "github.pulls": githubPulls, "github.changes": githubChanges, "http.json": httpJson };
+  var READERS = { "github.pulls": githubPulls, "github.changes": githubChanges, "http.json": httpJson, "usage.meter": usageMeter };
   var pointer = (base, key) => `${base}/${String(key).replace(/~/g, "~0").replace(/\//g, "~1")}`;
   var typeOf = (v) => {
     if (v === null)
@@ -2828,6 +2871,187 @@
         ],
         pollFloorSeconds: 5,
         staleAfterSeconds: 300
+      },
+      "usage.meter": {
+        docs: "Usage per provider (claude, codex, ...) over every chat acpmux lists, here and on peers: tokens, list-price dollars and model calls of the last 24 hours as the harnesses recorded them, and the 5-hour and weekly windows of the account the newest reporting chat runs on. Folded from chat.list, so chat.changed pushes it; never polled. No credential, email or account label. Closed and archived chats are not counted; harnesses other than Claude Code and Codex record no usage (null counts).",
+        scopes: [
+          "chat:read"
+        ],
+        params: {
+          type: "object",
+          additionalProperties: false,
+          properties: {}
+        },
+        value: {
+          type: "object",
+          required: [
+            "providers",
+            "totals"
+          ],
+          properties: {
+            providers: {
+              type: "array",
+              items: {
+                type: "object",
+                required: [
+                  "provider",
+                  "chats",
+                  "working",
+                  "tokens24h",
+                  "costUsd24h",
+                  "calls24h",
+                  "limits"
+                ],
+                properties: {
+                  provider: {
+                    type: "string",
+                    description: "The agent family (claude, codex, gemini, ...), else the harness name."
+                  },
+                  chats: {
+                    type: "integer",
+                    description: "Listed chats of this provider."
+                  },
+                  working: {
+                    type: "integer",
+                    description: "Of those, the ones working now."
+                  },
+                  tokens24h: {
+                    type: [
+                      "number",
+                      "null"
+                    ],
+                    description: "Tokens of the last 24 hours (input, output, cache read and write); null when no chat recorded any."
+                  },
+                  costUsd24h: {
+                    type: [
+                      "number",
+                      "null"
+                    ],
+                    description: "Those tokens at the model catalog's list prices, USD; null when none is priced."
+                  },
+                  calls24h: {
+                    type: [
+                      "number",
+                      "null"
+                    ],
+                    description: "Model calls of the last 24 hours."
+                  },
+                  limits: {
+                    type: [
+                      "object",
+                      "null"
+                    ],
+                    description: "The plan limits the newest reporting chat carries; null before any chat of this provider reported them (an API key reports none).",
+                    required: [
+                      "plan",
+                      "windows",
+                      "chat",
+                      "reportedAtMs"
+                    ],
+                    properties: {
+                      plan: {
+                        type: [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      windows: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          required: [
+                            "id",
+                            "usedPercent",
+                            "resetsAtMs"
+                          ],
+                          properties: {
+                            id: {
+                              type: "string",
+                              description: "session (5 hours), weekly, weekly_opus, weekly_sonnet, or a length such as 60m."
+                            },
+                            usedPercent: {
+                              type: "number",
+                              description: "0 to 100."
+                            },
+                            resetsAtMs: {
+                              type: [
+                                "number",
+                                "null"
+                              ],
+                              description: "Unix ms of the reset, when the harness gave one."
+                            }
+                          }
+                        }
+                      },
+                      chat: {
+                        type: "string",
+                        description: "The chat whose report this is."
+                      },
+                      reportedAtMs: {
+                        type: [
+                          "number",
+                          "null"
+                        ],
+                        description: "Unix ms of that chat's last output."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            totals: {
+              type: "object",
+              required: [
+                "chats",
+                "working",
+                "tokens24h",
+                "costUsd24h",
+                "calls24h"
+              ],
+              properties: {
+                chats: {
+                  type: "integer"
+                },
+                working: {
+                  type: "integer"
+                },
+                tokens24h: {
+                  type: [
+                    "number",
+                    "null"
+                  ]
+                },
+                costUsd24h: {
+                  type: [
+                    "number",
+                    "null"
+                  ]
+                },
+                calls24h: {
+                  type: [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        read: {
+          reader: "usage.meter",
+          ops: [
+            {
+              op: "chat.list",
+              scope: "chat:read",
+              docs: "Every listed chat with its usage and its account's plan limits, folded per provider."
+            }
+          ]
+        },
+        push: [
+          "chat.changed"
+        ],
+        pollFloorSeconds: 5,
+        staleAfterSeconds: 60
       },
       "workspace.list": {
         docs: "The workspaces of the current session in sidebar order (workspace.list). The daemon pushes workspace.changed on every tree change, so the runtime never polls it.",

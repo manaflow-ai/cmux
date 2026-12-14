@@ -65,6 +65,14 @@ export function isCloudChatFolder(cwd: string | undefined): boolean {
   return cwd !== undefined && CLOUD_CHAT_FOLDER.test(cwd);
 }
 
+/// `~/chats/folders/<session>/<name>`: a folder of this Mac a Cloud machine holds for one chat (cloud-ts
+/// machine ext/folder.ts copies, ext/projection.ts overlays). Internal to that chat's start, never a
+/// project of the machine: the Mac's own folder is the pick (cmux#76192: a failed start listed one under
+/// its lease machine's raw name).
+export function isCloudMirrorFolder(cwd: string | undefined): boolean {
+  return cwd !== undefined && /\/chats\/folders\/[^/]+\//.test(`${cwd}/`);
+}
+
 /// The machine's home from a folderless Cloud chat's folder (`/home/cmux/chats/x` -> `/home/cmux`);
 /// undefined otherwise. `/cd ~/work/api` goes there.
 export function cloudChatHome(cwd: string | undefined): string | undefined {
@@ -113,7 +121,8 @@ export function startedCloudFolderName(
 
 /// What the folder chip opens:
 /// - `localFolders`: this Mac's folders and Add folder… for a new chat;
-/// - `cloudSources`: a new Cloud chat's repositories and Cloud machine folders;
+/// - `cloudSources`: a new Cloud chat's repositories and Cloud machine folders, and Folder on this Mac when the
+///   page is this Mac's (`cloudListsThisMac`);
 /// - `chatFolders`: the chat's machine folders (sessions' folders, host list `machineFolders`), Add
 ///   folder… only on this Mac;
 /// - `label`: no menu: a started chat with nothing to open, or a sent Cloud start (folder fixed).
@@ -126,6 +135,7 @@ export function folderMenu({
   onThisMac,
   localChoices,
   cloudMachine,
+  cloudListsThisMac = false,
 }: {
   /// A Cloud start this page sent is out (App.tsx `cloudStarting`).
   cloudStartOut: boolean;
@@ -139,9 +149,12 @@ export function folderMenu({
   localChoices: boolean;
   /// The chat runs on Cloud, or Cloud is picked.
   cloudMachine: boolean;
+  /// Cloud is picked for a new chat on a page of this Mac, so the menu lists this Mac's folders: a folder of this
+  /// Mac goes to Cloud as itself (projected or copied), one chosen in the panel as much as a listed one.
+  cloudListsThisMac?: boolean;
 }): { kind: FolderMenuKind; addFolder: boolean } {
   if (cloudStartOut) return { kind: "label", addFolder: false };
-  if (!readOnly && cloudMachine) return { kind: "cloudSources", addFolder: false };
+  if (!readOnly && cloudMachine) return { kind: "cloudSources", addFolder: cloudListsThisMac && localChoices };
   if (!readOnly && onThisMac && localChoices) return { kind: "localFolders", addFolder: true };
   if (readOnly && !newChats) return { kind: "label", addFolder: false };
   return { kind: "chatFolders", addFolder: newChats && onThisMac && !cloudMachine };
@@ -150,7 +163,7 @@ export function folderMenu({
 /// Folders a `chatFolders` menu lists: the host's list for the chat's machine first (`projectChoices`
 /// on this Mac, `machineFolders` on its other machine, none otherwise), then its chats' folders.
 /// Excludes private folders: this Mac's agent home (a host list drew it as a bare UUID, cmux#53226)
-/// and a Cloud `~/chats/<chat>`.
+/// and a Cloud `~/chats/<chat>` or `~/chats/folders/<session>/<name>`.
 export function chatFolderChoices<F extends { id: string }>({
   known,
   listed,
@@ -166,5 +179,8 @@ export function chatFolderChoices<F extends { id: string }>({
         return [...listed, ...known.filter((folder) => !seen.has(folder.id))];
       })()
     : [...known];
-  return merged.filter((folder) => !isAgentHome(folder.id) && !(cloudMachine && isCloudChatFolder(folder.id)));
+  return merged.filter(
+    (folder) =>
+      !isAgentHome(folder.id) && !(cloudMachine && (isCloudChatFolder(folder.id) || isCloudMirrorFolder(folder.id))),
+  );
 }

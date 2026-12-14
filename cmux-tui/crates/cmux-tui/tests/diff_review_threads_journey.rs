@@ -194,7 +194,7 @@ mod cmux_next_diff_review_threads_journey {
 
         // One threaded send: one user turn naming every thread.
         let send = json!({"root": ROOT, "acp_session": session, "ids": all, "threads": true});
-        let sent = client.ok("diff.comments.send", send.clone(), FIRST_SEND);
+        let sent = client.ok("diff.comments.send", send, FIRST_SEND);
         assert_eq!(sent["replayed"], false, "{sent}");
         assert_eq!(sent["value"]["sent"], 3, "{sent}");
         assert_eq!(sent["value"]["cleared"], json!([]), "nothing is removed: {sent}");

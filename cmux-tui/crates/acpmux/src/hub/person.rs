@@ -282,8 +282,8 @@ use super::*;
 
 pub use super::start_gate::{
     CALLER_ENV_KEYS, CALLER_FIELD, CALLER_SOCKET_ENV, CALLER_TOKEN_ENV, START_MODE_FIELD,
-    StartMode, caller_env, caller_proves, caller_token, host_label, mode_person_required,
-    take_caller,
+    StartMode, StartModeAsk, caller_env, caller_proves, caller_token, host_label,
+    mode_person_required, take_caller,
 };
 use cmux_json::JsonSet as _;
 
@@ -535,7 +535,8 @@ impl PersonGate {
             kept.push(row);
         }
         out.insert("folders".into(), Value::Array(kept));
-        let harnesses = params.get("harnesses").and_then(Value::as_array).cloned().unwrap_or_default();
+        let harnesses =
+            params.get("harnesses").and_then(Value::as_array).cloned().unwrap_or_default();
         if harnesses.len() > MAX_PICK_HARNESSES {
             return Err(bad(&format!("at most {MAX_PICK_HARNESSES} harnesses")));
         }

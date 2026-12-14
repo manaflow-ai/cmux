@@ -437,6 +437,56 @@ pub fn agent_share_idle_minutes() -> u64 {
 /// (`cmux-tui` `feature_flags::hybrid_chat_start_flag`).
 pub const AUTO_CLOUD_KEY: &str = "cloud.autoCloud";
 
+/// Legacy Labs key retained so older settings payloads and test fixtures continue to parse.
+pub const LABS_AUTO_CLOUD_KEY: &str = "labs.autoCloud";
+
+/// Turns the `labs.autoCloud` flag on (`1`, `true`, `on`, `yes`) or off (`0`, `false`, `off`,
+/// `no`) for this process whatever the settings file says: the AutoCloud integration tests and a
+/// developer's own runs. Anything else, or unset, leaves it to the file.
+pub const LABS_AUTO_CLOUD_ENV: &str = "CMUX_LABS_AUTOCLOUD";
+
+/// [`LABS_AUTO_CLOUD_ENV`] of `value`: `Some` when it says on or off.
+pub fn labs_auto_cloud_env_value(value: Option<&str>) -> Option<bool> {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "true" | "on" | "yes") => Some(true),
+        Some("0" | "false" | "off" | "no") => Some(false),
+        _ => None,
+    }
+}
+
+/// [`LABS_AUTO_CLOUD_ENV`] of this process.
+pub fn labs_auto_cloud_env() -> Option<bool> {
+    labs_auto_cloud_env_value(std::env::var(LABS_AUTO_CLOUD_ENV).ok().as_deref())
+}
+
+/// Whether a parsed settings document turns the `labs.autoCloud` flag on: a JSON `true` at the
+/// flat key (`"labs.autoCloud"`) or nested (`{"labs": {"autoCloud": …}}`), the flat key winning.
+pub fn labs_auto_cloud_in(document: &Value) -> bool {
+    labs_auto_cloud_value(document) == Some(true)
+}
+
+fn labs_auto_cloud_value(document: &Value) -> Option<bool> {
+    document
+        .get(LABS_AUTO_CLOUD_KEY)
+        .or_else(|| document.pointer("/labs/autoCloud"))
+        .and_then(Value::as_bool)
+}
+
+/// [`labs_auto_cloud_in`] of a settings file's text, under what an administrator set; a file that
+/// does not parse is off. [`LABS_AUTO_CLOUD_ENV`] wins when it says on or off.
+pub fn labs_auto_cloud_from_config_text(text: &str) -> bool {
+    if let Some(on) = labs_auto_cloud_env() {
+        return on;
+    }
+    let text = text.trim_start_matches('\u{feff}');
+    let file = serde_json::from_str::<Value>(&strip_jsonc(text))
+        .ok()
+        .and_then(|document| labs_auto_cloud_value(&document))
+        .map(Value::Bool);
+    cmux_config::managed::applied_to(LABS_AUTO_CLOUD_KEY, file).as_ref().and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// `cloud.autoCloud` of a settings file, flat (`"cloud.autoCloud"`) or nested
 /// (`{"cloud": {"autoCloud": …}}`), under what an administrator set
 /// ([`cmux_config::managed::applied_to`]): `Some` of a boolean, a `false` in either form winning

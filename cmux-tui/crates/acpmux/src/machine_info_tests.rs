@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli::cloud_join::{MachineCredential, MachineIdentity};
+use crate::cloud_join::{MachineCredential, MachineIdentity};
 
 #[test]
 fn local_state_reports_jobs_repo_and_unavailable_capabilities() {

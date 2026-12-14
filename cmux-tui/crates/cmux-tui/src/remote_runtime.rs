@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
@@ -52,6 +52,7 @@ use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
 use cmux_remote::services::DaemonServices;
 use cmux_remote::session::SessionLimits;
 use cmux_remote::ssh_bootstrap::{BootstrapError, SshBootstrapConfig, SshBootstrapper};
+use cmux_remote::ssh_control::SshTarget;
 use cmux_remote_protocol::{LanePolicy, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -189,7 +190,7 @@ impl DaemonCleanupPauseHandle {
     }
 
     fn assert_not_reached_before(&self, other_shutdown: &thread::JoinHandle<anyhow::Result<()>>) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match self.reached.try_recv() {
                 Ok(()) => panic!("an unrelated daemon entered the lifecycle cleanup pause"),
@@ -201,10 +202,7 @@ impl DaemonCleanupPauseHandle {
             if other_shutdown.is_finished() {
                 return;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "unrelated daemon shutdown did not finish"
-            );
+            assert!(Instant::now() < deadline, "unrelated daemon shutdown did not finish");
             thread::sleep(Duration::from_millis(1));
         }
     }
@@ -793,10 +791,10 @@ fn start_client_runtime_with(
             result
         })
         .context("could not start remote client thread")?;
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let deadline = keep_waiting.is_none().then(|| started + startup_timeout);
     let ready = loop {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let excluded = auth_clock.as_ref().map_or(Duration::ZERO, |clock| clock.excluded(now));
         let left = deadline.map_or(STARTUP_SIGNAL_POLL, |deadline| {
             (deadline + excluded).saturating_duration_since(now)
@@ -1456,8 +1454,8 @@ async fn bootstrap_initial_ssh_route(
     let mut config = SshBootstrapConfig::defaults(
         destination,
         crate::build_identity::identity(),
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
+        crate::distribution::distribution_version(),
+        crate::distribution::npm_bootstrap_version(),
     );
     config.ssh_binary = ssh.ssh_binary.clone();
     config.port = port;
@@ -1500,7 +1498,7 @@ async fn bootstrap_initial_ssh_route(
 async fn open_shared_ssh_connection(endpoint: &Url, ssh: &SshProviderConfig) -> anyhow::Result<()> {
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     ssh.connection_share
-        .client_arguments(&cmux_remote::ssh_control::SshTarget {
+        .client_arguments(&SshTarget {
             ssh_binary: ssh.ssh_binary.clone(),
             destination,
             port,
@@ -1656,6 +1654,7 @@ struct ReconnectGroupsInner {
     /// The reconnect pass's race (`None`: one route at a time), as the first connect's.
     race: Option<RouteRace>,
     prepared_ssh: Vec<AtomicBool>,
+    ssh_targets: Vec<SshTarget>,
     shutdown: Option<watch::Receiver<bool>>,
     /// The warm standby route (`warm_standby.rs`); empty until [`Self::start_standby`].
     standby: WarmStandby<Arc<dyn LinkGroup>>,
@@ -1706,12 +1705,31 @@ impl RuntimeReconnectGroups {
             })
             .collect();
         let race = reconnect_race(&options);
+        let mut ssh_targets = Vec::new();
+        for candidate in &options.routes {
+            if candidate.endpoint.scheme() != "ssh" {
+                continue;
+            }
+            let Ok((destination, port)) = ssh_bootstrap_destination(&candidate.endpoint) else {
+                continue;
+            };
+            let target = SshTarget {
+                ssh_binary: options.ssh.ssh_binary.clone(),
+                destination,
+                port,
+                extra_args: options.ssh.extra_args.clone(),
+            };
+            if !ssh_targets.contains(&target) {
+                ssh_targets.push(target);
+            }
+        }
         Self {
             inner: Arc::new(ReconnectGroupsInner {
                 options,
                 next: AtomicUsize::new(selected_index.saturating_add(1)),
                 race,
                 prepared_ssh,
+                ssh_targets,
                 shutdown,
                 standby: WarmStandby::new(selected_index),
             }),
@@ -1770,11 +1788,9 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
     }
 
     fn resolution_time_excluded(&self) -> Duration {
-        self.options
-            .ssh
-            .connection_share
-            .auth_clock()
-            .map_or(Duration::ZERO, |clock| clock.excluded(std::time::Instant::now()))
+        self.options.ssh.connection_share.auth_clock().map_or(Duration::ZERO, |clock| {
+            clock.excluded_for_targets(&self.ssh_targets, Instant::now())
+        })
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
@@ -1791,8 +1807,11 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
+    async fn begin_resolution(&self) {
+        self.options.ssh.connection_share.retry_unavailable(&self.ssh_targets).await;
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
-        self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
             options: &self.options,
             prepared_ssh: &self.prepared_ssh,
@@ -1801,11 +1820,13 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         let (group, stale) = next_warm_route(
             &self.standby,
             &self.next,
-            &self.options.routes,
+            warm_standby::RouteDial {
+                routes: &self.options.routes,
+                session: self.options.session,
+                lane_policy: self.options.lane_policy,
+                auth: followup_auth_kind(&self.options.auth),
+            },
             self.race,
-            self.options.session,
-            self.options.lane_policy,
-            followup_auth_kind(&self.options.auth),
             &attempt,
             group_alive,
         )
@@ -1862,10 +1883,12 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
         let armed = arm_standby(
             &inner.standby,
             &inner.next,
-            &inner.options.routes,
-            inner.options.session,
-            inner.options.lane_policy,
-            followup_auth_kind(&inner.options.auth),
+            warm_standby::RouteDial {
+                routes: &inner.options.routes,
+                session: inner.options.session,
+                lane_policy: inner.options.lane_policy,
+                auth: followup_auth_kind(&inner.options.auth),
+            },
             &attempt,
             group_alive,
             |group: Arc<dyn LinkGroup>| async move { group.hold().await },

@@ -211,6 +211,32 @@ impl ApiClient {
         Err(ApiError::Status { status: status.as_u16(), body: body.chars().take(512).collect() })
     }
 
+    /// `GET /v1/diagnostics/timeline`: whether the service grants this account
+    /// the verbose session timeline (docs/OBSERVABILITY.md "Session timeline").
+    pub async fn timeline_granted(&self) -> Result<bool, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::GET, "/v1/diagnostics/timeline")
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let body: serde_json::Value =
+            Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
+        Ok(body.get("granted").and_then(serde_json::Value::as_bool).unwrap_or(false))
+    }
+
+    /// `POST /v1/diagnostics/telemetry`: one batch of telemetry records.
+    pub async fn post_telemetry(&self, batch: &serde_json::Value) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::POST, "/v1/diagnostics/telemetry")
+            .json(batch)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
+    }
+
     /// `GET /v1/ice`.
     pub async fn ice(&self) -> Result<IceConfig, ApiError> {
         self.find_proxy().await;
@@ -305,6 +331,35 @@ impl ApiClient {
         let macs: Macs =
             Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
         Ok(macs.macs)
+    }
+
+    /// `PUT /v1/devices/:deviceId/standby` (PROTOCOL.md "Starting cmux from a phone"): this Mac's
+    /// standby public key (X9.63 hex). Returns the service's `standby` object.
+    pub async fn put_standby(
+        &self,
+        mac_device_id: &str,
+        public_key: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::PUT, &format!("/v1/devices/{mac_device_id}/standby"))
+            .json(&serde_json::json!({ "publicKey": public_key }))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
+    }
+
+    /// `DELETE /v1/devices/:deviceId/standby`: the service forgets the standby key and closes the
+    /// helper's standby socket.
+    pub async fn delete_standby(&self, mac_device_id: &str) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::DELETE, &format!("/v1/devices/{mac_device_id}/standby"))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
     }
 }
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import importlib.util
 import json
 import os
@@ -16,6 +15,23 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
+from ci_source_refs import (  # noqa: E402,F401 - re-exported: callers and tests read them here
+    GIT_LOCATION_VARIABLES, _git_env, _WALKABLE_SCRIPT_SUFFIXES, _COMMENT_RE, _without_comments, _parsed_python,
+    _names, _LOCALIZATION_SUFFIXES, _MINIFIED_SUFFIXES, _names_script_file, _DATA_FORMAT_SUFFIXES,
+    _names_script_path, _without_dotted_uses, _is_assertion, _assertion_only_strings, _OTHER_FILE_SUFFIX_LOOKAHEAD,
+    _reaches_directory, _same_stem_files, _file_name_is_shared, _python_imports_or_names_file,
+    _sys_path_only_outside_the_repository, _reaches_script, _imported_siblings, _python_names, _PROCESS_MODULES,
+    _PROCESS_CALLS, _LOADER_MODULES, _LOADER_CALLS, _LOADER_BUILTINS, _python_file_can_run, _python_can_run,
+    _INERT_STDLIB_MODULES, _python_runner_names,
+)
+from ci_package_closure import (  # noqa: E402,F401 - re-exported: callers and tests read them here
+    MACOS_XCODE_PROJECT_PATH, MACOS_PRODUCT_TARGET, _LOCAL_PATH_DEPENDENCY_RE, _LOCAL_PATH_DECLARATION_RE,
+    _PACKAGE_PRODUCT_RE, _PBX_OBJECT_RE, _pbx_section, _pbx_objects, _pbx_field, _pbx_reference_id, _pbx_list_ids,
+    _gitlink, _repository_relative_directory, _package_manifest, _local_path_dependencies, _native_target,
+    _reachable_target_products, macos_ios_package_closure, local_package_closure,
+)
 
 
 @dataclass(frozen=True)
@@ -28,13 +44,7 @@ class ChangeAreas:
 
     @classmethod
     def all(cls) -> ChangeAreas:
-        return cls(
-            macos=True,
-            web=True,
-            agent_session_web=True,
-            swift_packages=True,
-            release_build=True,
-        )
+        return cls(macos=True, web=True, agent_session_web=True, swift_packages=True, release_build=True)
 
     def __or__(self, other: ChangeAreas) -> ChangeAreas:
         return ChangeAreas(
@@ -70,20 +80,6 @@ CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 GUARD_WORKFLOW_PATH = ".github/workflows/ci-guards.yml"
 WEB_WORKFLOW_PATH = ".github/workflows/ci-web.yml"
 MACOS_WORKFLOW_PATH = ".github/workflows/ci-macos.yml"
-MACOS_XCODE_PROJECT_PATH = "cmux.xcodeproj/project.pbxproj"
-MACOS_PRODUCT_TARGET = "cmux-next"
-
-_LOCAL_PATH_DEPENDENCY_RE = re.compile(
-    r'\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"'
-)
-_LOCAL_PATH_DECLARATION_RE = re.compile(r"\.package\([^)]*\bpath\s*:", re.DOTALL)
-_PACKAGE_PRODUCT_RE = re.compile(
-    r'\.(?:library|executable|plugin)\s*\(\s*name:\s*"([^"]+)"',
-    re.DOTALL,
-)
-_PBX_OBJECT_RE = re.compile(
-    r"(?m)^[ \t]*([A-Za-z0-9]+)\s+/\*[^*]*\*/\s*=\s*\{([\s\S]*?)\};[ \t]*$"
-)
 
 
 def is_other_workflow_config(path: str) -> bool:
@@ -114,7 +110,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     # cache_restore_receipt.py stays out.
     "scripts/ci/actions_artifact_prune.py",
     "scripts/ci/build_graph_health.py",
-    "scripts/ci/cleanup-stale-runs.py",
     "scripts/ci/cmux_workload_profile.py",
     # The portable guard runner and its regression suite execute only in the
     # Linux guard jobs. They are CI control-plane inputs, not native product
@@ -122,7 +117,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     "scripts/ci/run_ci_guards.py",
     "tests/test_ci_run_guards.py",
     "scripts/ci/notify-indexnow.py",
-    "scripts/ci/queue_janitor.py",
     "scripts/ci/r2-canary-cloudflare.py",
     "scripts/ci/r2_cache_census.py",
     "scripts/ci/r2_cache_prune.py",
@@ -162,6 +156,7 @@ CI_MACOS_TEST_PRODUCT_INPUTS = frozenset({
     "scripts/ci/app_host_test_products.py",
     "scripts/ci/parallel_artifact_download.py",
     "scripts/ci/apfs_clone.py",
+    "scripts/ci/sync_tree.py",
     "scripts/ci/canonical-build-root.sh",
     "scripts/ci/compile-app-host-test-product.sh",
     "scripts/ci/product_input_identity.py",
@@ -208,6 +203,7 @@ def _without_slash_comments(text: str) -> str:
 _NON_RUNNING_FILES = frozenset({
     ".gitattributes",
     ".github/CODEOWNERS",
+    ".github/ci-infra.manifest", ".github/ci-infra.pin",  # #76297: the infra copy's digests and pin, never run
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/ISSUE_TEMPLATE/feature_request.yml",
@@ -228,22 +224,30 @@ _NON_RUNNING_FILES = frozenset({
     ".github/golden-inputs.json",
     ".github/hourly-full-tier.json",
     ".github/ios-review-gate-devices.json",
+    ".github/job-size-classes.json",
     ".github/labels.json",
     ".github/language-boundaries.toml",
+    # The nightly macOS VM matrix's pool by runner label (#73944): nightly_runner_preflight.py reads it.
+    ".github/macos-vm-pool.json",
     ".github/mobile-worker-prod-deploy/request",
     ".github/nightly-known-bad.json",
     # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
     # request-nightly-next.sh's refusals; the scripts it names in prose run from elsewhere.
     ".github/nightly-next-gates.toml",
+    # Every step that can stop a NEXT nightly publishing (a50157a006d): tests/test_nightly_publish_gates.py reads it.
+    ".github/nightly-publish-gates.json",
     ".github/nightly-step-coverage.json",
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",
     ".github/post-merge-checks.json",
+    ".github/pr-slow-checks.json",
     ".github/release-thanks.json",
     ".github/review-fabric-policy.json",
+    ".github/runner-vocabulary.json",
     ".github/runners.json",
     ".github/rust-workspaces.toml",
     ".github/single-host-fallbacks.json",
+    ".github/sparse-checkout-default-path.json",
     ".github/standalone-files.json",
     ".github/swift-warning-budget.tsv",
     ".github/warm-sources.json",
@@ -293,7 +297,7 @@ def _tree_is_complete(root: str) -> bool:
     "could not search" and answers every area.
     """
     def git(*args: str, **options) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, **options)
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, env=_git_env(), **options)
 
     try:
         if git("config", "--bool", "core.sparseCheckout").stdout.strip() != "true":
@@ -360,7 +364,7 @@ def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedPr
         command += ["-e", token]
     timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = run_bounded(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
     except subprocess.TimeoutExpired:
         return None
     return result if result.returncode in (0, 1) else None
@@ -413,10 +417,11 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     import pickle
     import select
 
-    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True)
+    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True,
+                            env=_git_env())
     if sparse.stdout.strip() == "true":
         return None
-    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True)
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True, env=_git_env())
     if listed.returncode != 0 or not hasattr(os, "fork"):
         return None
     paths = []
@@ -434,7 +439,7 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     if len(paths) < NAME_INDEX_MIN_FILES:
         return None
     names = frozenset("\n".join(paths).encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split())
-    step = max(1, min(16, os.cpu_count() or 1))
+    step = max(1, min(16, usable_cpus()))
     parts: dict[int, tuple[int, bytearray]] = {}
     try:
         for first in range(step):
@@ -507,8 +512,9 @@ def _name_index(root: str) -> Optional[_NameIndex]:
     if root not in _scope_index_keys:
         try:
             status = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
-                                    capture_output=True, text=True)
-            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+                                    capture_output=True, text=True, env=_git_env())
+            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True,
+                                  env=_git_env())
             clean = status.returncode == 0 and not status.stdout.strip() and tree.returncode == 0
         except (OSError, subprocess.SubprocessError):
             clean = False
@@ -627,7 +633,7 @@ def searchable_files(root: Path, pathspec: str) -> Optional[frozenset[str]]:
         return None
     result = subprocess.run(
         ["git", "-C", str(root), "grep", "-I", "-l", "-e", "", "--", pathspec],
-        capture_output=True, text=True,
+        capture_output=True, text=True, env=_git_env(),
     )
     if result.returncode not in (0, 1):
         return None
@@ -641,10 +647,31 @@ def _is_docs_table(path: str) -> bool:
     return path.startswith("docs/") and path.endswith((".toml", ".json", ".yml", ".yaml"))
 
 
+# Suffixes of a table a script reads. A file with one directly under .github/ (not workflows/, not actions/) is
+# data: GitHub runs nothing there but workflows and actions, and every such file the walk had placed by hand
+# (24 .json, 3 .toml, a .tsv, a .yaml in _NON_RUNNING_FILES) was one. Listing each by hand drifted: six landed
+# unlisted (ci-infra.manifest, ci-infra.pin, job-size-classes.json, pr-slow-checks.json, runner-vocabulary.json,
+# sparse-checkout-default-path.json), and the manifest, which lists every scripts/ci copy with its hash, made
+# those scripts every area (test_repository_helpers_route_by_where_they_run went red on the base, cmux#78682).
+_GITHUB_TABLE_SUFFIXES = (".json", ".toml", ".yml", ".yaml", ".tsv", ".pin", ".manifest")
+# Image files: never run, and git grep skips them, so they name nothing; placed so no .github file is unplaced.
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+
+
+def _is_github_table(path: str) -> bool:
+    """A .github table or entry file, or an image outside workflows/actions, is data whatever it names."""
+    if not path.startswith(".github/") or path.startswith((".github/workflows/", ".github/actions/")):
+        return False
+    if path.endswith(_IMAGE_SUFFIXES):
+        return True
+    return path.endswith(_GITHUB_TABLE_SUFFIXES) and (
+        path.count("/") == 1 or path.count("/") == 2 and path.split("/")[1].endswith(".d")
+    )
+
+
 def _is_run_request_file(path: str) -> bool:
-    """A `.github/NAME/request` file: prose whose edit triggers a workflow through its `paths:` filter, never run.
-    Every one had to be listed in _NON_RUNNING_FILES by hand; #70854's cloud-prod-test-sweep/request was not, and
-    test_every_github_file_is_placed_by_the_helper_walk went red on the base."""
+    """A `.github/NAME/request` file: prose whose edit triggers a workflow by its `paths:` filter, never run. Each was
+    listed by hand; #70854's cloud-prod-test-sweep/request was not, and the helper walk test went red on the base."""
     parts = path.split("/")
     return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
 
@@ -671,17 +698,35 @@ def referrer_role(path: str) -> Optional[str]:
     if path.startswith(".github/workflows/"):
         return "workflow"
     if path == "ci/steps.toml" or _is_step_file(path):
-        # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
-        # own `inputs`, outside ci.yml's call tree, so a dead end like that
-        # workflow. Its path lists named helpers and made them every area.
-        # A `ci/steps.d/NAME.toml` file is one step of that table
-        # (scripts/ci/ci_steps.py ENTRIES), run the same way.
+        # The CI v2 step table (and its ci/steps.d/NAME.toml steps, scripts/ci/ci_steps.py ENTRIES): pr-pipeline.yml
+        # runs them by their own `inputs` outside ci.yml's call tree: a dead end. Its path lists made helpers every area.
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
-    if path in _NON_RUNNING_FILES:
+    if path in _NON_RUNNING_FILES or Path(path).name in (".gitignore", ".dockerignore"):
+        # An ignore list names paths, never runs them: .gitignore names scripts/ci/reach_map.py's build output,
+        # which made scripts/ci/owned_build_state.py every area.
         return "data"
-    if _is_run_request_file(path):
+    if path.endswith(_MINIFIED_SUFFIXES):
+        # A minified vendored bundle is third-party code shipped as a file; it runs nothing of this repository:
+        # Resources/markdown-viewer/mermaid.min.js holds `sim` as an identifier, which made scripts/ci/owned_build_state.py
+        # every area once the Swift and catalog hits were gone (cmux#81709, 2026-12-13).
+        return "data"
+    if path.endswith(_LOCALIZATION_SUFFIXES):
+        # A localization catalog holds UI strings, never runs anything: CmuxNextPhone/Localizable.xcstrings' Turkish
+        # "simülatör" read as naming scripts/nightly-sim/sim.py, which made scripts/ci/owned_build_state.py every area
+        # (cmux#81709, 2026-12-12).
+        return "data"
+    if path.startswith("ci/steps.d/") and path.endswith(".reads"):
+        # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
+        # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
+        return "data"
+    if _is_run_request_file(path) or _is_github_table(path):
+        return "data"
+    if path.startswith("ci/") and path.endswith((".json", ".toml")):
+        # A table under ci/ other than the step table (push_only_workflows.json, required-checks.toml,
+        # proof-record/schema.json): scripts read it, nothing runs it. push_only_workflows.json names the
+        # post-merge workflow, which made scripts/ci/owned_build_state.py every area.
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
         # A captured workflow or a table a test reads, never run as CI
@@ -692,13 +737,43 @@ def referrer_role(path: str) -> Optional[str]:
         return "action"
     if path.startswith("tests/"):
         return "test"
-    if path.startswith("scripts/") or (
-        path.startswith(".github/") and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)
-    ):
+    if path.startswith("scripts/") or (path.startswith(".github/") and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)):
         # A script under .github/ (an action's own script, .github/scripts/)
         # runs wherever the files that name it run, like one under scripts/.
         return "script"
     return None
+
+
+def _is_nested_script(path: str) -> bool:
+    """Whether `path` is a script in a `scripts/` directory below the root (cmux-next-ios/scripts/review.sh and the
+    review_mac.py it runs), which referrer_role() does not place: the walk follows it by what runs it by its path."""
+    parts = Path(path).parts
+    return len(parts) > 2 and "scripts" in parts[1:-1] and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)
+
+
+def cmux_tui_source_areas(path: str) -> Optional[ChangeAreas]:
+    """The areas a cmux-tui Rust source selects as a change of its own, or None for any other file.
+
+    cmux-tui/ is the standalone Rust project its own workflow gates; ci.yml routes a change to one of
+    its sources by is_macos_change() and is_web_change() (cmux-tui/crates/cmux-git/ feeds ci-web.yml),
+    as _classify_paths() does. A helper such a file names runs in those jobs at most.
+
+    A JSON table under a crate's src/ is compiled into it (`include_str!`) and runs nothing of its own:
+    cmux-tui's ui_goto/routes.json names scripts/cmux-next/hot-verify.py in its prose, which made
+    scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13). It routes like the crate's sources.
+    """
+    if not path.startswith("cmux-tui/"):
+        return None
+    if not (path.endswith(".rs") or (path.endswith(".json") and "/src/" in path)):
+        return None
+    macos = is_macos_change(path, None)
+    return ChangeAreas(
+        macos=macos,
+        web=is_web_change(path),
+        agent_session_web=is_agent_session_web_change(path),
+        swift_packages=False,
+        release_build=macos and not is_release_build_neutral(path),
+    )
 
 
 def is_unowned_ci_helper(path: str) -> bool:
@@ -711,11 +786,6 @@ def is_unowned_ci_helper(path: str) -> bool:
         and path not in CI_MACOS_ADMISSION_CONTROL_INPUTS
         and path not in CI_MACOS_TEST_PRODUCT_INPUTS
     )
-
-
-# Script sources ci_helper_areas() can trace through the tree by name.
-# .ps1: a Windows job's PowerShell script (#42833 added .github/scripts/cmux-rd-motion.ps1 unplaced).
-_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".ps1")
 
 
 def is_walkable_script(path: str) -> bool:
@@ -740,6 +810,8 @@ def is_plainly_linux_runner(runs_on: str) -> bool:
     # Anything else counts as macOS: a matrix or needs expression, a list or
     # group on the following lines, or a label this does not recognize.
     value = runs_on.strip()
+    # A CI_LINUX_SPLIT lookup is keyed by the job's name (#79936): ['ci/macos-admission-gate'] names no Mac label.
+    value = re.sub(r"\['ci/[\w-]+'\]", "", value)
     if not value or re.search(r"macos|matrix\.|needs\.|inputs\.", value, re.IGNORECASE):
         return False
     return bool(re.search(r"LINUX_RUNNER|LINUX_ARM64_RUNNER|ubuntu|'cmux-linux'", value))
@@ -773,9 +845,7 @@ def job_is_plainly_linux(block: str) -> bool:
     return bool(runs_on) and is_plainly_linux_runner(runs_on.group(1))
 
 
-def _changed_workflow_jobs(
-    base: str, head: str,
-) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
+def _changed_workflow_jobs(base: str, head: str) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
     """Each side's job blocks and the jobs that differ, or None.
 
     None when either side is unreadable, the text before `jobs:` differs (it
@@ -788,18 +858,11 @@ def _changed_workflow_jobs(
     (base_preamble, base_jobs), (head_preamble, head_jobs) = base_parts, head_parts
     if base_preamble != head_preamble:
         return None
-    changed = frozenset(
-        name
-        for name in base_jobs.keys() | head_jobs.keys()
-        if base_jobs.get(name) != head_jobs.get(name)
-    )
+    changed = frozenset(name for name in base_jobs.keys() | head_jobs.keys() if base_jobs.get(name) != head_jobs.get(name))
     return (base_jobs, head_jobs, changed) if changed else None
 
 
-NO_AREAS = ChangeAreas(
-    macos=False, web=False, agent_session_web=False,
-    swift_packages=False, release_build=False,
-)
+NO_AREAS = ChangeAreas(macos=False, web=False, agent_session_web=False, swift_packages=False, release_build=False)
 
 # What a ci.yml job that calls one of these reusable workflows selects. Its
 # `with:` inputs, `if:` and `needs:` all sit in the calling job's own block.
@@ -813,9 +876,7 @@ _CALLED_WORKFLOW_AREAS = {
         swift_packages=False, release_build=False,
     ),
 }
-_JOB_CALL_RE = re.compile(
-    r"""(?m)^    uses:[ \t]*["']?\./(\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)["']?[ \t]*$"""
-)
+_JOB_CALL_RE = re.compile(r"""(?m)^    uses:[ \t]*["']?\./(\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)["']?[ \t]*$""")
 
 
 def ci_workflow_change_areas(base: str, head: str) -> Optional[ChangeAreas]:
@@ -913,9 +974,7 @@ def _workflow_call_inputs(preamble: str) -> Optional[tuple[str, dict[str, str]]]
     return preamble[: match.start(1)] + preamble[match.end(1) :], inputs
 
 
-def _macos_workflow_changed_jobs(
-    base: str, head: str,
-) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
+def _macos_workflow_changed_jobs(base: str, head: str) -> Optional[tuple[dict[str, str], dict[str, str], frozenset[str]]]:
     """Like _changed_workflow_jobs(), for ci-macos.yml.
 
     Full-line comments change no job, though the macOS area still runs the
@@ -997,6 +1056,8 @@ _MACOS_DERIVED_OUTPUTS = frozenset({
 # so every area, from any helper they list.
 _ROUTING_TABLES = frozenset({
     "scripts/ci/detect_ci_change_areas.py",
+    "scripts/ci/ci_source_refs.py",
+    "scripts/ci/ci_package_closure.py",
     "scripts/ci/detect_linux_guard_changes.py",
     # The cargo fast tier's input list (#49682 put the warm-target helpers in it).
     "scripts/ci/fast_tier_cargo_route.py",
@@ -1008,15 +1069,26 @@ _ROUTING_TABLES = frozenset({
 # "installs every App Store shelf listing at the head (app-store-shelf-check.sh)", and the walk from
 # every script that check runs (scripts/ci/cmux-tui-test-target.sh, the testbox mtimes helper) went on
 # through base_red_excuse's 82 namers and failed open.
-_RUNS_NO_SCRIPT_IT_NAMES = frozenset({
-    "scripts/ci/base_red_excuse.py",
-})
+_RUNS_NO_SCRIPT_IT_NAMES = frozenset({"scripts/ci/base_red_excuse.py"})
+# Python whose tuples, lists, sets and dicts of paths are the paths it routes, never ones it runs: it starts only
+# git, and loads a module by file only from a lone string constant (cmux_next_route.py's GENERATED_OUTPUTS and
+# ACTION_EXPORT_INPUTS), which still counts, as its imports do. Its native inputs list
+# scripts/ci/owned_build_state.py, and focused_tests.py imports it, which carried owned_build_state.py on to
+# ci-web.yml and made it a web change (cmux#81709, 2026-12-13).
+_ROUTES_THE_PATHS_IT_LISTS = frozenset({"scripts/ci/cmux_next_route.py"})
 # Files that list test paths without running them: the routing tables,
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
 _TEST_PATH_LISTS = _ROUTING_TABLES | frozenset({
+    # The car guards' and affected tier's tables of tests per changed path: cmux-next-car-guards.yml and the
+    # feat-cmux-next workflows run what they list, none of them in ci.yml's call tree. Followed as scripts, they
+    # carried #74799's tests/test_cmux_next_fast_gates.py (which names feat-parity-check.sh) on to pr_router and
+    # every test it imports, and made scripts/blacksmith-testbox-source-mtimes.py every area.
+    "scripts/ci/affected-jobs.json",
+    "scripts/ci/focused-tests-extra.json",
     "scripts/ci/base_red_excuse.py",
     "scripts/ci/cmux_next_route.py",
+    "scripts/ci/cmux_next_rust_inputs.py",
     "tests/test_base_red_excuse.py",
     "tests/test_ci_workflow_guards_are_wired.py",
 })
@@ -1050,65 +1122,29 @@ def _test_registry_text(root: Path) -> str:
     body = "\n".join(text.rstrip("\n") + "\n" for text in texts)
     return body if legacy.is_file() else "version = 1\n\n" + body
 _TEST_REGISTRY_INERT_LANES = frozenset({"linux-guard", "legacy", "manual"})
-_COMMENT_RE = re.compile(r"(?m)(?:^[ \t]*#(?![{!]).*$|[ \t]+#(?![{!]).*$)")
 
 
-def _without_comments(text: str) -> str:
-    """`text` without `#` comments, which name helpers without running them.
-
-    A `#` must start the line or follow whitespace; `${{`, `#!` and a `#` inside
-    a word stay. A string holding " #" loses its tail, which can only hide a
-    name, so the walk then answers from the referrers it still finds.
-    """
-    return _COMMENT_RE.sub("", text)
+def _may_run(root: Path, namer: str, target: str) -> bool:
+    """Whether `namer` may run `target`: not documentation or data, and not a file that cites it only in a
+    comment or docstring (this detector cites scripts/run_ci_linux_split_tests.sh in a comment)."""
+    if referrer_role(namer) in ("documentation", "data") or _cites_only_in_comments(root, namer, target):
+        return False
+    return not (namer.endswith(".py") and _python_runner_names(root, namer, target) is False)
 
 
-def _names(text: str, token: str) -> bool:
-    return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
-
-
-def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False) -> Optional[bool]:
-    """Whether Python source imports `token` or names it in a string that is not
-    a docstring (a path it runs), or None when it does not parse. A routing
-    table's strings are paths it classifies, so there only imports count.
-    `modules_only`: only an import or a string naming `token.py` (a module it
-    loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES)."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return None
-    docstrings = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            body = getattr(node, "body", [])
-            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-                docstrings.add(id(body[0].value))
-    whole_name = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(token)}\.py(?![A-Za-z0-9_-])" if modules_only
-        else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])"
-    )
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
-            return True
-        # `from scripts.ci import helper` and `from . import helper` import helper too.
-        if isinstance(node, ast.ImportFrom) and (
-            (node.module or "").split(".")[-1] == token or any(alias.name == token for alias in node.names)
-        ):
-            return True
-        if (not imports_only and isinstance(node, ast.Constant) and isinstance(node.value, str)
-                and id(node) not in docstrings and whole_name.search(node.value)):
-            return True
-    return False
-
-
-def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
-    """Whether the Python file `runner` names `test` outside comments and
-    docstrings, or None when it cannot be read or parsed (fail open)."""
+def _cites_only_in_comments(root: Path, runner: str, test: str) -> bool:
+    """Whether `runner`, a `#`- or `//`-comment file, names `test` only in comments, so it does not run it
+    (ci-macos.yml cites tests/test_ci_fork_runner_routing.py, web/tests/vm-image-cmux-vm-auto-roll.test.ts
+    cites tests/test_ci_ephemeral_pool_readers.py). Unreadable or another kind of file: False (fails open)."""
+    if runner.endswith(_HASH_COMMENT_SUFFIXES):
+        return _shell_runner_names(root, runner, test) is False
+    if not runner.endswith(_SLASH_COMMENT_SUFFIXES):
+        return False
     try:
         text = (root / runner).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
-    return _python_names(text, test)
+        return False
+    return not _names(_without_slash_comments(text), test)
 
 
 def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
@@ -1121,13 +1157,20 @@ def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
     return _names(text, test)
 
 
-def _nothing_imports_test(root: Path, test: str) -> bool:
+def _nothing_imports_test(
+    root: Path, test: str, references: Optional[tuple[frozenset[str], frozenset[str]]] = None
+) -> bool:
     """True when no tracked file but the test, its inert registry entry, the
     test path lists and documentation names its module, outside a Python file
     that names it only as a string (a path) rather than importing it."""
-    # Only a test the registry declares in a lane no job runs (manual, say)
-    # counts; an unregistered test nothing names still fails open.
-    if not _registry_lane_is_inert(root, test):
+    # A test the registry declares in a lane no job runs (manual, say) counts, and so does one with no
+    # entry: no lane runs it, and the callers have found no workflow that names it. #78543's
+    # tests/test_base_red_excuse_deterministic_guard.py and #80764's
+    # tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py, both unregistered, made every
+    # helper they reach every area. A test with an entry in a lane that runs still fails open.
+    # The registry itself is no test with an entry of its own: under tests/, it is judged as a runner of what it
+    # lists, so a non-inert lane there (macos-shell) still fails open.
+    if is_test_registry_path(test) or not _registry_lane_is_inert(root, test, no_entry=True):
         return False
     stem = Path(test).stem
     namers = _files_naming(root, stem)
@@ -1138,12 +1181,34 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
             continue
         if is_test_registry_path(namer) and _registry_lane_is_inert(root, test):
             continue
+        # A Linux guard test that imports it reaches no Mac job either: tests/test_nightly_trusted_routing.py
+        # imports tests/test_ci_fork_runner_routing.py, a manual-lane test, which made every helper the
+        # latter names (scripts/blacksmith-testbox-source-mtimes.py, through one_linux_label) every area.
+        if namer.startswith("tests/") and is_guard_only_test(namer, references):
+            continue
         if namer.endswith(".py"):
             try:
                 text = (root / namer).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 return False
             if _python_names(text, stem, imports_only=True) is False:
+                continue
+        # A shell script that names the test only in a comment (scripts/ci/
+        # feat-parity-check.sh: "Detector: tests/test_feat_parity_land_gates_
+        # base_tip.py") does not run it, as in the runner filter above.
+        # Nor does any `#`- or `//`-comment file (a workflow, ci/steps.toml, a web test) that cites it only
+        # in a comment.
+        elif _cites_only_in_comments(root, namer, test):
+            continue
+        # Nor does a script under scripts/ that nothing in the tree runs: a runner people start by hand
+        # (#79936's scripts/run_ci_linux_split_tests.sh lists tests/test_cargo_locks.py), as in the
+        # runner walk.
+        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):
+            hand_runners = _files_naming(root, Path(namer).stem)
+            if hand_runners is not None and not [
+                other for other in hand_runners
+                if other != namer and _may_run(root, other, namer)
+            ]:
                 continue
         return False
     return True
@@ -1216,6 +1281,21 @@ def ci_helper_areas(
     base_root: Optional[Path] = None,
     why: Optional[list[str]] = None,
 ) -> Optional[ChangeAreas]:
+    """_ci_helper_areas() inside a _helper_walk_scope: a caller outside classify_files() (cmux's
+    tests/test_ci_change_areas.py) gets the same naming cache and deadline, where with neither one helper's walk
+    ran 54 minutes and its job timed out (cmux#81709, 2026-12-13). Inside classify_files() the scope is the
+    classification's own."""
+    with _helper_walk_scope():
+        return _ci_helper_areas(path, root, test_references, base_root, why)
+
+
+def _ci_helper_areas(
+    path: str,
+    root: Path,
+    test_references: Optional[tuple[frozenset[str], frozenset[str]]],
+    base_root: Optional[Path] = None,
+    why: Optional[list[str]] = None,
+) -> Optional[ChangeAreas]:
     """The areas whose routed jobs could execute this scripts/ci helper, or None
     for every area.
 
@@ -1246,6 +1326,20 @@ def ci_helper_areas(
     visited_tokens: set[str] = set()
     visited_files = {path}
     tokens = [Path(path).stem]
+    # The extensions of the scripts each token is the stem of: a Swift source names such a script only as a file
+    # (_names_script_file).
+    script_suffixes: dict[str, set[str]] = {}
+    if Path(path).suffix:
+        script_suffixes.setdefault(Path(path).stem, set()).add(Path(path).suffix)
+    # The files each token is the stem of: Python imports a bare stem from the importer's directory or a directory it
+    # puts on sys.path, a shell script by a path (_reaches_script).
+    script_paths: dict[str, set[str]] = {}
+    if Path(path).suffix:
+        script_paths.setdefault(Path(path).stem, set()).add(path)
+    # Stems of tests/ helper modules (tests/real_git.py): Python imports them by
+    # stem, anything else runs them by file name, so a Rust test's own
+    # `fn real_git()` does not reach tests/real_git.py.
+    module_tokens: set[str] = set()
     referenced = False
     while tokens:
         token = tokens.pop()
@@ -1266,12 +1360,25 @@ def ci_helper_areas(
                     text = (root / referrer).read_text(encoding="utf-8")
                 except OSError:
                     return every_area(f"could not read {referrer}")
+                if token in script_suffixes and not _names_script_file(
+                        text, token, script_suffixes[token], {Path(p).parent.name for p in script_paths.get(token, ())}):
+                    # A workflow runs a script with an extension by its file name, its path or `-m`; the bare stem is a
+                    # word there: ci-infra-overlay.yml's `main` branch named scripts/cmux-next/classic-migrate/main.ts,
+                    # which made scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13).
+                    continue
                 areas = _routed_job_areas(referrer, text, token)
                 if areas is None:
                     return every_area(f"{referrer} runs {token} in a routing, status or Mac job, or its header")
                 selected = selected | areas
                 referenced = True
                 continue
+            if token in module_tokens and not referrer.endswith(".py"):
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                if not _names(text, f"{token}.py"):
+                    continue
             if referrer in visited_files:
                 continue
             visited_files.add(referrer)
@@ -1287,12 +1394,25 @@ def ci_helper_areas(
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
+                # A tracked Python file runs a path it names only when it can run something: start a process or load
+                # a source by file. One that can do neither names paths as data, and only its imports run anything
+                # (scripts/ci/select_package_tests.py's GLOBAL_INPUTS lists scripts/ci/owned_spm_scratch.py as an input
+                # it fingerprints; ci.yml's routing job runs it, which made scripts/ci/owned_build_state.py every area,
+                # cmux#81709, 2026-12-13).
+                starts, loads = _python_file_can_run(text) if referrer.endswith(".py") else (True, True)
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES,
-                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES)
+                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES or not (starts or loads),
+                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES or not starts,
+                                  listed_are_data=referrer in _ROUTES_THE_PATHS_IT_LISTS)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
+                    continue
+                if (referrer.endswith(".py") and token in script_suffixes
+                        and not _python_imports_or_names_file(text, token, script_suffixes[token],
+                                                              {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+                if referrer.endswith(".py") and not _reaches_script(root, referrer, text, script_paths.get(token)):
                     continue
             elif not referrer.startswith("tests/") and referrer.endswith(_HASH_COMMENT_SUFFIXES):
                 try:
@@ -1301,13 +1421,75 @@ def ci_helper_areas(
                     return every_area(f"could not read {referrer}")
                 if not _names(text, token):
                     continue
+                # A shell script runs a script with an extension by its file name or a path; the bare stem there is a
+                # variable or a flag value (cmux-next-ios/scripts/switch.sh: `sim=""`, `"$sim"`; cmux#81709).
+                if (referrer.endswith((".sh", ".bash", ".zsh")) and token in script_suffixes
+                        and not _names_script_file(_without_comments(text), token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+            elif referrer.endswith(".py"):
+                # Any other Python source names a script only by importing it or in a string (a path it runs): a
+                # variable is no use of it. cmux-next-ios/scripts/handoff_receipt.py's `sim = m.get("simulator")`
+                # made scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13).
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                named = _python_names(text, token)
+                if named is False or (named is None and not _names(text, token)):
+                    continue
+                if (token in script_suffixes
+                        and not _python_imports_or_names_file(text, token, script_suffixes[token],
+                                                              {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+                if not _reaches_script(root, referrer, text, script_paths.get(token)):
+                    continue
             elif referrer.endswith(_SLASH_COMMENT_SUFFIXES):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
-                if not _names(_without_slash_comments(text), token):
+                code = _without_dotted_uses(_without_slash_comments(text), token)
+                if not _names(code, token):
                     continue
+                # Swift, TypeScript, JavaScript, Rust and Go run a script with an extension only by its file name or a
+                # path; a bare stem there is an identifier (export-mirror-vectors.ts and the Swift sources name `sim`).
+                if (token in script_suffixes
+                        and not _names_script_file(code, token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+            if token in script_suffixes and not referrer.endswith(".py"):
+                # Outside Python (which imports by stem, read above), a script that has an extension runs only by its
+                # file name, a path or `-m pkg.stem`: the bare stem is a word. cmux#81709 met `sim` as a variable or a word
+                # in Swift, TypeScript, minified JavaScript, shell, TOML and JSON before sim.py was ever named.
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                # Only `#`-comment sources drop comments here; elsewhere a `#` may sit inside a string that names it.
+                if referrer.endswith(_HASH_COMMENT_SUFFIXES):
+                    text = _without_comments(text)
+                if not _names_script_file(text, token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())}):
+                    continue
+                if ((referrer.endswith(_DATA_FORMAT_SUFFIXES) or _file_name_is_shared(root, script_paths.get(token)))
+                        and not _names_script_path(text, token, script_suffixes[token],
+                                                   {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    # A bare file name another tracked file also has (main.ts: cloud-ts/apps/*/src/main.ts) does not
+                    # pick out this script: Native/DiffSidecar/src/server/file_contents_tests.rs names `main.ts` as
+                    # test data, and scripts/cmux-next/classic-migrate/main.ts made scripts/ci/owned_build_state.py
+                    # every area (cmux#81709, 2026-12-13). Only a path through its directory or `./` names it.
+                    continue
+                if not _reaches_script(root, referrer, text, script_paths.get(token)):
+                    continue
+            tui_areas = cmux_tui_source_areas(referrer) if role is None else None
+            if tui_areas is not None:
+                # A cmux-tui Rust source runs only where a change to it is tested: its own workflow (outside
+                # ci.yml's call tree) and the areas _classify_paths() gives the file itself. live_auto/tests.rs
+                # names scripts/cmux-next/live_apply.py in a classify test's strings, and that made
+                # live_apply.py, and every helper it reaches, every area (cmux#81253, 2026-12-12).
+                selected = selected | tui_areas
+                continue
             if role == "action":
                 # An action runs in whatever job uses it; its directory is
                 # the token those jobs name.
@@ -1323,6 +1505,7 @@ def ci_helper_areas(
                     # tests/workflow_jobs.py) runs wherever those tests run:
                     # walk on through its importers, as for a script.
                     tokens.append(Path(referrer).stem)
+                    module_tokens.add(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
                     _prefetch_naming(root, [referrer, *tokens])
@@ -1350,9 +1533,9 @@ def ci_helper_areas(
                         # A shell script that cites the test only in a comment
                         # (scripts/ci/github-egress-run.sh, whose header names
                         # tests/test_cmux_next_checks_workflow.py) does not run it.
-                        and not (runner.startswith(("tests/", "scripts/"))
-                                 and runner.endswith((".sh", ".bash", ".zsh"))
-                                 and _shell_runner_names(root, runner, referrer) is False)
+                        # Nor does any `#`- or `//`-comment file that cites it only in a comment
+                        # (ci-macos.yml and merge-freeze.yml cite tests/test_ci_fork_runner_routing.py).
+                        and not _cites_only_in_comments(root, runner, referrer)
                         # A test that runs this test is judged by the rule for a
                         # test that names the helper: a Linux guard test, or a
                         # manual-lane test nothing runs or imports, reaches no
@@ -1361,9 +1544,9 @@ def ci_helper_areas(
                         and not (runner.startswith("tests/") and (
                             is_guard_only_test(runner, test_references)
                             or (is_unrouted_test(runner, test_references)
-                                and _nothing_imports_test(root, runner))))
+                                and _nothing_imports_test(root, runner, test_references))))
                     ]
-                    if not runners and _nothing_imports_test(root, referrer):
+                    if not runners and _nothing_imports_test(root, referrer, test_references):
                         # Nothing runs it or imports it: a manual-lane test
                         # people run by hand, which no pull request job reaches.
                         continue
@@ -1385,12 +1568,45 @@ def ci_helper_areas(
                             namers = _files_naming(root, Path(runner).stem)
                             if namers is None:
                                 return every_area(f"could not search for {Path(runner).stem}")
-                            if not [namer for namer in namers if namer != runner]:
-                                return every_area(f"{runner} runs {referrer} and nothing names it")
+                            if not [
+                                namer for namer in namers
+                                if namer != runner and _may_run(root, namer, runner)
+                            ]:
+                                # Nothing in the tree runs the script: a runner people start by hand, as a
+                                # manual-lane test nothing runs or imports is (#79936's
+                                # scripts/run_ci_linux_split_tests.sh made every helper its tests reach every area).
+                                continue
+                            if Path(runner).suffix:
+                                script_suffixes.setdefault(Path(runner).stem, set()).add(Path(runner).suffix)
+                            if Path(runner).suffix:
+                                script_paths.setdefault(Path(runner).stem, set()).add(runner)
                             tokens.append(Path(runner).stem)
                         continue
                 return every_area(f"{referrer} names {token} and runs outside the Linux guards")
             if role == "script":
+                # A script with an extension is found by its stem (`import name`, `name.sh`); an extensionless
+                # one (scripts/git-hooks/post-merge) only by its path, because its bare name is a word other files
+                # use: cmux-tui's github_cli.rs names post-merge, which made scripts/ci/owned_build_state.py every
+                # area.
+                if Path(referrer).suffix:
+                    script_suffixes.setdefault(Path(referrer).stem, set()).add(Path(referrer).suffix)
+                if Path(referrer).suffix:
+                    script_paths.setdefault(Path(referrer).stem, set()).add(referrer)
+                tokens.append(Path(referrer).stem if Path(referrer).suffix else referrer)
+                continue
+            if _is_nested_script(referrer):
+                # A script in a scripts/ directory below the root (cmux-next-ios/scripts/review.sh, the iPhone
+                # hand-off people run by hand) runs only where the files that run it by its path run: judged as a
+                # script under scripts/ is, and dropped when nothing in the tree runs it, as for a runner people start
+                # by hand. review.sh runs scripts/cmux-next/build_select.py, which made scripts/ci/owned_build_state.py
+                # every area (cmux#81709, 2026-12-13).
+                runners = _files_naming(root, Path(referrer).name)
+                if runners is None:
+                    return every_area(f"could not search for {Path(referrer).name}")
+                if not [runner for runner in runners if runner != referrer and _may_run(root, runner, referrer)]:
+                    continue
+                script_suffixes.setdefault(Path(referrer).stem, set()).add(Path(referrer).suffix)
+                script_paths.setdefault(Path(referrer).stem, set()).add(referrer)
                 tokens.append(Path(referrer).stem)
                 continue
             return every_area(f"{referrer} names {token}")
@@ -1433,9 +1649,7 @@ def macos_job_test_references(
 HEAD_TEST_REFERENCE_ROOT_ENV = "CMUX_CI_HEAD_TEST_REFERENCE_ROOT"
 
 
-def load_macos_job_test_references(
-    root: Path = Path("."),
-) -> Optional[tuple[frozenset[str], frozenset[str]]]:
+def load_macos_job_test_references(root: Path = Path(".")) -> Optional[tuple[frozenset[str], frozenset[str]]]:
     """Test references from the workflows under `root`, merged with the PR
     head's when HEAD_TEST_REFERENCE_ROOT_ENV is set. A path either side names
     in a macOS job stays macOS-relevant; a head read failure keeps the base."""
@@ -1446,10 +1660,39 @@ def load_macos_job_test_references(
     head_references = _load_macos_job_test_references(Path(head_root))
     if head_references is None:
         return references
-    return (
-        references[0] | head_references[0],
-        references[1] | head_references[1],
-    )
+    return (references[0] | head_references[0], references[1] | head_references[1])
+
+
+def _step_table_test_references(root: Path) -> Optional[frozenset[str]]:
+    """The tests/ paths the step table's steps run (ci/steps.toml and each ci/steps.d/NAME.toml, as
+    scripts/ci/ci_steps.py merges them), or None when a step file does not read (the caller fails open). The PR
+    pipeline runs these steps rather than workflow jobs: ci/steps.toml's skill-contracts step runs
+    tests/test_cmux_bug_triage.py on the Linux VM, and before the table was read that test counted as run nowhere
+    a workflow names, so every helper it names became every area.
+
+    These count as run somewhere, never as run in a Mac job, whatever the step's job: pr-pipeline.yml selects each
+    step by the step's own `inputs`, not by ci.yml's areas (referrer_role calls the step table a workflow dead end
+    for the same reason). Counting a mac-job step's test as a Mac job's made every helper whose name it carries in
+    a fixture (tests/test_head_compile.py names feat-parity-check) every area."""
+    table = root / "ci" / "steps.toml"
+    if not table.is_file():
+        return frozenset()
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    step_dir = root / "ci" / "steps.d"
+    everywhere: set[str] = set()
+    for step_file in [table, *(sorted(step_dir.glob("*.toml")) if step_dir.is_dir() else [])]:
+        try:
+            steps = tomllib.loads(step_file.read_text(encoding="utf-8")).get("step", {})
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(steps, dict) or not all(isinstance(step, dict) for step in steps.values()):
+            return None
+        for step in steps.values():
+            everywhere |= set(_TEST_REFERENCE_RE.findall(json.dumps(step.get("run", ""))))
+    return frozenset(everywhere)
 
 
 def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str], frozenset[str]]]:
@@ -1457,9 +1700,7 @@ def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str]
     everywhere: set[str] = set()
     try:
         guard_entrypoint = (root / _CI_GUARD_ENTRYPOINT).read_text(encoding="utf-8")
-        indirect_guard_references = frozenset(
-            _TEST_REFERENCE_RE.findall(guard_entrypoint)
-        )
+        indirect_guard_references = frozenset(_TEST_REFERENCE_RE.findall(guard_entrypoint))
         if not indirect_guard_references:
             return None
         for workflow_path in (CI_WORKFLOW_PATH, GUARD_WORKFLOW_PATH, WEB_WORKFLOW_PATH, MACOS_WORKFLOW_PATH):
@@ -1474,10 +1715,13 @@ def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str]
             everywhere.update(workflow_everywhere)
     except OSError:
         return None
-    return frozenset(macos), frozenset(everywhere)
+    steps = _step_table_test_references(root)
+    if steps is None:
+        return None
+    return frozenset(macos), frozenset(everywhere | steps)
 
 
-def _registry_lane_is_inert(root: Path, test: str) -> bool:
+def _registry_lane_is_inert(root: Path, test: str, no_entry: bool = False) -> bool:
     """Whether the execution registry lists `test` only in lanes no Mac job runs.
 
     Read inline with tomllib, because the trusted base router that a PR's
@@ -1493,7 +1737,11 @@ def _registry_lane_is_inert(root: Path, test: str) -> bool:
         print(f"Could not read {_TEST_REGISTRY_PATH}: {error}", file=sys.stderr)
         return False
     lanes = [entry.get("lane") for entry in entries if entry.get("path") == test]
-    return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
+    if not lanes:
+        # `no_entry`: what a test with no entry counts as. No lane runs it, so only a caller that has
+        # already found nothing else runs it (_nothing_imports_test) says so.
+        return no_entry
+    return all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
 
 
 def _registry_names(root: Path, registry: str, token: str) -> Optional[bool]:
@@ -1558,11 +1806,8 @@ RELAY_PARAMS_RULE = frozenset({
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
 })
 
-SHARED_WEB_WORKFLOW_PREFIXES = (
-    "Native/DiffSidecar/",
-    # The diff sidecar links this crate by path.
-    "cmux-tui/crates/cmux-git/",
-)
+# The diff sidecar links this crate by path.
+SHARED_WEB_WORKFLOW_PREFIXES = ("Native/DiffSidecar/", "cmux-tui/crates/cmux-git/")
 
 
 # ---------------------------------------------------------------------------
@@ -1594,9 +1839,7 @@ SWIFT_PACKAGE_ROOT_PREFIX = "Packages/"
 # (on a runner or as a fleet step). Reading it here keeps one list rather than
 # a copy that can drift.
 SWIFT_PACKAGE_LANE_SCRIPT_PATH = "scripts/ci/package-test-lane.sh"
-_SWIFT_PACKAGE_JOB_LIST_RE = re.compile(
-    r"(?m)^[ \t]*PACKAGES=\(\n(?P<body>(?:[ \t]*[A-Za-z0-9_]+\n)+)[ \t]*\)\n"
-)
+_SWIFT_PACKAGE_JOB_LIST_RE = re.compile(r"(?m)^[ \t]*PACKAGES=\(\n(?P<body>(?:[ \t]*[A-Za-z0-9_]+\n)+)[ \t]*\)\n")
 
 
 @lru_cache(maxsize=1)
@@ -1711,15 +1954,7 @@ def is_web_change(path: str) -> bool:
     # do not need to wake the reusable web workflow.
     if path in SHARED_WEB_WORKFLOW_EXACT or path.startswith(SHARED_WEB_WORKFLOW_PREFIXES):
         return True
-    if path.startswith(
-        (
-            "web/",
-            "webviews/",
-            "Resources/markdown-viewer/",
-            "config/",
-            "workers/",
-        )
-    ):
+    if path.startswith(("web/", "webviews/", "Resources/markdown-viewer/", "config/", "workers/")):
         return True
     if path == "CHANGELOG.md":
         return True
@@ -1785,290 +2020,7 @@ def is_agent_session_web_change(path: str) -> bool:
         )
     ):
         return True
-    return path in {
-        "package.json",
-        "bun.lock",
-        "webviews/package.json",
-        "webviews/bun.lock",
-    }
-
-
-def _pbx_section(project: str, name: str) -> str:
-    begin = f"/* Begin {name} section */"
-    end = f"/* End {name} section */"
-    if project.count(begin) != 1 or project.count(end) != 1:
-        raise ValueError(f"expected one {name} section")
-    start = project.index(begin) + len(begin)
-    finish = project.index(end, start)
-    return project[start:finish]
-
-
-def _pbx_objects(section: str) -> dict[str, str]:
-    objects: dict[str, str] = {}
-    for match in _PBX_OBJECT_RE.finditer(section):
-        identifier, body = match.groups()
-        if identifier in objects:
-            raise ValueError(f"duplicate pbx object {identifier}")
-        objects[identifier] = body
-    if not objects:
-        raise ValueError("pbx section contained no readable objects")
-    return objects
-
-
-def _pbx_field(body: str, field: str, *, required: bool = True) -> Optional[str]:
-    matches = re.findall(
-        rf"(?:^|;)\s*{re.escape(field)}\s*=\s*([^;]+);",
-        body,
-        flags=re.MULTILINE,
-    )
-    if len(matches) > 1:
-        raise ValueError(f"duplicate pbx field {field}")
-    if not matches:
-        if required:
-            raise ValueError(f"missing pbx field {field}")
-        return None
-    value = matches[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    return value
-
-
-def _pbx_reference_id(value: str) -> str:
-    match = re.fullmatch(r"([A-Za-z0-9]+)(?:\s+/\*[^*]*\*/)?", value.strip())
-    if match is None:
-        raise ValueError(f"unreadable pbx reference {value!r}")
-    return match.group(1)
-
-
-def _pbx_list_ids(body: str, field: str, *, required: bool = False) -> list[str]:
-    matches = re.findall(
-        rf"(?:^|;)\s*{re.escape(field)}\s*=\s*\(([\s\S]*?)\);",
-        body,
-        flags=re.MULTILINE,
-    )
-    if len(matches) > 1:
-        raise ValueError(f"duplicate pbx list {field}")
-    if not matches:
-        if required:
-            raise ValueError(f"missing pbx list {field}")
-        if re.search(
-            rf"(?:^|;)\s*{re.escape(field)}\s*=",
-            body,
-            flags=re.MULTILINE,
-        ):
-            raise ValueError(f"unreadable pbx list {field}")
-        return []
-    identifiers: list[str] = []
-    for entry in matches[0].split(","):
-        if not entry.strip():
-            continue
-        identifiers.append(_pbx_reference_id(entry))
-    return identifiers
-
-
-def _gitlink(root: Path, directory: str) -> bool:
-    try:
-        output = subprocess.check_output(
-            ["git", "-C", str(root), "ls-files", "--stage", "--", directory],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    for line in output.splitlines():
-        metadata, separator, indexed_path = line.partition("\t")
-        if separator and indexed_path == directory and metadata.split()[0] == "160000":
-            return True
-    return False
-
-
-def _repository_relative_directory(root: Path, directory: str, label: str) -> str:
-    repository = root.resolve()
-    resolved = (root / directory).resolve()
-    try:
-        relative = resolved.relative_to(repository)
-    except ValueError as error:
-        raise ValueError(f"{label} escapes repository: {directory}") from error
-    if not relative.parts:
-        raise ValueError(f"{label} cannot be the repository root")
-    return relative.as_posix()
-
-
-def _package_manifest(root: Path, directory: str) -> Optional[str]:
-    manifest = root / directory / "Package.swift"
-    try:
-        return manifest.read_text(encoding="utf-8")
-    except OSError:
-        if _gitlink(root, directory):
-            # Gitlinks are external package inputs. The routing checkout does not
-            # initialize them, and a Packages/iOS change cannot modify their tree.
-            return None
-        raise ValueError(f"missing package manifest: {directory}/Package.swift")
-
-
-def _local_path_dependencies(root: Path, directory: str, manifest: str) -> set[str]:
-    declarations = _LOCAL_PATH_DECLARATION_RE.findall(manifest)
-    relative_paths = _LOCAL_PATH_DEPENDENCY_RE.findall(manifest)
-    if len(declarations) != len(relative_paths):
-        raise ValueError(f"could not parse every local dependency in {directory}/Package.swift")
-
-    repository = root.resolve()
-    dependencies: set[str] = set()
-    for relative in relative_paths:
-        resolved = (root / directory / relative).resolve()
-        try:
-            dependency = resolved.relative_to(repository).as_posix()
-        except ValueError as error:
-            raise ValueError(
-                f"local dependency escapes repository: {directory} -> {relative}"
-            ) from error
-        dependencies.add(dependency)
-    return dependencies
-
-
-def _native_target(project: str, target_name: str) -> tuple[dict[str, str], str]:
-    native_targets = _pbx_objects(_pbx_section(project, "PBXNativeTarget"))
-    roots = [
-        identifier
-        for identifier, body in native_targets.items()
-        if _pbx_field(body, "name") == target_name
-    ]
-    if len(roots) != 1:
-        raise ValueError(f"expected one {target_name} native target")
-    return native_targets, roots[0]
-
-
-def _reachable_target_products(project: str, target_name: str = MACOS_PRODUCT_TARGET) -> list[str]:
-    native_targets, root = _native_target(project, target_name)
-    roots = [root]
-
-    target_dependencies: dict[str, str] = {}
-    dependency_ids = {
-        dependency
-        for body in native_targets.values()
-        for dependency in _pbx_list_ids(body, "dependencies")
-    }
-    if dependency_ids:
-        dependency_objects = _pbx_objects(_pbx_section(project, "PBXTargetDependency"))
-        for identifier in dependency_ids:
-            body = dependency_objects.get(identifier)
-            if body is None:
-                raise ValueError(f"missing target dependency {identifier}")
-            target = _pbx_reference_id(_pbx_field(body, "target"))
-            if target not in native_targets:
-                raise ValueError(f"target dependency {identifier} has no local native target")
-            target_dependencies[identifier] = target
-
-    products: list[str] = []
-    visited: set[str] = set()
-    pending = roots[:]
-    while pending:
-        target = pending.pop()
-        if target in visited:
-            continue
-        visited.add(target)
-        body = native_targets[target]
-        products.extend(_pbx_list_ids(body, "packageProductDependencies"))
-        for dependency in _pbx_list_ids(body, "dependencies"):
-            target = target_dependencies.get(dependency)
-            if target is None:
-                raise ValueError(f"unresolved target dependency {dependency}")
-            pending.append(target)
-    if not products:
-        raise ValueError(f"{target_name} target reaches no package products")
-    return products
-
-
-def macos_ios_package_closure(root: Path) -> frozenset[str]:
-    """Return Packages/iOS package directories reachable by the macOS product.
-
-    Xcode's cmux target (plus native targets it depends on) supplies the local
-    Swift-package roots. Package.swift path dependencies supply every transitive
-    edge. Anything the lightweight parsers cannot prove is rejected so the
-    caller can keep conservative macOS routing.
-    """
-    return frozenset(
-        directory
-        for directory in local_package_closure(root, MACOS_PRODUCT_TARGET)
-        if directory.startswith("Packages/iOS/")
-    )
-
-
-def local_package_closure(root: Path, target_name: str) -> frozenset[str]:
-    """Return every local package directory `target_name` can compile."""
-    project_path = root / MACOS_XCODE_PROJECT_PATH
-    project = project_path.read_text(encoding="utf-8")
-
-    local_references = _pbx_objects(_pbx_section(project, "XCLocalSwiftPackageReference"))
-    local_paths = {
-        identifier: _repository_relative_directory(
-            root,
-            _pbx_field(body, "relativePath"),
-            "Xcode local package path",
-        )
-        for identifier, body in local_references.items()
-    }
-    product_dependencies = _pbx_objects(
-        _pbx_section(project, "XCSwiftPackageProductDependency")
-    )
-
-    explicit_roots: set[str] = set()
-    unowned_products: set[str] = set()
-    for identifier in _reachable_target_products(project, target_name):
-        body = product_dependencies.get(identifier)
-        if body is None:
-            raise ValueError(f"missing package product dependency {identifier}")
-        product_name = _pbx_field(body, "productName")
-        package_reference = _pbx_field(body, "package", required=False)
-        if package_reference is None:
-            unowned_products.add(product_name)
-            continue
-        package_path = local_paths.get(_pbx_reference_id(package_reference))
-        if package_path is None:
-            # The product belongs to an XCRemoteSwiftPackageReference.
-            continue
-        explicit_roots.add(package_path)
-
-    manifests: dict[str, Optional[str]] = {}
-
-    # Some hand-maintained Xcode product entries omit their package reference.
-    # Resolve those from the manifests of Xcode's local package references.
-    # Zero or multiple owners means the graph is ambiguous and must fail open.
-    local_package_paths = set(local_paths.values())
-    for product_name in unowned_products:
-        owners: list[str] = []
-        for directory in local_package_paths:
-            if directory not in manifests:
-                manifests[directory] = _package_manifest(root, directory)
-            manifest = manifests[directory]
-            if manifest is not None and product_name in _PACKAGE_PRODUCT_RE.findall(manifest):
-                owners.append(directory)
-        if len(owners) != 1:
-            raise ValueError(
-                f"could not uniquely resolve package product {product_name!r}: {owners}"
-            )
-        explicit_roots.add(owners[0])
-
-    if not explicit_roots:
-        raise ValueError(f"{target_name} target has no readable local package roots")
-
-    visited: set[str] = set()
-    pending = list(explicit_roots)
-    while pending:
-        directory = pending.pop()
-        if directory in visited:
-            continue
-        visited.add(directory)
-        if directory not in manifests:
-            manifests[directory] = _package_manifest(root, directory)
-        manifest = manifests[directory]
-        if manifest is None:
-            continue
-        for dependency in _local_path_dependencies(root, directory, manifest):
-            if dependency not in visited:
-                pending.append(dependency)
-
-    return frozenset(visited)
+    return path in {"package.json", "bun.lock", "webviews/package.json", "webviews/bun.lock"}
 
 
 @lru_cache(maxsize=1)
@@ -2095,27 +2047,17 @@ LINUX_GUARD_ONLY_SCRIPTS = frozenset({
 })
 
 
-def is_macos_neutral(
-    path: str,
-    macos_ios_packages: Optional[frozenset[str]],
-) -> bool:
+def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path in CI_CONTROL_PLANE_ONLY or path in CI_PUBLISHING_ONLY:
         return True
     # Review configuration is not a build input. Keep this exact: unknown
     # policy files retain native coverage, and Linux guards still validate PRs.
-    if path in {
-        ".coderabbit.yaml",
-        ".greptile/rules.md",
-        ".github/review-bot-rules/user-facing-errors.md",
-    }:
+    if path in {".coderabbit.yaml", ".greptile/rules.md", ".github/review-bot-rules/user-facing-errors.md"}:
         return True
     # Backend/deploy inputs are covered by required web CI and never enter the
     # desktop Xcode product. Keep the root config carveout narrow because
     # config/IrohRelayPolicyProduction.xcconfig is a real macOS build input.
-    if path.startswith(("workers/", "config/iroh/")) or path in {
-        ".vercelignore",
-        "vercel.json",
-    }:
+    if path.startswith(("workers/", "config/iroh/")) or path in {".vercelignore", "vercel.json"}:
         return True
     # Package tests run in the dedicated Swift-package lane and are never
     # inputs to the macOS app target. Keep them macOS-neutral even when the
@@ -2135,11 +2077,7 @@ def is_macos_neutral(
     # THIRD_PARTY_LICENSES.md is also root Markdown, but it ships in
     # Resources/ and is read by AboutLicenseContent.swift, so it stays
     # macOS-relevant.
-    if path in {
-        "STYLE.md",
-        "CONTRIBUTING.md",
-        ".github/pull_request_template.md",
-    }:
+    if path in {"STYLE.md", "CONTRIBUTING.md", ".github/pull_request_template.md"}:
         return True
     if path in LINUX_GUARD_ONLY_SCRIPTS:
         return True
@@ -2181,10 +2119,7 @@ def is_macos_neutral(
     return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/")
 
 
-def is_macos_change(
-    path: str,
-    macos_ios_packages: Optional[frozenset[str]],
-) -> bool:
+def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path.startswith("webviews/src/agent-session/"):
         return True
     if path in {"package.json", "bun.lock", "biome.json"}:
@@ -2201,16 +2136,13 @@ def is_test_only_source(path: str) -> bool:
     return bool(_PACKAGE_TESTS_RE.match(path))
 
 
-RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({
-    # Runtime script contents are copied into the app bundle; changing them does
-    # not exercise Swift/Release compilation, and the Release lane validates only
-    # compiled binaries' slices. Their focused regression suites and app-host
-    # tests are the useful signal, so avoid paying for a universal app build.
-    # Text scripts only: test_resources_bin_release_neutral_inputs_are_text_scripts
-    # fails if one of these becomes a binary.
-    "Resources/bin/start-cmux-profiling",
-    "Resources/bin/submit-cmux-profile",
-})
+# Runtime script contents are copied into the app bundle; changing them does
+# not exercise Swift/Release compilation, and the Release lane validates only
+# compiled binaries' slices. Their focused regression suites and app-host
+# tests are the useful signal, so avoid paying for a universal app build.
+# Text scripts only: test_resources_bin_release_neutral_inputs_are_text_scripts
+# fails if one of these becomes a binary.
+RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({"Resources/bin/start-cmux-profiling", "Resources/bin/submit-cmux-profile"})
 
 
 def is_release_build_neutral(path: str) -> bool:
@@ -2489,13 +2421,12 @@ def plan_line(reason: str, fallbacks: list[tuple[str, str]]) -> str:
 def emit_plan(line: str) -> None:
     print(line)
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        # An annotation, so the roll-up reads it from the check run
-        # without downloading the job log.
+        # An annotation, so the roll-up reads it from the check run without downloading the job log.
         print(f"::notice title=ci-plan::{line}")
 
 
 def run_git(args: list[str]) -> str:
-    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT, env=_git_env()).strip()
 
 
 def changed_files(base_sha: str, head_sha: str) -> list[str]:

@@ -307,8 +307,16 @@ export function main(argv: string[]): number {
     console.error(`unknown cells: ${unknown.join(", ")} (--list names them)`);
     return 2;
   }
+  // No LLM is called in CI/CD (Lawrence, 2026-12-03): a `live` cell asks a real model, so CI never runs one.
+  const inCi = process.env.GITHUB_ACTIONS === "true";
+  const live = inCi ? (want ?? []).filter((id) => CELLS.some((c) => c.id === id && c.proof === "live")) : [];
+  if (live.length) {
+    console.error(`live cells ask a real model and never run in CI: ${live.join(", ")}`);
+    return 2;
+  }
   // The bench is never part of a default run: it is long and makes many machines; name it in --cells.
-  const cells = want ? CELLS.filter((c) => want.includes(c.id)) : CELLS.filter((c) => c.proof !== "bench");
+  const cells = want ? CELLS.filter((c) => want.includes(c.id))
+    : CELLS.filter((c) => c.proof !== "bench" && !(inCi && c.proof === "live"));
   // The default is a folder mkdtemp makes, never a guessable /tmp name another account could make first.
   const given = argValue("--out", argv);
   const out = given ? path.resolve(given) : mkdtempSync(path.join(os.tmpdir(), "cloud-chat-matrix-"));

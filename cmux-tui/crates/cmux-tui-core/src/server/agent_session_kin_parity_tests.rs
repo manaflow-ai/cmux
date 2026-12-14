@@ -158,7 +158,7 @@ fn the_kin_read_fits_the_attach_workers_stack() {
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let daemon = runtime.block_on(list_daemon::serve(Serves::List, fixture)).unwrap();
-    let path = daemon.path.clone();
+    let path = daemon.path;
     let worker = std::thread::Builder::new()
         .name("mux-agent-attach".into())
         .stack_size(super::WORKER_STACK_BYTES)
@@ -171,7 +171,8 @@ fn the_kin_read_fits_the_attach_workers_stack() {
             (hot.len(), cold.len(), rows.len())
         })
         .unwrap();
-    let (hot, cold, rows) = worker.join().expect("the kin read ran to its end on the worker's stack");
+    let (hot, cold, rows) =
+        worker.join().expect("the kin read ran to its end on the worker's stack");
     assert!(hot > 0 && cold >= hot && rows == cold, "hot {hot}, cold {cold}, rows {rows}");
 }
 

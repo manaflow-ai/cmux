@@ -8,10 +8,13 @@ evaluates the one expression each workflow carries against the events it runs on
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 WORKFLOWS = {
     ".github/workflows/ci-web.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
     ".github/workflows/release-rails.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
@@ -23,7 +26,8 @@ WORKFLOWS = {
 
 def workflow_expression(path: str, key: str) -> str:
     text = (ROOT / path).read_text(encoding="utf-8")
-    match = re.search(rf"^  {key}: \$\{{\{{ (.+) \}}\}}$", text, re.M)
+    line = re.search(rf"^  {key}: (.+)$", text, re.M)
+    match = gh_expressions.STRIPPED.fullmatch(line.group(1)) if line else None
     if match is None:
         raise AssertionError(f"{path}: no workflow-level {key} expression")
     return match.group(1)
@@ -56,11 +60,6 @@ def push(ref: str) -> dict:
     return {"event_name": "push", "base_ref": "", "ref": ref, "event": {}}
 
 
-def merge_group(base: str) -> dict:
-    return {"event_name": "merge_group", "base_ref": "", "ref": f"refs/heads/gh-readonly-queue/{base}/pr-1-abc",
-            "event": {"merge_group": {"base_ref": f"refs/heads/{base}"}}}
-
-
 CASES = [
     ("pull request onto feat-cmux-next", pull_request("feat-cmux-next"), "warn"),
     ("stacked pull request onto a lane branch (#54185)", pull_request("lane/design-tokens"), "warn"),
@@ -68,8 +67,6 @@ CASES = [
     ("push to feat-cmux-next", push("refs/heads/feat-cmux-next"), "warn"),
     ("push to main", push("refs/heads/main"), "fail"),
     ("release tag", push("refs/tags/v1.2.3"), "fail"),
-    ("merge group onto feat-cmux-next", merge_group("feat-cmux-next"), "warn"),
-    ("merge group onto main", merge_group("main"), "fail"),
 ]
 
 

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Fail a nightly in minutes when a runner label it is about to wait on has no online runner.
 
-2026-11-10: someone set CI_NIGHTLY_MINI=cmux-lawrence-2-light, CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2 and
-CI_NIGHTLY_SIGN_RUNNER=cmux-lawrence-2 at about 21:31Z. That host is not in the fleet registry; its runners went
+2026-11-10: someone set CI_NIGHTLY_MINI=<host>-light, CI_NIGHTLY_MINI_BUILDER=<host> and
+CI_NIGHTLY_SIGN_RUNNER=<host> at about 21:31Z. That host is not in the fleet registry; its runners went
 offline at 00:45Z, and every nightly job then sat queued on a label no online runner carried, for over 3 h, while
-the dedicated nightly Macs (cmux7s-mac-mini and cmux15, label glaeda-nightly-only-m4pro) stood idle. GitHub keeps a
+the dedicated nightly Macs (two minis, label glaeda-nightly-only-m4pro) stood idle. GitHub keeps a
 queued job for up to 24 h and never says why, and the run holds its concurrency group the whole time.
 
 This runs first, before `decide`, on decide's own runner (so it never waits longer than decide), and reads only
 vars.CI_RUNNER_STATE: the runner census runner-heal publishes every two minutes (schema runner-state/v1; gzip,
 base64 JSON). It fails the job, and so the run, when the census is fresh and a label the run's routing variables
 name is carried by no runner, or only by offline ones (compared case-insensitively, as GitHub matches runs-on). It
-never cancels anything. A census that is missing, incomplete or older than MAX_AGE_S (10 min) says nothing either way:
+never cancels anything. A census that is missing, incomplete, older than MAX_AGE_S (10 min), or that lists this
+job's own runner (RUNNER_NAME) as offline says nothing either way:
 a warning, and the run goes on. On a failure, and only then, it makes its one kind of API call: with the job's
 GITHUB_TOKEN (issues: write, no other secret) it opens or comments on the nightly's failure incident (notify()), the
 issue its owner watches, since report-nightly-failure never runs for a run that stopped here.
@@ -21,7 +22,7 @@ Labels judged (the run's `runs-on` reads, nightly.yml):
 - vars.CI_NIGHTLY_MINI_BUILDER, when CI_NIGHTLY_MINI is set (build-nightly-app's route then), except on the cache-seed
   schedule, which builds no app.
 vars.CI_NIGHTLY_SIGN_RUNNER routes only the promote jobs, which run in a promote dispatch this job does not run in.
-A GitHub-hosted (ubuntu-*, macos-N*, macos-latest*, windows-*) or Blacksmith label is not ours to count and is
+A GitHub-hosted (ubuntu-*, macos-N*, the macOS latest alias, windows-*) or Blacksmith label is not ours to count and is
 skipped; a custom label that merely ends in -latest is judged.
 
 HQ's hourly detector (cmuxterm-hq tools/fleet-reconcilers/now_runner_vars.py, docs/handbook/
@@ -45,11 +46,11 @@ REPOSITORY = "manaflow-ai/cmux"
 MAX_AGE_S = 10 * 60
 MAX_BYTES = 2 * 1024 * 1024
 DEDICATED = "glaeda-nightly-only-m4pro"  # leo-workspace machines/fleet-registry.json nightly_dedicated
-DEDICATED_HOSTS = "cmux7s-mac-mini and cmux15"
+DEDICATED_HOSTS = "its two dedicated minis"
 CACHE_SEED_CRON = "17 */6 * * *"  # nightly.yml: the scheduled cache seed, which builds no app
 # GitHub's hosted families and Blacksmith only: a custom label that merely ends in -latest is ours to judge. Labels
 # compare case-insensitively, as GitHub matches runs-on.
-NOT_OURS = re.compile(r"^(?:ubuntu-|macos-\d|macos-latest|windows-|blacksmith-)", re.I)
+NOT_OURS = re.compile(r"^(?:ubuntu-|macos-(?:\d|latest)|windows-|blacksmith-)", re.I)
 ANNOTATION = re.compile(r"^::\w+ title=[^:]*::")
 
 
@@ -80,6 +81,23 @@ def decode(raw: str | None) -> tuple[dict | None, str | None]:
     if not parse_ts(doc.get("generated_at")) or not isinstance(doc.get("repository_runners"), list) \
             or not isinstance(doc.get("runner_groups"), dict):
         return None, "vars.CI_RUNNER_STATE lacks its time or runner lists"
+    return doc, None
+
+
+def read_census(env: dict) -> tuple[dict | None, str | None]:
+    """decode(), plus one self-check: this job runs on a runner, so a census that lists that runner (RUNNER_NAME) as
+    anything but online is not a picture of now, and says nothing either way (the same as a stale one).
+    2026-12-10 run 48450814012: the 01:41Z census listed every glaeda-nightly-only-m4pro runner offline, the preflight
+    ran on one of them at 01:46Z and failed the run as if none were online."""
+    doc, why = decode(env.get("CI_RUNNER_STATE"))
+    if doc is None:
+        return None, why
+    me = (env.get("RUNNER_NAME") or "").strip()
+    if me:
+        for r in runners(doc):
+            if r["name"] == me and r["status"] != "online":
+                return None, (f"vars.CI_RUNNER_STATE (generated {doc['generated_at']}) lists this job's own runner {me} "
+                              f"as {r['status']}, so it is not a picture of now")
     return doc, None
 
 
@@ -129,7 +147,7 @@ def judge(env: dict, now: dt.datetime) -> tuple[bool, list[str]]:
     checks = [(v, l) for v, l in targets(env) if not NOT_OURS.search(l)]
     if not checks:
         return True, ["every routing label of this run is GitHub-hosted or Blacksmith: nothing to judge"]
-    doc, why = decode(env.get("CI_RUNNER_STATE"))
+    doc, why = read_census(env)
     if doc is None:
         return True, [f"::warning title=Nightly runner preflight::{why}; the run goes on unjudged"]
     at = parse_ts(doc["generated_at"])
@@ -162,7 +180,7 @@ def label_state(env: dict, now: dt.datetime, label: str) -> str:
     when one is, `unknown` without a usable census. nightly.yml skips the macOS matrix job when its VM host label is
     offline, so that job never sits queued for up to 24 h; the build is then not published (the matrix fails closed),
     and the run itself goes on: this never fails the preflight."""
-    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    doc, _ = read_census(env)
     if doc is None:
         return "unknown"
     age = (now - parse_ts(doc["generated_at"])).total_seconds()
@@ -239,7 +257,32 @@ TART_VM_LIMIT = 2  # macOS lets one Mac run two macOS guests at a time
 VM_LEGS_MAX = 6
 
 
-def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[str, list[dict], list[str]]:
+def live_runners(env: dict, *, call=github) -> list[dict] | None:
+    """The repository's runners as the runner API lists them now (the census rows' shape), or None when it cannot be
+    read (no token, or the token lacks the right to list runners: the answer is not 200). One call per 100 runners."""
+    token = env.get("GITHUB_TOKEN") or ""
+    if not token:
+        return None
+    rows: list[dict] = []
+    for page in range(1, 6):
+        try:
+            status, body = call("GET", f"actions/runners?per_page=100&page={page}", token)
+        except Exception:  # noqa: BLE001 - a read that failed is a read that did not happen
+            return None
+        batch = (body or {}).get("runners") if status == 200 and isinstance(body, dict) else None
+        if not isinstance(batch, list):
+            return None
+        for r in batch:
+            if isinstance(r, dict) and isinstance(r.get("name"), str):
+                labels = [l.get("name") if isinstance(l, dict) else l for l in r.get("labels") or []]
+                rows.append({"name": r["name"], "status": r.get("status"),
+                             "labels": [l for l in labels if isinstance(l, str)]})
+        if len(batch) < 100:
+            return rows
+    return rows
+
+
+def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict, *, live=None) -> tuple[str, list[dict], list[str]]:
     """(vm_host, routes, lines) for the macOS VM matrix's pool (.github/macos-vm-pool.json).
 
     The pool names runner labels only (which Mac carries one is the fleet's). The ring is the pool's `ring`, then any
@@ -249,20 +292,42 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
     online label after the host (never the host; "" when there is none). A label's slots are its online runners
     (1 to 2: two macOS guests per Mac), so legs on one host share its VM slots. vm_host is `offline` only on proof
     that no pool label is online (no routes then: nightly.yml skips the matrix and the build is not published),
-    `online` when one is, `unknown` without a usable census: then every major routes by affinity, with the next ring
-    label as its fallback and one slot.
+    `online` when one is, `offline` too without a usable census (named in the lines): a leg is never queued on a label nobody
+    proved online.
     Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"""
     ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
     affinity = pool.get("affinity") or {}
-    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    doc, _ = read_census(env)
     census = runners(doc) if doc is not None else []
     seen = {name for r in census for name in r["labels"] if VM_LABEL.match(name)}
     ring += sorted((name for name in seen if name.lower() not in {l.lower() for l in ring}),
                    key=lambda name: int(VM_LABEL.match(name).group(1)))
     states = {label: label_state(env, now, label) for label in ring}
     known = any(state != "unknown" for state in states.values())
-    usable = [label for label in ring if states[label] == "online"] if known else list(ring)
-    lines = [f"the macOS VM pool: {', '.join(f'{label} {states[label]}' for label in ring)}"]
+    lines = []
+    if not known:
+        # 2026-12-04 run 47336874707: a 17 min old census read `unknown`, every leg was routed to its home label blind,
+        # no runner carried any of them, and five legs sat queued 40+ min. A label nobody proved online is not queued
+        # on: read the live runner list instead of the census, and with neither skip the matrix (an infra skip).
+        rows = (live or live_runners)(env)
+        if rows is None:
+            lines.append("::warning title=Nightly runner preflight::no usable runner census (empty, incomplete or older "
+                         f"than {MAX_AGE_S // 60} min) and the live runner list could not be read, so no macOS VM label is "
+                         "proven online: the matrix is skipped (an infra skip, not a hold) instead of queueing legs on "
+                         "labels that may have no runner")
+            return "offline", [], lines
+        census = [{"name": r.get("name"), "status": r.get("status"),
+                   "labels": [l.get("name") if isinstance(l, dict) else l for l in r.get("labels") or []]} for r in rows]
+        seen = {name for r in census for name in r["labels"] if VM_LABEL.match(name)}
+        ring += sorted((name for name in seen if name.lower() not in {l.lower() for l in ring}),
+                       key=lambda name: int(VM_LABEL.match(name).group(1)))
+        states = {label: "online" if any(r["status"] == "online" and label.lower() in {n.lower() for n in r["labels"]}
+                                         for r in census) else "offline" for label in ring}
+        known = True
+        lines.append("::warning title=Nightly runner preflight::the runner census is unusable (empty, incomplete or older "
+                     f"than {MAX_AGE_S // 60} min): the macOS VM pool is read from the live runner list")
+    usable = [label for label in ring if states[label] == "online"]
+    lines.append(f"the macOS VM pool: {', '.join(f'{label} {states[label]}' for label in ring)}")
     if not usable:
         lines.append("no host of the macOS VM pool is online: the matrix is skipped and this run publishes nothing")
         return "offline", [], lines

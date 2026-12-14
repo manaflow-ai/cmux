@@ -116,7 +116,7 @@ extension CEFTab {
         }
         // A page with the focus and the keys from its last grant needs none: each SetFocus(true) dropped the keys typed
         // in the next 20 to 50 ms (Cmd-N's drain asked again for the page that had them; cmdn-typing bench, cmux21).
-        if pageWindowHasTheKeys {
+        if pageWindowHasTheKeys || embedderActiveHasTheKeys {
             traceGrant("skipped: has the keys")
             return host.lifecycleTrace.record(id, "grant skipped: has the focus and the keys")
         }
@@ -138,13 +138,26 @@ extension CEFTab {
             }
             // The fork never makes the page's headless window key (fork API 39, cef#48 one window): SetFocus makes the
             // page view the first responder of this window, which keeps the keys. A grant that leaves the keyboard on no
-            // view of this page keeps the ask: the page had no view yet, or Chromium did not show it in the container yet
-            // (a tab that joined its pane's live window is granted inside `tab_add`). Its first load grants it again
-            // (`documentArrived`), as its next show does.
+            // view of this page keeps the ask: the page had no view yet, or Chromium had not placed an already-loaded
+            // tab's view in the container yet (e.g. during swap cover after Cmd+W, #73175). Retried immediately on
+            // `pageShown`, container uncover, subview attach (`CEFInTreeHosting`), and first load (`documentArrived`).
             if !inTree.grantFocus(browser: browser, { runtime.shim?.setFocus(browser, 1) }) {
                 host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
                 pendingFocus = true
             }
+            return
+        }
+        // Fork API 30 can keep Chromium active through cmux's already-key owner window. Arm that path before CEF's
+        // SetFocus call so the fork never makes the child page window key. Older shims and a refused call retain the
+        // legacy page-window handoff below.
+        if let setEmbedderActive = runtime.shim?.browserSetEmbedderActive,
+           runtime.forkAPIVersion >= Self.embedderActiveForkAPI,
+           keyWindows.keyWindow() === container.window,
+           setEmbedderActive(browser, 1) == 1 {
+            runtime.shim?.setFocus(browser, 1)
+            isEmbedderActive = true
+            keyedPageWindow = nil
+            traceGrant("granted: embedder active")
             return
         }
         runtime.shim?.setFocus(browser, 1)
@@ -214,6 +227,15 @@ extension CEFTab {
         guard let window = keyedPageWindow, window.parent != nil, window.parent === container.window else { return false }
         return keyWindows.keyWindow() === window
     }
+
+    /// Whether fork API 30 kept this page active through its already-key owner window.
+    var embedderActiveHasTheKeys: Bool {
+        isEmbedderActive && keyWindows.keyWindow() === container.window
+    }
+}
+
+private extension CEFTab {
+    static let embedderActiveForkAPI: Int32 = 30
 }
 
 extension CEFRuntime {
@@ -241,8 +263,9 @@ extension CEFRuntime {
     func windowBecameKey(_ window: NSWindow) {
         grantAsks(waitingFor: window)
         guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
-        grantAsks(waitingFor: parent)
-        grantAsks(waitingForAPageWindowOf: parent)
+        if !window.canBecomeMain, !parent.isMainWindow, parent.canBecomeMain,
+           NSClassFromString("CefNSWindow").map({ window.isKind(of: $0) }) == true { parent.makeMain() }
+        grantAsks(waitingFor: parent); grantAsks(waitingForAPageWindowOf: parent)
     }
 
     /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a

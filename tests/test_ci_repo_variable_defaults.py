@@ -89,8 +89,12 @@ PAID_CAPABLE_RUNNER_VARS = {
 # remote-daemon) from the macOS 15 pool to the macOS 26 one, and #70115 put the switch in front of that read.
 MACOS_26_BEHIND_OFF_SWITCH = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || "
                               "fromJSON(vars.RUNNER_POOLS).macos_26)")
+# The same macOS 26 fallback with no switch in front: the owned side lane when it is set, else the pool. ci-macos.yml's
+# admission and remote-daemon.yml read it so; it is free whichever member answers, as the switched form is.
+MACOS_26_SIDE_LANE_THEN_POOL = "vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"
 PAID_CAPABLE_POOL_DEFAULTS = {
-    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH),
+    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH,
+                        MACOS_26_SIDE_LANE_THEN_POOL),
     "MACOS_RUNNER_DISPLAY": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
     "MACOS_RUNNER_DUAL_XCODE": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
     "MACOS_RUNNER_26_LARGE": ("fromJSON(vars.RUNNER_POOLS).macos_26_large",),
@@ -115,8 +119,6 @@ PAID_OVERFLOW_GATE_PREFIX = re.compile(
 GATE_EXEMPT_REPORTING_READS = {
     ("ci-health-report.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "reports each runner variable's value; gating would report empty",
-    ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
-        "the overflow switch records each value to put back; gating would record empty",
 }
 
 

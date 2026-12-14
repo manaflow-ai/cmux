@@ -43,8 +43,10 @@ pub(super) struct ConnWindows {
     /// an open, a close or an activity change never waits for a scan.
     windows: StdMutex<Windows>,
     /// One recompute at a time (an async lock: a waiter holds no thread), so a recompute that read
-    /// the index earlier never sends after one that read it later.
-    refreshing: tokio::sync::Mutex<()>,
+    /// the index earlier never sends after one that read it later. Held by the scan itself until
+    /// it ends: a recompute whose request was superseded (`request_supersede.rs`) is dropped while
+    /// its scan still runs off the executor, and the next waits for that scan, never runs beside it.
+    refreshing: Arc<tokio::sync::Mutex<()>>,
     /// Wakes the connection's task after a chat activity change or a close.
     wake: tokio::sync::Notify,
     /// The chat each session continued at its last activity change here (`activity_changed`):
@@ -67,6 +69,55 @@ struct Windows {
 /// How many times each window (by name) was recomputed in this process (tests).
 #[cfg(test)]
 pub(super) static RECOMPUTES: StdMutex<BTreeMap<String, usize>> = StdMutex::new(BTreeMap::new());
+
+/// How long each read of a window (by name) takes on top of its scan (tests: a slow index).
+#[cfg(test)]
+pub(super) static SLOW_READS: StdMutex<BTreeMap<String, std::time::Duration>> =
+    StdMutex::new(BTreeMap::new());
+
+/// Per window (by name) and session, the activity records `activity_changed` heard (tests).
+#[cfg(test)]
+pub(super) static HEARD: StdMutex<BTreeMap<(String, String), usize>> =
+    StdMutex::new(BTreeMap::new());
+
+/// Per window (by name), whether its connection's task waits with no wake pending (tests: an
+/// idle barrier). Set and cleared under this lock beside the wait and each activity wake, so a
+/// wake never hides behind a stale `true`.
+#[cfg(test)]
+pub(super) static PARKED: StdMutex<BTreeMap<String, bool>> = StdMutex::new(BTreeMap::new());
+
+/// Runs `step`, which says whether the task now waits with no wake pending, and records that for
+/// every window of `conn` (tests).
+#[cfg(test)]
+fn set_parked(conn: &Conn, step: impl FnOnce() -> bool) {
+    let names: Vec<String> = lock(&conn.chat_windows.windows).by_name.keys().cloned().collect();
+    let mut parked = lock(&PARKED);
+    let now = step();
+    for name in names {
+        parked.insert(name, now);
+    }
+}
+
+/// Wakes the connection's task for an activity change.
+fn wake_for_activity(conn: &Conn) {
+    #[cfg(test)]
+    set_parked(conn, || {
+        conn.chat_windows.wake.notify_one();
+        false
+    });
+    #[cfg(not(test))]
+    conn.chat_windows.wake.notify_one();
+}
+
+/// Counts `session`'s record as heard by every window of `conn` (tests).
+#[cfg(test)]
+fn heard(conn: &Conn, session: &str) {
+    let names: Vec<String> = lock(&conn.chat_windows.windows).by_name.keys().cloned().collect();
+    let mut heard = lock(&HEARD);
+    for name in names {
+        *heard.entry((name, session.to_owned())).or_default() += 1;
+    }
+}
 
 /// Window tasks alive in this process (tests check that none outlives its connection).
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
@@ -129,7 +180,9 @@ pub(super) async fn open(
         return Ok(json!({"window": window, "ready": false}));
     };
     start(hub, &service, conn);
-    refresh(hub, &service, conn).await?;
+    // Only this window: the others' specs did not change, and the connection's task keeps them
+    // current. A palette asks once per keystroke; each recomputed every window of the connection.
+    refresh(hub, &service, conn, Some(&window)).await?;
     Ok(json!({"window": window, "ready": true}))
 }
 
@@ -189,7 +242,9 @@ pub(super) fn activity_changed(
         if kind == "purged" {
             lock(&conn.chat_windows.chat_of).remove(session);
         }
-        conn.chat_windows.wake.notify_one();
+        wake_for_activity(conn);
+        #[cfg(test)]
+        heard(conn, session);
         return;
     }
     // Read with no windows lock held: it takes the hub's session and metadata locks.
@@ -215,8 +270,10 @@ pub(super) fn activity_changed(
             .values()
             .any(|state| state.shows_activity_of(chat.as_deref(), kind, &mut folds_now));
     if shown {
-        conn.chat_windows.wake.notify_one();
+        wake_for_activity(conn);
     }
+    #[cfg(test)]
+    heard(conn, session);
 }
 
 /// Starts the connection's task unless it runs: it recomputes the windows after each index change
@@ -245,6 +302,10 @@ fn start(hub: &Arc<Hub>, service: &Arc<ChatService>, conn: &Arc<Conn>) {
                     return;
                 }
             }
+            let woken = conn.chat_windows.wake.notified();
+            tokio::pin!(woken);
+            #[cfg(test)]
+            set_parked(&conn, || !woken.as_mut().enable());
             tokio::select! {
                 () = conn.closed() => break,
                 next = changes.recv() => match next {
@@ -252,12 +313,14 @@ fn start(hub: &Arc<Hub>, service: &Arc<ChatService>, conn: &Arc<Conn>) {
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
                 },
-                () = conn.chat_windows.wake.notified() => {}
+                () = &mut woken => {}
                 changed = text.changed() => if changed.is_err() { break },
             }
+            #[cfg(test)]
+            set_parked(&conn, || false);
             // The batches that came meanwhile: one recompute reads the index after all of them.
             while matches!(changes.try_recv(), Ok(_) | Err(TryRecvError::Lagged(_))) {}
-            if refresh(&hub, &service, &conn).await.is_err() {
+            if refresh(&hub, &service, &conn, None).await.is_err() {
                 // The recompute failed (its blocking task panicked): the client asks again.
                 conn.send(&Message::notification("_acpmux/chats_lagged", json!({"dropped": 0})));
                 break;
@@ -269,17 +332,22 @@ fn start(hub: &Arc<Hub>, service: &Arc<ChatService>, conn: &Arc<Conn>) {
     });
 }
 
-/// Recomputes every window of `conn` and sends each one's message, if any: the rows are read
+/// Recomputes every window of `conn` (or only `only`) and sends each one's message, if any: the rows are read
 /// off the executor with no windows lock held (the index lock may be held by a scan), then each
 /// window whose spec is unchanged takes its diff and sends it under the lock.
 async fn refresh(
     hub: &Arc<Hub>,
     service: &Arc<ChatService>,
     conn: &Arc<Conn>,
+    only: Option<&str>,
 ) -> Result<(), RpcError> {
-    let _one = conn.chat_windows.refreshing.lock().await;
-    let specs: Vec<WindowSpec> =
-        lock(&conn.chat_windows.windows).by_name.values().map(|state| state.spec.clone()).collect();
+    let one = conn.chat_windows.refreshing.clone().lock_owned().await;
+    let specs: Vec<WindowSpec> = lock(&conn.chat_windows.windows)
+        .by_name
+        .values()
+        .filter(|state| only.is_none_or(|only| state.spec.window == only))
+        .map(|state| state.spec.clone())
+        .collect();
     if specs.is_empty() {
         return Ok(());
     }
@@ -290,11 +358,19 @@ async fn refresh(
     let activity = hub.chat_activity();
     let read_with = activity.clone();
     let service = service.clone();
-    let rows = tokio::task::spawn_blocking(move || {
-        specs
+    let (rows, _one) = tokio::task::spawn_blocking(move || {
+        let rows = specs
             .into_iter()
-            .map(|spec| (service.window_rows(&spec, &activity), spec))
-            .collect::<Vec<_>>()
+            .map(|spec| {
+                #[cfg(test)]
+                if let Some(slow) = lock(&SLOW_READS).get(&spec.window).copied() {
+                    std::thread::sleep(slow);
+                }
+                (service.window_rows(&spec, &activity), spec)
+            })
+            .collect::<Vec<_>>();
+        // The lock goes back with the rows: dropped with them if this recompute was.
+        (rows, one)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?;

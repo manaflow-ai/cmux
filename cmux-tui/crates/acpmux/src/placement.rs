@@ -59,6 +59,7 @@ pub mod local_share;
 pub(crate) mod move_targets;
 pub mod placement_hold;
 pub mod reach;
+pub mod reservation_ledger;
 mod role_holders;
 pub use role_holders::fold_role_holders;
 pub mod run_vm;
@@ -71,7 +72,6 @@ pub mod sub_fork_run;
 pub mod sub_fork_wire;
 pub mod tier_gate;
 pub mod work_place;
-pub mod work_vm_login;
 pub mod work_wire;
 
 /// AutoCloud's hidden settings key (RFD 0144), off unless the settings file says `true`.
@@ -84,6 +84,29 @@ pub fn auto_cloud_on() -> bool {
     use crate::user_settings::{self, Settings};
     matches!(user_settings::read(), Settings::Parsed(doc) if auto_cloud_in(&doc))
 }
+
+/// Legacy Labs helpers retained for compatibility with older settings payloads and tests.
+pub use cmux_tui_util::user_settings::LABS_AUTO_CLOUD_KEY;
+
+/// Whether a parsed settings document turns the legacy `labs.autoCloud` flag on (`true` only).
+/// Kept for older settings readers and compatibility tests.
+/// `CMUX_LABS_AUTOCLOUD` (`cmux_tui_util::user_settings::LABS_AUTO_CLOUD_ENV`) wins when set.
+pub fn labs_auto_cloud_in(doc: &Value) -> bool {
+    use cmux_tui_util::user_settings as us;
+    us::labs_auto_cloud_env().unwrap_or_else(|| us::labs_auto_cloud_in(doc))
+}
+
+/// Whether the legacy `labs.autoCloud` flag is on in the settings file now.
+pub fn labs_auto_cloud_on() -> bool {
+    use crate::user_settings::{self, Settings};
+    if let Some(on) = cmux_tui_util::user_settings::labs_auto_cloud_env() {
+        return on;
+    }
+    matches!(user_settings::read(), Settings::Parsed(doc) if labs_auto_cloud_in(&doc))
+}
+
+/// Legacy refusal text retained for older callers.
+pub const LABS_AUTO_CLOUD_OFF: &str = "AutoCloud is not available yet (labs.autoCloud is off)";
 
 /// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string).
 pub fn auto_cloud_in(doc: &Value) -> bool {
@@ -480,6 +503,20 @@ pub(crate) fn lane_hosts_held(
     drains: &[hold::Hold],
     pause: Option<&Value>,
 ) -> Option<Vec<(Vec<String>, Value)>> {
+    // acpmux's reservations file, about now only (`reservation_ledger::for_now`).
+    let ledger = reservation_ledger::for_now(now_ms);
+    lane_hosts_ledger(registry, now_ms, drains, pause, ledger.as_ref())
+}
+
+/// [`lane_hosts_held`] with the reservations `ledger` (`placement/reservation_ledger.rs`): a
+/// host it reserves is held like a registry reservation.
+pub(crate) fn lane_hosts_ledger(
+    registry: Option<&Value>,
+    now_ms: u64,
+    drains: &[hold::Hold],
+    pause: Option<&Value>,
+    ledger: Option<&reservation_ledger::Ledger>,
+) -> Option<Vec<(Vec<String>, Value)>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
     Some(
@@ -489,6 +526,7 @@ pub(crate) fn lane_hosts_held(
                 let names = machine_names(name, m);
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
                 let why = held_at(registry, m, &names, now_ms)
+                    .or_else(|| ledger.and_then(|l| l.held(&names, now_ms)))
                     .or_else(|| hold::of(drains, &names).map(hold::why))
                     .or_else(|| pause.and_then(|p| placement_hold::host_held(p, name, now_ms)));
                 if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
@@ -513,6 +551,17 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
         None | Some(Value::Null) | Some(Value::Bool(false)) => {}
         Some(Value::String(s)) if !s.trim().is_empty() => return Some(format!("retired: {s}")),
         Some(_) => return Some("retired".into()),
+    }
+    // A server runs no agent session: its entry's `agent_sessions` false refuses every pick,
+    // `--machine auto`, a move or resume onto it, and a start on it (leo-workspace
+    // tools/agent_hosts.py reads the same flag). Leo, 2026-12-04: "we can only do ssh and such,
+    // and we cant start and resume claude sessions there".
+    if machine.get("agent_sessions") == Some(&Value::Bool(false)) {
+        let why = machine.get("agent_sessions_why").and_then(Value::as_str);
+        return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(why) => format!("no agent sessions: {why}"),
+            None => "no agent sessions (agent_sessions false)".into(),
+        });
     }
     if let Some(why) = stopped(machine) {
         return Some(why);
@@ -539,6 +588,11 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
             None => "draining (lanes.accept_new false)".into(),
         });
     }
+    reserved_at(registry, names, now_ms)
+}
+
+/// Why a top-level `reservations` entry of the registry reserves `names` at `now_ms` (`held_at`).
+fn reserved_at(registry: &Value, names: &[String], now_ms: u64) -> Option<String> {
     let time = |v: &Value| v.as_str().and_then(crate::clock_text::rfc3339_ms);
     // A list, or an entry's hosts, that cannot be read may name any machine: it holds them all.
     const UNREADABLE: &str = "held: the registry's reservations cannot be read";
@@ -674,29 +728,98 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
 }
 
 /// Why `name` (by name or alias) takes no placed work now: the registry's `hold` or an active
-/// reservation (`held_at`), a drain, or the configured placement hold (`placement_hold.rs`). `None`: not held,
-/// not listed, or no registry and no pause.
+/// reservation (`held_at`), acpmux's reservations file (`reservation_ledger.rs`), a drain,
+/// or the configured placement hold (`placement_hold.rs`). `None`: not held, not listed, or no
+/// registry, no ledger and no pause.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
     registry_held(registry, name).or_else(|| placement_hold::held_now(&canonical(name)))
 }
 
-/// [`held`] without the placement hold: the registry's hold or reservation, or a drain. The wake
-/// placer asks it of the host it runs on: a held host's running chats drain where they are, as the
-/// hold says, and are not moved off it.
+/// [`held`] without the placement hold: the registry's hold or reservation, the reservations
+/// file, or a drain. The wake placer asks it of the host it runs on: a held host's
+/// running chats drain where they are, as the hold says, and are not moved off it.
 pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
     let drains = hold::read(&hold::path());
     if let Some(h) = hold::of(&drains, std::slice::from_ref(&want)) {
         return Some(hold::why(h));
     }
-    let registry = registry?;
-    let (_, machine, names) = registry
+    let now = crate::store::now_ms();
+    let ledger = reservation_ledger::load;
+    if let Some(registry) = registry
+        && let Some((machine, names)) = registry_machine(registry, &want)
+    {
+        return held_at(registry, machine, &names, now)
+            .or_else(|| ledger().and_then(|l| l.held(&names, now)));
+    }
+    // A machine the registry does not list may still be one the reservations file reserves.
+    ledger().and_then(|l| l.held(std::slice::from_ref(&want), now))
+}
+
+/// Why `name` (by name or alias) is reserved for someone now: a registry `reservations` entry
+/// (`reserved_at`), else acpmux's reservations file (`reservation_ledger.rs`). Narrower than
+/// [`held`]: a drain or a hold is not a
+/// reservation. A command-line `new --machine HOST` asks it (`cli/place.rs` `refuse_reserved`).
+pub fn reserved(registry: Option<&Value>, name: &str) -> Option<String> {
+    let want = canonical(name);
+    let now = crate::store::now_ms();
+    let names = registry
+        .and_then(|r| registry_machine(r, &want))
+        .map_or_else(|| vec![want.clone()], |(_, names)| names);
+    registry
+        .and_then(|r| reserved_at(r, &names, now))
+        .or_else(|| reservation_ledger::load().and_then(|l| l.held(&names, now)))
+}
+
+/// The registry machine `want` (`canonical`) names, by name or alias, with all its names.
+fn registry_machine<'a>(registry: &'a Value, want: &str) -> Option<(&'a Value, Vec<String>)> {
+    registry
         .get("machines")?
         .as_object()?
         .iter()
-        .map(|(n, m)| (n, m, machine_names(n, m)))
-        .find(|(_, _, names)| names.contains(&want))?;
-    held_at(registry, machine, &names, crate::store::now_ms())
+        .map(|(n, m)| (m, machine_names(n, m)))
+        .find(|(_, names)| names.iter().any(|n| n == want))
+}
+
+/// The tools every agent lane needs on its host.
+pub const LANE_TOOLS: &[&str] = &["gh", "wt"];
+
+/// The [`LANE_TOOLS`] the registry says `name` (by name or alias) does not give a lane: its declared `lane_tools`, else `gh` and `wt`
+/// on a fleet origin (`origins.NAME.keys.fleet`) or a lane VM (`agent_vm`), else none. Empty
+/// without a registry, for a machine it does not list, or when no machine declares `lane_tools`
+/// (a registry that does not use them judges nothing). A lane started on such a host strands:
+/// a redirected start on a host without them fails.
+pub fn lane_tools_missing(registry: Option<&Value>, name: &str) -> Vec<&'static str> {
+    let Some(machines) = registry.and_then(|r| r.get("machines")).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    if !machines.values().any(|m| m.get("lane_tools").is_some()) {
+        return Vec::new();
+    }
+    let want = canonical(name);
+    let Some((key, m)) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)) else {
+        return Vec::new();
+    };
+    let has: Vec<String> = match m.get("lane_tools") {
+        Some(tools) => tools
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        None => {
+            let origin =
+                registry.and_then(|r| r.pointer(&format!("/origins/{key}/keys/fleet"))).is_some();
+            let vm = m.get("agent_vm").and_then(Value::as_bool) == Some(true);
+            if origin || vm {
+                LANE_TOOLS.iter().map(|t| (*t).to_owned()).collect()
+            } else {
+                Vec::new()
+            }
+        }
+    };
+    LANE_TOOLS.iter().copied().filter(|t| !has.iter().any(|h| h == t)).collect()
 }
 
 /// A machine's registry name and its aliases, `canonical`.
@@ -723,16 +846,25 @@ pub fn registry_lanes(hosts: &[(Vec<String>, Value)], name: &str) -> Option<Valu
     hosts.iter().find(|(names, _)| names.contains(&short)).map(|(_, l)| l.clone())
 }
 
-/// The disk `name` (by name or alias) keeps free, in bytes: its registry `lanes.free_gb_floor`,
-/// else the default every lane host is sized with. `session move --host auto` passes over a
-/// host whose free disk, less the move's size, is under it.
+/// The disk `name` (by name or alias) keeps free, in bytes. It is the same floor lane-place holds
+/// (`disk_floor_why`): the host's `lanes.min_free_gb`, else the registry's
+/// `lane_place.min_free_gb`, else a legacy `lanes.free_gb_floor`, else the default every lane
+/// host is sized with. The registry rejects `free_gb_floor` now, so reading only it left every
+/// host at the 10 GB default while lane-place held 20: the daemon took starts lane-place refused.
+/// `session move --host auto` passes over a host whose free disk, less the move's size, is under it.
 pub fn disk_floor(registry: Option<&Value>, name: &str) -> u64 {
-    let lanes = lane_hosts(registry)
+    let raw = lane_hosts(registry)
         .and_then(|hosts| registry_lanes(&hosts, name))
-        .filter(Value::is_object)
-        .map(|l| Lanes::from_registry(&l))
-        .unwrap_or_default();
-    (lanes.free_gb_floor * GB) as u64
+        .filter(Value::is_object);
+    let gb = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0);
+    let host_min = gb(raw.as_ref().and_then(|l| l.get("min_free_gb")));
+    let fleet_min =
+        gb(registry.and_then(|r| r.get("lane_place")).and_then(|lp| lp.get("min_free_gb")));
+    let legacy = raw.as_ref().and_then(|l| gb(l.get("free_gb_floor")));
+    let floor = host_min.or(fleet_min).or(legacy).unwrap_or_else(|| {
+        raw.as_ref().map(Lanes::from_registry).unwrap_or_default().free_gb_floor
+    });
+    (floor * GB) as u64
 }
 
 /// fleet-registry.json: `FLEET_REGISTRY`, else the copy `reach --install`
@@ -788,14 +920,36 @@ fn tier(registry: Option<&Value>, name: &str) -> Option<(usize, String)> {
     let order = registry.pointer("/lane_place/placement_preference")?.as_array()?;
     let order: Vec<&str> = order.iter().map(Value::as_str).collect::<Option<_>>()?;
     let distinct = order.iter().enumerate().all(|(i, p)| order.iter().take(i).all(|q| q != p));
-    let known = order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p));
+    // Any provider a machine declares names a tier too, as lane-place's `placement_tiers` reads
+    // it: the list leads with cherry, scaleway, ovh and hetzner-robot, and before this only
+    // freestyle and gcp counted, so the whole list read as malformed, no host got a tier, and
+    // the most room won: a GCP lane VM ahead of owned hosts with room (2026-12-01).
+    let declared =
+        |p: &str| machines.values().any(|m| m.get("provider").and_then(Value::as_str) == Some(p));
+    let known =
+        order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p) || declared(p));
     if !distinct || !known {
         return None;
     }
     let want = canonical(name);
     let (key, m) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want))?;
     let place = |want: &str| order.iter().enumerate().find(|(_, o)| **o == want);
-    let (at, of) = place(key).or_else(|| place(provider(key, m)?))?;
+    if let Some((at, of)) = place(key) {
+        return Some((at, (*of).to_owned()));
+    }
+    let own = provider(key, m)?;
+    // Dedicated, flat-paid hardware (a declared provider that is not an hourly cloud nor a
+    // machine's name) shares the best tier listed for any of them, as lane-place does: room
+    // and load pick among cherry, scaleway, ovh and hetzner-robot, not the list's order.
+    let dedicated = |p: &str| !PROVIDERS.contains(&p) && !machines.contains_key(p) && declared(p);
+    if dedicated(own) {
+        return order
+            .iter()
+            .enumerate()
+            .find(|(_, p)| dedicated(p))
+            .map(|(at, of)| (at, (*of).to_owned()));
+    }
+    let (at, of) = place(own)?;
     Some((at, (*of).to_owned()))
 }
 

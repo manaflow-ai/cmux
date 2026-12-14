@@ -101,7 +101,16 @@ export type MachineChipProps = {
   trigger?: "chip" | "row";
   /// Session Info: the chat's place choices at the menu's foot (`place.modes`), the pick, and the plan's gate.
   choices?: MachineChoices | undefined;
+  /// How Session Info's row menu draws its choices (MachineChip.gallery / SessionInfoCloud.gallery compare them).
+  chooser?: MachineChooserLook | undefined;
 };
+
+/// Session Info's machine chooser (Leo, 2026-12-04: "put the good refined one in session info"). With the chat's
+/// place choices on the row, the menu is one choice list: picking Cloud is the move (`chatPlace.set`), so there is no
+/// separate Move to Cloud or Bring Back row, and the row already names the machine, so there is no name head.
+/// `list` (shipped): Local and Cloud with a one-line hint each. `thisMac`: the same, Local named This Mac.
+/// `compact`: the names alone.
+export type MachineChooserLook = "list" | "thisMac" | "compact";
 
 /// The chat's place choices the menu offers at its foot: Local, AutoCloud, Cloud (`chatPlace.set`).
 export type MachineChoices = {
@@ -144,6 +153,65 @@ function refused(reason: string | undefined): { disabled?: true; subtitle?: stri
   return reason.trim() ? { disabled: true, subtitle: reason } : { disabled: true };
 }
 
+/// Session Info's one choice list: Local and Cloud (AutoCloud when offered), the current one checked, a one-line hint
+/// under each unless `compact`. A pick is `chatPlace.set`, the app's move. While a move runs, only the current choice
+/// stays open (the move's Cancel sits above the list); a plan's gate leaves Local open.
+function MachineChoiceList({
+  choices,
+  modes,
+  look,
+  moving,
+  refusals,
+  label,
+  choiceLabel,
+  hint,
+}: {
+  choices: MachineChoices;
+  modes: readonly HybridPin[];
+  look: MachineChooserLook;
+  moving: boolean;
+  /// Why the app would refuse a choice's move now (the old Move to Cloud and Bring Back rows' reasons): greyed, with
+  /// the reason as its line, never a click that fails with what the menu knew.
+  refusals: Partial<Record<HybridPin, string>>;
+  label: string;
+  choiceLabel(mode: HybridPin): string;
+  hint(mode: HybridPin): string;
+}) {
+  return (
+    <div role="group" aria-label={label} className="acpmux-machine-choices" data-look={look}>
+      <MenuRadioGroup
+        value={choices.pin}
+        onValueChange={(next) => next !== choices.pin && choices.setPin(next as HybridPin)}
+      >
+        {modes.map((mode) => {
+          const refusal = mode === choices.pin ? undefined : refusals[mode];
+          const line = refusal?.trim() ? refusal : look !== "compact" ? hint(mode) : undefined;
+          return (
+            <MenuRadioItem
+              key={mode}
+              value={mode}
+              closeOnClick
+              disabled={
+                !machinePlaceOpen(mode, choices.blocked) || (moving && mode !== choices.pin) || refusal !== undefined
+              }
+              data-value={`place-${mode}`}
+            >
+              <span className="ui-menu-text">
+                <span className="ui-menu-label">{choiceLabel(mode)}</span>
+                {line && (
+                  <span className="ui-menu-subtitle" data-popup-detail="">
+                    {line}
+                  </span>
+                )}
+              </span>
+            </MenuRadioItem>
+          );
+        })}
+      </MenuRadioGroup>
+    </div>
+  );
+}
+
 /// The chip and its menu, from what the page holds. No state of its own beyond the menu's open state.
 export function MachineChipView({
   machine,
@@ -158,6 +226,7 @@ export function MachineChipView({
   actions,
   trigger = "chip",
   choices,
+  chooser = "list",
 }: MachineChipProps) {
   const t = useT();
   const failedId = useId();
@@ -187,21 +256,34 @@ export function MachineChipView({
         ...(cardResources ? { resources: cardResources } : {}),
       }
     : undefined;
-  const { card } = useMachineCard(cardComputer, onCloud);
+  const { card, model: cardModel } = useMachineCard(cardComputer, onCloud);
   const move = place?.move;
   const wordKey = STATE_WORDS[state];
   const word = wordKey ? t(wordKey) : undefined;
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   // The person's devices by name: this Mac (Bring Back) first, then each other non-local device.
   const devices = otherMoveTargets(targets, where, name);
+  const modes = choices ? machinePlaceModes(choices.modes) : [];
+  const row = trigger === "row";
+  // Session Info's chooser: the choices are the moves. Cloud is Move to Cloud and Local is Bring Back, so neither
+  // is offered twice; other devices by name keep their submenu.
+  const chooserOn = row && choices !== undefined && modes.length > 0;
+  const choiceMoves = {
+    toCloud: chooserOn && modes.includes("cloud"),
+    bringBack: chooserOn && modes.includes("local"),
+  };
   const rows = machineMenuRows({
     onCloud,
     move,
     status: place?.status,
-    canMoveToCloud: offloads.includes("move"),
-    canBringBack: offloads.includes("bringBack"),
+    canMoveToCloud: offloads.includes("move") && !choiceMoves.toCloud,
+    canBringBack: offloads.includes("bringBack") && !choiceMoves.bringBack,
     devices: devices.length,
   });
+  const showBringBack = offloads.includes("bringBack") && !choiceMoves.bringBack;
+  // On Cloud with Local among the choices, "no device to move to" is not true: Local is one.
+  if (chooserOn && choiceMoves.bringBack) rows.nowhere = false;
+  const moving = move?.state === "moving" || place?.status?.phase === "moving";
   useEffect(() => {
     if (!rows.retry) retrying.current = false;
   }, [rows.retry]);
@@ -216,12 +298,17 @@ export function MachineChipView({
   const failedLine = failed ? t(failed.headline.key, failed.headline.params) : t("machineChip.lastFailedPlain");
   const failedDetail = failed?.detail ? t(failed.detail.key, failed.detail.params) : undefined;
   const title = id ? `${label}\n${id}` : label;
-  const modes = choices ? machinePlaceModes(choices.modes) : [];
   const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
-  const row = trigger === "row";
+  // The chooser draws a head only when it carries more than the row does: a Cloud machine's card (size, Awake, Wake).
+  // A card that knows only the name would repeat the row, so it draws only with a size, a state or Wake.
+  const cardSaysMore =
+    card !== undefined &&
+    (cardModel?.specs !== undefined || cardModel?.status !== undefined || card.actions.length > 0);
+  const showHead = !chooserOn || cardSaysMore;
+  const choiceLabel = (mode: HybridPin) =>
+    chooser === "thisMac" && mode === "local" ? t("place.thisMac") : t(MACHINE_PLACE_KEYS[mode]);
   // The row's end word: a move's state, else the chat's place when it offers the choices, else the machine's kind.
-  const end =
-    word ?? (choices && modes.length > 0 ? t(MACHINE_PLACE_KEYS[choices.pin]) : t(MACHINE_KIND_LABELS[where.kind]));
+  const end = word ?? (choices && modes.length > 0 ? choiceLabel(choices.pin) : t(MACHINE_KIND_LABELS[where.kind]));
   return (
     <Menu
       onOpenChange={(open) => {
@@ -267,12 +354,15 @@ export function MachineChipView({
       )}
       <MenuPopup
         label={label}
+        // Session Info's row: the menu opens at the row and covers the rows under it (Share screen, the folder, the
+        // branch) on purpose. Leo, 2026-12-05: 'you guys saying "waah overlap" well that's the whole point' /
+        // "you might as well just leave it overlapped". Never re-anchor it under the panel or to the left.
         side={row ? "bottom" : "top"}
         align={row ? "end" : "center"}
         {...(!row ? { boundary: CHAT_COLUMN } : {})}
         className="acpmux-quick-menu acpmux-machine-menu"
       >
-        {card ? (
+        {!showHead ? null : card ? (
           <>
             {card.header}
             {card.actions.map((action) => (
@@ -294,7 +384,7 @@ export function MachineChipView({
             {word && <span className="acpmux-machine-menu-state">{word}</span>}
           </div>
         )}
-        {anyMachineMenuRow(rows) && <MenuSeparator />}
+        {showHead && anyMachineMenuRow(rows) && <MenuSeparator />}
         {rows.cancel && cancelMove && (
           <MenuItem data-value="machine-cancel-move" onSelect={actions.cancel}>
             {t("machineChip.cancelMove", { to: moveDestinationName(cancelMove, thisMac, t("place.cloud")) })}
@@ -311,7 +401,7 @@ export function MachineChipView({
         )}
         {rows.devices && (
           <Submenu label={t("machineChip.moveToDevice")} popupClassName="acpmux-quick-menu acpmux-machine-menu">
-            {offloads.includes("bringBack") && (
+            {showBringBack && (
               <MenuItem
                 data-value="machine-move-local"
                 {...refused(offloadReasons.bringBack)}
@@ -365,27 +455,43 @@ export function MachineChipView({
         )}
         {choices && modes.length > 0 && (
           <>
-            <MenuSeparator />
-            <MenuGroup label={t("place.label")}>
-              <MenuRadioGroup value={choices.pin} onValueChange={(next) => choices.setPin(next as HybridPin)}>
-                {modes.map((mode) => (
-                  <MenuRadioItem
-                    key={mode}
-                    value={mode}
-                    closeOnClick
-                    disabled={!machinePlaceOpen(mode, choices.blocked)}
-                    data-value={`place-${mode}`}
-                  >
-                    <span className="ui-menu-text">
-                      <span className="ui-menu-label">{t(MACHINE_PLACE_KEYS[mode])}</span>
-                      <span className="ui-menu-subtitle" data-popup-detail="">
-                        {t(MACHINE_PLACE_HINT_KEYS[mode])}
+            {(!chooserOn || showHead || anyMachineMenuRow(rows)) && <MenuSeparator />}
+            {chooserOn ? (
+              <MachineChoiceList
+                choices={choices}
+                modes={modes}
+                look={chooser}
+                moving={moving}
+                refusals={{
+                  ...(!onCloud && offloadReasons.move !== undefined ? { cloud: offloadReasons.move } : {}),
+                  ...(onCloud && offloadReasons.bringBack !== undefined ? { local: offloadReasons.bringBack } : {}),
+                }}
+                label={t("place.label")}
+                choiceLabel={choiceLabel}
+                hint={(mode) => t(MACHINE_PLACE_HINT_KEYS[mode])}
+              />
+            ) : (
+              <MenuGroup label={t("place.label")}>
+                <MenuRadioGroup value={choices.pin} onValueChange={(next) => choices.setPin(next as HybridPin)}>
+                  {modes.map((mode) => (
+                    <MenuRadioItem
+                      key={mode}
+                      value={mode}
+                      closeOnClick
+                      disabled={!machinePlaceOpen(mode, choices.blocked)}
+                      data-value={`place-${mode}`}
+                    >
+                      <span className="ui-menu-text">
+                        <span className="ui-menu-label">{t(MACHINE_PLACE_KEYS[mode])}</span>
+                        <span className="ui-menu-subtitle" data-popup-detail="">
+                          {t(MACHINE_PLACE_HINT_KEYS[mode])}
+                        </span>
                       </span>
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+            )}
             {gate && (
               <MenuItem
                 data-value={`place-gate-${gate.why}`}

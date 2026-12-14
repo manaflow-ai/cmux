@@ -555,8 +555,7 @@ fn last_move_record(events: &[Value]) -> Option<String> {
     events
         .iter()
         .filter_map(|e| e["kind"].as_str())
-        .filter(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
-        .last()
+        .rfind(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
         .map(str::to_owned)
 }
 
@@ -846,7 +845,7 @@ fn run_case(step: &str, kill: &str, seed: u64) -> (Outcome, Trace) {
         }
     }
     // The work: where the chat runs, else the Mac's folder, else nowhere.
-    let live_dir = if on_vm { synced.clone() } else { repo.clone() };
+    let live_dir = if on_vm { synced } else { repo.clone() };
     for (what, rel, want) in [
         ("uncommitted edit", "src/lib.txt", UNCOMMITTED),
         ("untracked file", "notes.txt", "untracked\n"),
@@ -947,20 +946,7 @@ enum Finding {
 /// The findings base is known to have, each with its case and why. The matrix passes with these
 /// and fails on any other: a new loss, a new wrong answer, or a case that was clean losing
 /// something. A known case that comes out clean is printed so its entry can go.
-const KNOWN: &[(&str, Finding, &str)] = &[
-    (
-        "after-begin:off-src",
-        Finding::Loss,
-        "the Mac powers off right after the freeze: the Retry is refused as move_unresolved by the \
-         move the dead pump began, and the chat stays frozen on the Mac until the source's lease",
-    ),
-    (
-        "after-commit:off-src",
-        Finding::WrongAnswer,
-        "the Mac powers off after its commit, before the pump reads it: the chat is on the Cloud \
-         machine, but the Retry's pump has no record of the commit and answers move_unresolved",
-    ),
-];
+const KNOWN: &[(&str, Finding, &str)] = &[];
 
 /// A table cell: the items joined, or `none`.
 fn cell(items: &[String], none: &str) -> String {

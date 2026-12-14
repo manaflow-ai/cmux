@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextDaemonService
 import CmuxNextDiff
+import CmuxNextFiles
 import CmuxNextPalette
 import typealias CmuxNextDaemon.SurfaceID
 import class CmuxNextDaemon.PaneModel
@@ -193,6 +194,15 @@ final class ViewerService {
             return false
         }
         return true
+    }
+
+    /// Opens a dropped local file or folder in `pane`, using a Files tab for directories.
+    @discardableResult
+    func openDropped(_ url: URL, in pane: PaneController, placed: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+        if FileOpenKind(url: url) == .folder {
+            return fileTrees.openDropped(folder: url, in: pane, placed: placed)
+        }
+        return openFile(url, in: pane, markdown: false, placed: placed)
     }
 
     // MARK: Host op of the Markdown empty screen (S6; the diff's is PickerDiffFolderChooser)

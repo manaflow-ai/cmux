@@ -1,0 +1,7 @@
+# Toggle Terminal and Chat hand-off: Switch to Chat on an Antigravity terminal, Switch to Terminal on every chat a terminal can resume
+
+- Section: Agent chat
+- Mac sends: acpmux `session/new` `_meta.acpmux {adopt: {harness, agentSessionId}, endsTerminal: {pid, seenMs}}` (`endsTerminal` is written by the Mac host, never by the chat page); `_acpmux/watch_take_over {sessionId, endsTerminal}`; `acpmux resume-here <run> [--stop-background]` typed into a new terminal
+- Phone: —
+- State: missing
+- Notes: Only one process runs an Antigravity conversation, so the switch ends the terminal's agent on the Mac and the chat then loads the conversation (acpmux `hub/terminal_owner.rs`). acpmux takes `endsTerminal` from the Mac app's own connection; since T45 (2026-12-06) an approved phone may end a Mac terminal's agent as the Mac app does ([SECURITY.md](../../SECURITY.md) "An approved phone has the Mac app's rights"). The phone's route (`cmux-mobile-link-ffi` `terminal_chat.rs`: `hands_over` stays false) offers no toggle on such a terminal yet, so the phone side is a follow-up. A chat the Mac handed to a terminal still takes its conversation back by itself when that terminal's agent ends, and the phone then shows the turns the terminal ran. On the Mac such a conversation has one tab: the switch puts the terminal in the chat's place and closes the chat's tab, and the other way round (Mac tab chrome; the chat's run stays in acpmux, so the phone still lists it). The phone's Claude Code and Codex toggle is unchanged (its row in `../parity-mac.md`).

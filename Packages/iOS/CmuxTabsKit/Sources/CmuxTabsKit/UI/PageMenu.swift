@@ -19,12 +19,54 @@ struct PageMenu: View {
 
     @Environment(\.tabsKitTheme) private var theme
     @State private var measured: CGFloat?
+    /// The open submenu (a row with `children`): its rows stand in the menu's place under a back
+    /// row, as a system menu's submenu does. Nil: the menu's own rows.
+    @State private var submenu: TabsKitMenuItem?
+    /// A submenu just opened or closed: the panel's next height change follows on the menu's spring.
+    @State private var resizes = false
+
+    /// The rows on show: the menu's, or the open submenu's under its back row.
+    private var shown: [[TabsKitMenuItem]] {
+        guard let submenu else { return groups }
+        return [[Self.backRow(submenu)]] + submenu.children
+    }
 
     private var contentHeight: CGFloat {
         if let measured { return measured }
         let m = theme.metrics
-        let rows = CGFloat(groups.reduce(0) { $0 + $1.count })
-        return rows * m.menuRow + CGFloat(max(0, groups.count - 1)) * m.menuGroupGap + 20
+        let shown = shown
+        let rows = CGFloat(shown.reduce(0) { $0 + $1.count })
+        return rows * m.menuRow + CGFloat(max(0, shown.count - 1)) * m.menuGroupGap + 20
+    }
+
+    static let backID = "tabs.pageMenu.back"
+
+    /// The submenu's first row: its title, and the way back to the menu.
+    static func backRow(_ submenu: TabsKitMenuItem) -> TabsKitMenuItem {
+        TabsKitMenuItem(id: backID, title: submenu.title, systemImage: "chevron.left") {}
+    }
+
+    /// A row's tap: a submenu opens in place; any other row is the caller's.
+    private func select(_ item: TabsKitMenuItem) {
+        if item.id == Self.backID { return show(nil) }
+        if !item.children.isEmpty { return show(item) }
+        onSelect(item)
+    }
+
+    private func show(_ next: TabsKitMenuItem?) {
+        resizes = true
+        withAnimation(theme.motion.resolve(theme.motion.menu)) { submenu = next }
+    }
+
+    /// The capsule a menu opened from a page's own row (`TabsKitContentContext.openPageMenu`)
+    /// grows from: `anchor`, moved left when the menu would run past the screen's trailing edge
+    /// (a row's capsule can start further right than the bar's), keeping 8 pt from either edge,
+    /// measured inside the screen's side safe-area insets.
+    static func capsule(from anchor: CGRect, screenWidth: CGFloat, menuWidth: CGFloat,
+                        safeLeading: CGFloat = 0, safeTrailing: CGFloat = 0) -> CGRect {
+        var r = anchor
+        r.origin.x = max(safeLeading + 8, min(anchor.minX, screenWidth - safeTrailing - menuWidth - 8))
+        return r
     }
 
     /// The open menu's frame: it drops down from a top bar's capsule (to `bottomLimit`) or
@@ -52,7 +94,7 @@ struct PageMenu: View {
                 .accessibilityHidden(true)
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    ForEach(Array(shown.enumerated()), id: \.offset) { index, group in
                         if index > 0 {
                             Rectangle().fill(theme.colors.separator)
                                 .frame(height: 0.5)
@@ -64,8 +106,17 @@ struct PageMenu: View {
                 }
                 .padding(.vertical, 10)
                 .frame(width: m.menuWidth, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measured = $0 }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    guard resizes, measured != nil else { measured = height; return }
+                    resizes = false
+                    withAnimation(theme.motion.resolve(theme.motion.menu)) { measured = height }
+                }
             }
+            // A submenu starts at its top, and its rows come in as a new list.
+            .id(submenu?.id ?? "")
+            // The menu stays mounted while shut: only an open one is the list.
+            .accessibilityIdentifier(expanded ? "tabs.pageMenu.list" : "tabs.pageMenu.shut")
+            .accessibilityValue(submenu?.title ?? "")
             .scrollDisabled(contentHeight <= height)
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: m.menuWidth, height: height, alignment: .top)
@@ -78,23 +129,38 @@ struct PageMenu: View {
             .glassEffect(.regular.interactive(), in: DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
             .offset(x: r.minX, y: r.minY)
         }
+        // Each opening starts on the menu's own rows (its content is hidden as it opens).
+        .onChange(of: expanded) { _, open in
+            guard open, submenu != nil else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { submenu = nil }
+        }
     }
 
     @ViewBuilder private func row(_ item: TabsKitMenuItem) -> some View {
         let m = theme.metrics
+        let back = item.id == Self.backID
         Button {
-            onSelect(item)
+            select(item)
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: 18))
+                    .font(.system(size: back ? 16 : 18, weight: back ? .semibold : .regular))
                     .frame(width: 30)
                     .padding(.leading, 25)
                 Text(item.title)
-                    .font(.system(size: 17))
+                    .font(.system(size: 17, weight: back ? .semibold : .regular))
                     .padding(.leading, 10)
                     .lineLimit(2)
                 Spacer(minLength: 12)
+                // A submenu's row: its rows open in the menu's place.
+                if !item.children.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(theme.colors.secondaryLabel)
+                        .padding(.trailing, 18)
+                }
             }
             .foregroundStyle(!item.isEnabled ? theme.colors.glyphDisabled : (item.isDestructive ? Color.red : theme.colors.label))
             .padding(.vertical, 10)
@@ -104,6 +170,9 @@ struct PageMenu: View {
         }
         .buttonStyle(.plain)
         .disabled(!item.isEnabled)
+        .accessibilityIdentifier("tabs.pageMenu.\(item.id)")
+        .accessibilityLabel(back ? Text("Back to \(item.title)") : Text(item.title))
+        .accessibilityHint(item.children.isEmpty ? Text("") : Text("Opens a submenu"))
     }
 }
 

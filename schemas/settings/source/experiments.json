@@ -556,6 +556,30 @@
           ]
         },
         {
+          "key": "experiments.jumpUp",
+          "note": "Jump Up button: the agent chat's Jump up control (webviews experiment jump-up, arm on; jumpUp.ts, VirtualTranscript.tsx JumpUp) shows beside Jump to latest and goes back to the unread line or where the reader stopped (#40326). Off by default; off keeps Jump to latest alone (jumpUp.experiment.ts defaultArm off; Lucas, 2026-11-11: two up arrows read as one too many). The switch also lets a hot-verify look turn the control on without a debug build (cmux#41955).",
+          "title": {
+            "key": "settings.experiments.jumpUp",
+            "text": "Jump Up Button"
+          },
+          "help": {
+            "key": "settings.experiments.jumpUp.help",
+            "text": "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiment",
+            "experimental",
+            "jump",
+            "jump up",
+            "unread",
+            "scroll",
+            "chat",
+            "labs"
+          ]
+        },
+        {
           "key": "experiments.toastsV2",
           "note": "Taste prototype: toasts v2. A working toast (a spinner) turns into its result in place; every person's tab close, a single workspace close and a sidebar chat archive show one line with an inline Undo; toasts draw quiet glass with a mark in the tone's color and an ink-filled action (CmuxToastCenter.v2, from experimentSwitches; the web toast arm from useExperimentSwitch(\"toastsV2\")). Off by default; off keeps today's toasts.",
           "title": {
@@ -977,7 +1001,7 @@
         },
         {
           "key": "experiments.quietConnect",
-          "note": "Taste prototype: quiet connections (Leo, 2026-11-14: \"i also want all our connectivity stuff to shut the fuck up and load faster/percievably load faster\"). A paused Cloud machine resuming for an attach shows no \"Resuming…\" in its sidebar header until the resume lasts past the shared connection quiet time (SidebarPlaceholderGrace.quietConnect, from DesignSettings.experiments). Off by default (Leo's UI merge hold, 2026-11-24); off says \"Resuming…\" at once, as before.",
+          "note": "Taste prototype: quiet connections (Leo, 2026-11-14: \"i also want all our connectivity stuff to be quiet and load faster/percievably load faster\"). A paused Cloud machine resuming for an attach shows no \"Resuming…\" in its sidebar header until the resume lasts past the shared connection quiet time (SidebarPlaceholderGrace.quietConnect, from DesignSettings.experiments). Off by default (Leo's UI merge hold, 2026-11-24); off says \"Resuming…\" at once, as before.",
           "title": {
             "key": "settings.experiments.quietConnect",
             "text": "Quiet Connections"
@@ -1125,7 +1149,7 @@
         },
         {
           "key": "experiments.appStoreFeatures",
-          "note": "App Store Features: the App Store's Features tab, every built-in feature (backgrounds, Chief pet, Now Playing, every Lab and Experiment) as a switch on its own setting (cmux-tui server/app_features.rs, webviews pages/apps/FeaturesView.tsx). Leo, 2026-10-21: \"have that app store area as a sort of way to, like, toggle things on and off\". Off by default (Leo's UI rule: merge default-off); off draws no tab and apps.features.* lists nothing and refuses writes.",
+          "note": "App Store Features: the App Store's Features tab, every built-in feature (backgrounds, Now Playing, every Lab and Experiment) as a switch on its own setting (cmux-tui server/app_features.rs, webviews pages/apps/FeaturesView.tsx). Leo, 2026-10-21: \"have that app store area as a sort of way to, like, toggle things on and off\". Off by default (Leo's UI rule: merge default-off); off draws no tab and apps.features.* lists nothing and refuses writes.",
           "title": {
             "key": "settings.experiments.appStoreFeatures",
             "text": "App Store Features"

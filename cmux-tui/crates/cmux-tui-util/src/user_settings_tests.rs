@@ -168,14 +168,27 @@ fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
     assert_eq!(auto_cloud("{}"), None);
     assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(true));
     assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": false}}"#), Some(false));
-    assert_eq!(auto_cloud(r#"{"cloud.autoCloud": true}"#), Some(true), "flat key");
     assert_eq!(
-        auto_cloud("{\n  // AutoCloud\n  \"cloud\": {\"autoCloud\": true,},\n}"),
+        auto_cloud(r#"{"labs.autoCloud": true, "cloud.autoCloud": true}"#),
+        Some(true),
+        "flat key"
+    );
+    assert_eq!(
+        auto_cloud(concat!(
+            "{\n  // AutoCloud\n  \"labs\": {\"autoCloud\": true},\n",
+            "  \"cloud\": {\"autoCloud\": true,},\n}"
+        )),
         Some(true)
     );
-    assert_eq!(auto_cloud("\u{feff}{\"cloud\": {\"autoCloud\": true}}"), Some(true), "a BOM");
     assert_eq!(
-        auto_cloud(r#"{"cloud.autoCloud": true, "cloud": {"autoCloud": false}}"#),
+        auto_cloud("\u{feff}{\"labs.autoCloud\": true, \"cloud\": {\"autoCloud\": true}}"),
+        Some(true),
+        "a BOM"
+    );
+    assert_eq!(
+        auto_cloud(
+            r#"{"labs.autoCloud": true, "cloud.autoCloud": true, "cloud": {"autoCloud": false}}"#
+        ),
         Some(false),
         "a false in either form wins"
     );
@@ -186,10 +199,44 @@ fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
 }
 
 #[test]
+fn auto_cloud_ignores_the_legacy_labs_flag() {
+    use super::auto_cloud_from_config_text as auto_cloud;
+    assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(true), "nested");
+    assert_eq!(auto_cloud(r#"{"cloud.autoCloud": true}"#), Some(true), "flat");
+    assert_eq!(
+        auto_cloud(r#"{"labs.autoCloud": false, "cloud.autoCloud": true}"#),
+        Some(true),
+        "legacy Labs flag false"
+    );
+    assert_eq!(
+        auto_cloud(r#"{"labs": {"autoCloud": "true"}, "cloud.autoCloud": true}"#),
+        Some(true),
+        "legacy Labs flag is not a boolean"
+    );
+    assert!(super::labs_auto_cloud_in(&serde_json::json!({"labs": {"autoCloud": true}})));
+    assert!(super::labs_auto_cloud_in(&serde_json::json!({"labs.autoCloud": true})));
+    assert!(!super::labs_auto_cloud_in(&serde_json::json!({})));
+}
+
+#[test]
+fn the_labs_env_says_on_or_off_or_nothing() {
+    use super::labs_auto_cloud_env_value as env;
+    for on in ["1", "true", "ON", " yes "] {
+        assert_eq!(env(Some(on)), Some(true), "{on}");
+    }
+    for off in ["0", "false", "Off", "no"] {
+        assert_eq!(env(Some(off)), Some(false), "{off}");
+    }
+    assert_eq!(env(Some("")), None);
+    assert_eq!(env(Some("maybe")), None);
+    assert_eq!(env(None), None);
+}
+
+#[test]
 fn auto_cloud_reads_the_file_again_at_each_call() {
     use super::auto_cloud_from_config_file as read;
     let path = std::env::temp_dir().join(format!("cmux-auto-cloud-{}.json", std::process::id()));
-    std::fs::write(&path, r#"{"cloud": {"autoCloud": true}}"#).unwrap();
+    std::fs::write(&path, r#"{"labs.autoCloud": true, "cloud": {"autoCloud": true}}"#).unwrap();
     assert_eq!(read(&path), Some(true));
     std::fs::write(&path, r#"{"cloud": {"autoCloud": false}}"#).unwrap();
     assert_eq!(read(&path), Some(false));

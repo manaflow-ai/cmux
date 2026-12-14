@@ -33,7 +33,8 @@ fn an_existing_chief_keeps_its_profile_instructions_skills_and_memory() {
     let person = optchat.join("person.md");
     let instructions = optchat.join("AGENTS.md");
     let loop_file = optchat.join("loops/billing.md");
-    let mine = "# Me\n\n- File a GitHub issue before every agent I send.\n- Never touch my theme.\n";
+    let mine =
+        "# Me\n\n- File a GitHub issue before every agent I send.\n- Never touch my theme.\n";
     let rules = "Reply in French.\n";
     let open_loop = "Follow up on billing PR friday.\n";
     std::fs::write(&person, mine).unwrap();
@@ -49,14 +50,18 @@ fn an_existing_chief_keeps_its_profile_instructions_skills_and_memory() {
     std::fs::write(&edited, edited_text).unwrap();
     let own = shared.join("cmux-settings/SKILL.md");
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-    let own_text = "---\nname: cmux-settings\ndescription: my settings notes\n---\n\nAsk me first.\n";
+    let own_text =
+        "---\nname: cmux-settings\ndescription: my settings notes\n---\n\nAsk me first.\n";
     std::fs::write(&own, own_text).unwrap();
 
     // What a start of this build does with a Chief home.
     let text = prompt::chief_instructions(&person, &instructions).expect("instructions");
     let written = skills::install_builtin(&shared).unwrap();
 
-    assert!(text.contains("File a GitHub issue before every agent I send."), "{text}");
+    assert!(
+        text.contains("File a GitHub issue before every agent I send."),
+        "{text}"
+    );
     assert!(text.contains("Reply in French."), "{text}");
     assert!(!text.contains(prompt::DEFAULT_PERSON.trim()), "{text}");
     assert_eq!(std::fs::read_to_string(&person).unwrap(), mine);
@@ -65,7 +70,10 @@ fn an_existing_chief_keeps_its_profile_instructions_skills_and_memory() {
     assert_eq!(std::fs::read_to_string(&edited).unwrap(), edited_text);
     assert_eq!(std::fs::read_to_string(&own).unwrap(), own_text);
     assert!(!written.contains(&"send-agents".to_owned()), "{written:?}");
-    assert!(!written.contains(&"cmux-settings".to_owned()), "{written:?}");
+    assert!(
+        !written.contains(&"cmux-settings".to_owned()),
+        "{written:?}"
+    );
     // The skills they had not touched still arrive.
     assert!(written.contains(&"whats-new".to_owned()), "{written:?}");
 }

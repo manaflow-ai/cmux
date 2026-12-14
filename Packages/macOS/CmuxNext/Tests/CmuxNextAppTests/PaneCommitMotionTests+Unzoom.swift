@@ -107,7 +107,11 @@ extension PaneCommitMotionTests {
         let last = try #require(Self.lastFrames(on: screen).first, "the frame that begins the unzoom's move shows no last frame")
         #expect(Self.lastFrames(on: screen).count == 1 && last.superview === host.clipView,
                 "the last frame is not one view in its pane's clip: the clip's inset and corners do not cut it")
-        #expect(last.layer?.contents != nil && (last.layer?.animationKeys() ?? []).isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        let lastLayer = try #require(last.layer)
+        let lastMove = Self.move(of: lastLayer)
+        #expect(lastLayer.contents != nil && !lastMove.moves && lastMove.issues.isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        #expect(Set(lastLayer.animationKeys() ?? []) == [PaneCommitMotion.endOpacityKey],
+                "the last frame should carry only the render-server end opacity step: \(lastLayer.animationKeys() ?? [])")
 
         let dim = try #require(Dim.dim(harness), "the frame that shows the unzoom shows no dim over the other panes")
         let parts = (dim.layer.sublayers ?? []).map { Self.move(of: $0) }

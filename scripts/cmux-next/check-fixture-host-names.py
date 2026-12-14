@@ -15,7 +15,7 @@ Two passes, one check:
    the cmux-tui tests among them), is a list the maintainers keep outside this repository. A
    maintainer's machine reads it with `gh` (cached for a day) and runs it over the tree; it prints
    where a name sits, never the name. Anywhere the list cannot be read (a contributor's machine, a
-   CI job with no token) this pass is skipped and says so: the pull request's `private-names`
+   GitHub Actions job, which never fetches it) this pass is skipped and says so: the pull request's `private-names`
    check reads the same list.
 
 Runs in the `cmux-next checks` job and the pre-push gate (scripts/cmux-next/prepush-gate.py).
@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 RULE = "machine name in a gallery fixture (use a neutral name such as studio-mac or build-box)"
@@ -41,6 +42,10 @@ CHECKER_ENV = "CMUX_PRIVATE_NAMES_CHECKER"
 CHECKER_API = "repos/manaflow-ai/cmuxterm-hq/contents/tools/agent-guards/private_names.py"
 CHECKER_MAX_AGE_S = 24 * 3600
 CHECKER_FETCH_S = 20
+CHECKER_MISS_S = 3600  # after a failed read, this machine asks again an hour later
+# Any of these says a CI runner; tests clear GITHUB_ACTIONS (it turns the hook's guardrails off) but not the rest.
+RUNNER_MARKERS = ("GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_WORKFLOW", "RUNNER_TEMP", "RUNNER_NAME",
+                  "ACTIONS_RUNTIME_TOKEN", "CI")
 CHECKER_RUN_S = 240
 
 
@@ -118,13 +123,46 @@ def private_checker(now: float | None = None, fetch=None) -> str | None:
     return path
 
 
+def on_runner() -> bool:
+    return any(os.environ.get(key, "").strip().lower() not in ("", "0", "false") for key in RUNNER_MARKERS)
+
+
+def miss_path() -> str:
+    """Where a failed read is remembered: the temp folder, per user, not HOME, which tests reset per run."""
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return os.path.join(tempfile.gettempdir(), f"cmux-private-names-miss-{uid}")
+
+
 def fetch_checker() -> str | None:
+    # A CI job's token reads only this repository, so the fetch always fails there, caches nothing and would
+    # run again on every call, each one spent from the repository's shared REST budget: 234 calls in one
+    # cmux-next guards job (run 48869178671), then, with GITHUB_ACTIONS cleared by the pre-push gate's tests,
+    # 714 in one pr pipeline linux job (2026-12-13). The pull request's private-names check reads it.
+    if on_runner():
+        return None
+    marker = miss_path()
+    try:
+        if time.time() - os.path.getmtime(marker) < CHECKER_MISS_S:
+            return None
+    except OSError:
+        pass
     try:
         done = subprocess.run(["gh", "api", CHECKER_API, "-H", "Accept: application/vnd.github.raw"],
                               capture_output=True, text=True, timeout=CHECKER_FETCH_S, check=False)
     except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 and "def main" in done.stdout else None
+        done = None
+    if done is not None and done.returncode == 0 and "def main" in done.stdout:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+        return done.stdout
+    try:
+        with open(marker, "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
+    return None
 
 
 def private_pass(root: str, checker: str | None) -> tuple[int, str]:

@@ -212,6 +212,25 @@ import Testing
         #expect(SpyShim.calls == ["flush", "hide"])
     }
 
+    /// When earlier save steps leave only the cookie-flush reserve before `QuitDeadline` ends the
+    /// process during a Nightly update relaunch (`timeout == .zero`, `stopsEngine == false`),
+    /// shutdown skips waiting on stuck pages and commits the cookie stores immediately.
+    @Test func updateRelaunchWithZeroCloseBudgetStillFlushesCookiesImmediately() async throws {
+        SpyShim.reset()
+        SpyShim.createOpensWindow = false
+        SpyShim.hasUncommittedStores = true
+        let (runtime, root) = try Self.spyRuntime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try Self.startCreation(runtime)
+        SpyShim.answerFlush = Self.answerAfterCommit(runtime)
+
+        await runtime.shutdown(timeout: .zero, stopsEngine: false, beforeEngineStop: { SpyShim.calls.append("hide") })
+
+        #expect(SpyShim.calls == ["flush"])
+        #expect(SpyShim.storesCommitted, "cookies must reach disk even when the close budget is exhausted")
+        #expect(runtime.state == .shutDown)
+    }
+
     /// The App's step before CefShutdown is async (it awaits the closing pages' drafts, cmuxterm-hq#11994):
     /// CefShutdown runs only once it returned.
     @Test func cefShutdownWaitsForTheAppsAsyncStepBeforeIt() async throws {
@@ -287,7 +306,14 @@ import Testing
         let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
         host.add(tab)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
+        // The tab's view leaves the window here, while the caller still holds the runtime. Closed with
+        // it inside, it leaves in `NSWindow.dealloc`, which an autorelease pool runs on a later
+        // main-queue turn, after the test freed the runtime: `CEFTabContentView.viewDidMoveToWindow`
+        // then read the tab's `unowned` runtime (`showsPaneGround`) and aborted the test process.
+        defer {
+            tab.contentView.removeFromSuperview()
+            window.closeAfterTest()
+        }
         let content = try #require(window.contentView)
         let parked = NSView(frame: content.bounds)
         parked.isHidden = true

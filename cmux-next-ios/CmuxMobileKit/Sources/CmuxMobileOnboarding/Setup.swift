@@ -17,8 +17,9 @@ public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
     /// `intro` (the screenshot strip) opens setup whenever setup has
     /// anything else to ask; the last planned page ends it on Home.
+    /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case intro, team, pairMac, notifications, plan, createTeam
+        case intro, team, pairMac, notifications, plan, createTeam, permissions
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -125,6 +126,11 @@ public struct SetupFlow: View {
             // the stack, pushed pages did not leave room for it and the footer
             // sat over the bottom of Continue (terminal review round 4).
             .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: steps.first?.rawValue ?? "root") }
+            // Setup's first page has nothing to type in: a keyboard over it is sign-in's, going down
+            // with the email sheet. Laid out under it, the page holds still as the sheet slides away;
+            // laid out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
+            // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
+            .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
                 page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
@@ -216,8 +222,15 @@ public struct SetupFlow: View {
             }
         case .pairMac:
             PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
-                        useAllowedMac: useAllowedMac, next: { advance(from: .pairMac) })
+                        useAllowedMac: useAllowedMac, demoMacReady: auth.isReviewDemo, next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
+        case .permissions:
+            // The variant the switch picks; a capture that asks for the page by name with the switch off gets
+            // the checklist. Every Mac of the account, as Settings' per-Mac pages list them.
+            PermissionsOnboardingPage(model: PermissionsOnboardingModel(
+                variant: PermissionsOnboardingVariant.current() ?? .checklist,
+                macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
+            )) { _ in advance(from: .permissions) }
         case .plan:
             if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
         }
@@ -250,7 +263,7 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .notifications, .plan]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
     /// several, Connect your Mac until a Mac in the space has allowed this
@@ -258,14 +271,30 @@ public struct SetupFlow: View {
     /// any of those is asked, setup opens with the intro and ends on Home after
     /// the last of them; when none is, there is no setup at all (a returning
     /// account on this phone). `sellsPlans`: the build sells plans in the app;
-    /// the plans page then comes last, never on its own.
-    public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false) -> [Step] {
+    /// the plans page then comes last, never on its own. `permissions`: the
+    /// permissions page's variant (`devswitch.onboarding.permissions`, nil when
+    /// off): after Connect your Mac, in place of the notifications page when the
+    /// variant asks for notifications itself; never on its own either, so a
+    /// returning account still sees no setup.
+    public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false,
+                                        permissions: PermissionsOnboardingVariant? = nil) -> [Step] {
         var core: [Step] = []
         if teamCount != 1 { core.append(.team) }
         if !macReady { core.append(.pairMac) }
         if asksNotifications { core.append(.notifications) }
         guard !core.isEmpty else { return [] }
+        if let permissions {
+            if permissions.asksForNotifications { core.removeAll { $0 == .notifications } }
+            core.insert(.permissions, at: core.firstIndex(of: .notifications) ?? core.endIndex)
+        }
         return [.intro] + core + (sellsPlans ? [.plan] : [])
+    }
+
+    /// DEBUG captures of one page (`-cmux-mobile-setup-step NAME`): every page in setup's order, so Back walks
+    /// them all. The plans page only for a build that sells plans, the permissions page only with its switch on
+    /// (or when the capture asks for it by name), as in a real plan.
+    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool) -> [Step] {
+        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions) }
     }
 
     /// The stack that shows `step` with the planned pages before it under it
@@ -279,7 +308,7 @@ public struct SetupFlow: View {
 /// A setup page (design spec, section 8): a 40 pt symbol or the welcome's art,
 /// a `title2` semibold title, the content, then the actions 24 pt above the
 /// account footer.
-private struct SetupPage<Header: View, Content: View, Actions: View>: View {
+struct SetupPage<Header: View, Content: View, Actions: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
@@ -319,7 +348,7 @@ extension SetupPage where Header == SetupSymbol {
     }
 }
 
-private struct SetupSymbol: View {
+struct SetupSymbol: View {
     let name: String
 
     var body: some View {
@@ -606,6 +635,10 @@ private struct PairMacStep: View {
     let askMacs: () -> Void
     let askAgain: (String) -> Void
     let useAllowedMac: () -> Void
+    /// The App Review demo account: its demo Mac is ready from the start (it has no live link
+    /// and counts as allowed), so the page shows only that Mac's ready row, with no numbered
+    /// steps, and Continue. Every other account sees the steps and waits for a Mac's answer.
+    let demoMacReady: Bool
     let next: () -> Void
     /// When a Mac allowed the phone (the art's ride starts then).
     @State private var foundAt: Date?
@@ -626,7 +659,7 @@ private struct PairMacStep: View {
             ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
                             teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
                             noMacsForAccount: store.accountMacCount == 0,
-                            approvals: approvals, askAgain: askAgain)
+                            approvals: approvals, askAgain: askAgain, showsSteps: !(demoMacReady && ready))
         } actions: {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,

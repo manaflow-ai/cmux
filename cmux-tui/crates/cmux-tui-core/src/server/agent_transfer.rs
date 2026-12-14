@@ -96,7 +96,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
+use super::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError, NotMac, mac_rules};
 use super::agent_session_attach::agent_session_start::{self, vm_word};
 use super::agent_session_attach::{
     TRANSFER_FIELD, abort_transferred_chat_shares, detach_transferred_chat_shares,
@@ -106,8 +106,7 @@ use super::agent_session_attach::{
 #[cfg(test)]
 use super::agent_session_attach::{close_chat_shares, export_transferred_chat_shares};
 use super::remote_relay::gate::COMMAND_PARAMS;
-use super::responses::send_response_with_details;
-use super::{MessageWriter, Response, SurfaceId};
+use super::{MessageWriter, SurfaceId};
 pub use crate::agent_transfer_state::AgentTransferHost;
 use crate::agent_transfer_state::{
     AgentTransfers, BundleFiles, Move, Moved, Prefix, Receive, Settled,
@@ -133,6 +132,8 @@ mod askable;
 pub mod chat_folders;
 mod history_later;
 pub(super) mod landed;
+mod reply;
+use reply::reply;
 pub(super) mod state_file;
 
 pub const AGENT_TRANSFER_CAPABILITY: &str = "agent-transfer-v1";
@@ -654,6 +655,7 @@ fn ends_receive(outcome: &Result<Value, Failure>) -> bool {
         }
         Err(Failure::Acpmux(message)) => !message.starts_with("transfer.incomplete"),
         Err(Failure::Moving(..)) => true,
+        Err(Failure::StartFailed(_) | Failure::Lane(_)) => false,
     }
 }
 
@@ -667,6 +669,11 @@ enum Failure {
     /// begin answer can resolve the move it began, and the move's begin token when acpmux kept
     /// one (`error_details.begin_token`).
     Moving(String, String, Option<String>),
+    /// A receive found acpmux down and its starter failed: the starter's own error, so a failed
+    /// Move to Cloud names its real cause.
+    StartFailed(String),
+    /// acpmux does not serve the phone's lane as the Mac app ([`mac_rules`]): why.
+    Lane(NotMac),
 }
 
 impl From<Refusal> for Failure {
@@ -723,9 +730,13 @@ pub(super) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
-    // Trust first: an untrusted client gets one answer whatever it sent.
+    // Trust first: an untrusted client, or a phone's lane acpmux does not serve as the Mac app,
+    // gets one answer (the lane's says why: on the Web's rules, removed, or not served yet).
     if !mux.agent_carrier_allowed(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted.into())));
+    }
+    if let Err(not_mac) = mac_rules(mux, client) {
+        return Some(reply(writer, id, Err(Failure::Lane(not_mac))));
     }
     let Some(verb) = Verb::parse(&cmd, object) else {
         return Some(reply(writer, id, Err(Refusal::BadRequest.into())));
@@ -755,7 +766,7 @@ pub(super) fn try_handle(
         .name("mux-agent-transfer".into())
         .stack_size(THREAD_STACK_BYTES)
         .spawn(move || {
-            let result = run(&worker_mux, &socket, prepared);
+            let result = run(&worker_mux, client, &socket, prepared);
             worker_mux.agent_transfers.calls.fetch_sub(1, Ordering::AcqRel);
             reply(&worker_writer, worker_id, result);
         });
@@ -853,7 +864,15 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             }
             let host = transfers.host().ok_or(Refusal::Unavailable)?;
             host_gate(mux, client, vm_word(&vm_kind))?;
-            let (guard, cwd) = guard_for(&host, &cwd)?;
+            let (mut guard, cwd) = guard_for(&host, &cwd)?;
+            // The person's own chat on their own Cloud VM lands at the VM boundary, as a chat
+            // started there does (acpmux `vm_boundary.rs`): the gate above took `owner` from the
+            // move, decided by the Mac from the Cloud API. Otherwise its agent runs in bwrap,
+            // which refuses the projected folder (`fuse.cmux`) the move mounts, and the first
+            // turn on Cloud fails "the sandbox canary shows no sandbox".
+            if host.cloud && vm_word(&vm_kind) == Some("owner") {
+                guard.insert("vmBoundary", json!(true));
+            }
             // Before acpmux makes a receive, so a refused one leaves nothing
             // there (calls racing past this overshoot by at most MAX_CALLS).
             if AgentTransfers::full(&mut lock(&transfers.receives), MAX_RECEIVES, |r| r.touched) {
@@ -1049,6 +1068,11 @@ fn named_tab(
 
 // MARK: The guard
 
+/// Whether acpmux refused the receive guard's `vmBoundary` as a key it does not know.
+pub(super) fn older_guard(message: &str) -> bool {
+    message.contains("transfer.guard: unknown key \"vmBoundary\"")
+}
+
 /// The receive guard and the canonical folder for `cwd` on `host`.
 fn guard_for(host: &AgentTransferHost, cwd: &str) -> Result<(Value, String), Failure> {
     let path = Path::new(cwd);
@@ -1116,25 +1140,38 @@ fn is_chat_name(name: &str) -> bool {
 
 // MARK: Calls
 
-fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failure> {
+fn run(mux: &Arc<Mux>, client: u64, socket: &Path, prepared: Prepared) -> Result<Value, Failure> {
     if let Prepared::Answer(answer) = prepared {
         return Ok(answer);
     }
-    // A receive brings a chat here, so it starts acpmux once when nothing listens, as
-    // `agent-session-start` does: a Cloud machine that has run no chat yet has none up, and the
-    // move would stop there. Every other verb belongs to a move already under way.
-    let opened = if matches!(prepared, Prepared::Receive { .. } | Prepared::Preflight { .. }) {
-        agent_session_start::connect(mux, socket).map_err(drop)
+    // A move's first verb on either side starts acpmux once when nothing listens, as
+    // `agent-session-start` does: a receive on a Cloud machine that has run no chat yet, and the
+    // source's info and begin on a Mac whose acpmux is down (a side copy or a fresh install that
+    // never started it, or one that exited), where the move would otherwise stop with "this daemon
+    // has no acpmux or host to move chats with". Every other verb belongs to a move already under
+    // way, and never starts it.
+    let opens_a_move = matches!(
+        prepared,
+        Prepared::Receive { .. }
+            | Prepared::Preflight { .. }
+            | Prepared::Info { .. }
+            | Prepared::Begin { .. }
+    );
+    let opened = if opens_a_move {
+        agent_session_start::connect_with_cause(mux, socket)
     } else {
-        AcpmuxLink::connect(socket, |_| {}).map_err(drop)
+        AcpmuxLink::connect(socket, |_| {}).map_err(|_| None)
     };
     let link = match opened {
         Ok(link) => link,
-        Err(_) => {
+        Err(cause) => {
             if let Prepared::Forget { receive_id, live, .. } = prepared {
                 mux.agent_transfers.restore(receive_id, live);
             }
-            return Err(Refusal::Unavailable.into());
+            return Err(match cause {
+                Some(error) => Failure::StartFailed(error),
+                None => Refusal::Unavailable.into(),
+            });
         }
     };
     let call = |method: &str, params: Value, timeout: Duration| -> Result<Value, Failure> {
@@ -1158,6 +1195,9 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
         let Some(value) = value else { return Ok(0) };
         value.as_u64().ok_or(Refusal::BadRequest.into())
     };
+    // The phone's Full access can change while a move waits (acpmux starting): asked again before
+    // the steps that change or hand the chat over (narrowing it to asking, begin, finish).
+    let still_mac = || mac_rules(mux, client).map_err(Failure::Lane);
     let transfers = &mux.agent_transfers;
     let source_operation = match &prepared {
         Prepared::Begin { session, .. }
@@ -1209,7 +1249,17 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             if let Some(stage_id) = &stage_id {
                 params.insert("stageId", json!(stage_id));
             }
-            let answer = call("_acpmux/transfer_receive", params, CALL_TIMEOUT)?;
+            let answer = match call("_acpmux/transfer_receive", params.clone(), CALL_TIMEOUT) {
+                // An acpmux older than the guard's `vmBoundary` refuses the key: the chat lands
+                // as it did before, in its sandbox.
+                Err(Failure::Acpmux(message)) if older_guard(&message) => {
+                    if let Some(guard) = params.get_mut("guard").and_then(Value::as_object_mut) {
+                        guard.remove("vmBoundary");
+                    }
+                    call("_acpmux/transfer_receive", params, CALL_TIMEOUT)?
+                }
+                answer => answer?,
+            };
             let receive_id = answer.field("receiveId").as_str().filter(|id| is_plain_id(id));
             let (Some(receive_id), true) = (receive_id, *answer.field("guarded") == json!(true))
             else {
@@ -1251,6 +1301,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             if let Some(credentials) = credentials {
                 params.insert("credentials", credentials.wire());
             }
+            still_mac()?;
             // Only once acpmux is reached: a finish that never ran leaves
             // the receive askable.
             let finishing = Finishing::start(transfers, &receive_id);
@@ -1278,6 +1329,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             begin_token,
             prefix,
         } => {
+            still_mac()?;
             if ask_first {
                 ask_first::narrow(&call, &session)?;
             }
@@ -1423,47 +1475,6 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
         }
         Prepared::Later(prepared) => history_later::run(mux, &call, prepared),
     }
-}
-
-fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Failure>) -> bool {
-    let mut details = None;
-    let (data, error, code) = match result {
-        Ok(data) => (Some(data), None, None),
-        Err(Failure::Refusal(refusal)) => {
-            (None, Some(refusal.message().to_string()), Some(refusal.code()))
-        }
-        Err(Failure::Acpmux(message)) => (
-            None,
-            Some(format!("{}: {message}", Refusal::Refused.message())),
-            Some(Refusal::Refused.code()),
-        ),
-        Err(Failure::Moving(message, transfer_id, token)) => {
-            let mut moving = json!({"transfer_id": transfer_id});
-            if let Some(token) = token {
-                moving["begin_token"] = json!(token);
-            }
-            details = Some(moving);
-            (
-                None,
-                Some(format!("{}: {message}", Refusal::Refused.message())),
-                Some(Refusal::Refused.code()),
-            )
-        }
-    };
-    send_response_with_details(
-        writer,
-        Response {
-            id,
-            ok: data.is_some(),
-            data,
-            error,
-            error_code: code.map(str::to_owned),
-            error_delivery: None,
-        },
-        None,
-        None,
-        details,
-    )
 }
 
 #[cfg(test)]

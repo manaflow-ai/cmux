@@ -96,7 +96,11 @@ final class FilePageService: InternalPageProvider {
     var symbol: String { kind.symbol }
     var icon: IconName? { kind.icon }
 
-    func title(for key: String) -> String { tabs[key]?.file?.lastPathComponent ?? title }
+    private var titles: PageTabDocumentTitles { services.pages.documentTitles }
+    /// A Markdown file of this Mac is named for its title, any other file for its name; never the page's kind.
+    func title(for key: String) -> String { tabs[key]?.file.map { titles.name(of: $0.path, heading: kind == .markdown && tabs[key]?.files.isLocal != false) } ?? title }
+    func title(forRoute route: String, local: Bool) -> String? { route.hasPrefix("/") ? titles.name(of: route, heading: kind == .markdown && local) : nil }
+    fileprivate func read(_ text: String, of url: URL, in key: String) { if kind == .markdown, tabs[key]?.files.isLocal ?? true { titles.read(text, of: url.path) } }
 
     /// The file the tab opened on (page-tab-route-v1); a later open inside the page keeps the first.
     func route(for key: String) -> String? { tabs[key]?.file?.path }
@@ -369,11 +373,11 @@ final class FilePageService: InternalPageProvider {
 
     /// A web link clicked in the page: the link setting (``LinkRouter``, cmux browser or the default
     /// browser) and, in cmux, beside the page's pane (``LinkOpener``).
-    fileprivate func openExternal(_ url: URL, from key: String) {
+    fileprivate func openExternal(_ url: URL, from key: String, background: Bool = false) {
         switch url.scheme?.lowercased() {
         case "http", "https":
             guard LinkRouter.shared.target(for: url) == .cmuxBrowser else { return LinkRouter.shared.open(url, in: .system) }
-            if let pane = pane(of: key) { services.linkOpener.openWeb(url, from: pane, background: false) } else { NSWorkspace.shared.openInBackground(url) }
+            if let pane = pane(of: key) { services.linkOpener.openWeb(url, from: pane, background: background) } else { NSWorkspace.shared.openInBackground(url) }
         default:
             NSWorkspace.shared.openInBackground(url)
         }
@@ -416,12 +420,14 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        let annotations = annotationRoutes(provider, key: key)
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotations.routes
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
         }
         native.anchor = { [weak page] in page }
+        annotations.send?.window = { [weak page] in page?.window }
         provider.onCommentsChanged = { [weak page] value in
             _ = page?.send(command: MarkdownPageCommand.comments, arguments: ["text": .string(value.compactText)])
         }
@@ -440,9 +446,9 @@ final class FilePageService: InternalPageProvider {
     }
 
     /// The Markdown omnibar above a markdown tab's page (plans/cmux-next/markdown-omnibar-DESIGN.md):
-    /// the browser's omnibar row showing the file's path, its git state and the Share menu.
+    /// the browser's omnibar row showing the file's path, with the Share menu.
     func makeTopBar(for key: String) -> NSView? {
-        // Its repo chip, Share menu and live links read and serve this Mac's file: none for a file of
+        // Its Share menu and live links read and serve this Mac's file: none for a file of
         // another machine (the page then names its file itself).
         guard kind == .markdown, let tab = tabs[key], tab.files.isLocal, let page = tab.page else { return nil }
         let actions = MarkdownOmnibarActions(
@@ -467,9 +473,9 @@ final class FilePageService: InternalPageProvider {
     /// or a search in a browser tab beside the page (the link placement rule, as a clicked link).
     /// A modified commit (`disposition`) always opens a new tab.
     private func omnibarOpen(_ url: URL, disposition: OmnibarDisposition?, from key: String) {
-        guard url.isFileURL else { return openExternal(url, from: key) }
+        guard !NewTabPage.refusesPairingLink(url, services: services) else { return }; guard url.isFileURL else { if disposition == .newWindow, let pane = pane(of: key) { return NewTabPage.openInNewWindow(url, from: pane) }; return openExternal(url, from: key, background: disposition == .newBackgroundTab) }
         guard disposition == nil, FilePageKind.isMarkdown(url), let provider = tabs[key]?.provider, let page = tabs[key]?.page else {
-            return openFile(url, from: key)
+            if disposition == .newBackgroundTab, FilePageKind.isMarkdown(url), let pane = pane(of: key) { _ = open(url, in: pane, focus: false); return }; return openFile(url, from: key)
         }
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         provider.userChose(file)
@@ -501,6 +507,7 @@ final class FilePageService: InternalPageProvider {
         let file = tab.provider?.file ?? tab.file
         tab.stopFlush?()
         tabs[key] = nil
+        if let file, !tabs.values.contains(where: { ($0.provider?.file ?? $0.file) == file }) { titles.forget(file.path) }
         guard let page = tab.page, let file else {
             tab.page?.close()
             tab.provider?.close()
@@ -572,6 +579,7 @@ final class FilePageTabHost: FilePageHosting {
         service?.edited(url, text: text, baseHash: baseHash, writable: writable, from: key) ?? .kept
     }
     func saved(_ url: URL, hash: String) { service?.saved(url, hash: hash) }
+    func read(_ text: String, of url: URL) { service?.read(text, of: url, in: key) }
     func run(_ run: RunbookRun, cwd: String) -> Bool { service?.run(run, cwd: cwd, from: key) ?? false }
     var showsOmnibar: Bool { service?.showsOmnibar(key) ?? false }
     func historyChanged(canBack: Bool, canForward: Bool) { service?.historyChanged(canBack: canBack, canForward: canForward, in: key) }

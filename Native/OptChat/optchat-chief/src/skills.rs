@@ -23,7 +23,11 @@ pub struct Skill {
 }
 
 /// The skills cmux ships, as `(name, SKILL.md text)`.
-pub const BUILTIN: [(&str, &str); 13] = [
+pub const BUILTIN: [(&str, &str); 15] = [
+    (
+        "agent-harnesses",
+        include_str!("../skills/agent-harnesses/SKILL.md"),
+    ),
     (
         "agent-session-teleport",
         include_str!("../skills/agent-session-teleport/SKILL.md"),
@@ -46,6 +50,10 @@ pub const BUILTIN: [(&str, &str); 13] = [
         include_str!("../skills/cmux-adoption/SKILL.md"),
     ),
     ("cmux-setup", include_str!("../skills/cmux-setup/SKILL.md")),
+    (
+        "cmux-custom-pane",
+        include_str!("../skills/cmux-custom-pane/SKILL.md"),
+    ),
     (
         "cmux-settings",
         include_str!("../skills/cmux-settings/SKILL.md"),
