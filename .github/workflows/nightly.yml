@@ -220,7 +220,7 @@ jobs:
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || inputs.rc_dry == 'intel' || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
     # Why: 2026-12-13-runner-preflight-l222.md
-    runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 10 }}
     steps:
       - name: Validate Xcode 27.2 verification inputs
@@ -360,7 +360,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: 2026-11-28-decide-comments.md
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
       # Why: 2026-12-06-decide-no-build-when-no-app-input-changed.md
@@ -370,7 +370,7 @@ jobs:
       ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
-      should_publish: ${{ (inputs.rc_dry == 'intel' || steps.decide.outputs.rc_dry_run == 'true' || steps.app-input-digest.outputs.skip_unchanged == 'true') && 'false' || steps.decide.outputs.should_publish }}
+      should_publish: ${{ (steps.decide.outputs.rc_dry_run == 'true' || steps.app-input-digest.outputs.skip_unchanged == 'true') && 'false' || steps.decide.outputs.should_publish }}
       one_job: ${{ steps.decide.outputs.one_job }}
       manual_source_admission: >-
         ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
@@ -812,7 +812,7 @@ jobs:
       contents: write
       attestations: write
       id-token: write
-    if: github.event_name == 'workflow_dispatch' && !inputs.verify_xcode_27_2 && inputs.rc_dry == '' && !startsWith(github.ref, 'refs/heads/rc-dry/') && !startsWith(github.ref, 'refs/heads/rc/') && inputs.nightly_next_restore_notes == '' && (inputs.probe_mode || 'off') != 'off'
+    if: github.event_name == 'workflow_dispatch' && !inputs.verify_xcode_27_2 && inputs.rc_dry == '' && !startsWith(github.ref, 'refs/heads/rc') && inputs.nightly_next_restore_notes == '' && (inputs.probe_mode || 'off') != 'off'
     uses: ./.github/workflows/nightly-tag-permission-probe.yml
     with:
       target_sha: ${{ inputs.probe_target_sha || github.sha }}
