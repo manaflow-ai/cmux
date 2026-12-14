@@ -247,6 +247,25 @@ test("switching between two previews before either live window arrives keeps bot
   expect(await preview("chat-b")).toBe(b);
 });
 
+test("a full cache keeps the selected preview when leaving a live chat", async () => {
+  const { rows, feed } = source();
+  for (let n = 1; n <= KEPT_WINDOWS + 1; n += 1) {
+    await rows.choose(`chat-${n}`, HOLDS);
+    feed(renamed(chat.get("window")!, `rows.${n}`));
+  }
+
+  // Saving the outgoing live chat must not evict the preview already on screen.
+  expect(rows.drawKept("chat-1", HOLDS)).toBe(true);
+  const first = rows.view("chat-1")!;
+  await rows.choose("chat-1", HOLDS);
+  expect(rows.drawKept("chat-3", HOLDS)).toBe(true);
+  await rows.choose("chat-3", HOLDS);
+  expect(rows.drawKept("chat-1", HOLDS)).toBe(true);
+  expect(rows.view("chat-1")).toBe(first);
+  expect(rows.drawKept(`chat-${KEPT_WINDOWS + 1}`, HOLDS)).toBe(true);
+  expect(rows.drawKept("chat-2", HOLDS)).toBe(false);
+});
+
 test(`at most ${KEPT_WINDOWS} chats keep a window, the least recently left going first`, async () => {
   const { rows, feed } = source();
   for (let n = 1; n <= KEPT_WINDOWS + 1; n += 1) {
