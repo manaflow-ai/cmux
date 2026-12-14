@@ -19,6 +19,8 @@ mod attach;
 mod command;
 #[cfg(unix)]
 pub(crate) mod copilot_auth;
+#[cfg(unix)]
+pub(crate) mod daemon_presence;
 mod exit_wait;
 mod fence;
 pub(crate) mod foreign_login;

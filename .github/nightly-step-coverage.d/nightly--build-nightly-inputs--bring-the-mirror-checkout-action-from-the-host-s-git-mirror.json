@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Bring the mirror-checkout action from the host's git mirror",
+  "plumbing": true
+}

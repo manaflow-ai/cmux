@@ -3,7 +3,7 @@
 // wherever it is, so an existing npm setup keeps its channel. Each command runs here under `sh`
 // with stub programs that record what ran.
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALL_COMMANDS } from "../src/agent-session/acpmux/harnesses/harnessRows";
@@ -18,7 +18,13 @@ afterEach(() => {
 /// reader (`bash` or `sh`) records it.
 /// `drops`: the first download fails with curl's "could not resolve host" while the network is
 /// down, and the network check (`curl -o /dev/null`) fails that many times before it answers.
-function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code: number; log: string[] } {
+function run(
+  command: string,
+  withNpm: boolean,
+  curlExit = 0,
+  drops = 0,
+  broken = false,
+): { code: number; log: string[] } {
   const dir = mkdtempSync(join(tmpdir(), "harness-install-"));
   dirs.push(dir);
   const log = join(dir, "log");
@@ -28,7 +34,7 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
     chmodSync(join(dir, name), 0o755);
   };
   const curlScript = curlExit
-    ? `echo "curl: simulated download failure" >&2; exit ${curlExit}`
+    ? `echo "echo partial"; echo "curl: simulated download failure" >&2; exit ${curlExit}`
     : "echo 'echo installer'";
   writeFileSync(join(dir, "downs"), String(drops));
   writeFileSync(join(dir, "fails"), drops ? "1" : "0");
@@ -48,7 +54,12 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
     "sh",
     `IFS= read -r script; if [ -n "$CODEX_NON_INTERACTIVE" ]; then echo "sh <$script> CODEX_NON_INTERACTIVE=$CODEX_NON_INTERACTIVE" >> "${log}"; else echo "sh <$script>" >> "${log}"; fi`,
   );
-  if (withNpm) stub("npm", `echo "npm $*" >> "${log}"`);
+  if (withNpm) {
+    stub("npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
+    mkdirSync(join(dir, "bin"));
+    for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp"])
+      stub(`bin/${name}`, `[ "$1" = --version ] || exit 2; exit ${broken ? 126 : 0}`);
+  }
   const result = Bun.spawnSync(["/bin/sh", "-c", command], { env: { PATH: dir, HOME: dir } });
   return {
     code: result.exitCode,
@@ -114,4 +125,35 @@ test("without npm, a download the network dropped waits for the network, then in
     expect(result.log.filter((line) => line === "probe").length).toBeGreaterThanOrEqual(3);
     expect(result.log.at(-1)).toMatch(/^(bash|sh) <echo installer>/);
   }
+});
+
+const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor"] as const;
+
+for (const harness of vendorScripts) {
+  test(`${harness} never starts an installer from a partial download`, () => {
+    const result = run(INSTALL_COMMANDS[harness]!, false, 18);
+    expect(result.code).toBe(18);
+    expect(result.log.filter((line) => /^(bash|sh) </.test(line))).toEqual([]);
+  });
+
+  test(`${harness} starts the installer exactly once after the network recovers`, () => {
+    const result = run(INSTALL_COMMANDS[harness]!, false, 0, 2);
+    expect(result.code).toBe(0);
+    const starts = result.log.filter((line) => /^(bash|sh) </.test(line));
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toContain("<echo installer>");
+  });
+}
+
+for (const id of ["claude", "codex", "gemini", "opencode", "openclaw", "pi"]) {
+  test(`${id} rejects an npm install that left a broken launcher`, () => {
+    expect(run(INSTALL_COMMANDS[id]!, true, 0, 0, true).code).toBe(126);
+  });
+}
+
+test("Pi installs the maintained CLI together with its ACP adapter", () => {
+  expect(run(INSTALL_COMMANDS.pi!, true)).toEqual({
+    code: 0,
+    log: ["npm install -g @earendil-works/pi-coding-agent pi-acp"],
+  });
 });

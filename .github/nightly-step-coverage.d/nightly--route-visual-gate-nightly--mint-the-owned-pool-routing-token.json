@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "route-visual-gate-nightly",
+  "step": "Mint the owned-pool routing token",
+  "nightly_only": "mints the owned-pool routing App token from the ci-routing-agent environment"
+}
