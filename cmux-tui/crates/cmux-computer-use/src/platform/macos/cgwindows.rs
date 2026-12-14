@@ -94,9 +94,7 @@ pub fn all() -> Vec<CgWindow> {
 pub fn by_id(id: u32) -> Option<CgWindow> {
     query(LIST_INCLUDING_WINDOW, id)
         .and_then(|array| find_window(&array, id))
-        .or_else(|| {
-            query(LIST_EXCLUDE_DESKTOP, 0).and_then(|array| find_window(&array, id))
-        })
+        .or_else(|| query(LIST_EXCLUDE_DESKTOP, 0).and_then(|array| find_window(&array, id)))
 }
 
 #[cfg(test)]
@@ -164,5 +162,53 @@ mod tests {
         assert_eq!(target.frame.x, -1280.0);
         assert_eq!(target.title, "matching window");
         assert!(!target.on_screen);
+    }
+
+    /// Compare both decoders over the same native CFArray, excluding the
+    /// WindowServer request and fixture creation. No timing threshold in CI.
+    #[test]
+    #[ignore = "manual macOS decoder benchmark"]
+    fn window_id_decode_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const ITERATIONS: u32 = 100;
+        for count in [32u32, 128, 512] {
+            let mut plist = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array>"#,
+            );
+            for id in 1..=count {
+                plist.push_str(&format!(
+                    r#"<dict>
+<key>kCGWindowNumber</key><integer>{id}</integer>
+<key>kCGWindowOwnerPID</key><integer>100</integer>
+<key>kCGWindowLayer</key><integer>0</integer>
+<key>kCGWindowBounds</key><dict>
+<key>X</key><integer>0</integer><key>Y</key><integer>0</integer>
+<key>Width</key><integer>800</integer><key>Height</key><integer>600</integer>
+</dict>
+<key>kCGWindowName</key><string>Fixture {id}</string>
+<key>kCGWindowIsOnscreen</key><true/>
+<key>kCGWindowAlpha</key><real>1.0</real>
+</dict>"#,
+                ));
+            }
+            plist.push_str("</array></plist>");
+            let fixture = Cf::property_list(plist.as_bytes()).expect("valid benchmark fixture");
+            for id in [1, count / 2, count, count + 1] {
+                let start = Instant::now();
+                for _ in 0..ITERATIONS {
+                    let windows: Vec<_> = fixture.items().iter().filter_map(parse).collect();
+                    black_box(windows.into_iter().find(|w| w.id == black_box(id)));
+                }
+                let full = start.elapsed() / ITERATIONS;
+                let start = Instant::now();
+                for _ in 0..ITERATIONS {
+                    black_box(find_window(black_box(&fixture), black_box(id)));
+                }
+                let selective = start.elapsed() / ITERATIONS;
+                println!("windows={count} target={id} full={full:?} selective={selective:?}");
+            }
+        }
     }
 }
