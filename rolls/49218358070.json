@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49218358070",
+  "recorded_at": "2026-12-14T05:32:09Z",
+  "reason": "cmux-tui 33d81880ba7e changes the image's cmux-tui (pinned 02167e93be92)",
+  "dry_run": false,
+  "cmux_tui": "33d81880ba7eb98e5268c79b8b0644dce09d06aa",
+  "fixes": [
+    {
+      "sha": "4fe465439efe52b995d41c5c3b7dabc2f3a6d394",
+      "mergedAt": "2026-12-14T05:02:30Z",
+      "subject": "test(acpmux): precompute AST facts and cache crate analysis in home_writers_by_path_tests (#82718)"
+    },
+    {
+      "sha": "ac6dd72bfb3792fe41cd87ebe0c5cddae1ce130c",
+      "mergedAt": "2026-12-14T04:58:58Z",
+      "subject": "fix(acp): recognize installed registry binary names (#82107)"
+    },
+    {
+      "sha": "5203a76555732bdc0e9a85ccb68b7fa3139e46c9",
+      "mergedAt": "2026-12-14T04:42:17Z",
+      "subject": "acpmux: held_by visible across hub, so long_chat_tests compiles (#82855)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T05:32:09Z",
+    "snapshot_id": "sh-e0f6184007d44a76bbed5d50d619f093",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49218358070): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b2d85b8f2e9a06a0366fc4ab1243916b27558dc2",
+    "image": "cloud-native-auto-33d81880-49218358070-1",
+    "revision": "ci-49218358070-1",
+    "at": "2026-12-14T05:32:09Z"
+  },
+  "rolled_back": false
+}
