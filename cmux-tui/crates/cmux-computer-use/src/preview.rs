@@ -368,7 +368,16 @@ impl PreviewHub {
         if jpeg.is_empty() {
             return;
         }
+        // Reject frames already known to be obsolete before doing the
+        // expensive conversion. Never hold the shared mutex while encoding.
+        {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.enabled || generation != state.streaming_generation {
+                return;
+            }
+        }
         let url = encode(jpeg);
+        // The stream can change during encoding; retain the publication fence.
         self.publish(|state, out| {
             if !state.enabled {
                 return;
