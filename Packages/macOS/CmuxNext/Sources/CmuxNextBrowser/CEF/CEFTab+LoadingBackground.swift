@@ -170,13 +170,11 @@ extension CEFTab {
         if targetBrowser != nil || !clear || !sentClear {
             let argb = pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB
             if targetBrowser != nil || !sameBrowser || sentBackgroundARGB != argb {
-                _ = shim.browserSetBackgroundColor(browser, argb)
-                (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
+                _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
         }
         if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
-            _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0)
-            (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
+            _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
         }
     }
 

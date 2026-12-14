@@ -136,7 +136,7 @@ import Testing
                 FTRTBenchSpy.windows[10] = 1
                 runtime.handle(.afterCreated(browser: 10, request: req, window: 1))
             }
-            if !seeThrough { tab.reachedFirstRealPage(settled: true) }
+            if !seeThrough { tab.reachedFirstRealPage(); tab.documentDidSettle() }
             return tab
         }
 
