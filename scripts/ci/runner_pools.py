@@ -123,6 +123,9 @@ HEALTH_VARIABLE = "CI_CLOUD_LABEL_HEALTH"
 MIRRORS = {"LINUX_RUNNER": "linux"}
 # The persistent Linux pool's labels (cmux-runner-pool VMs; signing_runner_variables.SIGNING_ISOLATION_DEFERRED).
 PERSISTENT_LINUX_POOL_LABELS = frozenset({"cmux-fleet-linux-x64", "cmux-linux"})
+# The key owned_readings() adds to `online` when the janitor's roster read succeeded: only then does a sized owned label
+# missing from it mean "no runner carries it" rather than "not read".
+SIZED_ROSTER_READ = "\0roster-read"
 # Variables that hold one raw Blacksmith Linux label and that runs-on reads ahead of a Linux pool or literal
 # (`vars.X || ... fromJSON(vars.RUNNER_POOLS).linux_16`, `vars.X || 'blacksmith-...-ubuntu-2404'`), on main or
 # feat-cmux-next. They follow no pool, so moving a pool off a dead label left them on it: on 2026-11-18
@@ -313,7 +316,14 @@ def per_job(label: object) -> bool:
 
 def persistent(label: object) -> bool:
     """An owned label whose runners stand registered, so its online count shows whether it can take a job."""
-    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS
+    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS or sized_owned(label)
+
+
+def sized_owned(label: object) -> bool:
+    """A sized owned Linux label (pr_runner_pool.OWNED_SIZED_LINUX, cmux-linux-16vcpu): a pool may name it, but only
+    while a runner is online on it. The janitor's roster lists it once any runner carries it, so a label the
+    roster read does not list has none (owned_readings())."""
+    return isinstance(label, str) and bool(pr_runner_pool.OWNED_SIZED_LINUX.fullmatch(label))
 
 
 def owned_lead(label: object) -> bool:
@@ -1248,6 +1258,16 @@ def owned_readings(snapshot: Mapping[str, Any] | None, *, now: dt.datetime
         count = load.get("online") if isinstance(load, Mapping) else None
         if persistent(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
             online = {**(online or {}), str(label): count}
+    # A roster read that listed the owned labels (queue_janitor.attach_owned_idle()) lists a sized owned label only
+    # when a runner carries it: a sized label in no entry has none online, so a pool never moves onto it.
+    roster = snapshot.get("owned_runners")
+    if isinstance(roster, Mapping) and isinstance(roster.get("labels"), Mapping):
+        online = {**(online or {})}
+        for label, load in roster["labels"].items():
+            count = load.get("online") if isinstance(load, Mapping) else None
+            if sized_owned(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                online[str(label)] = count
+        online.setdefault(SIZED_ROSTER_READ, 0)
     return starts, online
 def slow_waits(snapshot: Mapping[str, Any] | None, *, now: dt.datetime) -> dict[str, float] | None:
     """Blacksmith macOS label -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
@@ -1361,7 +1381,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         for label, since in expired.items():
             if per_job(label) and label in known:
                 proof_waits[label] = since
-    offline = {label for label in known if persistent(label) and online is not None and online.get(label) == 0
+    roster_read = online is not None and SIZED_ROSTER_READ in online
+    offline = {label for label in known if persistent(label) and online is not None
+               and online.get(label, 0 if roster_read and sized_owned(label) else None) == 0
                and label not in served_now}
     skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
@@ -1544,16 +1566,11 @@ def fast_watch_deadline(start: dt.datetime) -> dt.datetime:
 
 
 def run_full_pass(env: Mapping[str, str], pools_raw: str | None) -> int:
-    """One full pass as the watch's pools step runs it: the spill entry point when checked out, else this policy
-    alone, planning from the live RUNNER_POOLS (the job-start value predates this job's own writes)."""
+    """One full pass as the watch's pools step runs it: this policy alone, planning from the live RUNNER_POOLS (the
+    job-start value predates this job's own writes). No pinned spill runs beside it (cmux#75635 deleted the pickers;
+    RFD 0106)."""
     import subprocess  # noqa: PLC0415 - only the fast watch starts passes
     child = {**env, VARIABLE: pools_raw or env.get(VARIABLE) or ""}
-    spill = (env.get("SPILL_TOOLING") or "").strip()
-    if spill and Path(spill).is_file():
-        code = subprocess.run([sys.executable, spill, "--policy-root", str(ROOT)], env=child, check=False).returncode
-        if code == 0:
-            return 0
-        print("::warning title=Runner pools::the linux pool spill failed; main's runner_pools.py runs alone")
     return subprocess.run([sys.executable, str(Path(__file__).resolve())], env=child, check=False).returncode
 
 

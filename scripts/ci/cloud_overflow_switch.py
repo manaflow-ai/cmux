@@ -369,6 +369,10 @@ def plan_off(current: Mapping[str, str | None], failover: Mapping[str, str]) -> 
         before = (current.get(name) or "").strip() or None
         if before == after or not signing_safe(name, after):
             continue
+        if name in OVERFLOW_VARIABLES and before is None:
+            # Unset, a CI_OVERFLOW_LINUX* reader falls back to the owned cmux-linux, not to Blacksmith: overflow
+            # is off, and a Blacksmith stall is no reason to turn it on.
+            continue
         if name != PAID_OVERFLOW_VARIABLE and before is not None and not cloud_label(before):
             continue
         changed[name] = {"before": before, "after": after}
@@ -1345,7 +1349,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     stamp = iso(now())
     code = 0
     started = [item for item in labels if item not in stalled] if outcome != "unknown" else []
-    failover = toward_started(failover, started)
+    # Where a Linux variable may go: the decision probes that started and the health-only sizes that started.
+    # The health probes still decide nothing about overflow (outcome reads PROBE_LABELS alone), but the Namespace
+    # sizes of LINUX_FAILOVER_CHAIN are only ever probed among them. Fed `started` alone, a Blacksmith stall left
+    # every Linux variable nowhere to go: on 2026-12-14 21:00Z overflow went "off" with `changed: {}` while every
+    # Namespace size had started at 20:55Z, and Blacksmith Linux sat at about 200 queued, 3 running.
+    healthy = ([*started, *(item for item in extra_decided if item not in extra_stalled)]
+               if outcome != "unknown" else [])
+    failover = toward_started(failover, healthy)
     if outcome != "unknown" and not args.dry_run and switch is not None:
         health = label_health([*labels, *extra_decided], [*stalled, *extra_stalled], checked=stamp,
                               run=f"https://github.com/{repo}/actions/runs/{run_id}", minutes=minutes)
@@ -1414,6 +1425,27 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                 log(f"overflow off; {RECORD_VARIABLE} holds the values to put back")
                 record = new_record
         else:
+            # A Linux variable the record does not hold that this run can move (a size that started since, or a
+            # record written before Namespace was reachable): the record first, then the variable, as for a new
+            # switch. Without this, a record with nothing Linux in it held Linux overflow on the stalled size
+            # until Blacksmith served again.
+            late = {name: change for name, change in plan_off(current, failover).items()
+                    if name in LINUX_VARIABLES and name not in (record.get("changed") or {})}
+            if late and args.dry_run:
+                for name, change in late.items():
+                    log(f"- {name}: would set {change['after']} (was {change['before'] or 'unset'}; dry run)")
+            elif late and switch is None:
+                log("::error title=Cloud overflow switch::no switch token (GLAEDA_ROUTE_APP_ID); Linux overflow "
+                    "stays on the stalled size. Move it by hand: " + "; ".join(
+                        f"{name} -> {change['after']}" for name, change in late.items()))
+                code = 1
+            elif late:
+                record = {**record, "changed": {**(record.get("changed") or {}), **late}}
+                switch.set_variable(RECORD_VARIABLE, json.dumps(record, sort_keys=True))
+                for name, change in late.items():
+                    switch.set_variable(name, str(change["after"]))
+                    log(f"- {name}: {change['before'] or 'unset'} -> {change['after']}")
+                current = {**current, **{name: str(change["after"]) for name, change in late.items()}}
             migrated, moves = migrate_hosted_linux(record, current, failover)
             if migrated != record:
                 if args.dry_run:
@@ -1453,7 +1485,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         if record or args.dry_run:
             for line in rescue_stuck_runs(api, own_run_id=run_id, minutes=minutes, now=now, sleep=sleep,
                                           log=log, dry_run=args.dry_run,
-                                          linux_moves=bool(started),
+                                          linux_moves=bool(healthy),
                                           failovers=failover_destinations(
                                               record or {"changed": plan_off(current, failover)}, labels)):
                 log(f"- {line}")

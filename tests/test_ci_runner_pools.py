@@ -279,39 +279,40 @@ class Declared(unittest.TestCase):
         names = [s.get("name") for s in steps]
         self.assertLess(names.index(mint["name"]), names.index(step["name"]))
 
-    def test_the_watch_runs_the_pinned_linux_pool_spill_with_main_as_fallback(self) -> None:
-        # cmux#31884: the queue-aware spill runs from a reviewed feat-cmux-next commit beside main's policy.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text())
+    def test_the_watch_runs_main_policy_alone_with_no_pinned_spill(self) -> None:
+        # cmux#75635 deleted linux_pool_spill.py as a dead picker, yet this workflow kept checking it out from a pinned
+        # old commit. That spill moved linux_16 onto cmux-linux-16vcpu, a declared label no runner carries (a label
+        # with nothing queued always "had room"), so jobs sat queued. Main's runner_pools.py is the only writer.
+        text = (ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text()
+        for gone in ("spill-tooling", "SPILL_TOOLING", "linux_pool_spill", ".runner-pool-tooling"):
+            self.assertNotIn(gone, text)
+        workflow = yaml.safe_load(text)
         steps = workflow["jobs"]["watch"]["steps"]
-        [checkout] = [s for s in steps if s.get("id") == "spill-tooling"]
-        self.assertRegex(checkout["with"]["ref"], r"^[0-9a-f]{40}$")
-        # 2026-11-18: the pin sat at c736d2e (2026-11-01) for 17 days, so the hosted-first valve (cmux#45861) never
-        # ran: RUNNER_POOLS.hosted_saturated stayed unset while GitHub-hosted held ~2,500 queued runs (median wait
-        # 3 h), and nightly 44243166776's publish-nightly-next-github queued behind them. The pin's comment names the
-        # spill changes it carries; it must carry the valve.
-        self.assertNotEqual(checkout["with"]["ref"], "c736d2e6c1db29305963040992f89f9466630f79")
-        pin_line = next(line for line in (ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text().splitlines()
-                        if checkout["with"]["ref"] in line)
-        self.assertIn("#45861", pin_line, "the spill pin must carry the hosted-first valve")
-        self.assertEqual(checkout["with"]["persist-credentials"], False)
-        # cmuxterm-hq#16113 step 3: the spill imports expected_wait.py (and its deadline_http.py client) for the
-        # wait-based admission verdict; without them it publishes none.
-        self.assertIn("#48949", pin_line, "the spill pin must carry wait-based admission")
-        self.assertEqual(set(checkout["with"]["sparse-checkout"].split()),
-                         {"scripts/ci/linux_pool_spill.py", "scripts/ci/runner_pool_reconcile.py",
-                          "scripts/ci/expected_wait.py", "scripts/ci/deadline_http.py"})
-        self.assertTrue(checkout.get("continue-on-error"))
+        self.assertEqual([s for s in steps if s.get("id") == "spill-tooling"], [])
         [step] = [s for s in steps if s.get("id") == "pools"]
-        self.assertIn('--policy-root "$GITHUB_WORKSPACE"', step["run"])
-        # Without the checkout, or when the spill fails, main's policy still runs alone.
-        self.assertEqual(step["run"].count("python3 scripts/ci/runner_pools.py"), 2)
-        # The admission verdict's inputs reach the spill, read-only: the controller that serves its feeds and the
-        # owned families' slots.
+        self.assertEqual(step["run"].strip(), "python3 scripts/ci/runner_pools.py")
+        # The admission verdict's inputs still reach main's pass, read-only.
         self.assertEqual(step["env"]["RUNNER_ADMISSION_CONTROLLER"], "${{ vars.RUNNER_ADMISSION_CONTROLLER }}")
         self.assertEqual(step["env"]["CI_OWNED_POOL_SLOTS"], "${{ vars.CI_OWNED_POOL_SLOTS }}")
-        names = [s.get("name") for s in steps]
-        self.assertLess(names.index(checkout["name"]), names.index(step["name"]))
 
+    def test_a_leftover_spill_record_is_dropped_so_the_pool_returns_to_a_live_member(self) -> None:
+        # The retired spill left `_spill` {linux_16: from blacksmith-16vcpu, to cmux-linux-16vcpu} in RUNNER_POOLS.
+        raw = json.dumps({"linux_16": "cmux-linux-16vcpu",
+                          "_spill": {"linux_16": {"from": "blacksmith-16vcpu-ubuntu-2404",
+                                                  "to": "cmux-linux-16vcpu", "since": "2026-12-14T18:26:50Z",
+                                                  "running": 32}}})
+        value, _ = runner_pools.parse_value(raw, runner_pools.load_pools())
+        self.assertNotIn("_spill", value)
+
+    def test_the_fast_watch_pass_runs_main_policy_only(self) -> None:
+        with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            code = runner_pools.run_full_pass({"SPILL_TOOLING": "/tmp/x/linux_pool_spill.py"}, "{}")
+        calls = run.call_args_list
+        self.assertEqual(code, 0)
+        [call] = calls
+        cmd = call.args[0]
+        self.assertEqual(Path(cmd[1]).name, "runner_pools.py")
+        self.assertEqual(len(cmd), 2)
 
     def test_hosted_light_rescue_runs_without_the_overflow_probe(self) -> None:
         # A queued probe must not hold the recovery that moves other queued light jobs.
@@ -1052,6 +1053,31 @@ class ProofByKind(unittest.TestCase):
         guessed, _ = runner_pools.reconcile(current, runner_pools.load_pools(), dead_now=(), served_now=(), now=now)
         self.assertEqual(guessed["linux"], self.FREESTYLE)
 
+    def test_a_sized_owned_label_no_runner_carries_is_never_chosen(self) -> None:
+        # 2026-12-14 21:01:01Z: blacksmith-16vcpu-ubuntu-2404 and the owned GCP label were marked dead, and linux_16
+        # moved onto cmux-linux-16vcpu, a declared label that no runner of the organization or the repository carried.
+        now = dt.datetime(2026, 12, 14, 21, 1, tzinfo=dt.timezone.utc)
+        sized = "cmux-linux-16vcpu"
+        pools = copy.deepcopy(self.POOLS)
+        pools["linux_16"]["members"] = [self.GCP, "blacksmith-16vcpu-ubuntu-2404", sized, "blacksmith-8vcpu-ubuntu-2404"]
+        dead = {self.GCP: "2026-12-14T21:01:01Z", "blacksmith-16vcpu-ubuntu-2404": "2026-12-14T21:01:01Z"}
+        current = {"linux_16": "blacksmith-16vcpu-ubuntu-2404", runner_pools.DEAD_KEY: dead}
+        with mock.patch.object(runner_pools, "load_pools", lambda *a, **k: copy.deepcopy(pools)):
+            snapshot = self.snapshot(now, starts={})
+            # The roster read listed the owned labels and no runner carries the sized one: it is passed over.
+            snapshot["owned_runners"] = {"read_at": runner_pools.iso(now), "labels": {
+                self.GCP: {"online": 0, "busy": 0, "idle": 0}}}
+            value, lines = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
+            # One runner online on it: the label is a member again.
+            snapshot["owned_runners"]["labels"][sized] = {"online": 1, "busy": 0, "idle": 1}
+            value, _ = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], sized)
+            # No roster read (a refused or failed one): nothing is refused on a guess, as for every owned label.
+            del snapshot["owned_runners"]
+            value, _ = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], sized)
+
     def test_a_persistent_label_with_no_runner_online_is_refused(self) -> None:
         # The dead-label test: a persistent label the roster shows with 0 runners online takes no pool.
         now = dt.datetime(2026, 11, 26, 14, 0, tzinfo=dt.timezone.utc)
@@ -1615,7 +1641,7 @@ class RawLabelVars(unittest.TestCase):
         self.assertEqual(homes["LINUX_BUILD_RUNNER"]["to"], "blacksmith-8vcpu-ubuntu-2404")
 
     def test_the_pinned_spill_path_makes_the_same_moves(self) -> None:
-        # Production runs main() through linux_pool_spill.py: a switch that records writes, then the spill re-parses
+        # Production once ran main() through the pinned spill: a switch that records writes, then the spill re-parses
         # the recorded RUNNER_POOLS (parse_value()) and writes mirror_writes() over _live() itself.
         switch = self.outage()
         self.run_pass(switch, "", self.NOW)
@@ -2196,7 +2222,7 @@ class FastWatch(unittest.TestCase):
         self.assertIn("steps.pools.outcome == 'success'", watch["if"])
         self.assertTrue(watch["continue-on-error"])
         self.assertLessEqual(watch["timeout-minutes"], 10)
-        for name in ("SWITCH_TOKEN", "CI_FLEET_GATES", "SPILL_TOOLING", "GH_REPO"):
+        for name in ("SWITCH_TOKEN", "CI_FLEET_GATES", "GH_REPO"):
             self.assertEqual(watch["env"][name], pools["env"][name], name)
         self.assertEqual(pools["env"]["CI_FLEET_GATES"], "${{ vars.CI_FLEET_GATES }}")
         names = [s.get("name") for s in steps]
