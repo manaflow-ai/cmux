@@ -13,6 +13,30 @@ use std::time::Duration;
 use crate::cursor::{CursorEvent, CursorSink};
 use crate::desktop::Point;
 
+/// A single-slot mailbox for main-thread presentation state. Publishing
+/// returns true only when a callback needs scheduling. Taking the latest
+/// value releases that slot before rendering, so a producer can schedule
+/// the next callback while the current one applies. No obsolete frame queue.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) struct LatestFrame<T> {
+    pending: Mutex<Option<T>>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl<T> LatestFrame<T> {
+    pub(crate) const fn new() -> Self {
+        Self { pending: Mutex::new(None) }
+    }
+
+    pub(crate) fn publish(&self, value: T) -> bool {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner).replace(value).is_none()
+    }
+
+    pub(crate) fn take(&self) -> Option<T> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
 /// What the overlay does for one event.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Draw {

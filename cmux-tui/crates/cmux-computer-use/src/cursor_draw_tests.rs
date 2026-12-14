@@ -233,3 +233,33 @@ fn a_new_cursor_starts_at_the_persons_pointer_and_glides_to_the_action() {
     assert_eq!(first_show(at, None), (at, None));
     assert_eq!(first_show(at, Some(at)), (at, None));
 }
+
+#[test]
+fn latest_frame_collapses_a_stalled_main_queue_and_preserves_final_hide() {
+    let mailbox = LatestFrame::new();
+    assert!(mailbox.publish(Draw::Glide(p(0.0, 0.0))));
+    for i in 1..1000 {
+        assert!(!mailbox.publish(Draw::Glide(p(f64::from(i), 0.0))));
+    }
+    assert!(!mailbox.publish(Draw::Hide));
+    // The sole scheduled callback applies the final visibility, not 1000 old frames.
+    assert_eq!(mailbox.take(), Some(Draw::Hide));
+    assert_eq!(mailbox.take(), None);
+    // A genuinely new action can schedule the next callback.
+    assert!(mailbox.publish(Draw::Glide(p(5.0, 6.0))));
+    assert_eq!(mailbox.take(), Some(Draw::Glide(p(5.0, 6.0))));
+}
+
+#[test]
+fn latest_frame_allows_one_new_callback_while_a_previous_frame_is_applying() {
+    let mailbox = LatestFrame::new();
+    assert!(mailbox.publish(Draw::Glide(p(1.0, 1.0))));
+    let applying = mailbox.take();
+    assert_eq!(applying, Some(Draw::Glide(p(1.0, 1.0))));
+    // While the first callback is applying, Stop schedules one follow-up.
+    assert!(mailbox.publish(Draw::Hide));
+    // A later legitimate pointer action supersedes it in that same slot.
+    assert!(!mailbox.publish(Draw::Glide(p(2.0, 2.0))));
+    assert_eq!(mailbox.take(), Some(Draw::Glide(p(2.0, 2.0))));
+    assert_eq!(mailbox.take(), None);
+}
