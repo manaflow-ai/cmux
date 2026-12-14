@@ -683,6 +683,12 @@ fn run_connect(
     if let Some(root) = flags.state_dir.as_deref() {
         crate::client_log::use_path(root.join("client.log"));
     }
+    // The carrier's `tracing` lines (a lane send that waits, a carrier change) go to the same
+    // client log, never to stdout (the `--json` events) or stderr; `CMUX_REMOTE_LOG` sets the
+    // level (`warn` by default).
+    cmux_remote::log_lines::install(Arc::new(|level, target, line| {
+        crate::client_log::log(level, target, line);
+    }));
     connect_with_flags(flags, load_config)
 }
 

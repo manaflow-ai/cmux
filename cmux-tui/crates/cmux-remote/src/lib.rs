@@ -23,6 +23,7 @@ mod link_probe;
 pub mod local_socket_windows;
 #[cfg(all(test, unix))]
 mod lock_keeper_tests;
+pub mod log_lines;
 pub mod network_watch;
 mod route_source;
 pub use mux_client::MuxLineClient;
