@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: MIT
 """Synthetic MCP catalog pages, without a live bridge or unbounded waits."""
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call
 
-from . import mcp
+if __package__:
+    from . import mcp
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import mcp
 
 
 def client_for(*pages):
