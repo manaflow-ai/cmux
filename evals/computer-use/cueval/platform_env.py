@@ -118,7 +118,8 @@ def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.P
         for key in ("geometry", "code", "title", "wm_class"):
             if opts.get(key):
                 cmd += [f"--{key.replace('_', '-')}", str(opts[key])]
-    return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=open(state_path + ".log", "ab"))
+    with open(state_path + ".log", "ab") as stderr:
+        return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=stderr)
 
 
 def _first(*names: str) -> str | None:
