@@ -1299,6 +1299,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
             let previous = promptChain
+            preparingPromptIDs.insert(promptID)
             promptChain = Task { [weak self] in
                 await previous?.value
                 guard let self else { return }
@@ -1307,6 +1308,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     blocks = try await self.promptBlocks(text: text, attachments: attachments, hub: hub)
                 } catch {
                     // Stopped while it uploaded: it came back to the composer already.
+                    self.preparingPromptIDs.remove(promptID)
                     if self.stoppedPromptIDs.remove(promptID) != nil { return }
                     self.giveBack(text: text, attachments: attachments, promptID: promptID,
                                   reason: AcpmuxSessionSource.message(error, macName: self.summary.macName))
@@ -1323,9 +1325,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             let back = shown
             let ids = Set(back.map(\.promptID))
 #if canImport(CmuxMobileLinkFFI)
-            stoppedPromptIDs.formUnion(ids)
             for prompt in back {
-                if !cancelPrompt(prompt.promptID, hub: hub) {
+                if cancelPrompt(prompt.promptID, hub: hub) { continue }
+                if preparingPromptIDs.contains(prompt.promptID) {
+                    stoppedPromptIDs.insert(prompt.promptID)
                     giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
                              reason: AgentStartCopy.offline(summary.macName))
                 }
@@ -1443,7 +1446,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// terminal's key hold (`DaemonTerminalSession.inputHoldLimit`), so a blip is ridden out
     /// the same way in both (Leo, 2026-11-12, on LTE: "thjs chatters too often with connectivity").
 #if canImport(CmuxMobileLinkFFI)
-    var heldPromptWindow: Duration = .seconds(10) {
+    var heldPromptWindow: Duration = .milliseconds(Int64(clamping: chatPromptDefaultHoldMs())) {
         didSet { promptOutbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(heldPromptWindow)) }
     }
 #else
@@ -1543,8 +1546,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Preparation just completed. The outbox starts its hold here; the original tap still
     /// orders it among the other prompts.
     private func sendPrompt(_ prompt: HeldPrompt) async {
+        preparingPromptIDs.remove(prompt.promptID)
         let nowMs = ChatPromptClock.milliseconds(now())
-        guard !stoppedPromptIDs.remove(prompt.promptID) else { return }
+        guard stoppedPromptIDs.remove(prompt.promptID) == nil else { return }
         guard promptOutbox.push(promptId: prompt.promptID, text: prompt.text, uploadIds: [], resend: prompt.resend,
                                 tappedMs: ChatPromptClock.milliseconds(prompt.at), nowMs: nowMs) else { return }
         promptPayloads[prompt.promptID] = prompt
@@ -1568,14 +1572,27 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         pumpPrompts()
     }
 #else
-    private func sendAtTap(text: String, attachments: [AgentAttachment], steer: Bool, promptID: String,
-                           resend: Bool, hub: AcpmuxHub) {
-        _ = text
-        _ = attachments
-        _ = steer
-        _ = promptID
-        _ = resend
-        _ = hub
+    /// Sends a prompt now, or after the ones held before it (the Mac gets them in order).
+    private func sendPrompt(_ prompt: HeldPrompt) async {
+        guard let hub else { return }
+        preparingPromptIDs.remove(prompt.promptID)
+        // Stopped while it uploaded: it came back to the composer already.
+        if stoppedPromptIDs.remove(prompt.promptID) != nil { return }
+        if !heldPrompts.isEmpty || flushingHeld || !hub.isReady {
+            // Its wait for the link starts now, not at its send (an upload may have taken long).
+            var waiting = prompt
+            waiting.waitingSince = now()
+            hold(waiting)
+            return
+        }
+        let params = Self.promptParams(prompt, session: sessionID)
+        do {
+            let (connection, id) = try await hub.submit("session/prompt", params)
+            Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
+            noteUnrecorded(prompt.promptID)
+        } catch {
+            promptFailed(prompt, error, written: false)
+        }
     }
 #endif
 
@@ -1964,6 +1981,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
     /// Shown messages Stop gave back while their upload ran: never sent.
     private var stoppedPromptIDs: Set<String> = []
+    /// Attachment prompts still preparing their blocks and not yet in the Rust outbox.
+    private var preparingPromptIDs: Set<String> = []
 
     nonisolated static func shownTurnID(_ promptID: String) -> String { "held-\(promptID)" }
 
@@ -2077,6 +2096,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         for continuation in continuations.values { continuation.yield(.batch([gone, back])) }
     }
 
+#if canImport(CmuxMobileLinkFFI)
+    func flushHeldPrompts() {
+        pumpPrompts()
+    }
+#else
     /// Writes the held prompts to the link, oldest first, each once written before the next
     /// (their answers come at their turns' ends, awaited apart). A link that drops again
     /// keeps the rest for the next one.
@@ -2105,6 +2129,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             self?.flushHeldPrompts()
         }
     }
+#endif
 
     /// ACP prompt content: the text, then per attachment
     /// - an image: an `image` block (base64 data and its MIME type);
