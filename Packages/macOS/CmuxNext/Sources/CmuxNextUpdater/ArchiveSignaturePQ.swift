@@ -100,7 +100,14 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
     /// Validates an archive filename bound into canonical messages (single path component, no newlines).
     public static func isValidArchiveName(_ name: String) -> Bool {
         guard !name.isEmpty, name != ".", name != ".." else { return false }
-        return !name.contains("/") && !name.contains("\\") && !name.contains("\n") && !name.contains("\r")
+        // Inspect unicodeScalars rather than Character: Swift merges CRLF ("\r\n")
+        // into a single Character grapheme cluster that equals neither "\r" nor "\n".
+        return !name.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" || $0 == "\n" || $0 == "\r" || $0 == "\0" })
+    }
+
+    /// Validates an EdDSA signature string bound into newline-delimited canonical messages.
+    private static func isValidEdSignature(_ edSignature: String) -> Bool {
+        !edSignature.isEmpty && !edSignature.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" })
     }
 
     /// Canonical domain-separated message signed by ML-DSA-87 in `<dmg>.signature.json`.
@@ -171,9 +178,7 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         guard let length = signature.length, length >= 0, length == archiveData.count else {
             return "the download's length does not match the signed envelope"
         }
-        guard !signature.edSignature.isEmpty,
-              !signature.edSignature.contains("\n"),
-              !signature.edSignature.contains("\r") else {
+        guard isValidEdSignature(signature.edSignature) else {
             return "the download's EdDSA signature contains invalid characters"
         }
         let actualSha = sha256Hex(archiveData)
@@ -220,9 +225,7 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         if let expectedLength, expectedLength > 0, length != expectedLength {
             return "update sidecar length \(length) disagrees with appcast length \(expectedLength)"
         }
-        guard !signature.edSignature.isEmpty,
-              !signature.edSignature.contains("\n"),
-              !signature.edSignature.contains("\r") else {
+        guard isValidEdSignature(signature.edSignature) else {
             return "the update's EdDSA signature contains invalid characters"
         }
         if let expectedEdSignature, !expectedEdSignature.isEmpty, signature.edSignature != expectedEdSignature {
