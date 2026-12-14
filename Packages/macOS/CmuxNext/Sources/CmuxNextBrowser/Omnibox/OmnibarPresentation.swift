@@ -60,16 +60,12 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
             // Chrome's keyword chip for a search engine: "Search YouTube".
             return keyword.searchEngine == nil ? .keyword(name: keyword.name) : .engineKeyword(label: Strings.searchKeyword(engine: keyword.name))
         }
+        // The card supplies the highlighted row's image when available.
+        if state.isPopupOpen { return .input(symbol: "globe") }
         switch state.phase {
         case .editing:
-            if let row = state.popup.highlighted, state.popup.rows.indices.contains(row) {
-                return .input(symbol: state.popup.rows[row].kind == .search ? search : "globe")
-            }
             return .input(symbol: search)
         case .focused:
-            if let row = state.popup.highlighted, state.popup.rows.indices.contains(row) {
-                return .input(symbol: state.popup.rows[row].kind == .search ? search : "globe")
-            }
             // Chromium `OmniboxView::IsEditingOrEmpty`: an empty box (the New
             // Tab page) shows the search icon, at rest and focused alike.
             return state.permanentText.isEmpty ? .input(symbol: search) : .page

@@ -20,7 +20,10 @@ final class OmniboxSuggestionPanel {
 
     private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
-    private(set) var overlay: OverlayHandle?
+    var onPreviewFavicon: ((NSImage?) -> Void)?
+    private(set) var overlay: OverlayHandle? {
+        didSet { if overlay == nil { onPreviewFavicon?(nil) } }
+    }
     /// The bar's window rect the card was last placed at, and on which side,
     /// so a later layout can tell whether the card must move (`follow`).
     private var placedAnchor: NSRect?
@@ -59,6 +62,7 @@ final class OmniboxSuggestionPanel {
                 let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
                 row.show(suggestion, detail: details[index])
                 rowViewsMade += 1
+                row.onFaviconLoaded = { [weak self] in self?.updatePreview() }
                 row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }
                 row.onPointer = { [weak self] inside, pointer in
                     guard let self else { return }
@@ -76,6 +80,13 @@ final class OmniboxSuggestionPanel {
         if rows.count != count { content.setAccessibilityRows(rows) }
         overlay?.startTakingMouse() // a kept card (`keep`) is the bar's own again
         place(at: anchor, upward: upward, pane: pane, in: window)
+        updatePreview()
+    }
+
+    /// Read the current highlight even when a previous row's icon finishes loading.
+    private func updatePreview() {
+        let row = isVisible ? rows.first(where: { $0.isHighlighted }) : nil
+        onPreviewFavicon?(row?.showsFavicon == true ? row?.icon.image : nil)
     }
 
     /// Leaves the card where it is for a bar that keeps it over its tab's close (`OmnibarKeptCard`): its rows are the
@@ -179,6 +190,7 @@ final class OmniboxSuggestionPanel {
             row.isHighlighted = offset == index
         }
         if changed {
+            updatePreview()
             NSAccessibility.post(element: content.card, notification: .selectedChildrenChanged)
         }
     }

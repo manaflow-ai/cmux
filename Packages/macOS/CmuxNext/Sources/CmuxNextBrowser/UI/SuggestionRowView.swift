@@ -38,6 +38,7 @@ final class SuggestionRowView: NSView {
     private var faviconURL: URL?
     private(set) var faviconTask: Task<Void, Never>?
     /// True while the row draws a site icon instead of its kind glyph.
+    var onFaviconLoaded: (() -> Void)?
     private(set) var showsFavicon = false
 
     init(suggestion: BrowserSuggestion, faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? = nil) {
@@ -177,6 +178,7 @@ final class SuggestionRowView: NSView {
         showsFavicon = true
         iconKind = nil
         icon.image = sized
+        if isHighlighted { onFaviconLoaded?() }
     }
 
     override func layout() {

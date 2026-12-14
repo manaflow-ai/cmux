@@ -249,6 +249,7 @@ public final class AddressBarView: NSView {
             self?.commitMarkedText()
             self?.controller.send(.rowClick(row: row, disposition))
         }
+        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = $0 }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
         keptCard.onDrop = { [weak self] in
             self?.panel.dismiss()
