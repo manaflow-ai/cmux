@@ -98,6 +98,13 @@ pub struct EngineConfig {
     pub resolution_ladder: Option<LadderConfig>,
 }
 
+impl EngineConfig {
+    /// A page stream's limits (`cmux-remote-browser-host`): the defaults at the page's size.
+    pub fn page(width: u32, height: u32, max_fps: u32, max_datagram: usize) -> Self {
+        Self { width, height, max_fps, max_datagram, ..Self::default() }
+    }
+}
+
 impl Default for EngineConfig {
     fn default() -> Self {
         let cc = CcConfig::default();
