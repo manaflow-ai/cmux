@@ -27,7 +27,8 @@ Each attempt is one fresh session (new keys, new link). Per attempt it records:
   benchmark_profile  workload, display size, effective sample budget, topology, trigger and timeout
                      (use distinct build labels when custom host arguments differ)
   connect_ms      answer handed to the viewer -> host prints {"connected":true}
-  first_frame_ms  the viewer's own clock: answer read -> first decoded marker
+  first_frame_ms  the viewer's own clock: first-frame wait start -> first decoded marker
+  first_frame_stages_ms  available viewer-clock intervals within that wait, without raw timestamps
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
   g2g_samples_ms  individual shown key-to-marker durations when the viewer reports complete samples
   input_sent      total sampled inputs (shown and lost)
@@ -273,6 +274,36 @@ def input_latencies_ms(report):
     return durations
 
 
+def retain_first_frame_evidence(rec, report):
+    """Preserve viewer-clock phase durations, without copying raw timestamps."""
+    rec["first_frame_ms"] = report.get("first_frame_ms")
+    times = report.get("first_frame_times")
+    if not isinstance(times, dict):
+        return
+    start, decoded = times.get("start_ns"), times.get("decoded_ns")
+    if type(start) is not int or type(decoded) is not int or not 0 < start <= decoded:
+        return
+
+    def in_window(name):
+        value = times.get(name)
+        return value if type(value) is int and start <= value <= decoded else None
+
+    first_rx = in_window("first_rx_ns")
+    complete = in_window("complete_ns")
+    if first_rx is not None and complete is not None and first_rx > complete:
+        return  # Contradictory phase ordering cannot describe one frame.
+    spans = {}
+    for name, before, after in (
+        ("wait_to_first_receive", start, first_rx),
+        ("first_receive_to_complete", first_rx, complete),
+        ("complete_to_decode", complete, decoded),
+    ):
+        if before is not None and after is not None:
+            spans[name] = (after - before) / 1e6
+    if spans:
+        rec["first_frame_stages_ms"] = spans
+
+
 def retain_input_evidence(rec, report):
     """Preserve delivered durations and the viewer's loss accounting."""
     rec["g2g_ms"] = report.get("g2g_ms")
@@ -513,7 +544,7 @@ def attempt(args, n, drop_s=None):
             netem(args.rtt, args.loss)
         rep = rec.get("report")
         if rep:
-            rec["first_frame_ms"] = rep.get("first_frame_ms")
+            retain_first_frame_evidence(rec, rep)
             retain_input_evidence(rec, rep)
             rec["stalls_ms"] = rep.get("stalls_ms")
             if switch:
