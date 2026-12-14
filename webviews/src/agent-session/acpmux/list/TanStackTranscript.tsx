@@ -56,14 +56,15 @@ import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
 import { deliberateClick } from "../conversation/useAnchoredCollapse";
 import { useBesideStack } from "../conversation/useBesideStack";
-import { attachUserScrollIntent, userScrollIntent } from "../conversation/userScroll";
+import { attachUserScrollIntent, USER_SCROLL_INTENT_MS, userScrollIntent } from "../conversation/userScroll";
 import { useRowRepositories } from "../conversation/useRowRepositories";
-import { editableTarget } from "../conversation/wheelChain";
+import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
 import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
 import { type AcpmuxRow, type PlacedLayout, finalFooterId, isLineRow, restRoom, transcriptRowWidth } from "../model";
 import { acpmuxPerf } from "../perf";
+import { followTrace } from "../followTrace";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
 import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
@@ -956,6 +957,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const totalSize = virtualizer.totalSize;
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
+  // `debug.agent_pane action=chat_state` reads `follow` (followTrace.ts): this list, the chat's
+  // default since #75544, is the one it shows while drawn, as the shipped and anchored lists were.
+  useEffect(() => {
+    const view = () => ({
+      node: scroller.current,
+      totalHeight: virtualApi.getTotalSize(),
+      following: followingRef.current,
+    });
+    followTrace.watch(view);
+    return () => followTrace.unwatch(view);
+  }, [virtualApi]);
 
   // Native scroll anchoring already moved scrollTop when an offscreen row changed. Refresh only
   // that row's stale virtual size so TanStack's positions follow the browser without a second move.
@@ -1241,6 +1253,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const wheelGlideRef = useRef<ReturnType<typeof installWheelGlide> | undefined>(undefined);
   const scrollIntentDirRef = useRef<"up" | "down" | null>(null);
+  /// The reader's last input that scrolls this list down (a wheel down the transcript itself takes, a
+  /// down key), and when, until one that goes up. Only it, or a scrollbar drag, brings following back
+  /// at the end: a scroll with no such input behind it (a layout change, a script, an inner scroller's
+  /// wheel) is not the reader's, as in the shipped list (VirtualTranscript `readerDown`).
+  const readerDownRef = useRef<{ at: number; input: string } | undefined>(undefined);
   const upwardWheelPxRef = useRef(0);
   const activeGlideRef = useRef(false);
   const listGlideFrameRef = useRef(0);
@@ -1846,8 +1863,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Shared helper to return to and pin the live edge (used by send, Jump to latest, End/Cmd-Down, and `canLoadNewer` completion).
   const pinToLatest = useCallback(
-    (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean }) => {
-      const { focused, behavior, isSend = false } = options;
+    /// `path`: what asked, for the follow trace ("jump", "end-key"; a send is "send").
+    (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean; path?: string }) => {
+      const { focused, behavior, isSend = false, path = "jump" } = options;
       const el = scroller.current;
       disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
@@ -1873,6 +1891,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       followingRef.current = true;
       setFollowingState(true);
+      followTrace.armed(isSend ? "send" : path, null, el?.scrollTop ?? null);
       behindRef.current = false;
       setBehind(false);
       onFollowingChange?.(true);
@@ -2145,12 +2164,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !followingRef.current &&
         !canLoadNewer &&
         scrollIntentDirRef.current === "down" &&
+        (draggingThumbRef.current ||
+          userScrollIntent(el).isScrollbarDragging() ||
+          (readerDownRef.current !== undefined &&
+            performance.now() - readerDownRef.current.at <= USER_SCROLL_INTENT_MS)) &&
         delta > 0 &&
         below <= REENGAGE_END_THRESHOLD &&
         !hasSelectionInside(el)
       ) {
         upwardWheelPxRef.current = 0;
         updateFollowing(true, true);
+        followTrace.armed("reader-scroll", readerDownRef.current?.input ?? "pointermove mouse", el.scrollTop);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         updateFollowing(false, true);
@@ -2248,8 +2272,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).
   const jumpToLatest = useCallback(
-    (focused: boolean, behavior?: ScrollBehavior) => {
-      pinToLatest({ focused, behavior });
+    (focused: boolean, behavior?: ScrollBehavior, path?: string) => {
+      pinToLatest({ focused, behavior, path });
     },
     [pinToLatest],
   );
@@ -2326,6 +2350,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteMove(true);
       if (px < 0) {
         scrollIntentDirRef.current = "up";
+        readerDownRef.current = undefined;
         upwardWheelPxRef.current += -px;
         const atTop = el.scrollTop <= originRef.current + 1;
         olderAsk.wheeledUp(-px, atTop);
@@ -2335,6 +2360,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         inputHandlersRef.current.checkOlder(true, true);
       } else {
         scrollIntentDirRef.current = "down";
+        if (wheelScrollsDown(event, el))
+          readerDownRef.current = { at: performance.now(), input: `wheel ${Math.round(event.deltaY)}` };
         upwardWheelPxRef.current = Math.max(0, upwardWheelPxRef.current - px);
         inputHandlersRef.current.maybeReengageAtBottom();
         inputHandlersRef.current.maybeFetchNewer();
@@ -2365,7 +2392,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteInput();
       if (event.metaKey && event.key === "ArrowDown" && !event.shiftKey) {
         event.preventDefault();
-        inputHandlersRef.current.jumpToLatest(false);
+        inputHandlersRef.current.jumpToLatest(false, undefined, "end-key");
       } else if (
         event.key === "PageUp" ||
         event.key === "ArrowUp" ||
@@ -2376,8 +2403,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
         scrollIntentDirRef.current = "up";
+        readerDownRef.current = undefined;
         inputHandlersRef.current.stopFollowing();
       } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End") {
+        readerDownRef.current = { at: performance.now(), input: `keydown ${event.key}` };
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
@@ -2392,7 +2421,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (event.defaultPrevented || !toLatestKey(event) || event.target !== doc.body) return;
       if (editableTarget(event.target)) return;
       event.preventDefault();
-      inputHandlersRef.current.jumpToLatest(false);
+      inputHandlersRef.current.jumpToLatest(false, undefined, "end-key");
     };
     let pressedToggleAt: { x: number; y: number } | undefined;
     let clickedToggle: HTMLElement | undefined;
@@ -2695,7 +2724,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     rows,
     sessionId,
     window: mountedWindow,
-    toLatest: () => jumpToLatest(false),
+    toLatest: (path) => jumpToLatest(false, undefined, path),
   });
 
   // Shared Find in Chat & explicit row reveal (`useListFind`, `useListReveal`).
