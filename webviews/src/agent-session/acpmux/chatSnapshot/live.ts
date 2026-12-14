@@ -221,7 +221,6 @@ export function watchSnapshotLoadHoldChord(doc: Document = document): () => void
   view.addEventListener("keydown", onKey, true);
   return () => view.removeEventListener("keydown", onKey, true);
 }
-
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
