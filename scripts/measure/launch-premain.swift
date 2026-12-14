@@ -426,13 +426,21 @@ case "first":
     var marks: [String: Double] = [:]
     let fifo = marksFIFO(homeRoot) { name, ms in marks[name] = ms; if name == "main_start" { mainAt = ms } }
     let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
     configuration.activates = true
     configuration.addsToRecentItems = false
     configuration.environment = environment(homeRoot, fifo: fifo)
     configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
     let requested = now()
+    func isNewInstance(_ candidate: NSRunningApplication) -> Bool {
+        guard candidate.processIdentifier > 0, let started = processStart(candidate.processIdentifier) else { return false }
+        return started >= requested - 1000
+    }
     NSWorkspace.shared.openApplication(at: app, configuration: configuration) { app, error in
-        DispatchQueue.main.async { if let error { failure = "open: \(error.localizedDescription)" }; if running == nil { running = app } }
+        DispatchQueue.main.async {
+            if let error { failure = "open: \(error.localizedDescription)" }
+            if running == nil, let app, isNewInstance(app) { running = app }
+        }
     }
     var start: Double?, window: Double?, prompt: Double?, promptGone: Double?
     var pressing: Process?
