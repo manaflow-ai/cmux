@@ -39,7 +39,7 @@ fn the_note_replaces_an_earlier_one_and_a_delivered_context_is_not_sent_again() 
     let other = ContextPart { id: "o".into(), source: "rules".into(), ..part("r") };
     let sent = with_part(Some(vec![other.clone(), part("old")]), false, part("new"));
     assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1].text.as_deref().map(|t| t.as_ref()), Some("new"));
+    assert_eq!(sent[1].text.as_deref(), Some("new"));
     let delivered = with_part(Some(vec![other]), true, part("new"));
     assert_eq!(delivered.len(), 1);
 }
