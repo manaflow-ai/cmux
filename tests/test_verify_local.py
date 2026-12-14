@@ -171,6 +171,71 @@ class PreflightTests(unittest.TestCase):
                              ["xcstrings", "localization"])
             self.assertEqual(result["recipe"]["argv"][-2:], ["--jobs", "2"])
 
+    def test_parallel_failure_is_flushed_before_other_checks_finish(self):
+        with repo_fixture() as repo:
+            failure_visible = threading.Event()
+            peer_observed_failure = []
+
+            class DiagnosticStream(io.StringIO):
+                def flush(self):
+                    if "Rerun from this checkout:" in self.getvalue():
+                        failure_visible.set()
+                    super().flush()
+
+            def fake_execute(_repo, item, _timeout):
+                # The first recipe stays active until the second recipe's
+                # failure and rerun command are available to the caller.
+                failed = item[0] == "localization"
+                if not failed:
+                    peer_observed_failure.append(failure_visible.wait(timeout=2))
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "failed" if failed else "passed", "executed": True,
+                         "exit_code": int(failed), "output_sha256": "fixture",
+                         "tests": None, "cancelled": False, "elapsed_seconds": 0.01},
+                        "fixture failure" if failed else "")
+
+            output = DiagnosticStream()
+            with patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(peer_observed_failure, [True],
+                             "a completed failure must be flushed while its peer is still running")
+            self.assertLess(output.getvalue().index("FAILED localization"),
+                            output.getvalue().index("PASSED xcstrings"))
+            self.assertEqual([item["id"] for item in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    def test_parallel_interrupt_after_a_report_does_not_repeat_it(self):
+        with repo_fixture() as repo:
+            original = verify.as_completed
+
+            def interrupt_after_one(futures):
+                yield next(original(futures))
+                raise KeyboardInterrupt
+
+            def fake_execute(_repo, item, _timeout):
+                if item[0] == "xcstrings":
+                    verify._CANCEL_REQUESTED.wait(timeout=5)
+                    status = "interrupted"
+                else:
+                    status = "failed"
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": status, "executed": True, "exit_code": 1,
+                         "output_sha256": "fixture", "tests": None,
+                         "cancelled": status == "interrupted", "elapsed_seconds": 0.01},
+                        "fixture failure" if status == "failed" else "")
+
+            output = io.StringIO()
+            with patch.object(verify, "as_completed", interrupt_after_one), \
+                    patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(output.getvalue().count("FAILED localization"), 1)
+            self.assertEqual(output.getvalue().count("INTERRUPTED xcstrings"), 1)
+            self.assertEqual([item["status"] for item in result["evidence"]["executions"]],
+                             ["interrupted", "failed"])
+            self.assertEqual(result["outcome"]["status"], "interrupted")
+            self.assertFalse(verify._CANCEL_REQUESTED.is_set())
+
     def test_parallel_interrupt_settles_all_child_checks(self):
         with repo_fixture() as repo:
             for name, marker in (("lint-xcstrings.py", "xcstrings.ready"),
@@ -395,6 +460,60 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertEqual(evidence["merge_base_sha"], common)
             self.assertNotEqual(evidence["base_sha"], self.git(repo, "rev-parse", "HEAD"))
             self.assertEqual(verify.changed_swift_files(repo, "HEAD")[0], ["Dirty.swift"])
+
+    def test_combined_preview_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "Sources").mkdir()
+            for name in ("Edited.swift", "Deleted.swift", "Old.swift", "TypeChanged.swift"):
+                (repo / "Sources" / name).write_text("let value = 1\n")
+            self.commit(repo)
+            (repo / "Sources/Edited.swift").write_text("let value = 2\n")
+            (repo / "Sources/Deleted.swift").unlink()
+            self.git(repo, "mv", "Sources/Old.swift", "Sources/Renamed.swift")
+            (repo / "Sources/TypeChanged.swift").unlink()
+            (repo / "Sources/TypeChanged.swift").symlink_to("Edited.swift")
+            new = "Sources/New with spaces\nand newline.swift"
+            (repo / new).write_text("let value = 3\n")
+
+            # The static scope retains deleted/type-changed inputs; Swift
+            # syntax selection retains only the original ACMR path semantics.
+            static_names, _ = verify.changed_files(repo, "HEAD", include_deleted=True)
+            swift_names, _ = verify.changed_swift_files(repo, "HEAD")
+            self.assertIn("Sources/Deleted.swift", static_names)
+            self.assertIn("Sources/TypeChanged.swift", static_names)
+            self.assertEqual(swift_names, ["Sources/Edited.swift", new, "Sources/Renamed.swift"])
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["verify-local.py", "--repo", str(repo),
+                                            "--affected", "HEAD", "--swift-changed", "HEAD", "--list"]), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls, \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            preview = output.getvalue()
+            for name in static_names:
+                self.assertIn(repr(name), preview.split("swift-syntax:")[0])
+            swift_preview = preview.split("swift-syntax:")[1]
+            for name in swift_names:
+                self.assertIn(repr(name), swift_preview)
+            self.assertNotIn("Deleted.swift", swift_preview)
+            self.assertNotIn("TypeChanged.swift", swift_preview)
+
+    def test_combined_run_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-feature-flags.py").write_text("print('policy ok')")
+            self.commit(repo)
+            (repo / "README.md").write_text("docs")
+            with patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls:
+                result = verify.run(repo, [], 5, stream=io.StringIO(),
+                                    affected="HEAD", swift_changed="HEAD")
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            self.assertEqual(result["outcome"]["status"], "passed")
+            self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
+            self.assertEqual(result["evidence"]["swift_selection"]["paths"], [])
 
     def test_missing_base_fails_closed(self):
         with repo_fixture() as repo:

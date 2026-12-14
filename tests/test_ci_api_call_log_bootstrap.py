@@ -149,7 +149,9 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
+            # env.sh, gh, sitecustomize.py, isolated.py and the JS action hook fetch_hook.cjs (NODE_OPTIONS loads it).
+            self.assertEqual([u.rsplit("/", 1)[1] for u in self.fetches()],
+                             ["env.sh", "gh", "sitecustomize.py", "isolated.py", "fetch_hook.cjs"], self.fetches())
             self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
                                 for url in self.fetches()), self.fetches())
         self.each_value(check)

@@ -85,6 +85,17 @@ actor MobileCoreRPCSession {
     private let diagnosticTransport: DiagnosticTransportKind?
     private let transportConnectObserver: TransportConnectObserver?
     private let tearDownRegistrationHook: TearDownRegistrationHook?
+    /// True once the owning client is retired. A retired client never asks the
+    /// shared registry for its route: even a refused admission holds the
+    /// route's active lease for two actor hops, which a replacement dial on the
+    /// same route sees as `connectAttemptGated`.
+    private let isTransportAdmissionClosed: (@Sendable () -> Bool)?
+    /// Registry admissions between `beginConnect` and either an installed
+    /// `connectionTask` or `finishConnect`. Teardown waits for them so the
+    /// lease it hands off, or the admission's own release, is settled before
+    /// teardown returns to a replacement dial.
+    private var registryAdmissionsInFlight = 0
+    private var registryAdmissionDrainWaiters: [CheckedContinuation<Void, Never>] = []
     /// Current shell ownership role. Connected transports that support role
     /// rebinding receive updates without replacing their admitted session.
     private var transportSessionPurpose: CmxTransportSessionPurpose?
@@ -196,8 +207,10 @@ actor MobileCoreRPCSession {
         diagnosticTransport: DiagnosticTransportKind? = nil,
         transportConnectObserver: TransportConnectObserver? = nil,
         initialTransportSessionPurpose: CmxTransportSessionPurpose? = nil,
-        tearDownRegistrationHook: TearDownRegistrationHook? = nil
+        tearDownRegistrationHook: TearDownRegistrationHook? = nil,
+        isTransportAdmissionClosed: (@Sendable () -> Bool)? = nil
     ) {
+        self.isTransportAdmissionClosed = isTransportAdmissionClosed
         self.connectAttemptKey = connectAttemptKey
         self.connectAttemptRegistry = connectAttemptRegistry
         self.abandonedConnectCleanupTimeoutNanoseconds = abandonedConnectCleanupTimeoutNanoseconds
@@ -454,6 +467,10 @@ actor MobileCoreRPCSession {
                 waiter.resume()
             }
         }
+        // An admission suspended in the registry hop is invisible to the
+        // snapshot below. Let it install its connection task (cancelled here)
+        // or release its lease first; the admission does no network work.
+        await waitForRegistryAdmissions()
         let pendingSnapshot = pending
         pending.removeAll()
         let pipelinedSnapshot = pipelinedPending
@@ -585,6 +602,11 @@ actor MobileCoreRPCSession {
             cancellationClose = existing.cancellationClose
             connectionTask?.waiters.insert(waiterID)
         } else {
+            if isTransportAdmissionClosed?() == true {
+                throw MobileShellConnectionError.connectionClosed
+            }
+            registryAdmissionsInFlight += 1
+            defer { finishRegistryAdmission() }
             switch await connectAttemptRegistry.beginConnect(
                 key: connectAttemptKey
             ) {
@@ -1738,5 +1760,22 @@ actor MobileCoreRPCSession {
 
     private func transportCloseDidFinish(taskID: UUID) {
         transportCloseTasks[taskID] = nil
+    }
+
+    private func finishRegistryAdmission() {
+        registryAdmissionsInFlight -= 1
+        guard registryAdmissionsInFlight == 0 else { return }
+        let waiters = registryAdmissionDrainWaiters
+        registryAdmissionDrainWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func waitForRegistryAdmissions() async {
+        guard registryAdmissionsInFlight > 0 else { return }
+        await withCheckedContinuation { continuation in
+            registryAdmissionDrainWaiters.append(continuation)
+        }
     }
 }

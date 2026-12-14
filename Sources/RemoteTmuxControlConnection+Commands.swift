@@ -545,7 +545,12 @@ extension RemoteTmuxControlConnection {
     nonisolated static func pastePaneCommands(paneId: Int, text: String)
         -> (setBuffer: String, pasteBuffer: String)?
     {
-        guard !text.isEmpty else { return nil }
+        // Inspect unicodeScalars rather than Character: Swift merges CRLF ("\r\n")
+        // into a single Character grapheme cluster that equals neither "\r" nor "\n".
+        guard !text.isEmpty,
+              !text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
+            return nil
+        }
         let buffer = "cmux-paste-\(paneId)"
         return (
             setBuffer: "set-buffer -b \(buffer) -- \(RemoteTmuxHost.shellSingleQuoted(text))",

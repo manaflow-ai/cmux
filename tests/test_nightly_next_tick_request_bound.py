@@ -42,6 +42,14 @@ case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   slow) sleep 1.2; echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
   request) echo "requested nightly-next promotion of ${sha:0:12}" ;;
   stale-ffi) echo "not promoting ${sha:0:12}: its app FFI pin lags its FFI sources" ;;
+  building-tree|fallback-tree)
+    mode="$(cat "$BEHAVIOR/$sha")"
+    if [[ "$mode" == building-tree && "${NIGHTLY_NEXT_PROMOTE_BUILDING_TREE:-1}" == 1 ]] ||
+       [[ "$mode" == fallback-tree && "${NIGHTLY_NEXT_TREE_FALLBACK:-1}" == 1 ]]; then
+      echo "requested nightly-next promotion of ${sha:0:12}"
+    else
+      echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet"
+    fi ;;
   golden-covered)
     echo "golden tree: ${PROMOTED_SHA:0:12} is already on nightly-next; not asking"
     echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
@@ -98,6 +106,9 @@ class RequestWalkBoundTests(unittest.TestCase):
             subprocess.run([*git, "commit", "-q", "-m", f"c{i}"], check=True)
             self.shas.append(subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip())
         self.shas.reverse()  # newest first, as the walk goes
+        scan = self.repo / ".tick-tooling/scripts/ci/nightly_next_precheck_scan.py"
+        scan.parent.mkdir(parents=True)
+        scan.write_text("# An empty precheck plan visits every candidate.\n")
         self.script = self.tmp / "step.sh"
         self.script.write_text(request_step()["run"])
 
@@ -106,15 +117,15 @@ class RequestWalkBoundTests(unittest.TestCase):
             (self.behavior / sha).write_text(kind)
 
     def run_step(self, **env: str) -> tuple[subprocess.CompletedProcess, float]:
-        full = {k: str(v) for k, v in request_step().get("env", {}).items()}
-        full.update(os.environ)
+        full = os.environ.copy()
+        full.update({k: str(v) for k, v in request_step().get("env", {}).items()})
         full.update(
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             RUNNER_TEMP=str(self.runner_temp),
+            GITHUB_OUTPUT=str(self.tmp / "github-output"),
             GITHUB_REPOSITORY="example/repo",
             BEHAVIOR=str(self.behavior),
             STATUSES=str(self.statuses),
-            GITHUB_OUTPUT=str(self.tmp / "github-output"),
             GIT_TERMINAL_PROMPT="0",
         )
         full.update(env)
@@ -129,6 +140,15 @@ class RequestWalkBoundTests(unittest.TestCase):
         self.assertIn(f"not promoting {self.shas[0][:12]}: its request did not answer within 1s", result.stdout)
         self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
         self.assertLess(took, 25)
+
+    def test_missing_tree_does_not_start_a_nightly(self) -> None:
+        for kind in ("building-tree", "fallback-tree"):
+            with self.subTest(kind=kind):
+                self.behave(kind, "request")
+                result, _ = self.run_step()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
+                self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
 
     def test_the_walk_stops_at_its_budget_and_still_tallies_the_refusals(self) -> None:
         self.behave("slow", "slow", "slow", "slow")
@@ -159,16 +179,14 @@ class RequestWalkBoundTests(unittest.TestCase):
         for kind in ("golden-covered", "other-covered"):
             with self.subTest(kind=kind):
                 self.behave(kind, "request")
-                result, _ = self.run_step(
-                    PROMOTED_SHA=self.shas[-1], GITHUB_OUTPUT=str(self.tmp / "github-output")
-                )
+                result, _ = self.run_step(PROMOTED_SHA=self.shas[-1])
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
 
     def test_a_stale_ffi_pin_does_not_refuse_the_next_commit_with_the_same_tree_key(self) -> None:
         self.promote_oldest()
         self.behave("stale-ffi", "request")
-        result, _ = self.run_step(GITHUB_OUTPUT=str(self.tmp / "github-output"))
+        result, _ = self.run_step()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"not promoting {self.shas[0][:12]}: its app FFI pin lags", result.stdout)
         self.assertIn(f"exact admission {self.shas[1]}", result.stdout)

@@ -55,6 +55,13 @@ export function navItemsForLocale(
   });
 }
 
+/** The first path segment of every classic docs page in the sidebar (`/docs/<slug>`). */
+export function classicDocSlugs(): Set<string> {
+  return new Set(
+    flatNavItems(navItems).flatMap((item) => item.href.match(/^\/docs\/([^/]+)/u)?.[1] ?? []),
+  );
+}
+
 export function navItemContentLocale(item: NavLink, locale: string): Locale {
   const requestedLocale = locale as Locale;
   if (!item.contentLocales || item.contentLocales.includes(requestedLocale)) {

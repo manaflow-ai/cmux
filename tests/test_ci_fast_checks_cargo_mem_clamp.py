@@ -8,9 +8,11 @@ memory holds (16 GiB a job: the acpmux lib alone peaks at 12.9 GiB) and never ra
 from __future__ import annotations
 
 import os
+import signal
 import stat
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -21,7 +23,7 @@ GIB = 1073741824
 
 
 class CargoMemClamp(unittest.TestCase):
-    def run_shim(self, jobs, memory_gib):
+    def run_shim(self, jobs, memory_gib, *, witness=False):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             shim, real = t / "shim", t / "real"
@@ -39,9 +41,36 @@ class CargoMemClamp(unittest.TestCase):
                    "CARGO_CLAMP_PROC_CGROUP": str(t / "proc"), "CARGO_CLAMP_MEMINFO": str(t / "meminfo")}
             if jobs is not None:
                 env["CARGO_BUILD_JOBS"] = str(jobs)
+            if witness:
+                # The Linux step installs the test-exit witness in front of the memory clamp.
+                block = WORKFLOW.read_text().split("# >>> test-exit witness", 1)[1].split("# <<<", 1)[0]
+                script = textwrap.dedent(block).split("WITNESS_SHIM = r'''", 1)[1].split("'''", 1)[0]
+                bindir = t / "bin"
+                bindir.mkdir()
+                cargo = bindir / "cargo"
+                cargo.write_text(script.replace("__NAME__", "cargo").replace("__DIR__", str(bindir)))
+                cargo.chmod(0o755)
+                exits = t / "test-exits"
+                env.update(PATH=f"{bindir}:{env['PATH']}", FAST_CHECKS_TEST_EXITS=str(exits))
+                fake.write_text(fake.read_text() + "exit 17\n")
+                with subprocess.Popen(["cargo", "test", "--lib"], env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, start_new_session=True) as proc:
+                    try:
+                        out, err = proc.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.communicate()
+                        self.fail("cargo test timed out with the witness and memory clamp on PATH")
+                self.assertEqual(proc.returncode, 17, err)
+                self.assertEqual(exits.read_text(), "17\tcargo test --lib\n")
+                return out.strip(), err
             done = subprocess.run(["cargo", "clippy", "-p", "x"], env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             return done.stdout.strip(), done.stderr
+
+    def test_witness_records_failure_after_clamp(self):
+        out, _ = self.run_shim(4, 8, witness=True)
+        self.assertEqual(out, "jobs=1 args=test --lib")
 
     def test_lowers_to_memory(self):
         out, err = self.run_shim(4, 8)

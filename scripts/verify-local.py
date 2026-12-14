@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run CMUX's fast CI static checks locally, before a native build or push."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
@@ -101,8 +101,8 @@ def automatic_scope(repo, environ):
             "reason": "No usable local remote-default reference: full static recipe; parse local Swift edits"}
 
 
-def affected_checks(repo, base):
-    paths, evidence = changed_files(repo, base, include_deleted=True)
+def affected_checks(repo, base, discovery=None):
+    paths, evidence = changed_files(repo, base, include_deleted=True, discovery=discovery)
     reasons = {item[0]: [] for item in CHECKS}
     # This lint checks review dates against today's date, not just file contents.
     reasons["feature-flags"].append("time_sensitive")
@@ -274,40 +274,62 @@ def observe_swift_inputs(repo, paths):
     return inputs
 
 
-def changed_files(repo, base, include_deleted=False):
-    """Select the current working-tree contents, including nonignored new files."""
+def changed_path_sets(repo, base, error_kind="inputs"):
+    """Discover static and Swift paths from one status-aware Git scan."""
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
                               check=True, timeout=15).stdout
     try:
         base_sha = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
         merge_base = git("merge-base", base_sha, "HEAD").decode().strip()
-        changed = git("diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB" if include_deleted else "--diff-filter=ACMR", "--no-renames",
+        changed = git("diff", "--name-status", "-z", "--diff-filter=ACDMRTUXB", "--no-renames",
                       merge_base, "--")
         # Managed native caches may predate the checkout's ignore rules. Do not
         # select generated test runners there as contributor source edits.
         untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--",
                         ".", ":(top,exclude).glaeda/apple-build/**")
     except (OSError, subprocess.SubprocessError) as error:
-        kind = "inputs" if include_deleted else "Swift files"
-        raise ValueError(f"Cannot select changed {kind} against {base!r}; "
+        raise ValueError(f"Cannot select changed {error_kind} against {base!r}; "
                          "check the Git checkout and local base ref") from error
     # Interpreted custom-sidebar templates use `.swift` as their runtime file
     # extension, but are SwiftUI-style source snippets rather than Swift files
     # for the compiler. Keep them out of the native syntax preflight.
-    names = sorted({
-        os.fsdecode(p) for p in (changed + untracked).split(b"\0")
-        if p and (include_deleted or p.endswith(b".swift"))
-        and b"/Resources/CustomSidebarTemplates/" not in p
-        and b"Examples/CustomSidebars/" not in p
-    })
-    return names, {"base_ref": base, "base_sha": base_sha, "merge_base_sha": merge_base,
-                   "excluded_untracked_prefixes": [".glaeda/apple-build/"],
-                   "contents": "current working tree, including staged/unstaged and nonignored untracked files"}
+    def eligible(p):
+        return (p and b"/Resources/CustomSidebarTemplates/" not in p
+                and b"Examples/CustomSidebars/" not in p)
+
+    # --no-renames guarantees one path per status. Keep deleted and
+    # type-changed inputs in the static scope but out of the Swift parser.
+    fields = changed.split(b"\0")[:-1]
+    tracked = list(zip(fields[::2], fields[1::2]))
+    new = {p for p in untracked.split(b"\0") if eligible(p)}
+    static = new | {p for _, p in tracked if eligible(p)}
+    swift = new | {p for status, p in tracked if status[:1] in (b"A", b"C", b"M", b"R") and eligible(p)}
+    evidence = {"base_ref": base, "base_sha": base_sha, "merge_base_sha": merge_base,
+                "excluded_untracked_prefixes": [".glaeda/apple-build/"],
+                "contents": "current working tree, including staged/unstaged and nonignored untracked files"}
+    return sorted(map(os.fsdecode, static)), sorted(os.fsdecode(p) for p in swift if p.endswith(b".swift")), evidence
 
 
-def changed_swift_files(repo, base):
-    return changed_files(repo, base)
+def shared_changed_paths(repo, affected, swift_changed):
+    # Reuse only within this invocation and only for the same requested ref.
+    if affected is not None and affected == swift_changed:
+        return changed_path_sets(repo, affected)
+    return None
+
+
+def changed_files(repo, base, include_deleted=False, discovery=None):
+    """Select the current working-tree contents, including nonignored new files."""
+    if discovery is None:
+        discovery = changed_path_sets(repo, base, "inputs" if include_deleted else "Swift files")
+    static, swift, evidence = discovery
+    # The static selector adds its own reasons to evidence; keep the Swift
+    # selection's metadata independent even when the Git scan is shared.
+    return (static if include_deleted else swift), dict(evidence)
+
+
+def changed_swift_files(repo, base, discovery=None):
+    return changed_files(repo, base, discovery=discovery)
 
 
 def stdin_swift_files(data):
@@ -321,15 +343,16 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     if not isinstance(jobs, int) or jobs < 1:
         raise ValueError("jobs must be a positive integer")
     before = receipt.observe(repo)
+    discovery = shared_changed_paths(repo, affected, swift_changed)
     affected_selection = None
     if affected is not None:
-        selected, affected_selection = affected_checks(repo, affected)
+        selected, affected_selection = affected_checks(repo, affected, discovery=discovery)
         affected_before = affected_inputs(repo, affected_selection["paths"])
         explain_affected(affected_selection, stream)
     names = list(swift_files or [])
     selection = {"explicit": bool(names)}
     if swift_changed is not None:
-        changed, selection["changed"] = changed_swift_files(repo, swift_changed)
+        changed, selection["changed"] = changed_swift_files(repo, swift_changed, discovery=discovery)
         names += changed
     if swift_stdin0 is not None:
         names += stdin_swift_files(swift_stdin0)
@@ -417,6 +440,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
             if item[0] == "swift-syntax":
                 rerun += ["--swift"] + [str(p.relative_to(repo.resolve())) for p in paths]
             print(f"Rerun from this checkout: {shlex.join(rerun)}", file=stream)
+        stream.flush()
 
     # CI can overlap independent static recipes on one runner. Keep the local
     # default serial so callers retain the historical output and Ctrl-C
@@ -442,11 +466,23 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 print(f"RUN {item[0]}: {item[2]}", file=stream, flush=True)
             pool = None
             submitted = []
+            reported = set()
+            completed = {}
             try:
                 pool = ThreadPoolExecutor(max_workers=min(jobs, len(items)))
                 for item in items:
                     submitted.append((item, pool.submit(run_item, item)))
-                results = [future.result() for _, future in submitted]
+                # Deliver completed verdicts immediately, even while an earlier
+                # recipe is still running. Keep receipt order independent of
+                # completion order so machine consumers see a stable recipe.
+                by_future = {future: item for item, future in submitted}
+                for future in as_completed(by_future):
+                    item = by_future[future]
+                    execution, output = future.result()
+                    completed[item[0]] = (execution, output)
+                    report(item, execution, output)
+                    reported.add(item[0])
+                results = [completed[item[0]] for item in items]
             except KeyboardInterrupt:
                 _CANCEL_REQUESTED.set()
                 stop_active_processes()
@@ -482,7 +518,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 _CANCEL_REQUESTED.clear()
             for item, (execution, output) in zip(items, results):
                 executions.append(execution)
-                report(item, execution, output)
+                if item[0] not in reported:
+                    report(item, execution, output)
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
     if affected_selection is not None:
@@ -599,9 +636,11 @@ Details and examples: docs/verification-receipts.md""")
         parser.error("--affected and --only are alternatives; use --list to inspect affected checks")
     if args.list:
         chosen = args.only
+        discovery = None
         if args.affected is not None:
             try:
-                chosen, evidence = affected_checks(args.repo.resolve(), args.affected)
+                discovery = shared_changed_paths(args.repo.resolve(), args.affected, args.swift_changed)
+                chosen, evidence = affected_checks(args.repo.resolve(), args.affected, discovery=discovery)
             except ValueError as error:
                 parser.error(str(error))
             explain_affected(evidence, sys.stdout)
@@ -613,7 +652,7 @@ Details and examples: docs/verification-receipts.md""")
             try:
                 swift_names = list(args.swift)
                 if args.swift_changed is not None:
-                    swift_names += changed_swift_files(args.repo.resolve(), args.swift_changed)[0]
+                    swift_names += changed_swift_files(args.repo.resolve(), args.swift_changed, discovery=discovery)[0]
                 if args.swift_stdin0:
                     swift_names += stdin_swift_files(sys.stdin.buffer.read())
                 swift_names = [str(p.relative_to(args.repo.resolve()))
