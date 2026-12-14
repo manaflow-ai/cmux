@@ -142,6 +142,39 @@ class Judge(unittest.TestCase):
         self.assertEqual(pd.tab_drop_ownership("join", before, before, "a", "b"), "unverified")
         self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "a"), "unverified")
 
+    def test_return_join_uses_the_verified_split_pane_not_an_unrelated_new_pane(self):
+        class FakeDriver:
+            def __init__(self, created):
+                self.created = created
+                self.calls = []
+                self.before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 1000)}
+                self.after = {**self.before, "unrelated": (0, 500, 400, 500), "c": (800, 500, 800, 500)}
+
+            def left(self):
+                return 100
+
+            def panes(self):
+                return self.after if self.calls else self.before
+
+            def strips(self):
+                return None
+
+            def strip_of(self, rect, strips):
+                return {"tabs": [{"frame": [rect[0], rect[1], 100, 30]}] * (2 if rect == self.before["a"] else 1)}
+
+            def measure(self, start, end, modifiers, meta, name):
+                self.calls.append(meta)
+                return {"ownership": "matched", "created_pane": self.created, "landed": True}
+
+        driver = FakeDriver("c")
+        pd.Driver.tab_drops(driver, 2, {"a": "chromium"})
+        self.assertEqual(len(driver.calls), 2)
+        self.assertEqual(driver.calls[1]["source_pane"], "c")
+        self.assertEqual(driver.calls[1]["target_pane"], "a")
+        missing = FakeDriver("missing")
+        pd.Driver.tab_drops(missing, 2, {"a": "chromium"})
+        self.assertEqual(len(missing.calls), 1)
+
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]
         frames = [(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 8 + [(moved, [], [])] * 10
