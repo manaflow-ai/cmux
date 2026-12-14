@@ -56,6 +56,10 @@ path = "tests/test_agent_instructions.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_pane_live_state.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "linux-guard"
 
@@ -544,6 +548,10 @@ reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it
 path = "tests/test_group_reaper.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_group_reaper.py"
+
+[[test]]
+path = "tests/test_guard_base_lays_tests_over_tests.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_guard_delta.py"
@@ -1357,8 +1365,7 @@ reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (ap
 
 [[test]]
 path = "tests/test_secret_jobs_owned_only_overflow.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 2026-12-12 (22 secret-holding jobs read a vendor label: backend.yml vitess-development, ...); wire it into ci-guards.yml Validate the workflow guards no step ran (2026-12-12) once it passes. Run it: python3 tests/test_secret_jobs_owned_only_overflow.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_seed_decide.py"
@@ -1434,6 +1441,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Synthetic films for scripts/cmux-next/sidebar_row_oracle.py, the independent judge of sidebar row insert and remove (cmux-ad m23); run python3 -I tests/test_sidebar_row_oracle.py yourself after changing the oracle (under 2 s, no app, no build)."
 
 [[test]]
+path = "tests/test_signed_app_canary_new_page.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_signer_admission_twin.py"
 lane = "linux-guard"
 
@@ -1475,6 +1486,11 @@ reason = "Run by the lane that changes screen-share-vs-pair.sh: python3 tests/te
 path = "tests/test_ssvp_launch_refused_half.py"
 lane = "manual"
 reason = "Run by the lane that changes screen-share-vs-pair-launch.sh: python3 tests/test_ssvp_launch_refused_half.py; needs only bash, git, openssl and python3 (a second)."
+
+[[test]]
+path = "tests/test_ssvp_side_hub.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ssvp_side_hub.py"
 
 [[test]]
 path = "tests/test_stage_table_signin.py"

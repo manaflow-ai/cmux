@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -904,12 +903,13 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
 /// hardcodes. The reply below is agy 1.5.16's own `session/new` (trimmed to the model fields):
 /// two Gemini releases (its High/XHigh/Medium/Low variants are the `thought_level` option, the
 /// effort picker) plus the Claude and GPT-OSS models agy runs itself. Every one answered a prompt
-/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws the Gemini mark.
+/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws Antigravity's own mark
+/// (#81247); its Gemini models keep the Gemini mark.
 #[tokio::test]
-async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
+async fn antigravity_lists_agys_own_models_under_its_own_mark() {
     let profile: toml::Value =
         toml::from_str(include_str!("../../harnesses/antigravity.toml")).unwrap();
-    assert_eq!(profile["icon"].as_str(), Some("gemini"));
+    assert_eq!(profile["icon"].as_str(), Some("antigravity"));
     assert!(profile.get("models").is_none(), "Antigravity's models come from agy, not the profile");
 
     let reported = json!({
@@ -1147,4 +1147,17 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     let original = options.clone();
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
+}
+
+#[tokio::test]
+async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
+    let hub = hub(&["grok", "agent", "stdio"]);
+    let options = json!([effort_option("reasoning", &["low", "high"])]);
+    let mut available = listed(&["grok-build-0.1", "grok-4.7"]);
+    available["currentModelId"] = json!("grok-4.7");
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("acme", Some(&options), Some(&available), now));
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(efforts["grok-4.7"], ["low", "high"]);
+    assert!(!efforts.contains_key("grok-build-0.1"));
 }

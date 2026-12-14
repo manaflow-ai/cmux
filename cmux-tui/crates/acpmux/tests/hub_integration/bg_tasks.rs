@@ -12,6 +12,25 @@ async fn start(r: &mut Rig, id: &str, command: &str) -> Value {
     r.c.request(method::MUX_BG_START, params).await.unwrap()
 }
 
+/// A gate a task blocks on without polling (`read _ < GATE`). The daemon refuses a task that
+/// polls with sleep (`bg_wait_command.rs`, #80327). The returned handle opens the gate for
+/// reading and writing, so a task's open goes through at once. `open_gate` lets `n` reads through;
+/// keep the handle until the tasks have read: the lines live only while the gate has an open end,
+/// and a task that opens it after the test dropped its handle waits for a writer forever.
+#[cfg(unix)]
+fn gate(path: &std::path::Path) -> std::fs::File {
+    let made = std::process::Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success(), "mkfifo {}", path.display());
+    std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
+}
+
+/// Lets `n` tasks blocked on (or about to block on) `read _ < GATE` go: one line each.
+#[cfg(unix)]
+fn open_gate(gate: &mut std::fs::File, n: usize) {
+    use std::io::Write;
+    gate.write_all("\n".repeat(n).as_bytes()).unwrap();
+}
+
 async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
     let params = json!({"sessionId": id, "id": task, "fromByte": from});
     r.c.request(method::MUX_BG_OUTPUT, params).await.unwrap()
@@ -323,8 +342,8 @@ async fn late_output_is_kept_a_stubborn_task_is_killed_and_a_purge_clears_the_fo
     r.until("the task never ended", || state(&r, &id, &late) == "exited").await;
     let read = output(&mut r, &id, &late, Some(0)).await;
     assert_eq!(read["text"], "early\nlate\n", "{read}");
-    let stubborn =
-        start(&mut r, &id, "trap '' TERM; echo ready; while :; do sleep 0.1; done").await;
+    // The ignored SIGTERM carries across the exec.
+    let stubborn = start(&mut r, &id, "trap '' TERM; echo ready; exec sleep 600").await;
     let (task, pid) =
         (stubborn["id"].as_str().unwrap().to_owned(), stubborn["pid"].as_u64().unwrap());
     // Its trap is set before the stop, so only the SIGKILL can end it.
@@ -350,8 +369,9 @@ async fn a_stop_kills_a_child_that_ignores_sigterm_and_holds_no_pipe() {
     let id = new_session(&mut r.c, "quiet").await;
     // The subshell's own pid, also in macOS's /bin/bash 3.2, which has no $BASHPID: the
     // substitution's process becomes `sh`, whose parent is the subshell.
+    // The exec keeps the subshell's pid and its ignored SIGTERM.
     let quiet = "(trap '' TERM; echo child-$(exec sh -c 'echo $PPID'); exec >/dev/null 2>&1; \
-        while :; do sleep 0.1; done) & wait";
+        exec sleep 600) & wait";
     let task = start(&mut r, &id, quiet).await["id"].as_str().unwrap().to_owned();
     r.until("the child never said its pid", || text(&r, &id, &task).ends_with('\n')).await;
     let said = text(&r, &id, &task);
@@ -485,7 +505,7 @@ async fn a_purge_does_not_wait_for_a_stubborn_task_and_clears_its_files_after() 
     let mut r = rig(PermissionPolicy::ApproveAll).await;
     r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "stubborn-purge").await;
-    let task = start(&mut r, &id, "trap '' TERM; echo ready; while :; do sleep 0.1; done").await;
+    let task = start(&mut r, &id, "trap '' TERM; echo ready; exec sleep 600").await;
     let (task_id, pid) = (task["id"].as_str().unwrap().to_owned(), task["pid"].as_u64().unwrap());
     r.until("the task never set its trap", || text(&r, &id, &task_id) == "ready\n").await;
     let at = std::time::Instant::now();
@@ -597,14 +617,15 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     // task's state when it is built, and a bare `seq 1 30` had often ended by then on a loaded
     // runner, so the answer said "failed".
     let go = acpmux::config::home().join("loud-may-end");
-    let command = format!("seq 1 30; until [ -e '{}' ]; do sleep 0.01; done; exit 3", go.display());
+    let mut go_writer = gate(&go);
+    let command = format!("seq 1 30; read _ < '{}'; exit 3", go.display());
     let loud = json!({"sessionId": id, "command": command,
         "description": "count to thirty", "notify": true});
     let task = r.c.request(method::MUX_BG_START, loud).await.unwrap();
     assert_eq!((task["status"].as_str(), task["notify"].as_bool()), (Some("running"), Some(true)));
     assert_eq!(task["summary"], "Background command running: count to thirty", "{task}");
     let loud = task["id"].as_str().unwrap().to_owned();
-    std::fs::write(&go, "").unwrap();
+    open_gate(&mut go_writer, 1);
     r.until("the quiet task never ended", || state(&r, &id, &quiet) == "exited").await;
     r.until("the task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     let dir = acpmux::config::home().join("bg").join(&id);
@@ -627,8 +648,9 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
 
 /// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
 /// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
-/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
-/// command that keeps its exit says nothing.
+/// runs, and its start says the exit may not be its own (`bg_exit_masking.rs`). Its end does
+/// not: the command wrote that status down itself (`check_end`, #77816), and its output shows it.
+/// A command that keeps its exit says nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
@@ -646,10 +668,8 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
     r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
     let end = &ends(&r.hub, &id)[0];
-    assert!(
-        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
-        "{end}"
-    );
+    assert!(end.contains("Background command finished: wrapped run (exit 0)"), "{end}");
+    assert!(!end.contains("may not be its own"), "{end}");
     assert!(end.contains("run exit 1"), "{end}");
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let tasks = list["tasks"].as_array().unwrap();
@@ -671,7 +691,13 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
 #[tokio::test]
 async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
-    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    // A runner of this test alone: the binary under its own path keys a supervisor of its own
+    // (`bg_supervisor::socket_for`). The rigs of this process share one home, so under the shared
+    // path the runner killed below would be the supervisor of every other test's tasks, which
+    // would all end lost at once.
+    let runner = r.dir.join("acpmux-runner-of-dead-tasks");
+    std::os::unix::fs::symlink(crate::daemon_env::bg_runner(), &runner).unwrap();
+    r.hub.set_bg_runner(runner, acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "dead-tasks").await;
     let dir = acpmux::config::home().join("bg").join(&id);
     let start = |description: &str| {
@@ -694,7 +720,8 @@ async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let expected = format!("Background command killed: killed task (signal {})", libc::SIGKILL);
     assert!(end.contains(&expected), "{end}");
 
-    // The lost task's runner is its parent; kill it, then its orphaned sleep.
+    // The lost task's runner (this test's own supervisor) is its parent; kill it, then its
+    // orphaned sleep.
     let task = pid(&lost);
     let ppid = std::process::Command::new("ps")
         .args(["-o", "ppid=", "-p", &task.to_string()])
@@ -979,7 +1006,8 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "many").await;
     let go = acpmux::config::home().join("many-may-end");
-    let command = format!("until [ -e '{}' ]; do sleep 0.05; done; echo done", go.display());
+    let mut go_writer = gate(&go);
+    let command = format!("read _ < '{}'; echo done", go.display());
     const TASKS: usize = 64;
     let mut ids = Vec::new();
     for i in 0..TASKS {
@@ -992,7 +1020,7 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let running = list["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "running");
     assert_eq!(running.count(), TASKS, "{list}");
-    std::fs::write(&go, "").unwrap();
+    open_gate(&mut go_writer, TASKS);
     r.until("not every task ended", || ids.iter().all(|t| state(&r, &id, t) == "exited")).await;
     // 32 ends at once outrun the chat's reply period, so the receiver's surge rate holds most
     // of them in its inbox (`hub/inbox_surge.rs`) instead of running a turn each: an end has

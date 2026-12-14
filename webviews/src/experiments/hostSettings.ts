@@ -22,6 +22,7 @@ export const SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = {
   findGlass: { experiment: "find-glass", arm: "host" },
   composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "crown" },
   forumCallCard: { experiment: "forum-call-card", arm: "card" },
+  jumpUp: { experiment: "jump-up", arm: "on" },
 };
 
 /**

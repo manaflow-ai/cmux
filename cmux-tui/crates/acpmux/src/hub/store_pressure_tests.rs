@@ -212,7 +212,7 @@ fn the_settings_default_to_a_quarter_of_the_disk_and_15_percent() {
 }
 
 #[tokio::test]
-async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open_ones() {
+async fn a_store_over_its_cap_archives_closed_chats_and_compacts_open_ones_in_place() {
     let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
     let mut cfg = Config::default();
     cfg.store.mode = StoreMode::Local;
@@ -282,11 +282,16 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
         clock.wait(later, true),
         super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
     );
-    // The open chat is left whole; both closed chats still read back their messages.
-    assert_eq!(
-        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),
-        open_bytes_before
-    );
+    // The open chat nothing uses is compacted in place once closed chats did not relieve the
+    // store (#78794): its raw lines go, and it stays open and out of the cold archive.
+    let open_bytes_after =
+        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap());
+    assert!(open_bytes_after < open_bytes_before, "{open_bytes_after} {open_bytes_before}");
+    assert_eq!(report["liveCompacted"]["chats"], json!(1), "{report}");
+    let open = hub.resolve("open").unwrap();
+    assert_eq!(open.meta().status, SessionStatus::Idle);
+    assert!(open.meta().cold.is_none() && !hub.store.is_cold("open"), "an open chat was archived");
+    // Both closed chats still read back their messages.
     for id in ["closed-a", "closed-b"] {
         let session = hub.resolve(id).unwrap();
         assert_eq!(session.meta().status, SessionStatus::Closed);

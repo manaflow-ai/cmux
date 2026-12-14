@@ -25,6 +25,13 @@
 //! a self-update signals it. It ends once it has held no pipe for [`IDLE_EXIT`], so a new
 //! binary takes over at the next idle moment. `ACPMUX_PIPE_HOST=0` keeps pipes in the daemon,
 //! as before; so does a host that does not start.
+//!
+//! Held lane-gh broker calls (`CircuitService::LaneGhBrokerResume`) live in a host of their own,
+//! on [`BROKER_SOCKET_NAME`], whose header names the broker socket (`broker`): the host opens
+//! the call's budgeted relay to that socket (`hub_carrier_broker.rs` `relay`) and holds it, so a
+//! call in flight on a broker host (a carrier owner every Mac dials) lives through that host's
+//! acpmux updating to a new build. A host of its own socket, so a host from before broker
+//! headers is never sent one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,6 +40,7 @@ use std::time::Duration;
 
 use cmux_remote::resume_hold::{Parking, RESUME_GRACE};
 use serde::{Deserialize, Serialize};
+use tokio::io::DuplexStream;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 
@@ -42,6 +50,8 @@ pub const PIPE_HOST_ARG: &str = "__pipe-host";
 pub const SWITCH_ENV: &str = "ACPMUX_PIPE_HOST";
 /// The host's socket, in the acpmux home.
 const SOCKET_NAME: &str = "pipe-host.sock";
+/// The socket of the host that holds broker calls (headers with `broker`), in the acpmux home.
+pub const BROKER_SOCKET_NAME: &str = "pipe-host-broker.sock";
 /// How long a host with no pipe and no stream stays before it ends.
 pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 /// The header line's bound, and how long a connection may take to send it.
@@ -60,11 +70,20 @@ pub struct Header {
     pub owner: String,
     /// The loopback address the daemon's gate admitted.
     pub target: std::net::SocketAddr,
+    /// A held broker call: the broker socket the daemon's gate admitted for `owner`; `target`
+    /// is then unused. Only sent to the host on [`BROKER_SOCKET_NAME`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broker: Option<PathBuf>,
 }
 
 /// The host's socket for the acpmux home `home`.
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join(SOCKET_NAME)
+}
+
+/// The broker-call host's socket for the acpmux home `home`.
+pub fn broker_socket_path(home: &Path) -> PathBuf {
+    home.join(BROKER_SOCKET_NAME)
 }
 
 /// Whether the daemon hands held pipes to a pipe host (on unless `ACPMUX_PIPE_HOST=0`).
@@ -180,7 +199,13 @@ pub fn bind(socket: &Path) -> std::io::Result<Option<UnixListener>> {
 /// Serve held-pipe streams on `listener` into `parking` until no pipe and no stream was held
 /// for `idle`.
 pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idle: Duration) {
+    let brokers: Arc<Parking<DuplexStream>> = Parking::new(RESUME_GRACE);
     let streams = Arc::new(AtomicUsize::new(0));
+    // pipe-host.log beside the socket: the host runs with no stderr, so a debug line is never seen.
+    let log: Option<PathBuf> = listener
+        .local_addr()
+        .ok()
+        .and_then(|addr| addr.as_pathname().map(|path| path.with_extension("log")));
     // Each stream's task; dropped with the host when it ends.
     let tasks = cmux_scope::Scope::new("pipe host");
     loop {
@@ -190,12 +215,14 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
                 if !same_user(&conn) {
                     continue;
                 }
-                let parking = parking.clone();
+                let (parking, brokers) = (parking.clone(), brokers.clone());
                 let streams = streams.clone();
+                let log = log.clone();
                 streams.fetch_add(1, Ordering::SeqCst);
                 tasks.spawn_named("pipe host stream", async move {
-                    let ran = carry(conn, &parking).await;
+                    let ran = carry(conn, &parking, &brokers).await;
                     tracing::debug!("pipe host: a stream ended: {ran:?}");
+                    note_ended(log.as_deref(), &ran);
                     streams.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -204,11 +231,38 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(_) => {
-                if streams.load(Ordering::SeqCst) == 0 && parking.is_empty() {
+                if streams.load(Ordering::SeqCst) == 0 && parking.is_empty() && brokers.is_empty() {
                     return;
                 }
             }
         }
+    }
+}
+
+/// The bound on pipe-host.log; past it the log moves to pipe-host.log.1 and starts again.
+const LOG_BYTES: u64 = 1024 * 1024;
+
+/// One line in `log` for a stream that ended any way but a finished pipe (a bad header, a
+/// loopback target that refused, a resume of no such pipe, a break), with no debug flag.
+fn note_ended(log: Option<&Path>, ran: &Result<(), String>) {
+    use std::io::Write as _;
+    let Some(log) = log else {
+        return;
+    };
+    let why = match ran {
+        Ok(()) => return,
+        Err(why) if why == "Finished" => return,
+        Err(why) => why,
+    };
+    if std::fs::metadata(log).is_ok_and(|meta| meta.len() > LOG_BYTES) {
+        let _ = std::fs::rename(log, log.with_extension("log.1"));
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        let _ = writeln!(file, "{at} pipe host: a stream ended before its pipe finished: {why}");
     }
 }
 
@@ -221,7 +275,11 @@ fn same_user(conn: &UnixStream) -> bool {
 }
 
 /// One held-pipe stream: its header, then the pipe it opens or resumes.
-async fn carry<T>(conn: T, parking: &Arc<Parking<TcpStream>>) -> Result<(), String>
+async fn carry<T>(
+    conn: T,
+    parking: &Arc<Parking<TcpStream>>,
+    brokers: &Arc<Parking<DuplexStream>>,
+) -> Result<(), String>
 where
     T: AsyncRead + AsyncWrite + Send + Unpin,
 {
@@ -229,6 +287,17 @@ where
     let header = read_header(&mut conn).await?;
     if header.v != VERSION {
         return Err(format!("header version {} is not {VERSION}", header.v));
+    }
+    if let Some(socket) = header.broker {
+        // A held broker call: the budgeted relay to the broker's socket the daemon's gate
+        // admitted for this owner, opened here so it outlives the daemon.
+        let owner = header.owner.clone();
+        let connect = || {
+            let (socket, owner) = (socket.clone(), owner.clone());
+            async move { Ok::<_, std::io::Error>(crate::hub_carrier::broker::relay(socket, owner)) }
+        };
+        let ran = brokers.serve(conn, &header.owner, connect).await;
+        return Err(format!("{ran:?}"));
     }
     if !header.target.ip().is_loopback() {
         return Err(format!("{} is not a loopback target", header.target));
@@ -278,7 +347,13 @@ where
 
 /// A header for a pipe owned by `owner` to `target`.
 pub fn header(owner: &str, target: std::net::SocketAddr) -> Header {
-    Header { v: VERSION, owner: owner.to_owned(), target }
+    Header { v: VERSION, owner: owner.to_owned(), target, broker: None }
+}
+
+/// A header for a held broker call owned by `owner` to the broker's `socket`.
+pub fn broker_header(owner: &str, socket: &Path) -> Header {
+    let unused = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    Header { v: VERSION, owner: owner.to_owned(), target: unused, broker: Some(socket.to_owned()) }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

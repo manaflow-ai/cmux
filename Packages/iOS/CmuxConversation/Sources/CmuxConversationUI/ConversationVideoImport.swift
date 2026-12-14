@@ -11,6 +11,23 @@ import UniformTypeIdentifiers
 /// owner's 100 MB is made again at 720p; one still over it is refused
 /// (``ConversationVideoPolicy``). Nothing here touches the main actor: the caller shows progress.
 enum ConversationVideoImport {
+    #if DEBUG
+    /// DEBUG, the `cmux-mobile-video-hold-preparing` launch argument: a picked video stays preparing until
+    /// its card is removed, its ring ticking as a long recording's does (20 ticks a second, to 95%), so a
+    /// UI test can type while the card's ring redraws (a reported bug: typing beside a 13 s recording
+    /// still preparing).
+    static func holdPreparingIfAsked(progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard UserDefaults.standard.bool(forKey: "cmux-mobile-video-hold-preparing") else { return }
+        var tick = 0
+        while true {
+            try Task.checkCancellation()
+            progress(Double(tick % 96) / 100)
+            tick += 1
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+    #endif
+
     /// Why a picked video cannot be attached, in the alert's words.
     enum Failure: Error, Equatable, Sendable {
         /// Over 100 MB even at 720p.
@@ -40,6 +57,9 @@ enum ConversationVideoImport {
     /// The Photos video `assetID` (the drawer's or the full picker's), downloaded from iCloud when it
     /// has to be. `progress` (0...1) is called on any thread.
     static func prepare(assetID: String, progress: @escaping @Sendable (Double) -> Void) async throws -> ConversationPendingFile {
+        #if DEBUG
+        try await holdPreparingIfAsked(progress: progress)
+        #endif
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject,
               asset.mediaType == .video else { throw Failure.unreadable }
         let name = originalName(of: asset)

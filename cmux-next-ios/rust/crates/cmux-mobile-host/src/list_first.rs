@@ -58,6 +58,14 @@ fn gates() -> &'static Mutex<HashMap<String, Weak<Gate>>> {
     GATES.get_or_init(Default::default)
 }
 
+/// Whether a `daemon` channel may be the one a phone's Workspaces list is read on, and so takes
+/// the link's gate: a phone's channel on the input stream (where the list's pages were read
+/// before the lanes, and still are on a link without a list lane) or on the list lane. Never a
+/// machine's, and never one on the main, chat or body stream.
+pub fn may_read_list(machine: bool, on_input_stream: bool, lane: cmux_mobile_link::Lane) -> bool {
+    !machine && (on_input_stream || lane == cmux_mobile_link::Lane::List)
+}
+
 /// The gate of the link session `session`: the same one for every channel of the link, gone
 /// with the last of them.
 pub fn gate(session: &str) -> Arc<Gate> {
@@ -248,6 +256,22 @@ pub fn is_page_request(line: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone's list channel takes the gate on the input stream and on the list lane (the lane
+    /// a phone with lane routing reads its list on); no other stream's channel and no machine's
+    /// does.
+    #[test]
+    fn a_phones_channel_on_the_input_stream_or_the_list_lane_may_read_the_list() {
+        use cmux_mobile_link::Lane;
+        assert!(may_read_list(false, true, Lane::Input));
+        assert!(may_read_list(false, false, Lane::List));
+        for lane in [Lane::Bulk, Lane::Chat, Lane::Body] {
+            assert!(!may_read_list(false, false, lane), "{lane:?}");
+        }
+        for (on_input, lane) in [(true, Lane::Input), (false, Lane::List)] {
+            assert!(!may_read_list(true, on_input, lane), "a machine's on {lane:?}");
+        }
+    }
 
     #[test]
     fn a_page_request_is_told_from_the_setup_s_first_list() {

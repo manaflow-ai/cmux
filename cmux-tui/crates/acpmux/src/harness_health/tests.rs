@@ -19,6 +19,11 @@ fn muse_signs_in_with_the_official_cli() {
     assert_eq!(super::builtin_login("muse"), Some("muse login"));
 }
 
+#[test]
+fn deepseek_opens_dsh_web_sign_in() {
+    assert_eq!(super::builtin_login("deepseek"), Some("dsh web"));
+}
+
 /// Cursor found on PATH (no profile) still shows a Sign In: its CLI's own login.
 #[test]
 fn cursor_signs_in_with_its_cli() {
@@ -59,6 +64,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
     let subject =
         |id: &str, family: &str, env: &[(&str, &str)], login: Option<&str>| super::Subject {
             copilot_cli: false,
+            codex_cli: false,
             id: id.into(),
             program: format!("/nonexistent/{family}"),
             family: family.into(),
@@ -124,6 +130,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
     }]);
     let subject = Subject {
         copilot_cli: false,
+        codex_cli: false,
         id: "codex-sr".into(),
         program: "codex".into(),
         family: "codex".into(),
@@ -447,4 +454,219 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
     assert_eq!(route.as_deref(), Some(detail.as_str()));
 
     let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn discovered_harnesses_have_terminal_sign_in_commands() {
+    for (family, command) in [
+        ("grok", "grok login --device-auth"),
+        ("pi", "pi-acp --terminal-login"),
+        ("opencode", "opencode auth login"),
+        ("opencode-v2", "opencode2 auth login"),
+        ("antigravity", "agy acp --login"),
+        ("kiro", "kiro-cli login"),
+        ("openclaw", "openclaw onboard"),
+        ("gemini", "gemini"),
+        ("copilot", "copilot login"),
+    ] {
+        assert_eq!(super::builtin_login(family), Some(command), "{family}");
+    }
+    assert_eq!(super::builtin_login("github-copilot"), None);
+}
+
+#[test]
+fn an_update_needs_a_newer_version_on_the_rescan() {
+    let old = Some("1.2.3");
+    for after in [None, Some(""), Some("0.0.0"), Some("1.2.3"), Some("1.2.2")] {
+        assert!(!super::probe::advanced(old, after));
+    }
+    assert!(super::probe::advanced(old, Some("1.2.4")));
+}
+
+#[test]
+fn opencode_updates_stay_in_the_installed_generation() {
+    for package in ["opencode-ai", "@opencode/cli", "opencode"] {
+        assert!(!super::probe::compatible_update(Some(package), Some("1.19.6"), Some("2.5.1")));
+        assert!(super::probe::compatible_update(Some(package), Some("2.5.0"), Some("2.5.1")));
+    }
+    assert!(super::probe::compatible_update(Some("openclaw"), Some("1.9"), Some("2.0")));
+}
+
+#[cfg(unix)]
+#[test]
+fn cursor_login_uses_only_its_verified_agent_symlink() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    let target = temp.path().join("cursor-agent");
+    std::fs::write(&target, "").unwrap();
+    let profile = serde_json::from_value(json!({"argv": [agent, "acp"]})).unwrap();
+    assert_eq!(Subject::of("cursor", &profile, None).unwrap().login, None);
+    symlink(&target, &agent).unwrap();
+    let login = Subject::of("cursor", &profile, None).unwrap().login.unwrap();
+    assert_eq!(login, format!("'{}' login", agent.display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_checks_the_cli_behind_the_adapter() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let adapter = dir.join("pi-acp");
+    let cli = dir.join("pi");
+    for (file, script) in [(&adapter, "exit 1"), (&cli, "echo 1.10.0")] {
+        std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let profile = serde_json::from_value(json!({"argv": [adapter], "env":{"PATH":dir}})).unwrap();
+    let row = super::local(Subject::of("pi", &profile, None).unwrap(), dir);
+    assert_eq!(row.version.as_deref(), Some("1.10.0"));
+    assert_eq!(row.path.as_deref(), cli.to_str());
+    assert_eq!(row.program, adapter.to_string_lossy());
+}
+
+/// Official Codex standalone installs (`~/.codex/packages/standalone/...`, including when
+/// `~/.codex` symlinks to `~/.codex.noindex`) are detected as `Channel::Native`, query
+/// OpenAI's release channel (`channels/latest`), and plan `codex update`.
+#[cfg(unix)]
+#[test]
+fn native_codex_standalone_detects_symlinked_home_and_parses_release_channel() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!(
+        "amx-codex-native-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let home = root.join("home");
+    let noindex =
+        home.join(".codex.noindex/packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    std::fs::create_dir_all(&noindex).unwrap();
+    let real = noindex.join("codex");
+    std::fs::write(&real, "#!/bin/sh\necho 'codex-cli 0.171.0'\n").unwrap();
+    symlink(".codex.noindex", home.join(".codex")).unwrap();
+    let link = home.join(".local/bin/codex");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    symlink(&real, &link).unwrap();
+
+    let canonical_real = std::fs::canonicalize(&link).unwrap();
+    let install = channel::detect(link.to_str().unwrap(), Some(&canonical_real), &home);
+    assert_eq!(install.channel, Channel::Native);
+    assert_eq!(install.package.as_deref(), Some(channel::CODEX_PACKAGE));
+
+    let plan = channel::update_plan(&install, Some(&link), Some(&canonical_real), &home)
+        .expect("native codex update plan");
+    assert_eq!(plan.argv, vec![link.display().to_string(), "update".into()]);
+    assert!(!plan.elevated);
+
+    let sources = latest::Sources::public();
+    let url = latest::url(&install, &sources).unwrap();
+    assert_eq!(url, format!("{}/channels/latest", sources.codex));
+    let body = json!({"tag_name": "rust-v0.177.3", "assets": []});
+    assert_eq!(latest::parse(Channel::Native, &body).as_deref(), Some("0.177.3"));
+    let null_ver = json!({"version": null, "tag_name": "rust-v0.177.3"});
+    assert_eq!(latest::parse(Channel::Native, &null_ver).as_deref(), Some("0.177.3"));
+    let numeric_ver = json!({"version": 1, "tag_name": "rust-v0.177.3"});
+    assert_eq!(latest::parse(Channel::Native, &numeric_ver).as_deref(), Some("0.177.3"));
+
+    // A symlinked file at ~/.local/bin/agy pointing to an npm package must keep its npm channel,
+    // not be misclassified as a native standalone file.
+    let npm_agy = root.join("prefix/lib/node_modules/some-agy/bin/agy");
+    std::fs::create_dir_all(npm_agy.parent().unwrap()).unwrap();
+    std::fs::write(&npm_agy, "#!/bin/sh\n").unwrap();
+    let agy_link = home.join(".local/bin/agy");
+    symlink(&npm_agy, &agy_link).unwrap();
+    let canonical_agy = std::fs::canonicalize(&agy_link).unwrap();
+    let agy_install = channel::detect(agy_link.to_str().unwrap(), Some(&canonical_agy), &home);
+    assert_eq!(agy_install.channel, Channel::Npm);
+    assert_eq!(agy_install.package.as_deref(), Some("some-agy"));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn subject_marks_direct_codex_cli_and_wrappers_but_not_acp_adapters() {
+    let mk = |id: &str, argv: &[&str]| {
+        let profile: crate::config::HarnessProfile =
+            serde_json::from_value(json!({"family": "codex", "argv": argv})).unwrap();
+        Subject::of(id, &profile, None).unwrap()
+    };
+    assert!(mk("codex", &["/Users/me/.local/bin/codex", "app-server"]).codex_cli);
+    assert!(mk("codex", &["/Users/me/.local/bin/codex-wrapper", "app-server"]).codex_cli);
+    assert!(mk("codex", &["codex"]).codex_cli);
+    assert!(!mk("codex-acp", &["codex-acp"]).codex_cli);
+    assert!(!mk("codex-launcher", &["/usr/bin/env", "codex", "app-server"]).codex_cli);
+}
+
+#[test]
+fn live_models_cache_version_and_version_change_detection() {
+    let dir = std::env::temp_dir().join(format!(
+        "amx-live-cache-ver-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = dir.join("codex-wrapper");
+    std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+    let key = crate::live_models::CacheKey::of(&bin).unwrap();
+    let cache = crate::live_models::Cache::new(dir.join("live-models"));
+    let model = crate::live_models::LiveModel {
+        id: "gpt-6.2-sol".into(),
+        name: "GPT-6.2-Sol".into(),
+        efforts: vec![],
+        default_effort: None,
+        fast: None,
+        service_tiers: vec![],
+        upgrade: None,
+        is_default: true,
+    };
+    cache.store_with_version("codex", &key, &[model], Some("0.171.0")).unwrap();
+    assert_eq!(cache.recorded_version("codex").as_deref(), Some("0.171.0"));
+    assert_eq!(cache.recorded_version("missing"), None);
+
+    let row = |id: &str, version: Option<&str>| HarnessHealth {
+        id: id.into(),
+        program: "codex".into(),
+        path: None,
+        channel: Channel::Standalone,
+        package: None,
+        version: version.map(str::to_owned),
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth: Auth::Unknown,
+        auth_detail: None,
+        login: None,
+        update: None,
+        problem: None,
+        checked_at: 1,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
+    };
+    let before = vec![row("codex", Some("0.171.0")), row("claude", Some("2.1.0"))];
+    let after = vec![row("codex", Some("0.177.3")), row("claude", Some("2.1.0"))];
+    let changed = super::codex_releases::version_changed_harnesses(&before, &after);
+    assert_eq!(changed.into_iter().collect::<Vec<_>>(), vec!["codex"]);
+
+    // Version refresh claiming deduplicates per `(harness, version)` so a failing probe never loops.
+    let service = HealthService::new();
+    service.record_version_changes(&before, &after);
+    assert_eq!(service.claim_version_refreshes([]).into_iter().collect::<Vec<_>>(), vec!["codex"]);
+    assert!(
+        service.claim_version_refreshes([("codex".to_owned(), "0.177.3".to_owned())]).is_empty(),
+        "same (harness, version) must not re-trigger"
+    );
+    assert_eq!(
+        service
+            .claim_version_refreshes([("codex".to_owned(), "0.178.0".to_owned())])
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec!["codex"],
+        "a newer version triggers again"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
 }

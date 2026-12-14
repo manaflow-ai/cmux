@@ -43,12 +43,89 @@ export type PromptHeads = {
   /// remains the number of heads whose columns are retained.
   readonly totalLength?: number;
   readonly omittedOthers?: number;
+  /// Compact identity columns for a count-only prefix. Text and reply payloads are intentionally
+  /// absent, so a bounded tail keeps keys for old rail rows without retaining their prompt bodies.
+  readonly omitted?: PromptHeads;
 };
 
 const logicalLength = (heads: PromptHeads): number => heads.totalLength ?? heads.length;
 
-function withPrefix(heads: PromptHeads, omitted: number, omittedOthers = 0): PromptHeads {
-  return omitted > 0 ? { ...heads, totalLength: heads.length + omitted, omittedOthers } : heads;
+function withPrefix(heads: PromptHeads, omitted: number, omittedOthers = 0, omittedHeads?: PromptHeads): PromptHeads {
+  return omitted > 0
+    ? {
+        ...heads,
+        totalLength: heads.length + omitted,
+        omittedOthers,
+        ...(omittedHeads ?? heads.omitted ? { omitted: omittedHeads ?? heads.omitted } : {}),
+      }
+    : heads;
+}
+
+function metadata(heads: PromptHeads): PromptHeads {
+  return {
+    ...heads,
+    texts: "",
+    textStarts: new Uint32Array(heads.length + 1),
+    replies: undefined,
+    replyStarts: undefined,
+    totalLength: undefined,
+    omittedOthers: undefined,
+    omitted: undefined,
+  };
+}
+
+function unknownMetadata(length: number): PromptHeads {
+  return {
+    length,
+    seqs: new Float64Array(length).fill(Number.NaN),
+    ats: new Float64Array(length),
+    texts: "",
+    textStarts: new Uint32Array(length + 1),
+  };
+}
+
+function appendMetadata(left: PromptHeads, right: PromptHeads): PromptHeads {
+  if (!left.length) return right;
+  if (!right.length) return left;
+  const length = left.length + right.length;
+  const seqs = new Float64Array(length);
+  const ats = new Float64Array(length);
+  seqs.set(left.seqs);
+  seqs.set(right.seqs, left.length);
+  ats.set(left.ats);
+  ats.set(right.ats, left.length);
+  const ids = new Array<string>(length).fill("");
+  for (let index = 0; index < left.length; index += 1) ids[index] = promptId(left, index) ?? "";
+  for (let index = 0; index < right.length; index += 1) ids[left.length + index] = promptId(right, index) ?? "";
+  const promptIds = joined(ids);
+  const hasIds = ids.some(Boolean);
+  const others = left.others || right.others ? new Uint8Array(length) : undefined;
+  if (others) {
+    if (left.others) others.set(left.others);
+    if (right.others) others.set(right.others, left.length);
+  }
+  return {
+    length,
+    seqs,
+    ats,
+    texts: "",
+    textStarts: new Uint32Array(length + 1),
+    ...(hasIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
+    ...(others ? { others } : {}),
+  };
+}
+
+function metadataPrefix(heads: PromptHeads, end: number): PromptHeads {
+  const prefix = end > 0 ? metadata(spliced(heads, 0, end, new Map(), [])) : PromptHeads.EMPTY;
+  const prior = heads.omitted ?? PromptHeads.EMPTY;
+  const unknown = Math.max(0, heads.totalLength === undefined ? 0 : heads.totalLength - heads.length - prior.length);
+  return appendMetadata(appendMetadata(unknownMetadata(unknown), prior), prefix);
+}
+
+function countOthers(heads: PromptHeads): number {
+  let count = 0;
+  if (heads.others) for (const value of heads.others) count += value;
+  return count;
 }
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {

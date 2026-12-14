@@ -14,6 +14,11 @@ enum Broker {
     Refused,
     /// The pipe opens; the broker never answers.
     Stalled,
+    /// A standby with no store for `o/r` that says so in its ping (`repos_unready`, hq#53032) and
+    /// answers its calls "Repository not found".
+    Unready,
+    /// The same standby before hq#53032: its ping is plain `ok`, only its calls say it.
+    NotFound,
 }
 
 /// A daemon socket in `dir` whose `remote.pipe` to owner `name` behaves as `brokers` says.
@@ -50,8 +55,19 @@ fn daemon(dir: &Path, brokers: Vec<(&'static str, Broker)>) -> PathBuf {
                             if matches!(kind, Broker::Stalled) {
                                 continue;
                             }
-                            let answer = if line.contains("\"ping\"") {
+                            let no_store = matches!(kind, Broker::Unready | Broker::NotFound);
+                            let answer = if line.contains("\"ping\"")
+                                && matches!(kind, Broker::Unready)
+                            {
+                                format!(
+                                    "{{\"ok\":true,\"host\":\"{owner}\",\"ready\":false,\
+                                     \"repos_unready\":{{\"o/r\":\"repo store missing\"}}}}\n"
+                                )
+                            } else if line.contains("\"ping\"") {
                                 format!("{{\"ok\":true,\"host\":\"{owner}\"}}\n")
+                            } else if no_store && line.contains("\"repo\":\"o/r\"") {
+                                "{\"ok\":false,\"error\":\"git fetch failed: remote: Repository not found.\"}\n"
+                                    .to_owned()
                             } else {
                                 format!("{owner}:{line}")
                             };
@@ -407,6 +423,92 @@ fn lane_gh_fallback_takes_true_false_or_none() {
     assert!(config.set("lane_gh_fallback", "maybe").is_err());
     config.set("lane_gh_fallback", "none").unwrap();
     assert_eq!(config.lane_gh_fallback, None);
+}
+
+// 2026-12-09 20:44Z: a lane machine's forward kept sending one repo's pushes to a warm
+// standby, which held no store for it and answered "Repository not found" for 30 min.
+
+/// One call for `repo` (or none) through a fresh connection carried by `owners`; its answer line.
+async fn call_for(owners: &Arc<Owners>, daemon: &Path, dir: &Path, repo: Option<&str>) -> String {
+    let listen = dir.join(format!("c-{}.sock", rand_suffix()));
+    let listener = UnixListener::bind(&listen).unwrap();
+    let (o, d) = (owners.clone(), daemon.to_path_buf());
+    let task = tokio::spawn(async move {
+        let (conn, _) = listener.accept().await.unwrap();
+        carry_any(conn, &o, &d).await.unwrap();
+    });
+    let mut request = json!({"op": "call", "tool": "push"});
+    if let Some(repo) = repo {
+        request["repo"] = repo.into();
+    }
+    let mut client = BufReader::new(UnixStream::connect(&listen).await.unwrap());
+    client.get_mut().write_all(format!("{request}\n").as_bytes()).await.unwrap();
+    let mut back = String::new();
+    client.read_line(&mut back).await.unwrap();
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+    back
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_repo_the_owners_ping_names_unready_goes_to_the_next_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = daemon(dir.path(), vec![("standby", Broker::Unready), ("cp-1", Broker::Good)]);
+    let owners = Arc::new(Owners::new(&names(&["standby", "cp-1"]), None));
+    check_all(&owners, &sock).await;
+    assert_eq!(owners.order(), names(&["standby", "cp-1"]), "both healthy, the given order");
+    let back = call_for(&owners, &sock, dir.path(), Some("o/r")).await;
+    assert!(back.starts_with("cp-1:"), "o/r re-picked past the unready owner: {back}");
+    let back = call_for(&owners, &sock, dir.path(), Some("o/other")).await;
+    assert!(back.starts_with("standby:"), "another repo stays on the first owner: {back}");
+    let back = call_for(&owners, &sock, dir.path(), None).await;
+    assert!(back.starts_with("standby:"), "a call with no repo too: {back}");
+}
+
+#[tokio::test]
+async fn a_repository_not_found_answer_moves_that_repos_next_calls_to_the_next_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = daemon(dir.path(), vec![("standby", Broker::NotFound), ("cp-1", Broker::Good)]);
+    let file = dir.path().join("owners.json");
+    let owners = Arc::new(Owners::new(&names(&["standby", "cp-1"]), Some(file.clone())));
+    check_all(&owners, &sock).await;
+    // A broker from before repos_unready: its ping says nothing, so the first call reaches it.
+    let first = call_for(&owners, &sock, dir.path(), Some("o/r")).await;
+    assert!(first.contains("Repository not found"), "the answer reaches the client: {first}");
+    let again = call_for(&owners, &sock, dir.path(), Some("o/r")).await;
+    assert!(again.starts_with("cp-1:"), "the retry is no longer pinned: {again}");
+    check_all(&owners, &sock).await;
+    let later = call_for(&owners, &sock, dir.path(), Some("o/r")).await;
+    assert!(later.starts_with("cp-1:"), "a plain ping does not clear it: {later}");
+    let other = call_for(&owners, &sock, dir.path(), Some("o/other")).await;
+    assert!(other.starts_with("standby:"), "other repos keep the first owner: {other}");
+    let saved: Vec<OwnerRecord> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(saved[0].repos_unserved.contains_key("o/r"), "the record says why");
+    // Past the hold the owner is tried for the repo again.
+    owners.lock().iter_mut().for_each(|r| {
+        r.repos_unserved.values_mut().for_each(|at| *at -= UNSERVED_HOLD.as_secs());
+    });
+    let back = call_for(&owners, &sock, dir.path(), Some("o/r")).await;
+    assert!(back.contains("Repository not found"), "re-tried after the hold: {back}");
+}
+
+#[test]
+fn the_request_repo_and_the_answer_verdict_are_read_from_one_line() {
+    assert_eq!(request_repo(b"{\"op\":\"call\",\"repo\":\"o/r\"}\nrest"), Some("o/r".into()));
+    assert_eq!(request_repo(b"{\"op\":\"ping\"}\n"), None);
+    assert_eq!(request_repo(b"x\n"), None);
+    assert_eq!(answer_verdict(b"{\"ok\":true}"), Some(None));
+    assert_eq!(
+        answer_verdict(b"{\"ok\":false,\"error\":\"store not ready: cold\"}"),
+        Some(Some("store not ready: cold".into()))
+    );
+    assert_eq!(answer_verdict(b"{\"ok\":false,\"error\":\"busy\"}"), None);
 }
 
 /// A broker reached straight over a socket on this machine (the home broker's `ssh -R` forward):

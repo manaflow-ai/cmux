@@ -11,6 +11,8 @@ function recordingClient(): { client: AcpmuxDirectClient; sent: Record<string, u
       if (method === "session/new") sent.push(params);
       return { sessionId: `s${sent.length}` };
     },
+    // This file reads only what `session/new` sends; a start's publish (`emit`) draws rows this stub has none of.
+    emit: () => undefined,
   });
   return { client, sent };
 }

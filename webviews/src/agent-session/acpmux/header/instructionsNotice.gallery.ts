@@ -1,9 +1,10 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-// The chat menu's Edit CLAUDE.md when the app can't open the file: a notice above the composer
+// The palette's Edit CLAUDE.md when the app can't open the file: a notice above the composer
 // says why, with Dismiss, instead of nothing happening. Only a failure asking again may clear has
 // Retry (retry-prompt-ok: it opens the file, which the app does only on a click in the pane).
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
+import type { PlayContext } from "../../../gallery/play";
 
 const snapshot = chat([
   user("Tighten the retry helper", 10),
@@ -17,6 +18,11 @@ const asked = (ctx: { document: Document }) =>
     ({ method }) => method === "project.instructions",
   ).length;
 
+function editInstructions(ctx: PlayContext): void {
+  const sessionId = snapshot.sessionId!;
+  ctx.document.defaultView!.cmuxAcpmuxBridge!.command!(`menu:editInstructions|${sessionId}`, sessionId);
+}
+
 export default agentPaneEntry({
   id: "agent-pane.instructions-notice",
   title: "Project instructions: open failed",
@@ -29,8 +35,7 @@ export default agentPaneEntry({
       snapshot,
       native: { "project.instructions": { nativeError: { code: "transport.path_outside_roots" } } },
       play: async (ctx) => {
-        await ctx.click({ role: "button", name: "Chat actions" });
-        await ctx.click({ role: "menuitem", name: "Edit CLAUDE.md" });
+        editInstructions(ctx);
         await ctx.waitFor(() =>
           ctx.document.querySelector('[role="alert"]')?.textContent?.includes("outside the folders this chat can open"),
         );
@@ -52,8 +57,7 @@ export default agentPaneEntry({
       snapshot,
       native: { "project.instructions": { nativeError: { code: "native.internal" } } },
       play: async (ctx) => {
-        await ctx.click({ role: "button", name: "Chat actions" });
-        await ctx.click({ role: "menuitem", name: "Edit CLAUDE.md" });
+        editInstructions(ctx);
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-instructions-notice") !== null);
         // The notice's own Retry (the transcript's turn has a Retry too).
         await ctx.click({ selector: ".acpmux-instructions-notice button:not([data-notice-action])" });
