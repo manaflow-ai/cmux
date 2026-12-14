@@ -284,6 +284,39 @@ fn questions_go_to_the_app_and_its_answer_back_to_the_worker() {
 }
 
 #[test]
+fn approval_answer_reports_a_disconnected_control_link() {
+    let host = ComputerUseHost::default();
+    // The generation is still current, but its control input has closed.
+    // Keep the link published to exercise the send failure deterministically.
+    let link = Arc::new(Link {
+        generation: 1,
+        input: Mutex::new(None),
+        started: Instant::now(),
+        secret: String::new(),
+        pid: Mutex::new(None),
+        exited: Mutex::new(false),
+        exit: Condvar::new(),
+        replaced: AtomicBool::new(false),
+    });
+    *lock(&host.inner.link) = Some(link);
+    lock(&host.inner.asks).insert(
+        1,
+        PendingAsk {
+            id: 1,
+            question: json!({}),
+            generation: 1,
+            worker_id: 1,
+            asked: Instant::now(),
+        },
+    );
+
+    let error = host.answer(1, "deny").unwrap_err();
+    assert!(error.contains("disconnected"), "{error}");
+    assert!(host.pending().is_empty());
+    assert!(host.answer(1, "deny").is_err());
+}
+
+#[test]
 fn a_new_policy_reaches_the_running_worker() {
     let f = fixture("cfg", Mode::FullAccess, InProcess::default());
     let endpoint = f.host.endpoint(ENDPOINT_WAIT);
