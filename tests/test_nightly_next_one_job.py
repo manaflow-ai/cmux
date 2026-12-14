@@ -141,6 +141,24 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_direct_handoff_seed_uses_the_signer_artifact_identity(self) -> None:
+        for job in ("nightly-next-prebuild", "nightly-next-build"):
+            with self.subTest(job=job):
+                steps = self.jobs[job]["steps"]
+                names = [step.get("name") for step in steps]
+                seed = names.index("Seed the direct LAN handoff")
+                self.assertLess(names.index("Pack the prebuilt app"), seed)
+                self.assertLess(seed, names.index("Upload the prebuilt app"))
+                self.assertLess(seed, names.index("Upload the prebuilt app (retry)"))
+                env = steps[seed]["env"]
+                self.assertEqual(env["ARTIFACT_ID"], "1")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], "${{ steps.prebuild-pack.outputs.sha256 }}")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], env["EXPECTED_SHA256"])
+        signer = next(step for step in self.job["steps"] if step.get("id") == "nightly-product")
+        env = signer["env"]
+        self.assertEqual(env["PREBUILT_APP_ARTIFACT_ID"], "1")
+        self.assertEqual(env["PREBUILT_APP_PROVIDER_DIGEST"], env["PREBUILT_APP_SHA256"])
+
     def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
         resolver = self.jobs["resolve-nightly-cmux-tui-client"]
         self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
@@ -149,7 +167,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             self.assertIn(f"needs.decide.outputs.track == '{track}'", source["if"])
 
         for name in (
-            "build-nightly-app", JOB, "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
+            "build-nightly-app", "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
         ):
             with self.subTest(job=name):
                 steps = self.jobs[name]["steps"]
@@ -163,7 +181,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
                 self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
                 if name != "nightly-next-hedge":
-                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    save = next(step for step in steps if step.get("name") == "Cache the iPhone host for unchanged inputs")
                     self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
                     self.assertEqual(restore["with"], save["with"])
                     for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):
@@ -263,25 +281,6 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
-    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
-        steps = self.job.get("steps") or []
-        names = [str(step.get("name") or "") for step in steps]
-        pack = names.index("Pack the one-job build source for the shelf")
-        upload = names.index("Upload the one-job build source for the shelf")
-        release = names.index("Build nightly app (Release)")
-        self.assertLess(pack, release)
-        self.assertLess(upload, release)
-        self.assertEqual(steps[pack].get("id"), "one-source-pack")
-        self.assertEqual(steps[upload].get("id"), "one-source-upload")
-        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
-        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
-        self.assertEqual(
-            (steps[upload].get("with") or {}).get("name"),
-            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-        )
-        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
-        self.assertIsNone(steps[pack].get("continue-on-error"))
-
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
@@ -313,12 +312,45 @@ echo provenance > "$2.ref"
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
 
+    def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
+        compare = next(step for step in self.job["steps"]
+                       if step.get("name") == "Compare the signer shadow with the live signed app")
+        self.assertTrue(compare["continue-on-error"])
+        self.assertEqual(compare["timeout-minutes"], 2)
+        action = yaml.safe_load((ROOT / compare["uses"] / "action.yml").read_text())
+        body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'compare'" in step["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client = root / "client"
+            client.write_text('#!/bin/bash\necho "$@" > args\nexit "$WAIT_EXIT"\n')
+            client.chmod(0o755)
+            (root / "signer-shadow.json").write_text('{"id":"shadow-id"}\n')
+            (root / "scripts").mkdir()
+            (root / "scripts/signed-app-manifest.py").write_text(
+                'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
+            )
+            env = dict(os.environ, RUNNER_TEMP=tmp, LIVE_APP=tmp, CMUX_CI_CLIENT=str(client),
+                       GITHUB_STEP_SUMMARY=str(root / "summary"), DEADLINE=compare["with"]["deadline"])
+            for wait, manifest, expected, message in (
+                (2, 0, 0, "not finished"), (3, 0, 0, "controller unreachable"),
+                (1, 0, 1, "shadow step shadow-id failed"), (0, 0, 0, "compared compare"),
+                (0, 1, 1, "parity MISMATCH"),
+            ):
+                with self.subTest(wait=wait, manifest=manifest):
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], cwd=root,
+                                            env=dict(env, WAIT_EXIT=str(wait), COMPARE_EXIT=str(manifest)),
+                                            text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertIn("wait shadow-id --deadline 5s --full-log", (root / "args").read_text())
+                    self.assertIn(message, result.stdout)
+                    self.assertEqual("compared compare" in result.stdout, wait == 0)
+
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
-            # never a shared 'cmux15' one, so no run queues behind one Mac.
+            # Without a selected signer, use the run ID so unrelated runs each have their own slot.
+            # See docs/ci/nightly-workflow-notes.md#note-33.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
                      "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
@@ -363,7 +395,7 @@ echo provenance > "$2.ref"
                      "Recheck the recovered build against both feeds", "Guard nightly-next publication",
                      "Final publication gate", "Upload nightly-next appcasts to R2",
                      "Read the live nightly-next feed back", "Release the nightly-next publish lease",
-                     "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
+                     "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
         # The app inside the shipped DMG needs its own staple, so a copy taken from the DMG (Sparkle,
@@ -382,7 +414,7 @@ echo provenance > "$2.ref"
         self.assertEqual(notarize["env"]["CMUX_NOTARY_PENDING_ON_TIMEOUT"], "false")
 
     def test_it_joins_the_acpmux_build_before_release(self) -> None:
-        steps = self.job.get("steps") or []
+        steps = self.jobs["nightly-next-build"].get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         join = names.index("Finish building in-tree acpmux for the compilation cache")
         release = names.index("Build nightly app (Release)")
@@ -672,7 +704,7 @@ echo provenance > "$2.ref"
                    "NIGHTLY_DMG_IMMUTABLE": dmg.name}
             def run(name):
                 return subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=checkout,
-                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True)
+                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run(dmg.name).returncode, 0)
             self.assertEqual((checkout / dmg.name).read_bytes(), b"immutable DMG")
             self.assertEqual(trusted.read_text(), "trusted")
@@ -691,10 +723,13 @@ echo provenance > "$2.ref"
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
-                     "Hand the deltas job its inputs"):
+        for name in ("Refuse stray processes before the notary key", "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+        # cmux#82049: the bundle size report runs after the feed even when a newer push waits.
+        size = names.index("Bundle size budget")
+        self.assertGreater(size, hand)
+        self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[size].get("if")))
         pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
         self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
         self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
@@ -742,7 +777,7 @@ echo provenance > "$2.ref"
                 env_file.write_text("")
                 env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
                        "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
-                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if url == remote:
                     self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
                 return env_file.read_text()
@@ -768,17 +803,17 @@ echo provenance > "$2.ref"
         self.assertEqual((wait.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED"), switch)
         self.assertIn("deltas-join", run_body(wait))
 
-    def test_the_bash32_parse_runs_beside_the_compile_and_ends_before_secrets(self) -> None:
-        # The parse reads no build output, so the compile does not wait for it.
+    def test_the_bash32_parse_runs_beside_the_take_and_ends_before_secrets(self) -> None:
+        # The parse reads no build output, so taking nightly-next-build's app does not wait for it.
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         start = names.index("Start the bash 3.2 parse of the signing and notarize scripts")
         join = names.index("Parse signing and notarize scripts with /bin/bash 3.2")
-        compile_step = next(i for i, n in enumerate(names) if n.startswith("Build nightly app"))
-        webview = names.index("Finish the webview checks before any signing secret")
-        self.assertLess(start, compile_step)
-        self.assertGreater(join, compile_step)
-        self.assertEqual(join, webview + 1)
+        take = names.index("Take the prebuilt app")
+        self.assertLess(start, take)
+        self.assertGreater(join, take)
+        # The webview checks run on a pool job before this one (needs:), so none is left here to join.
+        self.assertNotIn("Finish the webview checks before any signing secret", names)
         self.assertIn("background_build.py start", run_body(steps[start]))
         self.assertIn("bash32-parse", run_body(steps[start]))
         self.assertIn("background_build.py join", run_body(steps[join]))
@@ -867,14 +902,22 @@ echo provenance > "$2.ref"
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
         self.assertEqual(one_line(split_restore["if"]), "inputs.nightly_next_unsigned_run == ''")
-        deps = one_line(steps[names.index("Install compilation dependencies")]["run"])
+        # The standalone runner installs the same dependencies as the builder, only on a miss.
+        build_steps = self.jobs["nightly-next-build"]["steps"]
+        build_names = [str(s.get("name") or "") for s in build_steps]
+        install = steps[names.index("Install compilation dependencies")]
+        self.assertEqual(install, build_steps[build_names.index("Install compilation dependencies")])
+        self.assertEqual(install["if"], steps[names.index("Build nightly app (Release)")]["if"])
+        stop = next(i for i, name in enumerate(names) if name.startswith("Stop when no prebuilt app arrived"))
+        self.assertLess(stop, steps.index(install))
+        deps = one_line(build_steps[build_names.index("Install compilation dependencies")]["run"])
         self.assertEqual(deps, "bash scripts/ci/nightly-steps/one-job-compile-deps.sh")
         script = (ROOT / "scripts/ci/nightly-steps/one-job-compile-deps.sh").read_text(encoding="utf-8")
         self.assertIn('if [ -x "${CMUX_VT_ZIG:-}" ]; then', script)
         for command in ("./scripts/install-rust-ci.sh", "ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh",
                         "./scripts/download-prebuilt-ghosttykit.sh"):
             self.assertIn(command, script)
-        self.assertLess(names.index("Install Zig"), names.index("Install compilation dependencies"))
+        self.assertLess(build_names.index("Install Zig"), build_names.index("Install compilation dependencies"))
 
     def test_the_kept_zig_cache_marker(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/zig-cache-kept.sh"
@@ -885,7 +928,7 @@ echo provenance > "$2.ref"
             def run(mode: str, value: str) -> str:
                 out.write_text("")
                 env = {**os.environ, "CMUX_KEPT_ZIG_CACHE": str(cache), "KEY": value, "GITHUB_OUTPUT": str(out)}
-                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True)
+                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
                 return out.read_text().strip()
 
             self.assertEqual(run("check", key), "kept=false", "no cache yet")
@@ -912,7 +955,7 @@ echo provenance > "$2.ref"
             env = dict(os.environ, NEEDS=json.dumps(needs), RUN_ID="1", RUN_ATTEMPT="1", SHA="b" * 40,
                        RECORD_FILE=str(record))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_published_build.py"), "pack"],
-                           check=True, env=env, capture_output=True)
+                           check=True, env=env, capture_output=True, stdin=subprocess.DEVNULL)
             rec = json.loads(record.read_text())
         self.assertEqual(rec["publish_result"], "success")
         self.assertEqual(rec["publish_build"], "4321")

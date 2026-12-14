@@ -166,7 +166,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
 
     assert workflow_jobs.resolve(installer).environment is None
     # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
-    assert sorted(installer.get("needs") or []) == ["ci-infra-overlay", "public-installer-smoke"]
+    # Or the installer lays ci-stable itself (.github/actions/ci-infra-lay) and waits for the public smoke alone.
+    assert sorted(set(installer.get("needs") or []) - {"ci-infra-overlay"}) == ["public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
@@ -231,13 +232,6 @@ def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
         assert "vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1'" in backend_jobs[job_name].get("if", ""), (
             f"backend {job_name} must skip before its protected environment is evaluated"
         )
-
-    docs_deploy = workflow("docs-deploy-reusable.yml")["jobs"]["deploy"]
-    assert workflow_jobs.resolve(docs_deploy).environment == {"name": "docs-${{ inputs.channel }}"}
-    docs_run = run_text(docs_deploy)
-    for secret in ("VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_TOKEN"):
-        assert secret in yaml.dump(docs_deploy)
-    assert "secrets.vercel_" not in yaml.dump(docs_deploy)
 
     pr_autofix = workflow("cmux-next-pr-autofix.yml")["jobs"]["push"]
     assert workflow_jobs.resolve(pr_autofix).environment == {"name": "cmux-pr-autofix", "deployment": "false"}

@@ -88,6 +88,22 @@ side="$root/scripts/cmux-next/side-instance.sh"
 gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true --env CLOUD_ENVIRONMENTS_ENABLED=true)
 name="cloudmvp"
 rec_pid=""
+# The copy's daemons can outlive `side stop` by a moment and keep writing under its state root
+# (state/Library/Application Support/cmux-next/builds), so a single rm -rf answered "Directory not empty" and every
+# signed run ended "isolated copy cleanup failed" (runs 49036782935, 49061035355, 49076594830). Stop what still runs
+# from this run's own folder (its path is in their command lines), then retry the removal for a few seconds.
+remove_work() {
+  local dir="$1" try
+  [[ -n "$dir" && -e "$dir" ]] || return 0
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pkill -TERM -f -- "$dir/" 2>/dev/null
+    rm -rf "$dir" 2>/dev/null && [[ ! -e "$dir" ]] && return 0
+    sleep 0.5
+  done
+  pkill -KILL -f -- "$dir/" 2>/dev/null
+  sleep 0.5
+  rm -rf "$dir"
+}
 cleanup() {
   local cleanup_status=0
   if [[ -n "$rec_pid" ]]; then
@@ -104,7 +120,7 @@ cleanup() {
   if [[ -n "${mnt:-}" ]]; then
     hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
   fi
-  rm -rf "$work" || cleanup_status=1
+  remove_work "$work" || cleanup_status=1
   return "$cleanup_status"
 }
 trap cleanup EXIT
@@ -118,6 +134,7 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
   --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true \
+  --bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true \
   --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
@@ -193,7 +210,9 @@ result["status"] = int(sys.argv[3])
 path.write_text(json.dumps(result, indent=2) + "\n")
 print("CLOUD_FIRST_SEND_READBACK " + json.dumps(result))
 PY
-  tar -czf "$out/report.tgz" -C "$out" result.json || exit 3
+  report=(result.json)
+  for kept in "$out"/outline-*.txt; do [[ -e "$kept" ]] && report+=("${kept##*/}"); done
+  tar -czf "$out/report.tgz" -C "$out" "${report[@]}" || exit 3
   exit "$status"
 fi
 
