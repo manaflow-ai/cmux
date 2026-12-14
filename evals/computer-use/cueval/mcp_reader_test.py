@@ -4,6 +4,7 @@ import io
 import queue
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from . import mcp
 
@@ -19,7 +20,8 @@ def client_for(stream):
     client.proc = SimpleNamespace(stdout=stream, poll=lambda: None)
     client._responses = queue.Queue()
     client._next_id = 1
-    client._send = lambda msg: None
+    client._send = Mock()
+    client._terminal_error = None
     return client
 
 
@@ -40,6 +42,22 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(client.request("status", timeout=0.1), {"ready": True})
         with self.assertRaisesRegex(mcp.McpError, "response reader failed.*OSError"):
             client.request("status", timeout=0.1)
+
+    def test_terminal_failure_remains_available_to_later_requests(self):
+        for stream, diagnostic in ((io.BytesIO(), "server exited"),
+                                   (BrokenStream(), "response reader failed.*OSError")):
+            with self.subTest(diagnostic=diagnostic):
+                client = client_for(stream)
+                client._read()
+                if isinstance(stream, BrokenStream):
+                    self.assertEqual(client.request("status", timeout=0.1), {"ready": True})
+                with self.assertRaisesRegex(mcp.McpError, diagnostic):
+                    client.request("status", timeout=0.1)
+                sent = client._send.call_count
+                for _ in range(3):
+                    with self.assertRaisesRegex(mcp.McpError, diagnostic):
+                        client.request("status", timeout=0.1)
+                self.assertEqual(client._send.call_count, sent)
 
     def test_normal_eof_remains_distinct_from_reader_failure(self):
         client = client_for(io.BytesIO())
