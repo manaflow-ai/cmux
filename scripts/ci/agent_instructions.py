@@ -18,7 +18,9 @@ that isn't listed, add a line."):
 It reads only the files whose change routes it (SCOPE below), so a pull request is judged on files a
 pull request of that kind can change. A file over budget today is listed in BASELINE with its size: it
 may shrink, never grow. `--update-baseline` lowers those sizes after a file shrinks; it never adds a
-file (a new over-budget file is trimmed, not recorded).
+file (a new over-budget file is trimmed, not recorded). For a focused audit of other documentation,
+`--check-links PATH [PATH ...]` checks relative inline link targets on the named pages without
+running the instruction rules or expanding their automatic CI scope.
 """
 from __future__ import annotations
 
@@ -116,6 +118,28 @@ def dead_links(root: Path, path: str, text: str) -> list[str]:
     return out
 
 
+def check_link_pages(root: Path, paths: list[str]) -> list[str]:
+    """Audit explicitly selected pages using the existing relative-link check."""
+    problems: list[str] = []
+    root = root.resolve()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_absolute() or ".." in path.parts:
+            problems.append(f"{raw}: expected a repository-relative path")
+            continue
+        try:
+            (root / path).resolve().relative_to(root)
+            text = read(root, path.as_posix())
+        except (ValueError, OSError, RuntimeError):
+            text = None
+        if text is None:
+            problems.append(f"{raw}: cannot read a repository file")
+            continue
+        for target in dead_links(root, path.as_posix(), text):
+            problems.append(f"{raw}: link to {target} points at no file")
+    return problems
+
+
 def check(root: Path, baseline: dict[str, int], briefs: bool = True) -> tuple[list[str], dict[str, int]]:
     problems: list[str] = []
     sizes: dict[str, int] = {}
@@ -160,8 +184,20 @@ def main() -> int:
     parser.add_argument("--instructions-only", action="store_true",
                         help="skip the plans/ pages: for a pull request run that plans/ changes do not start")
     parser.add_argument("--update-baseline", action="store_true", help="lower recorded sizes to today's; never adds a file")
+    parser.add_argument("--check-links", nargs="+", metavar="PATH",
+                        help="check relative inline link targets on explicitly named repository pages only")
     args = parser.parse_args()
     root = Path(args.root)
+    if args.check_links:
+        if args.instructions_only or args.update_baseline:
+            parser.error("--check-links cannot be combined with --instructions-only or --update-baseline")
+        problems = check_link_pages(root, args.check_links)
+        for problem in problems:
+            print(f"FAIL: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(f"OK: checked relative link targets on {len(args.check_links)} page(s).")
+        return 0
     baseline_path = root / BASELINE
     baseline = json.loads(baseline_path.read_text()) if baseline_path.is_file() else {}
     problems, sizes = check(root, baseline, briefs=not args.instructions_only)
