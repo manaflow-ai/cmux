@@ -2,7 +2,13 @@
 // "loaded" once the live page took over, the history kept.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { chatLoadHoldForCapture, removeChatSnapshot } from "./live";
+import {
+  CHAT_LOAD_CAPTURE_HOLD_MS,
+  CHAT_LOAD_CUE_RELEASE_GLOBAL,
+  chatLoadHoldForCapture,
+  removeChatSnapshot,
+  removeOrHoldChatSnapshot,
+} from "./live";
 import {
   appendChatLoadCue,
   CHAT_LOAD_ATTRIBUTE,
@@ -47,4 +53,21 @@ test("capture hold is dev-only and query controlled", () => {
   expect(chatLoadHoldForCapture(held, true)).toBe(true);
   expect(chatLoadHoldForCapture(ordinary, true)).toBe(false);
   expect(chatLoadHoldForCapture(held, false)).toBe(false);
+});
+
+test("capture hold keeps loading visible until release, then loads", () => {
+  const doc = new JSDOM(`<!doctype html><body><div id="root"></div></body>`).window.document;
+  const host = doc.createElement(SNAPSHOT_HOST_TAG);
+  doc.body.appendChild(host);
+  setChatLoadPhase(doc, "loading");
+
+  removeOrHoldChatSnapshot(doc, { ms: 4, matched: true }, true);
+  expect(doc.querySelector(SNAPSHOT_HOST_TAG)).toBe(host);
+  expect(doc.documentElement.getAttribute(CHAT_LOAD_ATTRIBUTE)).toBe("loading");
+  expect(typeof (doc.defaultView as unknown as Record<string, unknown>)[CHAT_LOAD_CUE_RELEASE_GLOBAL]).toBe("function");
+
+  (doc.defaultView as unknown as Record<string, unknown>)[CHAT_LOAD_CUE_RELEASE_GLOBAL]!();
+  expect(doc.querySelector(SNAPSHOT_HOST_TAG)).toBeNull();
+  expect(doc.documentElement.getAttribute(CHAT_LOAD_ATTRIBUTE)).toBe("loaded");
+  expect(CHAT_LOAD_CAPTURE_HOLD_MS).toBeGreaterThan(0);
 });

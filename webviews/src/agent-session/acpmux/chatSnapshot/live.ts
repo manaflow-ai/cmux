@@ -34,6 +34,9 @@ type Shown = {
 };
 
 export const CHAT_LOAD_CUE_RELEASE_GLOBAL = "__cmuxChatLoadCueRelease";
+export const CHAT_LOAD_CAPTURE_HOLD_MS = 1_500;
+
+let chatLoadCaptureHoldTimer: number | undefined;
 
 /// A dev-only hold for screenshot captures. Production pages never keep the copy past its normal
 /// takeover decision, even when a query or environment value is accidentally carried over.
@@ -179,7 +182,12 @@ export function chatSnapshotReport(): Record<string, unknown> {
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
-  const globals = doc.defaultView as (Window & Record<string, unknown>) | null;
+  const view = doc.defaultView;
+  if (view && chatLoadCaptureHoldTimer !== undefined) {
+    view.clearTimeout(chatLoadCaptureHoldTimer);
+    chatLoadCaptureHoldTimer = undefined;
+  }
+  const globals = view as (Window & Record<string, unknown>) | null;
   if (globals) delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
   // The copy's input watch (``reportChatSnapshot``) ends with the copy, however it goes, and so does
   // a takeover that waits for the live rows to fill the view (``swapChatSnapshot``).
@@ -201,7 +209,7 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   return true;
 }
 
-function removeOrHoldChatSnapshot(doc: Document, held: { ms: number; matched: boolean }, hold: boolean): void {
+export function removeOrHoldChatSnapshot(doc: Document, held: { ms: number; matched: boolean }, hold: boolean): void {
   if (!hold) {
     removeChatSnapshot(doc, held);
     return;
@@ -212,10 +220,13 @@ function removeOrHoldChatSnapshot(doc: Document, held: { ms: number; matched: bo
   if (!view) return;
   const globals = view as Window & Record<string, unknown>;
   if (typeof globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] === "function") return;
-  globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] = () => {
+  const release = () => {
+    chatLoadCaptureHoldTimer = undefined;
     delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
     removeChatSnapshot(doc, held);
   };
+  globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] = release;
+  chatLoadCaptureHoldTimer = view.setTimeout(release, CHAT_LOAD_CAPTURE_HOLD_MS);
 }
 
 /// The live prompt's editable, once its editor is up (MarkdownField.tsx).
