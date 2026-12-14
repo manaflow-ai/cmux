@@ -867,6 +867,31 @@ fn observe_false_skips_the_state() {
     assert_eq!(*d.captures.lock().unwrap(), 0);
 }
 
+/// An action that opts out of observation needs neither an overlapping-window
+/// baseline nor a post-action overlap comparison. Observed actions still
+/// report windows opening over their target.
+#[test]
+fn only_observed_actions_snapshot_overlapping_windows() {
+    for mode in ["openai", "adaptive", "anthropic"] {
+        for observe in [true, false] {
+            let d = Arc::new(FakeDesktop::standard());
+            let (e, _) = default_settling_engine(d.clone());
+            let out = e.call(
+                &ctx(None),
+                "click",
+                &json!({
+                    "window_id": "1", "element_id": "e1",
+                    "settle": mode, "observe": observe
+                }),
+            );
+            assert!(!out.is_error, "{mode}, observe={observe}: {}", out.body);
+            assert_eq!(d.events().len(), 1);
+            assert_eq!(out.body.get("state").is_some(), observe);
+            assert_eq!(*d.overlap_reads.lock().unwrap(), if observe { 2 } else { 0 });
+        }
+    }
+}
+
 #[test]
 fn unchanged_screenshot_has_no_image() {
     let d = Arc::new(FakeDesktop::standard());

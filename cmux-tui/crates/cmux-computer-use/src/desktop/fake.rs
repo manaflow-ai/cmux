@@ -101,6 +101,9 @@ pub struct FakeDesktop {
     pub captures: Mutex<u32>,
     /// Full window lists read so far.
     pub window_lists: Mutex<u32>,
+    /// Calls to the window-overlap snapshot used for outcome comparison.
+    #[cfg(test)]
+    pub(crate) overlap_reads: Mutex<u32>,
     /// Where the person's pointer is.
     pub pointer: Mutex<Option<Point>>,
     /// From capture number `.0` on, the pixels are `.1` (an app that
@@ -246,6 +249,8 @@ impl FakeDesktop {
             paint: Mutex::new(200),
             captures: Mutex::new(0),
             window_lists: Mutex::new(0),
+            #[cfg(test)]
+            overlap_reads: Mutex::new(0),
             pointer: Mutex::new(None),
             repaint_from: Mutex::new(None),
             opens_on_input: Mutex::new(None),
@@ -586,6 +591,10 @@ impl Desktop for FakeDesktop {
         Some(World { windows, pasteboard: Some(*lock(&self.pasteboard)), front_pid: None })
     }
     fn window_ids_over(&self, frame: &Rect) -> DResult<Vec<String>> {
+        #[cfg(test)]
+        {
+            *lock(&self.overlap_reads) += 1;
+        }
         let opened = self.opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut ids: Vec<String> = self
             .windows
