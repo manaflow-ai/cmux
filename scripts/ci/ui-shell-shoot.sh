@@ -4,11 +4,11 @@
 # build only the UI shell host that draws SCENE (Prototypes/UiLayerHost, one SwiftPM product, never the app), shoot
 # the scene, and tar the PNGs with receipt.json (build_s, shoot_s, the host's per-scene receipt).
 #
-#   scripts/ci/ui-shell-shoot.sh --scene tabs [--variant pinned-tabs-gap] [--appearance light,dark] [--out DIR]
+#   scripts/ci/ui-shell-shoot.sh --scene tabs [--variant pinned-tabs-gap] [--appearance light,dark] [--out DIR] [--jobs N]
 #   scripts/ci/ui-shell-shoot.sh --list-products   # host products in this checkout, without a Swift build
 #   scripts/ci/ui-shell-shoot.sh --list            # every host's scenes and variants, JSON (builds every host)
 #   scripts/ci/ui-shell-shoot.sh --build-all       # builds every host product, shoots nothing
-#   scripts/ci/ui-shell-shoot.sh --gallery [--scene a,b] [--appearance light,dark]
+#   scripts/ci/ui-shell-shoot.sh --gallery [--scene a,b] [--appearance light,dark] [--jobs N]
 #                                                  # builds the gallery (cmux-ui-gallery: every host's scenes) and
 #                                                  # shoots every state of every scene, both looks by default
 #   scripts/ci/ui-shell-shoot.sh --build-all --gallery   # both: the "ui shells build" CI job (it diffs the shots
@@ -33,7 +33,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package="$repo/Prototypes/UiLayerHost"
 out="$package/.build/ui-shell-shoot"
 scene_check="$repo/scripts/cmux-next/check-ui-shell-scenes.py"
-scenes="" variant="" appearance="" mode=shoot gallery=0
+scenes="" variant="" appearance="" mode=shoot gallery=0 jobs="${CMUX_UI_SHOOT_JOBS:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
     --variant) variant="${2:?--variant needs a name}"; shift 2 ;;
     --appearance) appearance="${2:?--appearance needs light, dark or light,dark}"; shift 2 ;;
     --out) out="${2:?--out needs a folder}"; shift 2 ;;
+    --jobs) jobs="${2:?--jobs needs a positive integer}"; shift 2 ;;
     --list) mode=list; shift ;;
     --list-products) mode=products; shift ;;
     --build-all) mode=build; shift ;;
@@ -168,15 +169,121 @@ if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
 fi
 
 if [ "$gallery" = 1 ]; then
-  # Every state of every scene from the one gallery build, both looks unless --appearance says otherwise. A state
-  # that fails to draw is named in gallery.json and the log (exit 1); none drawing is exit 2.
+  # Every state of every scene from the one gallery build, both looks unless --appearance says otherwise.
+  # Because UiShellShootKit renders offscreen via cacheDisplay (zero WindowServer focus, zero TCC, ~61 MB/proc),
+  # multiple scene shards run in parallel in isolated temp HOME/TMPDIR worlds (controlled by --jobs / CMUX_UI_SHOOT_JOBS).
+  # A state that fails to draw is named in gallery.json and the log (exit 1); none drawing is exit 2.
   rm -rf "$out"
   mkdir -p "$out"
-  gallery_args=(--shoot "$out" --appearance "${appearance:-light,dark}")
-  [ -z "$scenes" ] || gallery_args+=(--scene "$scenes")
   status=0
   t=$(now)
-  "$bin_dir/cmux-ui-gallery" "${gallery_args[@]}" || status=$?
+  python3 - "$bin_dir/cmux-ui-gallery" "$out" "${appearance:-light,dark}" "$scenes" "$scene_check" "$jobs" <<'PY' || status=$?
+import concurrent.futures
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+binary, out, appearance, scenes_arg, scene_check, jobs_raw = sys.argv[1:]
+default_jobs = min(os.cpu_count() or 4, 8)
+jobs = max(1, int(jobs_raw)) if jobs_raw.strip() else default_jobs
+
+scene_list = [s.strip() for s in scenes_arg.split(",") if s.strip()]
+if not scene_list and jobs > 1 and os.path.isfile(scene_check):
+    try:
+        raw = subprocess.check_output([sys.executable, scene_check, "--json"], text=True, timeout=30)
+        info = json.loads(raw)
+        g = info.get("cmux-ui-gallery") or {}
+        if isinstance(g, dict) and isinstance(g.get("scenes"), list):
+            scene_list = [str(s) for s in g["scenes"] if str(s).strip()]
+    except Exception:
+        scene_list = []
+
+def run_isolated(shard_out, shard_scenes):
+    os.makedirs(shard_out, exist_ok=True)
+    cmd = [binary, "--shoot", shard_out, "--appearance", appearance]
+    if shard_scenes:
+        cmd += ["--scene", ",".join(shard_scenes)]
+    with tempfile.TemporaryDirectory(prefix="cmux-ui-shoot-") as world:
+        home = os.path.join(world, "home")
+        tmp = os.path.join(home, "tmp")
+        for p in (home, tmp, os.path.join(home, ".config"), os.path.join(home, ".cache")):
+            os.makedirs(p, mode=0o700, exist_ok=True)
+        env = dict(os.environ)
+        env.update({
+            "HOME": home,
+            "TMPDIR": tmp + "/",
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+            "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        })
+        return subprocess.run(cmd, env=env, check=False).returncode
+
+if jobs <= 1 or len(scene_list) <= 1:
+    sys.exit(run_isolated(out, scene_list))
+
+shard_count = min(jobs, len(scene_list))
+shards = [[] for _ in range(shard_count)]
+for idx, sc in enumerate(scene_list):
+    shards[idx % shard_count].append(sc)
+
+shard_dirs = [os.path.join(out, f".gallery-shard-{i}") for i in range(shard_count)]
+with concurrent.futures.ThreadPoolExecutor(max_workers=shard_count) as pool:
+    futs = [pool.submit(run_isolated, shard_dirs[i], shards[i]) for i in range(shard_count)]
+    codes = [f.result() for f in futs]
+
+merged_gallery = None
+merged_receipt = None
+png_count = 0
+for sdir in shard_dirs:
+    if not os.path.isdir(sdir):
+        continue
+    for entry in sorted(os.listdir(sdir)):
+        src = os.path.join(sdir, entry)
+        if entry == "gallery.json":
+            try:
+                data = json.load(open(src, encoding="utf-8"))
+                if merged_gallery is None:
+                    merged_gallery = data
+                elif isinstance(merged_gallery, dict) and isinstance(data, dict):
+                    for key in ("states", "shots", "results", "scenes"):
+                        if isinstance(merged_gallery.get(key), list) and isinstance(data.get(key), list):
+                            merged_gallery[key].extend(data[key])
+                    for key in ("totalMs", "ms"):
+                        if isinstance(merged_gallery.get(key), (int, float)) and isinstance(data.get(key), (int, float)):
+                            merged_gallery[key] += data[key]
+            except Exception:
+                pass
+        elif entry == "receipt.json":
+            try:
+                data = json.load(open(src, encoding="utf-8"))
+                if merged_receipt is None:
+                    merged_receipt = data
+                elif isinstance(merged_receipt, dict) and isinstance(data, dict):
+                    if isinstance(merged_receipt.get("shots"), list) and isinstance(data.get("shots"), list):
+                        merged_receipt["shots"].extend(data["shots"])
+                    if isinstance(merged_receipt.get("totalMs"), (int, float)) and isinstance(data.get("totalMs"), (int, float)):
+                        merged_receipt["totalMs"] += data["totalMs"]
+            except Exception:
+                pass
+        elif os.path.isfile(src):
+            shutil.move(src, os.path.join(out, entry))
+            if entry.endswith(".png"):
+                png_count += 1
+    shutil.rmtree(sdir, ignore_errors=True)
+
+if merged_gallery is not None:
+    json.dump(merged_gallery, open(os.path.join(out, "gallery.json"), "w", encoding="utf-8"), indent=2, sort_keys=True)
+if merged_receipt is not None:
+    json.dump(merged_receipt, open(os.path.join(out, "receipt.json"), "w", encoding="utf-8"), indent=2, sort_keys=True)
+
+if png_count == 0:
+    sys.exit(2)
+if any(c != 0 for c in codes):
+    sys.exit(1)
+sys.exit(0)
+PY
   shoot_s=$(since "$t")
   count="$(find "$out" -name '*.png' | wc -l | tr -d ' ')"
   # The gallery cycling through every state, as a video (tour.mp4 beside the shots; its frames stay out of the diff).
@@ -203,51 +310,117 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-host_args=()
-[ -z "$variant" ] || host_args+=(--variant "$variant")
-[ -z "$appearance" ] || host_args+=(--appearance "$appearance")
 status=0
 t=$(now)
-for product in "${products[@]}"; do
-  # Each host shoots its own scenes into its own folder (its receipt.json), merged below.
-  mine=()
-  for scene in "${scene_list[@]}"; do
-    scene="$(echo "$scene" | tr -d '[:space:]')"
-    [ -n "$scene" ] || continue
-    [ "$(python3 "$repo/scripts/cmux-next/check-ui-shell-scenes.py" --product-for "$scene")" = "$product" ] && mine+=("$scene")
-  done
-  joined="$(IFS=,; echo "${mine[*]}")"
-  "$bin_dir/$product" --shoot "$out/.$product" --scene "$joined" ${host_args[@]+"${host_args[@]}"} || status=$?
-done
-shoot_s=$(since "$t")
+# Shoot scenes in parallel across isolated ephemeral HOME/TMPDIR worlds (zero WindowServer focus, zero TCC, ~61 MB/proc).
+python3 - "$bin_dir" "$out" "$build_s" "$scenes" "$variant" "$appearance" "$scene_check" "$jobs" "${products[@]}" <<'PY' || status=$?
+import concurrent.futures
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
 
-python3 - "$out" "$build_s" "$shoot_s" "$scenes" "$variant" "$appearance" "${products[@]}" <<'PY'
-import json, os, shutil, socket, sys
-out, build_s, shoot_s, scenes, variant, appearance, *products = sys.argv[1:]
-shots, total_ms = [], 0.0
-for product in products:
-    folder = os.path.join(out, "." + product)
+bin_dir, out, build_s, scenes_raw, variant, appearance, scene_check, jobs_raw, *products = sys.argv[1:]
+default_jobs = min(os.cpu_count() or 4, 8)
+jobs = max(1, int(jobs_raw)) if jobs_raw.strip() else default_jobs
+scene_list = [s.strip() for s in scenes_raw.split(",") if s.strip()]
+
+# Resolve scene -> product in a single check-ui-shell-scenes.py invocation.
+scene_to_product = {}
+if os.path.isfile(scene_check):
+    try:
+        info = json.loads(subprocess.check_output([sys.executable, scene_check, "--json"], text=True, timeout=30))
+        for prod, meta in info.items():
+            if prod == "cmux-ui-gallery":
+                continue
+            for sc in (meta.get("scenes") or []):
+                scene_to_product[sc] = prod
+    except Exception:
+        pass
+
+tasks = []
+for sc in scene_list:
+    prod = scene_to_product.get(sc)
+    if not prod:
+        prod = subprocess.check_output([sys.executable, scene_check, "--product-for", sc], text=True, timeout=30).strip()
+    tasks.append((prod, sc))
+
+host_args = []
+if variant:
+    host_args += ["--variant", variant]
+if appearance:
+    host_args += ["--appearance", appearance]
+
+# When jobs == 1, group scenes by product (exact legacy invocation); otherwise fan out per-scene in parallel.
+work_items = []
+if jobs <= 1 or len(tasks) <= 1:
+    for prod in products:
+        mine = [sc for p, sc in tasks if p == prod]
+        if mine:
+            work_items.append((prod, ",".join(mine), os.path.join(out, "." + prod)))
+else:
+    for idx, (prod, sc) in enumerate(tasks):
+        work_items.append((prod, sc, os.path.join(out, f".shot-{idx}-{prod}")))
+
+def run_item(item):
+    prod, sc_csv, folder = item
+    os.makedirs(folder, exist_ok=True)
+    cmd = [os.path.join(bin_dir, prod), "--shoot", folder, "--scene", sc_csv, *host_args]
+    with tempfile.TemporaryDirectory(prefix="cmux-ui-shoot-") as world:
+        home = os.path.join(world, "home")
+        tmp = os.path.join(home, "tmp")
+        for p in (home, tmp, os.path.join(home, ".config"), os.path.join(home, ".cache")):
+            os.makedirs(p, mode=0o700, exist_ok=True)
+        env = dict(os.environ)
+        env.update({
+            "HOME": home,
+            "TMPDIR": tmp + "/",
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+            "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        })
+        rc = subprocess.run(cmd, env=env, check=False).returncode
+    return prod, folder, rc
+
+t0 = time.monotonic()
+max_workers = min(jobs, len(work_items)) if work_items else 1
+with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+    results = list(pool.map(run_item, work_items))
+shoot_s = round(time.monotonic() - t0, 2)
+
+shots, total_ms, exit_code = [], 0.0, 0
+for prod, folder, rc in results:
+    if rc != 0 and exit_code == 0:
+        exit_code = rc
     receipt = os.path.join(folder, "receipt.json")
     if not os.path.exists(receipt):
-        shots.append({"product": product, "error": "the host wrote no receipt"})
+        shots.append({"product": prod, "error": "the host wrote no receipt"})
+        shutil.rmtree(folder, ignore_errors=True)
         continue
     data = json.load(open(receipt, encoding="utf-8"))
     total_ms += data.get("totalMs", 0)
     for shot in data.get("shots", []):
-        shot["product"] = product
+        shot["product"] = prod
         for name in shot.get("files", []):
-            shutil.move(os.path.join(folder, name), os.path.join(out, name))
+            src = os.path.join(folder, name)
+            if os.path.exists(src):
+                shutil.move(src, os.path.join(out, name))
         shots.append(shot)
-    shutil.rmtree(folder)
+    shutil.rmtree(folder, ignore_errors=True)
+
 report = {
-    "scenes": scenes.split(","), "variant": variant or None, "appearances": [a for a in appearance.split(",") if a],
-    "products": products, "build_s": float(build_s), "shoot_s": float(shoot_s), "host_total_ms": round(total_ms, 1),
-    "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
+    "scenes": scene_list, "variant": variant or None, "appearances": [a for a in appearance.split(",") if a],
+    "products": products, "build_s": float(build_s), "shoot_s": shoot_s, "host_total_ms": round(total_ms, 1),
+    "jobs": max_workers, "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
     "files": [f for shot in shots for f in shot.get("files", [])], "shots": shots,
 }
 json.dump(report, open(os.path.join(out, "receipt.json"), "w", encoding="utf-8"), indent=2, sort_keys=True)
 summary = {k: report[k] for k in ("scenes", "variant", "appearances", "products", "build_s", "shoot_s", "files")}
 print("ui-shell-shoot:", json.dumps(summary, sort_keys=True))
+sys.exit(exit_code)
 PY
 tar -cf "$(dirname "$out")/ui-shell-shoot.tar" -C "$out" .
 echo "ui-shell-shoot: $(dirname "$out")/ui-shell-shoot.tar" >&2

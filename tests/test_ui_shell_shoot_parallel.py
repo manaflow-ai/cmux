@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Tests for parallel offscreen scene & gallery sharding in scripts/ci/ui-shell-shoot.sh."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "ci" / "ui-shell-shoot.sh"
+
+
+def write_exec(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+class UiShellShootParallelTest(unittest.TestCase):
+    def make_fixture(self, tmp: Path, sleep_s: float = 0.25) -> tuple[Path, Path, Path]:
+        repo = tmp / "repo"
+        script_dst = repo / "scripts" / "ci" / "ui-shell-shoot.sh"
+        script_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SCRIPT, script_dst)
+
+        (repo / "Prototypes" / "UiLayerHost").mkdir(parents=True, exist_ok=True)
+        (repo / "Prototypes" / "UiLayerHost" / "Package.swift").write_text(
+            '.executable(name: "cmux-ui-layer", targets: ["UiLayerHost"])\n'
+            '.executableTarget(name: "UiLayerHost", dependencies: ["UiShellShootKit"], path: "Sources/UiLayerHost")\n',
+            encoding="utf-8",
+        )
+
+        scene_map = {
+            "cmux-ui-layer": {"scenes": ["tabs", "sidebar"]},
+            "cmux-ui-home": {"scenes": ["home-a", "home-b"]},
+            "cmux-ui-gallery": {"scenes": ["tabs", "sidebar", "home-a", "home-b", "g5", "g6", "g7", "g8"]},
+        }
+        write_exec(
+            repo / "scripts" / "cmux-next" / "check-ui-shell-scenes.py",
+            f"""#!/usr/bin/env python3
+import json, sys
+MAP = {json.dumps(scene_map)}
+if "--json" in sys.argv:
+    print(json.dumps(MAP))
+    sys.exit(0)
+if "--product-for" in sys.argv:
+    sc = sys.argv[sys.argv.index("--product-for") + 1]
+    for prod, meta in MAP.items():
+        if prod != "cmux-ui-gallery" and sc in meta["scenes"]:
+            print(prod)
+            sys.exit(0)
+    sys.exit(1)
+""",
+        )
+
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        built_bin = tmp / "built-bin"
+        built_bin.mkdir()
+        homes_log = tmp / "homes.log"
+        active_dir = tmp / "active"
+        active_dir.mkdir()
+        peak_log = tmp / "peak.log"
+
+        write_exec(
+            bin_dir / "swift",
+            f"""#!/usr/bin/env bash
+if [[ " $* " == *" --show-bin-path "* ]]; then
+  echo "{built_bin}"
+  exit 0
+fi
+exit 0
+""",
+        )
+
+        host_body = f"""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+if "--tour" in args:
+    sys.exit(0)
+out = Path(args[args.index("--shoot") + 1])
+out.mkdir(parents=True, exist_ok=True)
+scenes = args[args.index("--scene") + 1].split(",") if "--scene" in args else ["default"]
+appear = args[args.index("--appearance") + 1].split(",") if "--appearance" in args else ["dark"]
+with open("{homes_log}", "a", encoding="utf-8") as fh:
+    fh.write(os.environ.get("HOME", "") + "\\n")
+marker = Path("{active_dir}") / str(os.getpid())
+marker.write_text("1", encoding="utf-8")
+peak = 1
+deadline = time.monotonic() + 2.0
+while time.monotonic() < deadline:
+    n = len(list(Path("{active_dir}").iterdir()))
+    if n > peak:
+        peak = n
+    if peak >= 2:
+        break
+    time.sleep(0.02)
+with open("{peak_log}", "a", encoding="utf-8") as fh:
+    fh.write(f"{{peak}}\\n")
+shots = []
+for sc in scenes:
+    files = []
+    for ap in appear:
+        name = f"{{sc}}-{{ap}}.png"
+        (out / name).write_bytes(b"\\x89PNG\\r\\n\\x1a\\n" + name.encode())
+        files.append(name)
+    shots.append({{"scene": sc, "files": files, "ms": 25.0}})
+(out / "receipt.json").write_text(json.dumps({{"shots": shots, "totalMs": sum(s["ms"] for s in shots)}}), encoding="utf-8")
+(out / "gallery.json").write_text(json.dumps({{"states": shots, "totalMs": sum(s["ms"] for s in shots)}}), encoding="utf-8")
+try:
+    marker.unlink()
+except FileNotFoundError:
+    pass
+"""
+        for prod in ("cmux-ui-layer", "cmux-ui-home", "cmux-ui-gallery"):
+            write_exec(built_bin / prod, host_body)
+
+        return script_dst, bin_dir, homes_log, peak_log
+
+    def test_parses_under_bash(self):
+        subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+
+    def test_parallel_multi_scene_shoot_isolates_homes_and_merges_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp)
+            out_dir = tmp / "out"
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
+            proc = subprocess.run(
+                ["bash", str(script), "--scene", "tabs,sidebar,home-a,home-b", "--appearance", "light,dark",
+                 "--out", str(out_dir), "--jobs", "4"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            peaks = [int(x) for x in peak_log.read_text(encoding="utf-8").splitlines() if x.strip()]
+            self.assertGreaterEqual(max(peaks), 2, f"expected concurrent scene workers, peaks={peaks}")
+            receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["scenes"], ["tabs", "sidebar", "home-a", "home-b"])
+            self.assertEqual(receipt["jobs"], 4)
+            self.assertEqual(len(receipt["files"]), 8)
+            for name in receipt["files"]:
+                self.assertTrue((out_dir / name).is_file(), name)
+            homes = [h for h in homes_log.read_text(encoding="utf-8").splitlines() if h]
+            self.assertEqual(len(homes), 4)
+            self.assertEqual(len(set(homes)), 4, f"workers shared HOME: {homes}")
+            self.assertTrue(all(h != os.environ.get("HOME") for h in homes))
+            self.assertIn("ui-shell-shoot:", proc.stdout)
+
+    def test_parallel_gallery_sharding_merges_all_pngs_and_gallery_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp)
+            out_dir = tmp / "gallery-out"
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
+            proc = subprocess.run(
+                ["bash", str(script), "--gallery", "--appearance", "light,dark", "--out", str(out_dir), "--jobs", "4"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            peaks = [int(x) for x in peak_log.read_text(encoding="utf-8").splitlines() if x.strip()]
+            self.assertGreaterEqual(max(peaks), 2, f"expected concurrent gallery shards, peaks={peaks}")
+            pngs = sorted(p.name for p in out_dir.glob("*.png"))
+            self.assertEqual(len(pngs), 16, pngs)
+            gjson = json.loads((out_dir / "gallery.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(gjson["states"]), 8)
+            homes = [h for h in homes_log.read_text(encoding="utf-8").splitlines() if h]
+            self.assertEqual(len(set(homes)), 4, f"gallery shards shared HOME: {homes}")
+            self.assertIn('"pngs": 16', proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

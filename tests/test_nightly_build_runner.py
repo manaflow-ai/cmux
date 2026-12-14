@@ -359,6 +359,14 @@ class NightlyOnlyBuilderRoute(unittest.TestCase):
             with self.subTest(label=label, runners=runners):
                 self.assertEqual(picker.nightly_only_builder_route(label, plain, runners)[0], plain)
 
+    def test_the_version_free_twins_take_the_same_route(self) -> None:
+        # RFD 0185 (Leo, 2026-12-13: "we should deprecate the galeda naming things"): cmux-ci#1663 issues
+        # mac-nightly-only(-builder) beside the glaeda- names, so nightly.yml may name either.
+        builder, plain = "mac-nightly-only-builder", "mac-nightly-only"
+        self.assertIn(plain, picker.NIGHTLY_ONLY_LABELS)
+        idle = [{"status": "online", "busy": False, "labels": [{"name": plain}, {"name": builder}]}]
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, idle)[0], builder)
+
 
     def test_the_idle_xl_builder_comes_first_and_never_waits(self) -> None:
         builder, plain, xl = (picker.NIGHTLY_ONLY_BUILDER_LABEL, picker.NIGHTLY_ONLY_LABEL,

@@ -382,6 +382,10 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # a dedicated nightly Mac's nightly-only-3 runner took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
 NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
 NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
+# RFD 0185 version-free twins (cmux-ci#1663 issues them beside the old labels; Leo, 2026-12-13: "we should deprecate
+# the galeda naming things"): either name of the pool takes the same route.
+NIGHTLY_ONLY_LABELS = (NIGHTLY_ONLY_LABEL, "mac-nightly-only")
+NIGHTLY_ONLY_BUILDER_LABELS = (NIGHTLY_ONLY_BUILDER_LABEL, "mac-nightly-only-builder")
 # The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while
 # one is idle: the same Release compile measured 7.8 min there against 11.0 min p50 on an M4 Pro. The M4 Pro
 # builders, then the plain label, stay the fallback, so the nightly never waits on this one host.
@@ -418,7 +422,7 @@ def nightly_only_builder_route(builder: str, fallback: str,
     No wait and no queue on a busy builder: GitHub never moves a queued job, so the build asks for the builder
     label only when it can start there now, and takes the plain all-nightly label otherwise (unread, offline, busy
     or unset). The builder label is a variable a mistyped or retired builder would leave with no fallback."""
-    if builder != NIGHTLY_ONLY_BUILDER_LABEL:
+    if builder not in NIGHTLY_ONLY_BUILDER_LABELS:
         return fallback, "no warm builder label" if not builder else f"`{builder}` is not the warm builder's label"
     if runners is None:
         return fallback, f"runners could not be read, so `{fallback}` rather than wait on `{builder}`"
@@ -490,7 +494,7 @@ def main(env: Mapping[str, str] = os.environ,
     if (not xcode_probe and not argv and repo == "manaflow-ai/cmux" and attempt == "1"
             and env.get("GITHUB_REF") == "refs/heads/nightly-next"
             and env.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
-            and nightly_only == NIGHTLY_ONLY_LABEL):
+            and nightly_only in NIGHTLY_ONLY_LABELS):
         blacksmith, _ = blacksmith_route((env.get("CANDIDATE") or "").strip(), None, now,
                                          (env.get("EXCLUDE") or "").strip())
         # Only build-nightly-app reads `owned`; the helper and every light job keep the plain label.
