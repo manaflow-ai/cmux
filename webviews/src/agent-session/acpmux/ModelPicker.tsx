@@ -1139,6 +1139,18 @@ export function ModelPicker(given: ModelPickerProps) {
     [modelsNeeded, searching, starredView, selected, listsModels, runsHere, lang],
   );
   const refreshStatus = localRefreshStatus ?? catalogRefresh?.status ?? "idle";
+  const refreshCatalog = useCallback(() => {
+    if (!catalogRefresh || refreshStatus === "fetching") return;
+    setLocalRefreshStatus("fetching");
+    try {
+      Promise.resolve(catalogRefresh.refresh()).then(
+        () => setLocalRefreshStatus("updated"),
+        () => setLocalRefreshStatus("error"),
+      );
+    } catch {
+      setLocalRefreshStatus("error");
+    }
+  }, [catalogRefresh, refreshStatus]);
   const refreshDate = catalogRefresh?.date;
   const formattedRefreshDate = refreshDate
     ? intl
@@ -1624,10 +1636,11 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
-        ...(status === "unavailable" && catalogRefresh
-          ? { logIn: () => void catalogRefresh.refresh(), logInLabel: t("picker.refreshCatalog") }
+        ...((status === "unavailable" || (status === "checking" && !shown.length && !more.length)) && catalogRefresh
+          ? { logIn: refreshCatalog, logInLabel: t("picker.refreshCatalog") }
           : {}),
         ...(missing ? { notInstalled: true } : {}),
+        ...(missing && entry.id === "vercel-ai-gateway" ? { setUpLabel: t("permission.external.openSettings") } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
@@ -1767,6 +1780,7 @@ export function ModelPicker(given: ModelPickerProps) {
     unavailableText,
     catalog,
     catalogRefresh,
+    refreshCatalog,
     blockedProbe,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
@@ -1840,18 +1854,6 @@ export function ModelPicker(given: ModelPickerProps) {
   const addHarness = () => {
     close();
     onAddAgent?.();
-  };
-  const refreshCatalog = () => {
-    if (!catalogRefresh || refreshStatus === "fetching") return;
-    setLocalRefreshStatus("fetching");
-    try {
-      Promise.resolve(catalogRefresh.refresh()).then(
-        () => setLocalRefreshStatus("updated"),
-        () => setLocalRefreshStatus("error"),
-      );
-    } catch {
-      setLocalRefreshStatus("error");
-    }
   };
   const toggleFavorite = useCallback(
     (modelId: string) => {
@@ -2698,7 +2700,7 @@ export function ModelPicker(given: ModelPickerProps) {
                           install();
                         }}
                       >
-                        <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
+                        <span className="acpmux-menu-label flex-1 truncate">{selected.id === "vercel-ai-gateway" ? t("permission.external.openSettings") : t("harnesses.install")}</span>
                       </Button>
                     )}
                   </>
@@ -2754,9 +2756,9 @@ export function ModelPicker(given: ModelPickerProps) {
                       </div>
                     )}
                   </>
-                ) : selected && !searching && !starredView && blockedProbe(selected) ? (
+                ) : selected && !searching && !starredView && (blockedProbe(selected) || (selected.checking && !selected.models.length)) ? (
                   <>
-                    <div className={emptyNote}>{unavailableText}</div>
+                    <div className={emptyNote}>{selected.checking ? statusTexts.checking : unavailableText}</div>
                     {catalogRefresh && (
                       <Button bare type="button" className={modelRow} onClick={refreshCatalog}>
                         {t("picker.refreshCatalog")}

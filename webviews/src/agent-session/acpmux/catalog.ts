@@ -163,12 +163,28 @@ export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[
 export function useRefreshOnPickerOpen(shown: boolean) {
   const client = useContext(QueryClientContext);
   useEffect(() => {
-    if (shown) {
-      void client?.refetchQueries(
-        { queryKey: ["acpmux", "harnesses"], type: "active", stale: true },
+    if (!shown || !client) return;
+    const queryKey = ["acpmux", "harnesses"];
+    // The first read can predate a CLI's model probe. Re-read incomplete lists
+    // on open and once more if a completion event was missed. Never force a CLI restart.
+    const read = (includeStale: boolean) =>
+      client.refetchQueries(
+        {
+          queryKey,
+          type: "active",
+          predicate: (query) => {
+            if (includeStale && query.isStale()) return true;
+            const rows = query.state.data as HarnessCatalog | undefined;
+            return rows?.some((row) =>
+              row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row)),
+            ) ?? false;
+          },
+        },
         { cancelRefetch: false },
       );
-    }
+    void read(true);
+    const retry = setTimeout(() => void read(false), 3000);
+    return () => clearTimeout(retry);
   }, [client, shown]);
 }
 
