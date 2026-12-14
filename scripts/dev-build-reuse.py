@@ -116,18 +116,17 @@ def compute_checkout_dedup_key(repo: Path, configuration: str = "Debug") -> Dict
 
     status = _git(repo, "status", "--porcelain=v1", "-uall")
     lines = [ln for ln in (status or "").splitlines() if ln.strip()]
-    dirty = bool(lines)
+    observed = status is not None and bool(head_sha) and bool(tree_sha)
+    dirty = bool(lines) or status is None
     dirty_fp = ""
-    if dirty:
+    if dirty and observed:
         h = hashlib.sha256()
         diff_head = _git_bytes(repo, "diff", "--no-ext-diff", "HEAD")
         if diff_head is not None:
             h.update(b"DIFF_HEAD\0")
             h.update(diff_head)
         else:
-            diff_wt = _git_bytes(repo, "diff", "--no-ext-diff") or b""
-            diff_idx = _git_bytes(repo, "diff", "--cached", "--no-ext-diff") or b""
-            h.update(b"DIFF_WT\0" + diff_wt + b"\0DIFF_IDX\0" + diff_idx)
+            observed = False
         untracked = [ln[3:] for ln in lines if ln.startswith("?? ")]
         if untracked:
             h.update(b"\0UNTRACKED\0")
@@ -145,11 +144,12 @@ def compute_checkout_dedup_key(repo: Path, configuration: str = "Debug") -> Dict
                     else:
                         h.update(f"M:{st.st_size}:{st.st_mtime_ns}\0".encode())
                 except OSError:
-                    h.update(b"MISSING\0")
-        dirty_fp = h.hexdigest()[:16]
+                    observed = False
+        if observed:
+            dirty_fp = h.hexdigest()[:16]
 
     cfg = (configuration or "Debug").strip()
-    dedup_key = f"{tree_sha[:16]}:{dirty_fp or 'clean'}:{cfg.lower()}" if tree_sha else ""
+    dedup_key = f"{tree_sha[:16]}:{dirty_fp or 'clean'}:{cfg.lower()}" if observed else ""
     return {
         "head_sha": head_sha,
         "tree_sha": tree_sha,
@@ -494,11 +494,11 @@ def find_reusable_build(
         return ReuseMatch(
             reusable=False,
             dedup_key="",
-            tree_sha="",
+            tree_sha=info["tree_sha"],
             dirty=info["dirty"],
             dirty_fingerprint=info["dirty_fingerprint"],
             configuration=info["configuration"],
-            reason="checkout has no valid git HEAD^{tree}",
+            reason="checkout source observation incomplete; build required",
             elapsed_ms=(time.monotonic() - t0) * 1000.0,
         )
 

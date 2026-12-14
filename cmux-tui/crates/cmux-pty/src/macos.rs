@@ -1086,6 +1086,12 @@ mod descriptor_cleanup_tests {
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
+            // A filter that matches nothing passes with no test run.
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+                "the test did not run in its own process:\n{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
             return;
         }
 

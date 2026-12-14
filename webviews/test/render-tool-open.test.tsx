@@ -151,3 +151,23 @@ test("a render tool card's row has no row Copy over the card's Open; a prompt's 
     await act(async () => root.unmount());
   }
 });
+
+test("replaying a render call without a native endpoint keeps the card and source, with Run disabled", async () => {
+  const original = dom.window.location.href;
+  const html = '<p>Jaw 5°</p><script>throw new Error("must not run")</script>';
+  dom.reconfigure({ url: "https://example.test/replay" });
+  try {
+    const root = await pane({ html, title: "Desk clamp" });
+    try {
+      expect(card()?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
+      expect(card()?.textContent).toContain(html);
+      expect(card()?.querySelector("iframe, script")).toBeNull();
+      expect(card()?.querySelector<HTMLButtonElement>(".acpmux-render-card-run")?.disabled).toBe(true);
+      expect(card()?.getAttribute("data-running")).toBe("false");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  } finally {
+    dom.reconfigure({ url: original });
+  }
+});

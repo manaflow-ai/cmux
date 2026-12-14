@@ -262,6 +262,16 @@ async fn a_same_folder_fork_carries_the_working_set_and_another_folder_does_not(
     // A file the prompt names outside the chat's folder: never kept in the working set.
     let outside = daemon.home.join("outside.md");
     std::fs::write(&outside, "elsewhere\n").unwrap();
+    // Readable by others, as a project's files are: prefetch leaves out a file only its owner may
+    // read (`hub/prefetch.rs` `owner_only`), so under a 077 umask (a runner may keep one) a
+    // plain write made these look like credentials and the working set recorded none.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in [folder.join("notes.md"), folder.join("plan.md"), outside.clone()] {
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
 
     let mut rpc = Rpc::connect(&daemon.socket).await;
     let made = rpc.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
