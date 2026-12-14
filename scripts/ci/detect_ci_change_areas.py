@@ -2203,6 +2203,14 @@ LINUX_GUARD_ONLY_SCRIPTS = frozenset({
     "scripts/lint-stored-dispatch-work-items.py",
 })
 
+# cmux-tui's warm-target helpers run only on Linux testbox workflows. Keep
+# these separate from the guard-only list because their referrer policy is
+# different: they may be named by the workflow that invokes them.
+LINUX_ONLY_SCRIPTS = frozenset({
+    "scripts/blacksmith-testbox-target-prune.sh",
+    "scripts/blacksmith-testbox-source-mtimes.py",
+})
+
 
 def is_macos_neutral(
     path: str,
@@ -2251,6 +2259,8 @@ def is_macos_neutral(
     }:
         return True
     if path in LINUX_GUARD_ONLY_SCRIPTS:
+        return True
+    if path in LINUX_ONLY_SCRIPTS:
         return True
 
     if (
