@@ -33,6 +33,12 @@ pub struct HeadlessOptions {
     /// `extra_args` route the browser through: a session's policy listener
     /// (crate::policy_proxy) passes its connections on through it.
     pub egress_listener: Option<std::net::SocketAddr>,
+    /// Explicitly pass `--disable-component-update`. Defaults to `false` so
+    /// Chromium's Component Updater stays enabled for CRLSet, PKI Metadata,
+    /// and CT log list updates (CMUX-2538; note `--disable-background-networking`
+    /// remains on in headless browser-host runs and can be bypassed only by a
+    /// persistent profile/headful browser).
+    pub disable_component_update: bool,
 }
 
 impl HeadlessOptions {
@@ -44,6 +50,7 @@ impl HeadlessOptions {
             headless: true,
             full_rate_background: true,
             egress_listener: None,
+            disable_component_update: false,
         }
     }
 }
@@ -84,6 +91,9 @@ pub fn launch_args(
     // The page URL stays the last argument, appended after merging switches so
     // a trailing valueless switch cannot absorb it.
     let url = args.pop();
+    if options.disable_component_update {
+        args.push("--disable-component-update".into());
+    }
     args.extend(options.extra_args.iter().cloned());
     let mut merged = merge_disabled_features(args);
     merged.extend(url);
@@ -373,7 +383,6 @@ fn default_args(profile_dir: &std::path::Path) -> Vec<String> {
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         "--disable-background-networking".into(),
-        "--disable-component-update".into(),
         "--disable-sync".into(),
         "--disable-background-timer-throttling".into(),
         "--disable-renderer-backgrounding".into(),

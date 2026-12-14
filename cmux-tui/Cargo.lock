@@ -2186,6 +2186,7 @@ version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-egress",
+ "cmux-proxy",
  "cmux-scope",
  "http-body-util",
  "hyper",

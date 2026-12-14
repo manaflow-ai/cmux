@@ -14,6 +14,7 @@ blocking = ["reqwest/blocking"]
 capture = ["dep:bytes", "dep:cmux-scope", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rcgen", "dep:tokio-rustls", "tokio/rt"]
 
 [dependencies]
+cmux-proxy.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["net"] }
