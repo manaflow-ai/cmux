@@ -7,6 +7,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -47,7 +48,32 @@ def parse_ps(output, pids):
     return rows
 
 
+def parse_linux_stat(text, pid, ticks_per_second, page_size):
+    # The process name is parenthesized and may itself contain spaces or
+    # parentheses. Fields after its final closing parenthesis are numeric
+    # except for the state. Read only the selected worker's accounting fields.
+    prefix, separator, tail = text.rpartition(") ")
+    fields = tail.split()
+    if (not separator or not prefix.startswith(f"{pid} (") or len(fields) < 22
+            or fields[0] in ("Z", "X", "x")):
+        raise ValueError("invalid or exited worker stat")
+    user, system = int(fields[11]), int(fields[12])
+    start, rss = int(fields[19]), int(fields[21])
+    if min(user, system, start, rss) < 0 or ticks_per_second <= 0 or page_size <= 0:
+        raise ValueError("invalid worker accounting counters")
+    return {"start": f"linux:{start}", "cpu_seconds": (user + system) / ticks_per_second,
+            "rss_bytes": rss * page_size}
+
+
 def read_snapshot(pids):
+    if sys.platform.startswith("linux"):
+        ticks_per_second = os.sysconf("SC_CLK_TCK")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return {
+            pid: parse_linux_stat(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace"),
+                                  pid, ticks_per_second, page_size)
+            for pid in pids
+        }
     result = subprocess.run(
         ["ps", "-p", ",".join(map(str, sorted(pids))),
          "-o", "pid=", "-o", "lstart=", "-o", "time=", "-o", "rss="],
