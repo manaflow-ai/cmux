@@ -2329,6 +2329,7 @@ jobs:
         if: steps.sign_daemon.outcome == 'success'
         continue-on-error: true
         env:
+          API_CALL_LOG_RESERVE: "on"
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmuxd-remote.sigstore.json"
       - name: Report a missing daemon attestation

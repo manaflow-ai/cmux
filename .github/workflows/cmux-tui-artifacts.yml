@@ -5003,6 +5003,7 @@ jobs:
         if: steps.sign_adopted.outcome == 'success'
         continue-on-error: true
         env:
+          API_CALL_LOG_RESERVE: "on"  # the reserve is for this call; without it the shim held the store itself
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
       - *drop-mirror-store-step
