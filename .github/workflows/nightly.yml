@@ -1868,7 +1868,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env: *ci-cache-env
-        with:
+        with: &web-restore-inputs
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.app-web-key.outputs.key }}
@@ -7036,7 +7036,15 @@ jobs:
       - *x27
       - *x28
       - *x29
-      - *x30
+      # A composite prepares every nested action before testing its conditions.
+      # Run 49376107161 spent 330 s fetching Warp for an R2-only restore.
+      - name: Restore the published web bundles (cmux-next)
+        id: app-web-r2
+        if: *shared-if-2
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore-r2
+        env: *ci-cache-env
+        with: *web-restore-inputs
       - *x31
       - *x32
       - *x33
