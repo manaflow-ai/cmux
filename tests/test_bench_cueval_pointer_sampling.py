@@ -31,7 +31,7 @@ class PointerEvidenceTests(unittest.TestCase):
             return value
 
         with patch.object(penv, "pointer_position", side_effect=read):
-            sampler.start()
+            sampler.start_and_wait(timeout=1)
             sampler.join(timeout=1)
             self.assertFalse(sampler.is_alive())
             return sampler.stop()
@@ -44,6 +44,7 @@ class PointerEvidenceTests(unittest.TestCase):
         self.assertEqual(result["failed_reads"], 0)
         self.assertEqual(result["attempted_reads"], 3)
         self.assertTrue(result["sampler_stopped"])
+        self.assertTrue(result["baseline_ready"])
 
     def test_failed_read_between_stationary_samples_invalidates_evidence(self):
         result = self.sample([(2, 3), None, (2, 3)])
@@ -71,6 +72,66 @@ class PointerEvidenceTests(unittest.TestCase):
         self.assertIsNone(result["max_drift"])
         self.assertEqual(result["samples"], 0)
         self.assertEqual(result["failed_reads"], 2)
+        self.assertFalse(result["baseline_ready"])
+
+    def test_failed_first_read_cannot_be_repaired_by_later_samples(self):
+        result = self.sample([None, (1, 1), (1, 1)])
+        self.assertFalse(result["baseline_ready"])
+        self.assertFalse(result["readable"])
+        self.assertEqual(result["samples"], 2)
+
+    def test_start_wait_pins_the_pre_action_position(self):
+        sampler = PointerSampler(interval=0)
+        move = threading.Event()
+        count = 0
+
+        def read():
+            nonlocal count
+            count += 1
+            if count == 1:
+                return (0, 0)
+            move.wait(timeout=1)
+            sampler._halt.set()
+            return (3, 4)
+
+        with patch.object(penv, "pointer_position", side_effect=read):
+            try:
+                self.assertTrue(sampler.start_and_wait(timeout=1))
+                move.set()
+                sampler.join(timeout=1)
+                result = sampler.stop()
+                self.assertTrue(result["baseline_ready"])
+                self.assertEqual(result["max_drift"], 7)
+            finally:
+                move.set()
+                sampler.stop()
+
+    def test_late_baseline_cannot_repair_a_start_timeout(self):
+        sampler = PointerSampler(interval=0)
+        release = threading.Event()
+        count = 0
+
+        def read():
+            nonlocal count
+            release.wait(timeout=1)
+            count += 1
+            if count == 2:
+                sampler._halt.set()
+            return (0, 0)
+
+        with patch.object(penv, "pointer_position", side_effect=read):
+            try:
+                self.assertFalse(sampler.start_and_wait(timeout=0.01))
+                release.set()
+                sampler.join(timeout=1)
+                result = sampler.stop()
+                self.assertFalse(result["baseline_ready"])
+                self.assertFalse(result["readable"])
+                self.assertEqual(result["samples"], 2)
+                self.assertEqual(result["max_drift"], 0)
+            finally:
+                release.set()
+                sampler.stop()
 
     def test_blocked_reader_cannot_publish_partial_evidence(self):
         sampler = PointerSampler(interval=0)
