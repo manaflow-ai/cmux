@@ -43,7 +43,7 @@ public nonisolated enum BrowserNewTabPage {
         return isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
     }
 
-    /// The rule's answers by address, for every caller in the app.
+    /// The rule's answers by address, shared by every caller in the app.
     static let answers = NewTabPageAnswers()
 
     /// `answer` is the library's reply. With none (an app FFI release pinned
