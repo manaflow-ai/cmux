@@ -750,14 +750,23 @@ jobs:
             echo "::group::$package ($kind): exit $rc"
             cat "$RUNNER_TEMP/mac-rows/$i.log"
             echo "::endgroup::"
-            if [ "$rc" = 0 ]; then
-              echo "::warning title=linux-fallback::$package passed on the Mac after failing on Linux: a Linux-specific failure to fix"
-              echo "| \`$package\` | failed | passed (Linux-specific) |" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error title=$package::failed on Linux and on a fleet Mac (exit $rc; the log above names the worker)"
-              echo "| \`$package\` | failed | failed |" >> "$GITHUB_STEP_SUMMARY"
-              status=1
-            fi
+            # A row that only queued (or got no time) has no Mac verdict: it says so, not a test failure's exit.
+            case "$(python3 -I scripts/ci/mac_fallback_row.py "$rc" "$RUNNER_TEMP/mac-rows/$i.log")" in
+              passed)
+                echo "::warning title=linux-fallback::$package passed on the Mac after failing on Linux: a Linux-specific failure to fix"
+                echo "| \`$package\` | failed | passed (Linux-specific) |" >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              no-runner)
+                echo "::error title=$package::failed on Linux; no runner took its fleet Mac row (exit $rc after queueing), so there is no Mac verdict"
+                echo "| \`$package\` | failed | no runner |" >> "$GITHUB_STEP_SUMMARY"
+                status=1
+                ;;
+              *)
+                echo "::error title=$package::failed on Linux and on a fleet Mac (exit $rc; the log above names the worker)"
+                echo "| \`$package\` | failed | failed |" >> "$GITHUB_STEP_SUMMARY"
+                status=1
+                ;;
+            esac
           done
           exit "$status"
 

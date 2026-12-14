@@ -2501,6 +2501,7 @@ jobs:
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_mac_fallback_row.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py

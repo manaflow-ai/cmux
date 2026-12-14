@@ -82,12 +82,16 @@ pub fn effort_option_id(options: &[Value]) -> Option<String> {
 /// `(model option value, levels)`. Antigravity offers a `thinking_level` option (category
 /// `thought_level`) for the selected family even when its variant ids carry no level suffix
 /// (`gemini-pro-agent` is 3.1 Pro on high), which [`variant_efforts`] cannot see.
-pub fn option_efforts(config_options: &[Value]) -> Option<(String, Vec<String>)> {
+pub fn option_efforts(
+    config_options: &[Value],
+    models: Option<&Value>,
+) -> Option<(String, Vec<String>)> {
     let model = config_options
         .iter()
-        .find(|o| o.get("id").and_then(Value::as_str) == Some("model"))?
-        .get("currentValue")
-        .and_then(Value::as_str)?
+        .find(|o| o["id"] == "model" || o["category"] == "model")
+        .and_then(|o| o["currentValue"].as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| models?["currentModelId"].as_str().filter(|id| !id.is_empty()))?
         .to_owned();
     let effort_id = effort_option_id(config_options)?;
     let option = config_options

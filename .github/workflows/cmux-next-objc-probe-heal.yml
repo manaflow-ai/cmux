@@ -57,6 +57,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
             /.gitmodules
@@ -99,6 +100,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
             /.gitmodules
