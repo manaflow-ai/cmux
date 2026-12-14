@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49380672725",
+  "recorded_at": "2026-12-14T20:10:41Z",
+  "reason": "cmux-tui 4cceb42ee793 changes the image's cmux-tui (pinned d57ba7d8eafc)",
+  "dry_run": false,
+  "cmux_tui": "4cceb42ee79308fb2f059a1dd4634f910b268059",
+  "fixes": [
+    {
+      "sha": "8e68977f9621b0da8929962bc6e18fb293c7526b",
+      "mergedAt": "2026-12-14T19:11:01Z",
+      "subject": "perf(message-preview): reuse folded single text pieces (#83067)"
+    },
+    {
+      "sha": "843ed93874736e6a238b9090c01d33d0628f895c",
+      "mergedAt": "2026-12-14T19:10:49Z",
+      "subject": "perf(computer-use): release pending-check lock before accessibility readback (#83479)"
+    },
+    {
+      "sha": "a6d955a0e58ffd3816ed8b6746caaadf6a150fd7",
+      "mergedAt": "2026-12-14T19:10:34Z",
+      "subject": "fix(computer-use): publish presence after matching attachment acknowledgment (#83480)"
+    },
+    {
+      "sha": "eb65f3bf6f7ceba1db394ce0ebf4bc15c60347fd",
+      "mergedAt": "2026-12-14T19:10:24Z",
+      "subject": "fix(computer-use): validate Windows GDI capture resources (#83564)"
+    },
+    {
+      "sha": "0385ff0e7c8314cdf9d0fecdf94dfb5ee953a238",
+      "mergedAt": "2026-12-14T19:06:17Z",
+      "subject": "motion: reject non-finite tween targets and exercise interrupted geometry (#83601)"
+    },
+    {
+      "sha": "91882ff9b22835cdc4962f73379a55471ea4c3ce",
+      "mergedAt": "2026-12-14T19:05:40Z",
+      "subject": "perf(view-rows): bypass position search for stable key order (#82962)"
+    },
+    {
+      "sha": "7f7585976e673a1a9d1d4cb7c464213e55b8c598",
+      "mergedAt": "2026-12-14T19:05:18Z",
+      "subject": "fix(acpmux): bound optional send status confirmation (#83493)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T20:10:41Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49380672725#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
