@@ -38,6 +38,8 @@ RETIRED_LABELS: frozenset[str] = frozenset({
     "cmux-gcp-lane-x64",
     "cmux-gcp-lane-build-x64",
     "cmux-gcp-nightly-x64",
+    "cmux-lane-host-linux",  # the agent hosts' old alias; cmux-agent-host-linux (cmux#82883)
+    "cmux-lane-host-rollup",  # never carried by a runner
 })
 
 # A job that needs root on a VM thrown away after it, which no owned label gives (owned elastic runners run each job

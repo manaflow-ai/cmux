@@ -49,6 +49,18 @@ case "${1:-}" in
         bash "$0" in-run \
         || echo "::warning title=cmux-tui prefetch::could not start the in-run client build; Bundle the cmux-tui client builds it itself"
     fi
+    # An RC build needs the tree's universal client, and no feat-cmux-next push builds x86_64, so the tree it waits
+    # for may never come. RC Intel dry run 49240190172 (2026-12-14) asked for it only after the compile, 42 min in,
+    # got a plain arm64 run, and failed. Ask now (request-tree-publish.sh: one rc_dry=intel artifacts dispatch),
+    # so the universal tree builds beside the compile; the bundle step's wait then finds it.
+    if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+      read -r -a cands < <(printf '%s\n' "${TREE_CANDIDATES:-}") || true
+      if [[ "${CMUX_TUI_CLIENT_KEY:-}" =~ ^[0-9a-f]{40}$ && ${#cands[@]} -gt 0 ]]; then
+        GH_TOKEN="${PREFETCH_GH_TOKEN:-}" bash scripts/cmux-next/request-tree-publish.sh \
+          "$CMUX_TUI_CLIENT_KEY" "${cands[${#cands[@]}-1]}" \
+          || echo "::warning title=cmux-tui prefetch::could not request the universal tree $CMUX_TUI_CLIENT_KEY; Bundle the cmux-tui client requests it again"
+      fi
+    fi
     ;;
   in-run)
     # Lower priority than the app compile it runs beside.

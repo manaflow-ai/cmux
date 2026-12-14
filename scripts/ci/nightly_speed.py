@@ -1504,13 +1504,20 @@ def issue_body(records: List[Dict[str, Any]], unpublished: List[Dict[str, Any]],
 def write_issue(state: Dict[str, Any], hq_repo: str, token: Optional[str], git_dir: str,
                 run: Callable = subprocess.run) -> str:
     issue = find_issue(hq_repo, token, run)
-    if issue and not state.get("new") and not state.get("new_unpublished"):
-        return f"#{issue['number']} (nothing new, not written)"
     old = parse_history(issue["body"]) if issue else {"records": [], "unpublished": []}
     records = merge(old["records"], state.get("records") or [], "feed_at", HISTORY_KEEP)
     unpublished = [u for u in merge(old["unpublished"], state.get("unpublished") or [], "created_at", UNPUBLISHED_KEEP)
                    if not superseded_line(u, records)]
     feeds = feed_list((old.get("feeds") or []) + (state.get("feeds") or []), records)
+    if issue and not state.get("new") and not state.get("new_unpublished"):
+        # A pass can establish a published build's identity even with no new run.
+        # Persist that evidence once, without rewriting the issue on unchanged polls.
+        def verified_ids(entries):
+            return {(e["build"], e["sha"]) for e in entries
+                    if sound_feed(e) and e.get("confirmed") is True
+                    and e.get("confirmed_identity") is True and e.get("sha_source") == "signed_notes"}
+        if not verified_ids(feeds) - verified_ids(old.get("feeds") or []):
+            return f"#{issue['number']} (nothing new, not written)"
     span = state.get("classified") if sound_span(state.get("classified")) else old.get("classified")
     body = issue_body(records, unpublished, git_dir, run, state.get("pr_attribution"), feeds, span)
     env = {**os.environ, "GH_TOKEN": token or ""}

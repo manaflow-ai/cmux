@@ -2,9 +2,11 @@
 """Replay the single-run nightly job graph without a runner, network or sleep."""
 from __future__ import annotations
 
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import nightly_speed as ns
@@ -104,6 +106,50 @@ class SplitNightlySpeed(unittest.TestCase):
         self.assertEqual(row["stages"]["i_publish"], 4)
         for key in ("b_pre_build", "c_build", "g_sign", "c1_compile", "j_one_job"):
             self.assertNotIn(key, row["stages"])
+
+
+class VerifiedFeedEvidence(unittest.TestCase):
+    def setUp(self):
+        self.entry = {"build": "1234501", "sha": "a" * 40, "sign_run": 12345,
+                      "feed_at": ns.iso(ns.time.time() - 60), "confirmed": True,
+                      "confirmed_identity": False, "sha_source": "run_head"}
+        self.verified = dict(self.entry, sha="b" * 40, confirmed_identity=True,
+                             sha_source="signed_notes")
+        self.issue = {"number": 9, "body": ns.history_comment([], [], feeds=[self.entry])}
+        self.state = {"records": [], "unpublished": [], "new": [], "new_unpublished": [],
+                      "feeds": [self.verified], "pr_attribution": {}}
+        self.writes = []
+
+    def write(self):
+        def gh(cmd, **kwargs):
+            self.assertEqual(cmd[:4], ["gh", "issue", "edit", "9"])
+            self.writes.append(kwargs["input"])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with patch.object(ns, "find_issue", return_value=self.issue):
+            return ns.write_issue(self.state, "o/hq", "t", ".", run=gh)
+
+    def test_identity_only_progress_is_written_once(self):
+        self.assertEqual(self.write(), "#9")
+        self.assertEqual(ns.parse_history(self.writes[0])["feeds"], [self.verified])
+        self.issue["body"] = self.writes[0]
+        self.assertIn("nothing new", self.write())
+        self.assertEqual(len(self.writes), 1)
+
+    def test_unverified_receipt_does_not_trigger_write(self):
+        self.state["feeds"] = [dict(self.verified, build="1234601", confirmed=False)]
+        self.assertIn("nothing new", self.write())
+        self.assertEqual(self.writes, [])
+
+    def test_receipt_without_identity_does_not_trigger_write(self):
+        self.state["feeds"] = [dict(self.entry, build="1234601")]
+        self.assertIn("nothing new", self.write())
+        self.assertEqual(self.writes, [])
+
+    def test_normal_new_run_still_triggers_write(self):
+        self.state.update(new=["1234501"], feeds=[self.entry])
+        self.assertEqual(self.write(), "#9")
+        self.assertEqual(len(self.writes), 1)
 
 
 if __name__ == "__main__":
