@@ -18,11 +18,11 @@ import Testing
         #expect(background == [false, true, true], "a plain click opened in the background or a Cmd-click in front")
     }
 
-    @Test func aShiftMiddleClickDoesNotSelectTheOtherBrowser() {
+    @Test func aShiftMiddleClickOpensTheSelectedBrowserInFront() {
         let flags = LinkRouter.clickFlags(.shift, button: 2)
-        #expect(flags == [.shift], "Shift-middle must not synthesize Command")
+        #expect(flags == [.command, .shift], "Shift-middle must synthesize Command")
         #expect(!LinkRouter.isOtherTarget(flags), "Shift-middle must stay in the selected browser")
-        #expect(!LinkRouter.opensInBackground(flags), "Shift-middle must not inherit the background-tab Command behavior")
+        #expect(!LinkRouter.opensInBackground(flags), "Shift-middle must open the new tab in front")
     }
 
     @Test func anExplicitCommandShiftMiddleClickStillSelectsTheOtherBrowser() {

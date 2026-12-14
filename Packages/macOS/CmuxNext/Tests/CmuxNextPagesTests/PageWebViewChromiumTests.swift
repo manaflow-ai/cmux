@@ -357,7 +357,7 @@ struct PageWebViewChromiumTests {
         view.close()
     }
 
-    @Test func aShiftMiddleClickDoesNotSynthesizeCommand() async throws {
+    @Test func aShiftMiddleClickSynthesizesCommand() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()
         let view = try makeView(hosting)
@@ -368,11 +368,11 @@ struct PageWebViewChromiumTests {
             view.onOpenExternal = { done($0) }
             page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
                 "name": PageChromiumDocumentScripts.navigateHandler,
-                "body": ["url": "https://example.com/shift-middle", "command": false, "shift": true],
+                "body": ["url": "https://example.com/shift-middle", "command": true, "shift": true],
             ])))
         }
         #expect(opened == URL(string: "https://example.com/shift-middle"))
-        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.command, .shift])
         view.close()
     }
 
@@ -399,13 +399,13 @@ struct PageWebViewChromiumTests {
         let page = try #require(hosting.made.first)
         page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
             "name": PageChromiumDocumentScripts.navigateHandler,
-            "body": ["url": "https://example.com/shift-middle-router", "command": false, "shift": true],
+            "body": ["url": "https://example.com/shift-middle-router", "command": true, "shift": true],
         ])))
 
         #expect(opened?.0 == URL(string: "https://example.com/shift-middle-router"))
         #expect(opened?.1 == false, "Shift-middle opens the new tab in front")
         #expect(opened?.2 == "source-tab", "Chromium preserves the clicked page as the source tab")
-        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.command, .shift])
         view.close()
     }
 

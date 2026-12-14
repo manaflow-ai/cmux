@@ -90,11 +90,11 @@ public final class LinkRouter {
         flags.intersection(.deviceIndependentFlagsMask).isSuperset(of: [.command, .shift])
     }
 
-    /// A plain middle click (button 2) reads as Command, as Chrome reads it, so it opens the
-    /// link's tab in the background. Shift-middle keeps Shift without synthesizing Command, while
-    /// an explicitly held Command+Shift still selects the other browser.
+    /// A middle click (button 2) reads as Command, as Chrome reads it. Plain middle opens the link's
+    /// tab in the background; Shift-middle becomes Command+Shift and opens a foreground tab in the
+    /// selected browser, while an explicitly held Command+Shift still selects the other browser.
     public static func clickFlags(_ flags: NSEvent.ModifierFlags, button: Int) -> NSEvent.ModifierFlags {
-        button == 2 && !flags.contains(.shift) ? flags.union(.command) : flags
+        button == 2 ? flags.union(.command) : flags
     }
 
     /// Command without Shift on a click: the link's tab opens in the background, as Chrome's
