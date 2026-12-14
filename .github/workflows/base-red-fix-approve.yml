@@ -94,9 +94,9 @@ jobs:
           JOB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/job_token_floor.py base-red-fix-approve/judge
 
-      # Each GET's last ETag and body, kept between passes: a later pass asks with If-None-Match, and an unchanged
-      # pull request, file list or check-run page comes back 304, which the shared hour does not count
-      # (scripts/ci/base_red_fix_qualifier.py ETAG_DIR_ENV). A new key each run saves this pass's; the newest restores.
+      # Answers that never change (a compare between two commits, a pull request's files at one head), kept between
+      # passes so a later pass asks nothing for them (scripts/ci/base_red_fix_qualifier.py ETAG_DIR_ENV). A new key
+      # each run saves this pass's; the newest restores.
       - name: Restore the judge's ETags
         if: steps.job-floor.outputs.held != 'true'
         continue-on-error: true
