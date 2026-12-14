@@ -398,6 +398,10 @@ def script_paths(text: str) -> list[str]:
         candidates = [words[0]]
         if _program(words[0]) in INTERPRETERS:
             candidates = [w for w in words[1:4] if not w.startswith("-")][:1]
+        # A script that runs the command its operands name (`bash scripts/create-dmg-kit.sh run bash X.sh`): X.sh too.
+        for i, word in enumerate(words[1:], 1):
+            if _program(word) in INTERPRETERS - {"source", "."}:
+                candidates += [w for w in words[i + 1:i + 4] if not w.startswith("-")][:1]
         for candidate in candidates:
             match = SCRIPT_PATH.match(candidate)
             if match and match.group(1) not in found:

@@ -658,6 +658,12 @@ class TokenTests(unittest.TestCase):
             app = {"GH_TOKEN": "${{ steps.app.outputs.token }}"}
             self.assertIsNone(step_polls({"run": calls, "env": app}, {}, {}, scripts))
 
+    def test_a_wrapper_script_is_followed_into_the_command_it_runs(self) -> None:
+        from github_token_polling import script_paths
+        self.assertEqual(script_paths("bash scripts/create-dmg-kit.sh run bash scripts/ci/nightly-steps/x.sh"),
+                         ["scripts/create-dmg-kit.sh", "scripts/ci/nightly-steps/x.sh"])
+        self.assertEqual(script_paths("bash scripts/a.sh --flag"), ["scripts/a.sh"])
+
     def test_a_followed_script_sees_the_callers_api_url(self) -> None:
         import tempfile
         from github_token_polling import Scripts
