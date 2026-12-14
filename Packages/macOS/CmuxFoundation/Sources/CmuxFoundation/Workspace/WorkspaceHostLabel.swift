@@ -104,18 +104,35 @@ public struct WorkspaceHostLabel: Hashable, Sendable {
         var searchRange = title.startIndex..<title.endIndex
         while let match = title.range(of: host, options: [.caseInsensitive], range: searchRange) {
             let beforeIsBoundary = match.lowerBound == title.startIndex
-                || !isHostCharacter(title[title.index(before: match.lowerBound)], isIPv6: isIPv6)
+                || !isHostContinuation(
+                    in: title, at: title.index(before: match.lowerBound), isIPv6: isIPv6, beforeMatch: true
+                )
             let afterIsBoundary = match.upperBound == title.endIndex
-                || !isHostCharacter(title[match.upperBound], isIPv6: isIPv6)
+                || !isHostContinuation(in: title, at: match.upperBound, isIPv6: isIPv6, beforeMatch: false)
             if beforeIsBoundary && afterIsBoundary { return true }
             searchRange = match.upperBound..<title.endIndex
         }
         return false
     }
 
-    private static func isHostCharacter(_ character: Character, isIPv6: Bool) -> Bool {
-        // Colons and zone identifiers can extend an IPv6 address.
-        if isIPv6 && (character == ":" || character == "%") { return true }
+    private static func isHostContinuation(
+        in title: String, at index: String.Index, isIPv6: Bool, beforeMatch: Bool
+    ) -> Bool {
+        let character = title[index]
+        if isIPv6 && character == "%" { return true }
+        // A colon can extend an address or serve as title punctuation.
+        if isIPv6 && character == ":" {
+            let adjacent: String.Index
+            if beforeMatch {
+                guard index != title.startIndex else { return false }
+                adjacent = title.index(before: index)
+            } else {
+                adjacent = title.index(after: index)
+                guard adjacent != title.endIndex else { return false }
+            }
+            let next = title[adjacent]
+            return next == ":" || next.isHexDigit
+        }
         return character.isLetter || character.isNumber || character == "-" || character == "_" || character == "."
     }
 }
