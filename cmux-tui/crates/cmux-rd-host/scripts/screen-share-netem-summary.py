@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Summarizes screen-share-netem.py JSON lines into one row per build, scenario, RTT and loss."""
-import json, statistics, sys
+import bisect, json, statistics, sys
 
 def pct(xs, q):
     xs = sorted(xs)
@@ -28,6 +28,49 @@ def input_latency_cell(ds):
     return f"{fmt(pooled[int(0.50 * (len(pooled) - 1) + 0.5)])}/{fmt(pooled[int(0.95 * (len(pooled) - 1) + 0.5)])}"
 
 
+def timeout_evidence(d):
+    """Return complete input evidence, or None when a loss-aware pool is unsupported."""
+    samples = d.get("g2g_samples_ms")
+    sent, lost = d.get("input_sent"), d.get("lost")
+    shown = (d.get("g2g_ms") or {}).get("n", 0)
+    stats = d.get("g2g_with_lost_ms")
+    if (not isinstance(samples, list) or not isinstance(stats, dict)
+            or any(type(n) is not int or n < 0 for n in (sent, lost, shown))
+            or not sent or len(samples) != shown or shown + lost != sent
+            or stats.get("n") != sent or stats.get("lost") != lost
+            or any(type(v) not in (int, float) or not 0 <= v < float("inf") for v in samples)):
+        return None
+    bound = stats.get("bound_ms")
+    if type(bound) not in (int, float) or not 0 < bound < float("inf"):
+        return None
+    return samples, lost, bound
+
+
+def timeout_latency_cell(ds):
+    evidence = [timeout_evidence(d) for d in ds]
+    complete = sum(e is not None for e in evidence)
+    coverage = f"{complete}/{len(ds)} complete"
+    if complete != len(ds):
+        return f"-/-/- ({coverage})"
+    bounds = {e[2] for e in evidence}
+    if len(bounds) != 1:
+        return f"-/-/- ({coverage}; mixed bounds)"
+    bound = next(iter(bounds))
+    pooled = sorted(v for samples, _, _ in evidence for v in samples)
+    lost = sum(e[1] for e in evidence)
+    # Insert the repeated timeout bound by rank, without allocating one value per loss.
+    before = bisect.bisect_left(pooled, bound)
+    total = len(pooled) + lost
+    def quantile(q):
+        rank = int(q / 100 * (total - 1) + 0.5)
+        if rank < before:
+            return pooled[rank]
+        if rank < before + lost:
+            return bound
+        return pooled[rank - lost]
+    return f"{'/'.join(fmt(quantile(q)) for q in (50, 95, 99))} ({coverage}; bound {bound:g})"
+
+
 def sort_key(key):
     label, row, rtt, loss = key
     return label, row, (rtt is None, rtt or 0), (loss is None, loss or 0)
@@ -49,8 +92,8 @@ for path in sys.argv[1:]:
         key = (d.get("label", ""), row, d.get("rtt_ms"), d.get("loss_pct"))
         rows.setdefault(key, []).append(d)
 fmt = lambda v: "-" if v is None else f"{v:.0f}"
-print("| build | row | connected | recovered | keys arrived | connect p50/p95 ms | first frame p50/p95 ms | shown input-to-photon ms (pooled p50/p95; fallback median p50/p95 of p95) | stall after full drop p50/max ms | back after the network p50/max ms | fps | Mbit/s |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+print("| build | row | connected | recovered | keys arrived | connect p50/p95 ms | first frame p50/p95 ms | shown input-to-photon ms (pooled p50/p95; fallback median p50/p95 of p95) | stall after full drop p50/max ms | back after the network p50/max ms | timeout-inclusive input p50/p95/p99 ms (coverage; bound ms) | fps | Mbit/s |")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for key in sorted(rows, key=sort_key):
     label, row, rtt, loss = key
     ds = rows[key]
@@ -69,5 +112,5 @@ for key in sorted(rows, key=sort_key):
     print(f"| {label} | {row} | {len(conn)}/{len(ds)} | {recovered}/{len(ds)} | {n_keys}/{n_keys + lost} | {fmt(pct(conn,50))}/{fmt(pct(conn,95))} "
           f"| {fmt(pct(ff,50))}/{fmt(pct(ff,95))} | {input_latency_cell(ds)} "
           f"| {fmt(pct(stalls,50))}/{fmt(max(stalls) if stalls else None)} "
-          f"| {fmt(pct(back,50))}/{fmt(max(back) if back else None)} | {fmt(statistics.median(fps) if fps else None)} "
+          f"| {fmt(pct(back,50))}/{fmt(max(back) if back else None)} | {timeout_latency_cell(ds)} | {fmt(statistics.median(fps) if fps else None)} "
           f"| {bitrate} |")
