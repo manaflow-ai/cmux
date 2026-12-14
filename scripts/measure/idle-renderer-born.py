@@ -18,7 +18,7 @@ Usage: idle-renderer-born.py --app PATH.app [--soak 300] [--poll 2] [--window 6]
 """
 from __future__ import annotations
 
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 
 
@@ -106,6 +106,10 @@ def main() -> int:
     ap.add_argument("--footprint-every", type=float, default=30)
     ap.add_argument("--out", default="artifacts/idle-renderer-born")
     a = ap.parse_args()
+    if not math.isfinite(a.soak) or a.soak < 0:
+        ap.error("--soak must be finite and nonnegative")
+    if not math.isfinite(a.poll) or a.poll <= 0:
+        ap.error("--poll must be finite and positive")
     os.makedirs(a.out, exist_ok=True)
     profile = tempfile.mkdtemp(prefix="idle-born-")
     home, tmp = os.path.join(profile, "home"), os.path.join(profile, "tmp")

@@ -45,7 +45,7 @@ class LogQuery(unittest.TestCase):
 
 
 class SampleValidity(unittest.TestCase):
-    def measure(self, lifetime, soak=4, reuse_after_log=False):
+    def measure(self, lifetime, soak=4, reuse_after_log=False, reuse_during_run=False):
         # The clock advances only at the probe's sleeps. No real app or processes are touched.
         now = 0.0
         app = {123: (1, 1024, "/Bench.app/Contents/MacOS/Bench")}
@@ -57,7 +57,8 @@ class SampleValidity(unittest.TestCase):
         def snapshot(pid):
             if pid == 1:
                 return app if launch.called else {}
-            if reuse_after_log and any(c.args[0][0] == "log" for c in launch.call_args_list):
+            if (reuse_during_run and now >= lifetime) or (
+                    reuse_after_log and any(c.args[0][0] == "log" for c in launch.call_args_list)):
                 return {123: (1, 1024, "/Different.app/Contents/MacOS/Different")}
             return app if now < lifetime else {}
 
@@ -73,6 +74,21 @@ class SampleValidity(unittest.TestCase):
             data = json.loads((Path(out) / "result.json").read_text())
             signalled = any(call.args[0][0] == "kill" for call in launch.call_args_list)
             return result, data, signalled
+
+    def test_invalid_durations_rejected_before_launch(self):
+        for flag, value in [("--soak", "nan"), ("--soak", "inf"), ("--poll", "nan"), ("--poll", "0")]:
+            with self.subTest(flag=flag, value=value), mock.patch.object(idle, "tree") as tree, \
+                    mock.patch.object(sys, "argv", ["probe", "--app", "/Bench.app", flag, value]), \
+                    mock.patch.object(sys, "stderr"), self.assertRaises(SystemExit) as exc:
+                idle.main()
+            self.assertEqual(exc.exception.code, 2)
+            tree.assert_not_called()
+
+    def test_reused_pid_during_sampling_is_an_exit(self):
+        result, data, signalled = self.measure(lifetime=1, reuse_during_run=True)
+        self.assertEqual(result, 1)
+        self.assertEqual(data["events"][-1]["event"], "app-gone")
+        self.assertFalse(signalled)
 
     def test_lost_app_fails_with_partial_report(self):
         result, data, signalled = self.measure(lifetime=1)
