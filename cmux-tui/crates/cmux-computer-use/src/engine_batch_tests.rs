@@ -359,11 +359,13 @@ fn a_watched_wait_for_rechecks_less_often() {
     // counted below are one walk each.
     assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
     slept.lock().unwrap().clear();
-    let later = walks(&d) + 2;
+    // Initial probe, registration-gap probe, then the next polling read.
+    let later = walks(&d) + 3;
     d.trees_from_walk.lock().unwrap().push((later, doc(true, "", "Save")));
     let out = batch(&e, json!([{"action": "wait_for", "target": {"role": "sheet"}}]));
     assert_eq!(step(&out, 0)["watched"], true, "{}", out.body);
-    assert_eq!(step(&out, 0)["reads"], 2, "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 3, "{}", out.body);
+    assert_eq!(step(&out, 0)["waited_ms"], 500, "{}", out.body);
     // The one sleep before the batch's own state: a recheck of 500 ms.
     assert_eq!(slept.lock().unwrap()[0], Duration::from_millis(500));
 }
@@ -838,4 +840,57 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
     assert_eq!(step(&out, 0)["code"], "app_denied", "{}", out.body);
     assert_eq!(walks(&d), before);
     assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+/// A satisfied predicate or a zero-timeout probe needs no observer at all.
+/// A failed probe with no budget still reports the actual observed state.
+#[test]
+fn wait_for_avoids_observer_registration_when_no_retry_is_needed() {
+    for (present, timeout_ms, status) in [
+        (true, 1000, "done"),
+        (true, 0, "done"),
+        (false, 0, "failed"),
+    ] {
+        let d = desktop_with(doc(present, "", "Save"));
+        *d.signals.lock().unwrap() = Some(Signals::default());
+        let (e, slept) = rig_with(d.clone(), |_, _| {});
+        let out = batch(
+            &e,
+            json!([{
+                "action": "wait_for",
+                "target": {"role": "sheet"},
+                "timeout_ms": timeout_ms
+            }]),
+        );
+        assert_eq!(step(&out, 0)["status"], status, "{}", out.body);
+        assert_eq!(*d.watch_starts.lock().unwrap(), 0);
+        assert!(slept.lock().unwrap().is_empty());
+        if present {
+            assert_eq!(step(&out, 0)["reads"], 1);
+            assert_eq!(step(&out, 0)["watched"], false);
+        } else {
+            assert_eq!(step(&out, 0)["code"], "wait_timeout");
+        }
+    }
+}
+
+/// The first probe failed, but the effect arrived during registration
+/// without a notification. Re-read before waiting on the newly installed watch.
+#[test]
+fn wait_for_rechecks_a_change_during_observer_registration() {
+    let d = desktop_with(doc(false, "", "Save"));
+    *d.signals.lock().unwrap() = Some(Signals::default());
+    *d.tree_on_watch.lock().unwrap() = Some(doc(true, "", "Save"));
+    let (e, slept) = rig_with(d.clone(), |_, _| {});
+    assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 2);
+    assert_eq!(step(&out, 0)["watched"], true);
+    assert_eq!(step(&out, 0)["waited_ms"], 0);
+    assert_eq!(*d.watch_starts.lock().unwrap(), 1);
+    assert!(slept.lock().unwrap().is_empty());
 }
