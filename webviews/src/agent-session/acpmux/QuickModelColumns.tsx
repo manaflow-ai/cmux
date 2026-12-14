@@ -1722,7 +1722,9 @@ function Columns({
   const faceName = planAccount
     ? planAccount
     : notConnected
-      ? ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
+      ? owner?.notInstalled
+        ? t("harnesses.notInstalled")
+        : ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
       : activeGroupInfo
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
@@ -2964,7 +2966,12 @@ function Columns({
                         <UserIcon size={14} />
                       </span>
                       <span className="acpmux-cols-profile-name">
-                        {owner ? t("picker.notSignedIn") : t("picker.account")}
+                        {/* A harness this Mac lacks has no sign-in to speak of yet. */}
+                        {owner
+                          ? owner.notInstalled
+                            ? t("harnesses.notInstalled")
+                            : t("picker.notSignedIn")
+                          : t("picker.account")}
                       </span>
                     </span>
                   </span>
