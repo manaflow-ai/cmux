@@ -52,6 +52,15 @@ def rows(c):
         out[w.get("key")] = [tuple(t.get(f) for f in FIELDS) + (t.get("terminal_state"),)
                              for sc in w.get("screens", []) for pn in sc.get("panes", []) for t in pn.get("tabs", [])]
     return out
+SLIM2 = ["list-workspaces-%s-v1" % n for n in ("known", "limit", "page", "omit-empty", "slim", "snapshot")] + ["list-workspaces-slim-v2"]
+def slim_rows():
+    """Every workspace row as a phone that reads the second slim row is sent it, by key, and the bytes."""
+    k = Conn(sock); k.call("set-client-info", name="iPhone", kind="ios", capabilities=SLIM2)
+    m = k.call("list-workspaces"); k.k.close()
+    if not m.get("ok"): raise RuntimeError(str(m)[:300])
+    return {w.get("key"): json.dumps(w, sort_keys=True) for w in m["data"]["workspaces"]}
+def slim_differ(a, b):
+    return sum(1 for key, row in b.items() if a.get(key) != row), sum(len(row) for key, row in b.items() if a.get(key) != row)
 def differ(a, b):
     """Rows of b that read differently than in a: (title or cwd or dead, git_branch alone)."""
     shown = branch = 0
@@ -101,7 +110,7 @@ print("ROWS made %d workspaces; shells started %d; rows with a running titled te
 def restart(what, kill_hosts):
     global p, c
     pids = hosts() if kill_hosts else []
-    held = rows(c)
+    held = rows(c); held2 = slim_rows()
     os.kill(p.pid, signal.SIGKILL); p.wait(); c.k.close()
     for pid in pids:
         try: os.kill(pid, signal.SIGKILL)
@@ -110,6 +119,7 @@ def restart(what, kill_hosts):
     except OSError: pass
     t0 = time.time(); p, c = start()
     first = rows(c); t_first = time.time() - t0
+    first2 = slim_rows()
     s, b = differ(held, first)
     states = {}
     for tabs in first.values():
@@ -128,6 +138,11 @@ def restart(what, kill_hosts):
         if b: last_branch = at
         prev = now
     s10, b10 = differ(first, prev)
+    last2 = slim_rows()
+    print("ROWS %s: slim-v2 rows (whole row as sent): first list against before the kill %d rows (%d bytes); 20 s later against the first list %d rows (%d bytes); 20 s later against before the kill %d rows" % (
+        (what,) + slim_differ(held2, first2) + slim_differ(first2, last2) + (slim_differ(held2, last2)[0],)))
+    for key, row in last2.items():
+        if first2.get(key) != row: print("ROWS %s: a slim-v2 row first/later: %s -> %s" % (what, (first2.get(key) or "")[:500], row[:500])); break
     sb, bb = differ(held, prev)
     print("ROWS %s: rows that read differently in the first list than 20 s later: title/cwd/dead %d, git branch alone %d (of %d)" % (what, s10, b10, len(prev)))
     print("ROWS %s: row changes seen between polls (title-cwd-dead/branch): %s" % (what, ", ".join(polls) or "none"))
