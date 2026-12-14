@@ -66,7 +66,7 @@ impl Hub {
                 Err(transfer_error(
                     "auth",
                     format!(
-                        "harness {:?} is {state} on this machine ({hint}; session move never                          copies OAuth tokens)",
+                        "harness {:?} is {state} on this machine ({hint}; session move never copies OAuth tokens)",
                         row.id
                     ),
                 ))
