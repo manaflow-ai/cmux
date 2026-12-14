@@ -3021,6 +3021,25 @@ mod tests {
         }
     }
 
+    /// a93-a101 (2026-12-13): ~/Projects/checkouts/cmux-infra existed and
+    /// was empty, so nine agents started where there was no repository.
+    #[test]
+    fn an_empty_or_missing_folder_is_no_place_to_start() {
+        let home = tempfile::tempdir().unwrap();
+        let empty = home.path().join("checkouts/cmux-infra");
+        std::fs::create_dir_all(&empty).unwrap();
+        let e = resolve_cwd(&empty.display().to_string(), home.path()).unwrap_err();
+        assert!(e.contains("is empty") && e.contains("wt new"), "{e}");
+        let missing = home.path().join("cmux-infra");
+        let e = resolve_cwd(&missing.display().to_string(), home.path()).unwrap_err();
+        assert!(e.contains("does not exist") && e.contains("wt new"), "{e}");
+        std::fs::write(empty.join("README.md"), "x").unwrap();
+        assert_eq!(
+            resolve_cwd(&empty.display().to_string(), home.path()),
+            Ok(empty)
+        );
+    }
+
     #[test]
     fn no_cap_unless_one_is_set() {
         assert_eq!(live_limit(None), None);
