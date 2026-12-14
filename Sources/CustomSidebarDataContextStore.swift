@@ -1,4 +1,5 @@
 import CmuxNotifications
+import CmuxMobileHost
 import CmuxSidebar
 import CmuxSwiftRender
 import Combine

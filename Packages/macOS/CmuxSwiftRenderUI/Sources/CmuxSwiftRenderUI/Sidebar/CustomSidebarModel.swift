@@ -113,8 +113,6 @@ public final class CustomSidebarModel {
             swiftRender = node
             lastGoodSwiftSource = displayedSource
             readsClock = result.readsClock
-        } else if swiftRender == nil {
-            readsClock = false
         }
         hasRenderedSwift = true
     }

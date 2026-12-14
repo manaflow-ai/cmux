@@ -35,17 +35,13 @@ account_home="$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null || true)"
 for tool_dir in "$account_home/.bun/bin" "$account_home/.local/node/bin"; do
   [ -n "$account_home" ] && [ -d "$tool_dir" ] && export PATH="$tool_dir:$PATH"
 done
-command -v bun >/dev/null 2>&1 || {
-  echo "bun is required on the CI fleet Mac; use the runner's setup-bun environment" >&2
-  exit 1
-}
 
 tag_slug="$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//; s/-+/-/g')"
 [ -n "$tag_slug" ] || tag_slug=agent
 
 app_pid=""
 fixture_dir="${account_home:-$HOME}/.config/cmux/sidebars"
-fixture="$fixture_dir/$tag_slug.js"
+fixture="$fixture_dir/$tag.js"
 backup="$work/fixture.js"
 fixture_temp="$fixture.tmp.$$"
 had_fixture=0
@@ -64,7 +60,6 @@ cleanup() {
   rm -f "$fixture_temp"
   rm -rf "$work"
 }
-trap cleanup EXIT
 
 for path in ghostty vendor/bonsplit; do
   if [ ! -e "$path/.git" ]; then
@@ -112,6 +107,11 @@ sidebar(() =>
 EOF
 mv "$fixture_temp" "$fixture"
 fixture_replaced=1
+trap cleanup EXIT
+
+RUNNER_TEMP="$work" GITHUB_PATH="$work/bun-path" ./scripts/cmux-next/private-bun.sh
+PATH="$(tail -n 1 "$work/bun-path"):$PATH"
+export PATH
 
 # Build without reload.sh's credential-gated tagged launcher.  The fleet
 # measurement uses the local backend and controls the tagged app through its
@@ -124,7 +124,7 @@ app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 socket="/tmp/cmux-debug-$tag_slug.sock"
 cmuxd_socket="$account_home/Library/Application Support/cmux/cmuxd-dev-$tag_slug.sock"
 rm -f "$socket" "$cmuxd_socket"
-CMUX_BUNDLE_ID="com.cmuxterm.app.debug.$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/./g; s/^\.+//; s/\.+$//; s/\.+/./g')" \
+CMUX_BUNDLE_ID="com.cmuxterm.app.debug.$tag_slug" \
   CMUX_SOCKET_PATH="$socket" \
   CMUXD_UNIX_PATH="$cmuxd_socket" \
   open -n -g "$app"
@@ -155,13 +155,17 @@ if [ "$sample_status" -ne 0 ] || [ ! -s "$sample_file" ]; then
   exit 1
 fi
 sample_count="$(awk '
-/Total number in stack/ {
-  for (i = 1; i <= NF; i++) {
-    value = $i
-    gsub(/[^0-9]/, "", value)
-    if (value != "") { print value; exit }
-  }
-}' "$sample_file")"
+/^Call graph:/ { in_call_graph = 1; next }
+in_call_graph && /^Total number in stack/ {
+  value = $NF
+  gsub(/[^0-9]/, "", value)
+  if (value ~ /^[0-9]+$/ && value > 0) { print value; found = 1; exit }
+}
+END { if (!found) exit 1 }
+' "$sample_file")" || {
+  echo "sample report has no positive 'Total number in stack' count in Call graph" >&2
+  exit 1
+}
 if ! [[ "$sample_count" =~ ^[0-9]+$ ]] || [ "$sample_count" -le 0 ]; then
   echo "sample report has no positive 'Total number in stack' count" >&2
   exit 1
@@ -174,8 +178,11 @@ in_call_graph && /AttributeGraph/ && !found {
   gsub(/[^0-9]/, "", value)
   if (value != "") { print value; found = 1; exit }
 }
-END { if (!found) print 0 }
-' "$sample_file")"
+END { if (!found) exit 1 }
+' "$sample_file")" || {
+  echo "sample report has no AttributeGraph frame count in Call graph" >&2
+  exit 1
+}
 if ! [[ "$attributegraph_samples" =~ ^[0-9]+$ ]]; then
   echo "sample report has an invalid AttributeGraph frame count" >&2
   exit 1
