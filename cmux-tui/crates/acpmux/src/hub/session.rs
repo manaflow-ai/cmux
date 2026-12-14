@@ -405,15 +405,11 @@ pub struct Session {
     /// separate from `cancel_forced_turn`: several prompt waiters can observe
     /// the same forced answer, but only one may append the result.
     pub(super) cancel_forced_result_turn: StdMutex<Option<String>>,
-    /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
-    /// `stopping` until it ends, never ended while its agent still works on it.
+    /// The turn a Stop is stopping (`cancel.rs`): reads `stopping` until it ends.
     pub(super) stopping: StdMutex<Option<String>>,
-    /// What the first Stop delivered for the stopping turn (`cancel.rs`), so escalation knows
-    /// whether Antigravity already took a main-only stop (never escalate to `session/cancel` or
-    /// kill its process) and whether `session/cancel` has been sent yet.
+    /// What the first Stop delivered for the stopping turn (`cancel.rs`).
     pub(super) cancel_delivered: StdMutex<Option<super::cancel::CancelDelivered>>,
-    /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
-    /// that turn's prompt, failing as its process ends, answers as the forced cancel.
+    /// Turn whose agent acpmux restarted after Stop (`cancel.rs`): answers as forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
     /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
     /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
