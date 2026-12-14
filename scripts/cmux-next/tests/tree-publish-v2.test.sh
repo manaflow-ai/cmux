@@ -32,6 +32,8 @@ step = next(s for s in workflow["jobs"]["publish-tree"]["steps"]
 import shlex
 literal = {k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)}
 prelude = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in sorted(literal.items()))
+# The runner's own files a step writes to (GITHUB_OUTPUT, GITHUB_ENV): a scratch file each when the test sets none.
+prelude += "".join(f': "${{{k}:=$(mktemp)}}"; export {k}\n' for k in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_STEP_SUMMARY"))
 open(sys.argv[2], "w").write(prelude + step["run"])
 PY
 
