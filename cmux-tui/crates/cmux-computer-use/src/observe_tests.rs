@@ -727,7 +727,7 @@ fn renumbered_diff_keeps_first_match_and_unmatched_order() {
     let line = |id: u32, key: u32| outline::Line {
         id,
         depth: (key % 3) as usize,
-        parent: (key % 2 != 0).then_some(1 + key % 4),
+        parent: (!key.is_multiple_of(2)).then_some(1 + key % 4),
         tree_parent: None,
         role: format!("role-{}", key % 3),
         label: format!("label-{}", key % 5),
