@@ -9,7 +9,8 @@ the head it lands (leo-workspace tools/land_judge/gh_label.py pulse_label_comman
 heavy job; forks and other bases keep running on every push.
 
 Since #72470 (2026-12-02), the `ios` job builds the iPhone app and runs its kit tests on a push of feat-cmux-next
-or a dispatch. Pull requests skip that job and the legacy `ios-runner` picker wherever it is still defined.
+or a dispatch. Pull requests skip that job and the legacy `ios-runner` picker wherever it is still defined, except one
+that touches an iOS kit input (the router's `kit` verdict, #82366), from this repository.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ def evaluate(expr: str, ev: dict, variables: dict[str, str]) -> bool:
     py = py.replace("!inputs.defer_web_browser", "true")
     py = py.replace("inputs.jobs == ''", "true")
     py = py.replace("inputs.only != ''", repr(bool(ev.get("only"))))
+    # The router's kit verdict (#82366): a pull request that touches an iOS kit input runs the kit jobs.
+    py = py.replace("inputs.kit", repr(bool(ev.get("kit"))))
     py = re.sub(r"contains\(fromJSON\(inputs\.jobs\), '[^']*'\)", "false", py)
     py = re.sub(r"contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']*)'\)",
                 lambda m: repr(m.group(1) in ev["labels"]), py)
@@ -134,7 +137,12 @@ class FullAtLandTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertFalse(self.runs(job, push(labels=(), only=gates)))
 
+    def test_a_kit_pull_request_of_this_repository_runs_the_kit_jobs(self) -> None:
+        self.assertTrue(self.runs("ios", push(labels=(), kit=True)))
+        self.assertFalse(self.runs("ios", push(labels=(), kit=True, head_repo="someone/cmux")))
+
     def test_no_pull_request_builds_the_iphone_app(self) -> None:
+        # Unless the router says it touches a kit input (inputs.kit, the case above).
         events = (push(), push(labels=()), labeled(), labeled("full-ci", ("full-ci",)), push(draft=True),
                   push(head_repo="someone/cmux"), push(base="main"), push(labels=(), base="main"))
         jobs = ("ios", "ios-runner") if "ios-runner" in self.jobs else ("ios",)
