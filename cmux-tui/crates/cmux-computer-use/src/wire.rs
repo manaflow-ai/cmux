@@ -24,6 +24,13 @@ pub const PROTOCOL: u32 = 1;
 pub const CAPABILITY: &str = "cmux-computer-use-v1";
 pub const MAX_LINE: usize = 32 << 20;
 
+/// The one app and window a remote Computer Use call may see or drive.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TargetScope {
+    pub app_id: String,
+    pub window_id: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CallRequest {
     pub id: u64,
@@ -41,6 +48,8 @@ pub struct CallRequest {
     /// The agent cursor's tag (`CallContext::tag`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<TargetScope>,
 }
 
 /// `endpoint.json`, written 0600 by the host while the worker serves.
@@ -76,14 +85,5 @@ pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_round_trip_and_secret_compare() {
-        let s = [1u8, 0xab, 0xff];
-        assert_eq!(unhex(&hex(&s)).unwrap(), s);
-        assert!(unhex("abc").is_none() && unhex("zz").is_none());
-        assert!(same_secret(&s, &s) && !same_secret(&s, &[1, 0xab]));
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

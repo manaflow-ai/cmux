@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
+import type { HarnessCatalog } from "../src/agent-session/acpmux/catalog";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -85,13 +86,59 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
+test("a probe failure is shown as checking while a catalog refresh is in flight", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const stale: HarnessCatalog = [
+    {
+      id: "codex",
+      name: "Codex",
+      models: [{ id: "gpt-5", name: "GPT-5" }],
+      unavailable: "timed out",
+      probeFailed: true,
+    },
+  ];
+  let finish!: (entries: typeof stale) => void;
+  const pending = new Promise<typeof stale>((resolve) => {
+    finish = resolve;
+  });
+  const client = { harnesses: async () => pending };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1, "/project"), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.textContent).toBe("checking");
+
+  await act(async () => {
+    finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
+    await queryClient.refetchQueries({ queryKey: harnessCatalogKey(1, "/project") }, { cancelRefetch: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.textContent).toBe("ready");
+});
+
 test("Refresh models re-probes the agents and the open picker lists the new model; a host without models.catalog is not an error", async () => {
   const { createRoot } = await import("react-dom/client");
   const { useState } = await import("react");
-  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-  const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
+  const { QueryClient, QueryClientProvider, QueryObserver } = await import("@tanstack/react-query");
+  const { harnessCatalogKey, HARNESS_CATALOG_STALE_MS } = await import("../src/agent-session/acpmux/catalog");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const { usePickerCatalog, resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   resetModelCatalogForTests();
 
@@ -150,24 +197,40 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
     } as unknown as Snapshot;
     const picker = usePickerCatalog(snapshot.catalog, { harness });
     pickerCatalog = JSON.stringify(picker.catalog);
+    // The full picker, where Refresh models lives. Every composer's chip opens the shared columns
+    // menu (cmux#55750), so the picker is drawn on its own here, on the composer's catalog.
     return (
-      <ComposerPickers
-        snapshot={snapshot}
-        pickerCatalog={picker.catalog}
-        catalogRefresh={{ status: "idle", date: picker.date, refresh: picker.refresh }}
-        onModel={() => undefined}
-        onMode={() => undefined}
+      <ModelPicker
+        catalog={composerPickerEntries(snapshot, picker.catalog)}
+        harness={harness}
+        label="Codex"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
         onEffort={() => undefined}
-        onHarness={() => undefined}
-        showPlan={false}
+        catalogRefresh={{ status: "idle", date: picker.date, refresh: picker.refresh }}
       />
     );
   }
 
+  const client = new QueryClient();
+  const queryKey = harnessCatalogKey(1);
+  client.setQueryData(queryKey, initial, { updatedAt: 1 });
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      reads++;
+      return initial;
+    },
+    staleTime: HARNESS_CATALOG_STALE_MS,
+    refetchOnMount: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
   root = createRoot(host);
   await act(async () => {
     root!.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <Host />
       </QueryClientProvider>,
     );
@@ -177,17 +240,12 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
   const byLabel = (label: string) =>
     dom.window.document.querySelector<HTMLElement>(`button[aria-label="${label}"]`) ??
     [...dom.window.document.querySelectorAll<HTMLElement>("button")].find((item) => item.textContent === label);
-  // The shortcut opens the compact menu, then More models opens the full list and its Refresh action.
-  await act(async () => {
-    dom.window.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key: "m", metaKey: true, ctrlKey: true, bubbles: true }),
-    );
-  });
-  const more = [...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-quick-menu [role=menuitem]")].find(
-    (item) => item.textContent?.startsWith("More models"),
-  );
-  expect(more).toBeDefined();
-  await act(async () => more!.click());
+  // The chip opens the full list and its Refresh action.
+  expect(reads).toBe(0);
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  expect(reads).toBe(1);
+  expect(probes).toHaveLength(0);
+  unsubscribe();
   const refresh = byLabel("Refresh models")!;
   expect(refresh).toBeDefined();
   await act(async () => refresh.click());
@@ -221,4 +279,39 @@ test("an agent with no models yet says so and points at Refresh models, not No m
   const text = dom.window.document.body.textContent ?? "";
   expect(text).toContain("No models yet. Refresh to ask the agent again.");
   expect(text).not.toContain("No matching models");
+});
+
+test("opening the picker re-reads a fresh incomplete Grok catalog without forcing a global probe", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, useHarnessCatalog, useRefreshOnPickerOpen } =
+    await import("../src/agent-session/acpmux/catalog");
+  const queryClient = createPaneQueryClient();
+  const row = { id: "grok", name: "Grok", models: [{ id: "default" }] };
+  queryClient.setQueryData(harnessCatalogKey(2), [row]);
+  let reads = 0;
+  const client = {
+    harnesses: async () => {
+      reads++;
+      return [{ ...row, models: [{ id: "grok-4.7" }] }];
+    },
+  };
+  function Pane() {
+    const rows = useHarnessCatalog({ id: 2, client }, []);
+    useRefreshOnPickerOpen(true);
+    return <span>{rows[0]?.models[0]?.id}</span>;
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(host.textContent).toBe("grok-4.7");
+  expect(reads).toBe(1);
 });

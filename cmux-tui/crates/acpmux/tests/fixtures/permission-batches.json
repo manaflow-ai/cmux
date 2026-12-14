@@ -23,6 +23,9 @@
   "no-reject": {
     "items": [{"title":"No rejection option","kind":"execute","reject":false}]
   },
+  "shell-read-only": {
+    "items": [{"title":"ls","kind":"execute","command":"ls -la"}]
+  },
   "shell-reads": {
     "items": [
       {"title":"git status","kind":"execute","command":"git status"},

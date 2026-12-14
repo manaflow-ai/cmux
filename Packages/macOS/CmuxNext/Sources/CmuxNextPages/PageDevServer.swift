@@ -1,3 +1,4 @@
+import CmuxEgress
 import CryptoKit
 public import Foundation
 
@@ -26,6 +27,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// keeps them equal). The agent pane has its own override (`CMUX_NEXT_AGENT_PANE_DEV_URL`); an
     /// app page is never served from it.
     static let pageIDs: Set<String> = [
+        "cmux.add-device",
         "cmux.apps",
         "cmux.artifacts",
         "cmux.bookmarks",
@@ -34,13 +36,12 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.chief-usage",
         "cmux.chief-views",
         "cmux.cloud",
-        "cmux.cloud-progress",
-        "cmux.coderouter",
-        "cmux.cookie-import",
+        "cmux.cloud-pricing",
         "cmux.debug-settings",
         "cmux.diff",
         "cmux.editor",
         "cmux.feed",
+        "cmux.forum",
         "cmux.files",
         "cmux.github",
         "cmux.glass-parity",
@@ -49,9 +50,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.home-channels",
         "cmux.icon-picker",
         "cmux.keybindings",
-        "cmux.machines",
         "cmux.markdown",
-        "cmux.mobile-pairing",
         "cmux.onboarding",
         "cmux.passwords",
         "cmux.server-cards",
@@ -62,6 +61,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.stats",
         "cmux.task-manager",
         "cmux.tasks",
+        "cmux.terminal-history",
         "cmux.site-settings",
         "cmux.site-data",
         "cmux.certificate",
@@ -201,7 +201,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
 
     /// Sends `request` (``request(for:)``).
     @concurrent public static func fetch(_ request: URLRequest) async -> (Data, HTTPURLResponse)? {
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await CmuxEgress.shared(site: "CmuxNextPages.PageDevServer").data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (data, http)
     }

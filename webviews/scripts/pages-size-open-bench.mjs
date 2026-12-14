@@ -33,6 +33,7 @@ const json = (file, value) => writeFile(path.join(output, file), JSON.stringify(
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const variants = ["baseline", "candidate"];
 const pages = [
+  "add-device",
   "apps",
   "artifacts",
   "bookmarks",
@@ -42,12 +43,11 @@ const pages = [
   "chief-usage",
   "chief-views",
   "cloud",
-  "cloud-progress",
-  "coderouter",
-  "cookie-import",
+  "cloud-pricing",
   "debug-settings",
   "feed",
   "files",
+  "forum",
   "github",
   "glass-parity",
   "group-editor",
@@ -55,8 +55,6 @@ const pages = [
   "home-channels",
   "icon-picker",
   "keybindings",
-  "machines",
-  "mobile-pairing",
   "onboarding",
   "passwords",
   "server-cards",
@@ -69,6 +67,7 @@ const pages = [
   "stats",
   "task-manager",
   "tasks",
+  "terminal-history",
 ];
 // `--pages A,B` times only those Pages (every Page is still built and its bytes counted).
 const measured = args.pages ? args.pages.split(",") : pages;
@@ -79,31 +78,14 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import Cookies",
-    importTitle: "Import…",
-    notNowTitle: "Not Now",
-    neverTitle: "Don't Show Again",
-  },
   "setup-card": {
     agents: [{ id: "codex", name: "Codex", state: "missing" }],
     account: { signedIn: false },
     cli: "missing",
     classic: null,
   },
-  "cloud-progress": {
-    stage: "paused",
-    step: 3,
-    steps: ["requesting", "creating", "booting", "connecting", "ready"],
-    failure: null,
-    idle: true,
-    machine: "benchmark",
-    elapsedMs: 1000,
-    finished: true,
-    ask: null,
-  },
 };
-// chief-inspector is one of the 37 Pages, not the standalone inspector bundle. Its HTTP-only
+// chief-inspector is one of the Pages, not the standalone inspector bundle. Its HTTP-only
 // dev data adapter replaces the native bridge under this HTTP mount while retaining the real CSP.
 const chiefData = {
   "/api/status": {
@@ -159,7 +141,7 @@ for (const variant of variants) {
     .map((file) => file.path.split("/")[0])
     .sort();
   if (JSON.stringify(documents) !== JSON.stringify([...pages].sort()))
-    throw new Error(`${variant}: expected all 37 Pages, got ${documents.join(",")}`);
+    throw new Error(`${variant}: expected all ${pages.length} Pages, got ${documents.join(",")}`);
   const bytes = (prefix) =>
     files.filter((file) => file.path.startsWith(prefix)).reduce((sum, file) => sum + file.bytes, 0);
   sizes[variant] = {
@@ -271,7 +253,7 @@ function bootstrap({ name, state, api }) {
                 queueMicrotask(() => window.__cmuxPageReceive({ t: "ev", sub: message.id, seq: 1, data: state }));
               return { t: "ok", id: message.id, value: { sub: message.id } };
             }
-            const value = ["cmux.setup.state", "cmux.cloudProgress.state"].includes(message.op) ? state : {};
+            const value = message.op === "cmux.setup.state" ? state : {};
             return { t: "ok", id: message.id, value };
           },
         },

@@ -57,6 +57,7 @@ export type ChatRowsSnapshot = {
   /// drawn apart from `rows`, in rowId order. They join `rows` when a page reaches them.
   readonly apart: readonly ChatRowEntry[];
   readonly hasBefore: boolean;
+  readonly canLoadOlder: boolean;
   readonly hasAfter: boolean;
   readonly queue: ChatQueueHead;
   readonly seen: number | undefined;
@@ -112,6 +113,7 @@ function marked(entry: ChatRowEntry, gap: boolean): ChatRowEntry {
 function lowerBound(ids: readonly number[], id: number): number {
   let lo = 0;
   let hi = ids.length;
+  // ends: binary search: each pass halves hi - lo
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (ids[mid]! < id) lo = mid + 1;
@@ -168,11 +170,19 @@ class SidRows {
     const anchor = this.anchor;
     let at = anchor === "end" ? count - 1 : Math.min(lowerBound(this.ids, anchor.rowId), count - 1);
     if (side === "before") {
+      // ends: `at` falls by one each pass, to 0 at most
       while (at > 0 && !this.entries.get(this.ids[at]!)!.gapBefore) at -= 1;
     } else {
+      // ends: `at` rises by one each pass, to count - 1 at most
       while (at + 1 < count && !this.entries.get(this.ids[at + 1]!)!.gapBefore) at += 1;
     }
     return this.ids[at]!;
+  }
+
+  private canLoadOlder(): boolean {
+    if (this.hasBefore) return true;
+    const edge = this.edge("before");
+    return edge !== null && this.entries.get(edge)?.gapBefore === true;
   }
 
   pageAsked(ask: PageAsk): void {
@@ -562,6 +572,7 @@ class SidRows {
       anchor === "end" ? this.ids.length - 1 : Math.min(lowerBound(this.ids, anchor.rowId), this.ids.length - 1);
     let lo = 0;
     let hi = this.ids.length - 1;
+    // ends: each pass takes `lo` up or `hi` down by one, until they meet
     while ((rows > STORE_MAX_ROWS || bytes > STORE_MAX_BYTES) && lo < hi) {
       let front = at - lo >= hi - at;
       // Never the anchor's row.
@@ -603,6 +614,7 @@ class SidRows {
       rows: list,
       apart: apartList,
       hasBefore: this.hasBefore,
+      canLoadOlder: this.canLoadOlder(),
       hasAfter: this.hasAfter,
       queue: this.queue,
       seen: this.seen,
@@ -641,6 +653,11 @@ export class ChatRowStore {
 
   close(sid: string): void {
     this.sids.delete(sid);
+  }
+
+  /// The sids held now.
+  sidsHeld(): string[] {
+    return [...this.sids.keys()];
   }
 
   has(sid: string): boolean {

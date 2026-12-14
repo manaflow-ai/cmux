@@ -14,7 +14,14 @@ extension SidebarStyle {
     /// control's square, the hit box every trailing control takes (`controlSize`), on half points so it draws crisp, and
     /// never under the pack's smallest icon (`iconFloor`), which every glyph clamps to: below it the hover controls would
     /// draw at the floor while the side said less (Ultra-compact's 11.5 pt).
-    @MainActor static var rowSymbolSide: CGFloat {
+    ///
+    /// Derived once per look change (`SidebarStyleMemos`): it draws the pin and measures its ink, and every hover
+    /// button of every row reads it when the row shows, lays out or is asked its size (21 samples under a row's unhide
+    /// alone while scrolling 1,450 workspaces, sample-scroll 2026-12-07).
+    @MainActor static var rowSymbolSide: CGFloat { SidebarStyleMemos.rowSymbolSide.value { derivedRowSymbolSide } }
+
+    /// ``rowSymbolSide`` worked out from its inputs, without the memo.
+    @MainActor static var derivedRowSymbolSide: CGFloat {
         let base = pinGlyphSide
         let image = NSImage.icon(.statePinned, size: base, style: .solid)
         let fitted = SidebarGlyphInk.shared.box(of: image, glyph: SidebarItemRowView.pinGlyph)
@@ -35,9 +42,11 @@ extension SidebarStyle {
         let glyphInk = Metrics.densityToken("sidebarGlyphInk") ?? Metrics.tabIconSize * 11 / 16
         return (rowGlyphOpticalSide * Metrics.tabIconSize / max(1, glyphInk) * 2).rounded() / 2
     }
-    /// ``rowGlyphOptics`` at the favicon's side.
+    /// ``rowGlyphOptics`` at the favicon's side, its raster box grown by the same share, so a favicon's bitmap holds
+    /// the pixels its larger frame draws (a margined app icon draws past its ink's square).
     static var rowFaviconOptics: SidebarOpticalGlyph {
-        SidebarOpticalGlyph(target: rowFaviconOpticalSide, box: rowGlyphOptics.box.map { max($0, rowFaviconOpticalSide) })
+        let grow = rowFaviconOpticalSide / max(1, rowGlyphOpticalSide)
+        return SidebarOpticalGlyph(target: rowFaviconOpticalSide, box: rowGlyphOptics.box.map { ($0 * grow * 2).rounded(.up) / 2 })
     }
 }
 

@@ -1,6 +1,7 @@
 // The heading outline rail (OutlineRail.tsx, outline.ts): a dash per heading, none for a file with
 // fewer than two; pointing at it or a click opens the contents, a heading there scrolls through the
-// router's `#heading` path; the current section follows the scroll.
+// router's `#heading` path; the current section follows the scroll. The contents stay mounted
+// while closed (inert), so the card can animate out.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -29,6 +30,12 @@ const replacements = {
     return lastFrame;
   },
   cancelAnimationFrame: (id: number) => frames.delete(id),
+  // jsdom lays nothing out and has no ResizeObserver: the rail's placement never needs a second pass here.
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const saved = Object.keys(replacements).map((key) => [key, key in globals, globals[key]] as const);
@@ -99,6 +106,14 @@ async function mount(headings: readonly HeadingTarget[]) {
   return { host, outline, scroller, went, unmount };
 }
 
+/** The contents are open when the nav says so and the card takes the pointer and the keyboard. */
+const isOpen = (host: HTMLElement) => {
+  const panel = host.querySelector<HTMLElement>(".md-outline-panel")!;
+  const open = host.querySelector<HTMLElement>(".md-outline")!.dataset.open !== undefined;
+  expect(panel.hasAttribute("inert")).toBe(!open);
+  return open;
+};
+
 test("fewer than two headings: no rail", async () => {
   const { host, unmount } = await mount([heading("Only", 1, 0)]);
   expect(host.querySelector(".md-outline")).toBeNull();
@@ -129,14 +144,14 @@ test("the current section follows the scroll", async () => {
 test("a click opens the contents; a heading there scrolls to it and closes them", async () => {
   const { host, went, unmount } = await mount(HEADINGS);
   const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
-  expect(host.querySelector(".md-outline-panel")).toBeNull();
+  expect(isOpen(host)).toBe(false);
   await act(async () => rail.click());
   const items = [...host.querySelectorAll<HTMLButtonElement>(".md-outline-item")];
   expect(items.map((item) => item.textContent)).toEqual(["Plan", "Goals", "Staff week", "Risks"]);
   expect(rail.getAttribute("aria-expanded")).toBe("true");
   await act(async () => items[3]!.click());
   expect(went).toEqual(["risks"]);
-  expect(host.querySelector(".md-outline-panel")).toBeNull();
+  expect(isOpen(host)).toBe(false);
   await unmount();
 });
 
@@ -150,11 +165,56 @@ test("pointing opens the contents and leaving closes them; a pinned panel stays"
   const leave = () =>
     nav.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
   await act(async () => enter());
-  expect(host.querySelector(".md-outline-panel")).not.toBeNull();
+  expect(isOpen(host)).toBe(true);
+  expect(nav.dataset.open).toBe("hover");
   await act(async () => leave());
-  expect(host.querySelector(".md-outline-panel")).toBeNull();
+  expect(isOpen(host)).toBe(false);
   await act(async () => rail.click());
   await act(async () => leave());
-  expect(host.querySelector(".md-outline-panel")).not.toBeNull();
+  expect(isOpen(host)).toBe(true);
+  expect(nav.dataset.open).toBe("pinned");
+  await unmount();
+});
+
+test("leaving the hover outline while dragging (buttons held) keeps it open until pointerup outside", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  const nav = host.querySelector<HTMLElement>(".md-outline")!;
+  const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+  await act(async () => {
+    rail.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    nav.dispatchEvent(
+      new dom.window.MouseEvent("pointerout", { bubbles: true, buttons: 1, relatedTarget: document.body }),
+    );
+  });
+  // Still open while the drag continues outside the outline panel (e.g. dragging the scrollbar thumb).
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    document.body.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true }));
+  });
+  expect(isOpen(host)).toBe(false);
+  await unmount();
+});
+
+test("releasing inside the hover outline after dragging outside keeps it open", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  const nav = host.querySelector<HTMLElement>(".md-outline")!;
+  const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+  const item = host.querySelector<HTMLButtonElement>(".md-outline-item")!;
+  await act(async () => {
+    rail.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  await act(async () => {
+    nav.dispatchEvent(
+      new dom.window.MouseEvent("pointerout", { bubbles: true, buttons: 1, relatedTarget: document.body }),
+    );
+  });
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    item.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true }));
+  });
+  expect(isOpen(host)).toBe(true);
   await unmount();
 });

@@ -3,9 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
 import type { AcpmuxSnapshot } from "./model";
+import { lazyChunk } from "../../lazyChunk";
 import {
-  BUNDLED_MODEL_CATALOG,
+  EMPTY_MODEL_CATALOG,
   buildPickerCatalog,
+  getBundledCatalogFallback,
   workedProfiles,
   readModelCatalog,
   type ModelCatalog,
@@ -14,7 +16,10 @@ import {
 
 // The model catalog the app host delivers (`models.catalog`: request and host event), held once per
 // page. Until the host answers, the snapshot bundled with the page stands in (`provisional`); a host
-// that does not know the method (an older app) leaves the bundled one in place.
+// that does not know the method (an older app) leaves the bundled one in place. The host's last
+// answer is kept in localStorage and stands in first: the model chip's name and effort come from
+// the catalog, so a relaunched chat drew them from the bundled one and widened when the host
+// answered (143 to 154 px, ask-66b7d014c3). It stays provisional, so the host is still asked.
 
 /** The host's answer: the cached server catalog (null when the app has none yet), how it got it, and
  *  cmux.json `agentPane.models`. */
@@ -22,7 +27,52 @@ export type ModelCatalogDelivery = { catalog?: unknown; delivery?: unknown; user
 
 type State = { catalog: ModelCatalog; user: unknown; provisional: boolean };
 
-let state: State = { catalog: BUNDLED_MODEL_CATALOG, user: undefined, provisional: true };
+const STORAGE_KEY = "cmux.acpmux.modelCatalog";
+
+let bundledLoad: Promise<ModelCatalog> | undefined;
+
+/** Loads the 250.4 kB bundled catalog fallback on demand (cold launch / offline / tests). */
+export const loadBundledModelCatalog = lazyChunk((): Promise<ModelCatalog> => {
+  const existing = getBundledCatalogFallback();
+  if (existing) return Promise.resolve(existing);
+  bundledLoad ??= import("./bundledModelCatalog").then(
+    (module) => {
+      if (state.provisional && state.catalog === EMPTY_MODEL_CATALOG) {
+        state = { ...state, catalog: module.BUNDLED_MODEL_CATALOG };
+        for (const listener of listeners) listener();
+      }
+      return module.BUNDLED_MODEL_CATALOG;
+    },
+    (error: unknown) => {
+      bundledLoad = undefined;
+      throw error;
+    },
+  );
+  return bundledLoad;
+});
+
+function remembered(): State {
+  try {
+    const kept = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "null") as ModelCatalogDelivery | null;
+    const catalog = kept && readModelCatalog(kept.catalog);
+    if (catalog) return { catalog, user: kept.user ?? undefined, provisional: true };
+  } catch {
+    // An unreadable entry: the bundled catalog, as on a first launch.
+  }
+  const fallback = getBundledCatalogFallback();
+  if (fallback) return { catalog: fallback, user: undefined, provisional: true };
+  return { catalog: EMPTY_MODEL_CATALOG, user: undefined, provisional: true };
+}
+
+function remember(delivery: ModelCatalogDelivery): void {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ catalog: delivery.catalog, user: delivery.user }));
+  } catch {
+    // Storage full or off: the next launch starts on the bundled catalog.
+  }
+}
+
+let state: State = remembered();
 const listeners = new Set<() => void>();
 let pending: Promise<void> | undefined;
 let reload: Promise<void> | undefined;
@@ -40,6 +90,7 @@ export function receiveModelCatalog(value: unknown): void {
     user: delivery.user ?? undefined,
     provisional: false,
   };
+  if (catalog) remember(delivery);
   for (const listener of listeners) listener();
 }
 
@@ -65,7 +116,10 @@ function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
  *  neon didn't automatically appear in model picker for us"). */
 export function loadModelCatalog(refresh = false): Promise<void> {
   if (pending) return refresh ? pending.then(() => loadModelCatalog(true)) : pending;
-  pending ??= postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {})
+  pending ??= withinTime(
+    postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {}),
+    refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS,
+  )
     .then(receiveModelCatalog, (error: unknown) => {
       const acpmux = window.cmuxAcpmuxActions?.["models.catalog"];
       // Any host refusal (unserved, not connected) still has acpmux's copy, which beats the bundle.
@@ -104,16 +158,20 @@ function keepBundledWhenUnserved(error: unknown): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (state.provisional) void loadModelCatalog().catch(() => undefined);
+  if (state.provisional) {
+    if (state.catalog === EMPTY_MODEL_CATALOG) void loadBundledModelCatalog().catch(() => undefined);
+    void loadModelCatalog().catch(() => undefined);
+  }
   return () => listeners.delete(listener);
 }
 
+/** The catalog a render reads now. */
+export function modelCatalogState(): State {
+  return state;
+}
+
 export function useModelCatalogState(): State {
-  return useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
-  );
+  return useSyncExternalStore(subscribe, modelCatalogState, modelCatalogState);
 }
 
 /** Test seam: the catalog the page holds now. */
@@ -121,11 +179,63 @@ export function modelCatalogStateForTests(): State {
   return state;
 }
 
-/** Test seam: back to the bundled catalog. */
-export function resetModelCatalogForTests(): void {
-  state = { catalog: BUNDLED_MODEL_CATALOG, user: undefined, provisional: true };
+/** Test seam: back to the bundled catalog, or with `relaunch` to what a new page starts on (the
+ *  remembered answer). */
+export function resetModelCatalogForTests(relaunch = false): void {
+  if (!relaunch) globalThis.localStorage?.removeItem(STORAGE_KEY);
+  state = remembered();
   pending = undefined;
   reload = undefined;
+}
+
+/// The picker catalogs built last, shared by every `usePickerCatalog` on the page. A composer mounted
+/// anew (a chat switch mounts the target's) starts with an empty memo, and rebuilt the catalog the pane
+/// already built for the same inputs: ~1.3 ms of the switch's first render (settled-page bench,
+/// chat_switch, PickerChips > buildPickerCatalog). The catalog, user layer and acpmux list by object,
+/// the session and worked profiles by value; the join reads nothing else.
+const SHARED_PICKERS = 4;
+let sharedPickers: {
+  catalog: ModelCatalog;
+  user: unknown;
+  acpmux: AcpmuxSnapshot["catalog"];
+  sessionKey: string;
+  workedKey: string;
+  provisional: boolean | undefined;
+  picker: PickerCatalog;
+}[] = [];
+
+function sharedPickerCatalog(
+  catalog: ModelCatalog,
+  user: unknown,
+  acpmux: AcpmuxSnapshot["catalog"],
+  session: Parameters<typeof usePickerCatalog>[1],
+  sessionKey: string,
+  workedKey: string,
+  provisional: boolean | undefined,
+): PickerCatalog {
+  const found = sharedPickers.find(
+    (entry) =>
+      entry.catalog === catalog &&
+      entry.user === user &&
+      entry.acpmux === acpmux &&
+      entry.sessionKey === sessionKey &&
+      entry.workedKey === workedKey &&
+      entry.provisional === provisional,
+  );
+  if (found) return found.picker;
+  const picker = buildPickerCatalog({
+    catalog,
+    user,
+    acpmux,
+    session,
+    worked: workedKey ? workedKey.split("\n") : [],
+    provisional,
+  });
+  sharedPickers = [{ catalog, user, acpmux, sessionKey, workedKey, provisional, picker }, ...sharedPickers].slice(
+    0,
+    SHARED_PICKERS,
+  );
+  return picker;
 }
 
 /**
@@ -147,17 +257,15 @@ export function usePickerCatalog(
   const { catalog, user, provisional } = useModelCatalogState();
   const queryClient = useQueryClient();
   const workedKey = workedProfiles(sessions).join("\n");
+  // The session by its value: each summary update gives the same harness, model and options in new
+  // objects (18 of a streamed reply's 80 renders here at 6000 rows, composer-typing.bench.ts stream
+  // mode), and each rebuilt the whole picker catalog, 4-8 ms inside a tool call's 60-80 ms commit.
+  const sessionKey = session ? JSON.stringify([session.harness, session.model, session.configOptions]) : "";
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the session's value is its key.
+  const sameSession = useMemo(() => session, [sessionKey]);
   const picker = useMemo(
-    () =>
-      buildPickerCatalog({
-        catalog,
-        user,
-        acpmux,
-        session,
-        worked: workedKey ? workedKey.split("\n") : [],
-        provisional,
-      }),
-    [catalog, user, acpmux, session, workedKey, provisional],
+    () => sharedPickerCatalog(catalog, user, acpmux, sameSession, sessionKey, workedKey, provisional),
+    [catalog, user, acpmux, sameSession, sessionKey, workedKey, provisional],
   );
   return {
     catalog: picker,
@@ -168,7 +276,10 @@ export function usePickerCatalog(
       const probe = window.cmuxAcpmuxActions?.["models.refresh"];
       await Promise.all([
         loadModelCatalog(true).catch(keepBundledWhenUnserved),
-        probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+        withinTime(
+          probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+          ACPMUX_REFRESH_WAIT_MS,
+        ),
       ]);
     },
   };

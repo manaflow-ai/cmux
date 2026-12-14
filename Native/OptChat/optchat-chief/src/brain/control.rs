@@ -52,6 +52,10 @@ pub(super) const WAIT_SURFACE_AFTER: Duration = Duration::from_secs(3 * 60 * 60)
 pub(super) const AUTO_CONTINUES: u32 = 2;
 /// A session idle this long after its run began, with no turn end since its
 /// last report, is done (#7); younger, its first prompt may not have started.
+/// A subagent whose session exists and whose task (its first prompt) has
+/// not gone out after this long is reported to the Chief: a85, a100 and
+/// a101 (2026-12-13) sat 81-277 minutes so, read by no watch.
+pub(super) const TASK_UNSENT_AFTER: Duration = Duration::from_secs(20 * 60);
 pub(super) const IDLE_GRACE: Duration = Duration::from_secs(2 * 60);
 /// A tool heartbeat this recent means the tool is alive: a restart steers
 /// instead of killing it (#16).
@@ -261,7 +265,6 @@ impl Brain {
             "cancel" => self.control_cancel(&sub),
             "restart" => self.control_restart(&sub, message),
             "priority" => self.control_priority(&sub),
-            "tasks" => self.control_tasks(&sub, call.items.as_ref()),
             other => Err(format!("control: no action {other}")),
         }
     }
@@ -408,8 +411,26 @@ impl Brain {
         });
     }
 
-    fn status_all(&self) -> String {
+    fn status_all(&mut self) -> String {
+        // The same heartbeats as a per-id status: each running subagent's
+        // events since its last read are folded in first. Without this the
+        // summary read every watch as the last per-id read or tick left it,
+        // and called all 10 live subagents [stalled] while each per-id status
+        // said running-tool, a heartbeat under 30 s ago (2026-11-27).
+        // Only those state_of reads a watch for (running or quiet): a cancelled,
+        // paused or permission-waiting one costs no events read.
         let now = self.now();
+        let running: Vec<String> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.session_id.is_some() && matches!(state_name(s, now), "running" | "quiet"))
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &running {
+            self.refresh_watch(id);
+        }
         let mut subs: Vec<&SubRecord> = self
             .state
             .spawns
@@ -910,6 +931,7 @@ impl Brain {
             s.cancelled = true;
             s.inbox.clear();
             s.after_stop = None;
+            s.told_ms = now_ms();
         }
         self.sign_ins.abandoned(id);
         self.save();
@@ -1008,35 +1030,6 @@ impl Brain {
                 "refused",
                 format!("{id} never started; spawn its task again"),
             ),
-        }
-    }
-
-    /// `control tasks id items`: keeps the subagent chat's task list (acpmux
-    /// `_acpmux/task_list/set`), which its chat and its sidebar row show, for a
-    /// harness that keeps no plan of its own. `[]` clears it.
-    fn control_tasks(&mut self, sub: &SubRecord, items: Option<&Value>) -> Result<String, String> {
-        let id = sub.id.as_str();
-        let Some(session) = sub.session_id.as_deref() else {
-            return outcome(
-                "refused",
-                format!("{id} has no chat yet ({})", state_name(sub, now_ms())),
-            );
-        };
-        let items = items.cloned().unwrap_or_else(|| json!([]));
-        match self.agents.task_list_set(session, &items)? {
-            Value::Null => outcome("done", format!("{id}'s task list is cleared")),
-            list => {
-                let done = list["done"].as_u64().unwrap_or(0);
-                let total = list["total"].as_u64().unwrap_or(0);
-                let now = list["current"]
-                    .as_str()
-                    .map(|c| format!("; now: {c}"))
-                    .unwrap_or_default();
-                outcome(
-                    "done",
-                    format!("{id}'s task list: {done} of {total} done{now}"),
-                )
-            }
         }
     }
 
@@ -1186,6 +1179,34 @@ impl Brain {
         for id in quiet_ids {
             self.watch_sub(&id, now);
         }
+        // Its session made and its task never sent: the watch above skips it
+        // (its tells wait behind that task), so it would do nothing unseen.
+        let unsent: Vec<(String, u64)> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| {
+                Self::running(s)
+                    && s.awaiting_task
+                    && s.session_id.is_some()
+                    && !s.stuck_noted
+                    && !s.cancelled
+            })
+            .map(|s| (s.id.clone(), now.saturating_sub(s.active_ms.max(s.run_ms))))
+            .filter(|(_, ms)| *ms >= TASK_UNSENT_AFTER.as_millis() as u64)
+            .collect();
+        for (id, ms) in unsent {
+            self.stuck_note(
+                &id,
+                format!(
+                    "[{id}] never got its task: its session was made {} ago and its first prompt (the view and the task) was not sent, so it has done nothing and will not report. Restart it with its task as the message.",
+                    minutes(ms)
+                ),
+                &[],
+                json!({"id": id, "task_unsent_ms": ms}),
+            );
+        }
         // Held while its goal went on (goal.rs): Codex's own turns change no
         // session status, so each tick reads it again until it reports.
         let held: Vec<(String, String)> = self
@@ -1228,8 +1249,9 @@ impl Brain {
 
     /// Subagent `id` reported that it waits on its own background work, and
     /// its report went in quietly. When that work ended and no notice woke it
-    /// (its harness went away with it), or it still waits after
-    /// [`WAIT_SURFACE_AFTER`], its report reaches the Chief now, once.
+    /// (its harness went away with it, or an end held in its inbox passed its
+    /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
+    /// report reaches the Chief now, once.
     fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
         let Some((floor, before, since)) = self
             .state
@@ -1254,7 +1276,10 @@ impl Brain {
             }
         };
         let background = super::children::background_after(&before, &events);
-        let ended = background.is_empty();
+        // An end acpmux holds in its inbox is a wake on its way, until its deadline.
+        let held = super::children::held_wake_due(&events)
+            .is_some_and(|due| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let ended = background.is_empty() && !held;
         let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
         let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
             return;
@@ -1436,6 +1461,11 @@ impl Brain {
             return;
         }
         let stale = now.saturating_sub(sub.active_ms.max(sub.run_ms)) >= 3600 * 1000;
+        // Idle with no reply is done only once it had its task: a brief its
+        // session never showed goes again instead (`confirm_brief`).
+        if !self.confirm_brief(id, false) {
+            return;
+        }
         if stale
             && let Some(s) = self.state.sub_mut(id)
             && let Some(dropped) = s.after_stop.take()

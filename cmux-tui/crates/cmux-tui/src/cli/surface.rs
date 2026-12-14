@@ -30,6 +30,7 @@ pub(super) const CMUX_SCOPES: &[&str] = &[
     "space",
     "closed",
     "git",
+    "project",
 ];
 
 /// Which command-line surface this invocation exposes. The binary ships as
@@ -105,6 +106,17 @@ With the cmux app running, `machine ls` also lists its Cloud machines
 (`kind: cloud`, `target: vm:<id>`); without it a note says they are missing.
 ";
 
+/// `cmux machine ls --help` (and `machine list`): the catalog verb's own help, not the overview.
+pub(super) const MACHINE_LS_HELP: &str = "\
+usage: cmux machine ls [--catalog]
+       cmux machine list [--catalog]
+
+Lists the machine catalog: this machine and the machines it reaches, with the ids
+`cmux chat --on` takes. `--catalog` also lists the routes the app published.
+With the cmux app running it also lists its Cloud machines (`kind: cloud`,
+`target: vm:<id>`); without it a note on stderr says they are missing.
+";
+
 /// Where a `machine` help sends a person for VMs: `vm` is the one noun that makes them (CMUX-43).
 pub(super) const VM_POINTER: &str = "\
 Cloud VMs (new, run, show, pause, resume, rm, exec, key, access) are `cmux vm`:
@@ -132,6 +144,8 @@ Cloud VMs through the cmux VM API (vm.cmux.dev):
   key       A VM-only agent key for any process (new, status, revoke)
   creation  Recover a create whose answer was lost (list, get, cancel, reconcile)
   file      Read saved files without starting the VM (read, ls, stat)
+  logout    Break glass: sign your agent VM out of an agent provider
+            (--machine VM_ID [--provider claude|codex|gemini|all])
   pool      The CI runner pool on Freestyle and GCP: up N, pause, watch,
             schedule (`cmux vm pool --help`; never deletes a machine)
   runner    Your own Freestyle runner VM for one CI job: new, ls, park
@@ -160,6 +174,8 @@ Cloud VM API を通じた cmux の VM 操作:
   key       プロセス用の VM 専用エージェントキー (new、status、revoke)
   creation  失われた作成結果を復旧 (list、get、cancel、reconcile)
   file      VM を開始せずに保存ファイルを読む (read、ls、stat)
+  logout    緊急用: エージェント VM をプロバイダーからサインアウト
+            (--machine VM_ID [--provider claude|codex|gemini|all])
 
 `cmux vm access new|exec --target vm:VM_ID` は、アプリの Cloud VM 用に
 cmux API 経由のアクセスを作成します。VM のサイズ変更には `cmux vm resize` を使います。

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { bakeOptionsFromArgv } from "../scripts/cmux-vm-image/bake";
@@ -26,14 +26,14 @@ const step = (name: string) => {
   return found;
 };
 
-type Inputs = { mode: string; clones: string; keep_snapshot: boolean; probes: boolean; agent_tools: boolean; team_vm: boolean; dev_tree: boolean; dev_snapshot?: string; layered?: boolean; large_image?: boolean };
+type Inputs = { mode: string; clones: string; keep_snapshot: boolean; probes: boolean; agent_tools: boolean; team_vm: boolean; dev_tree: boolean; dev_snapshot?: string; layered?: boolean; large_image?: boolean; roll?: boolean };
 const BASE: Inputs = { mode: "bake", clones: "2", keep_snapshot: true, probes: false, agent_tools: true, team_vm: false, dev_tree: false };
 const PROD_COPY: Inputs = { mode: "prod-copy", clones: "2", keep_snapshot: false, probes: false, agent_tools: true, team_vm: false, dev_tree: false, dev_snapshot: `sh-${"3".repeat(32)}` };
 
 /** The id the bun stub prints as the large image's (bake.ts --large). */
 const LARGE_SNAPSHOT = `sh-${"a".repeat(32)}`;
 
-type EvalContext = { inputs: Inputs; out: string; snapshot: string; key: string; plan: Record<string, string>; missing?: string; smokePassed?: boolean };
+type EvalContext = { inputs: Inputs; out: string; snapshot: string; key: string; plan: Record<string, string>; missing?: string; smokePassed?: boolean; smokeOutcome?: string };
 
 /** The two expressions of the run's cleanup step ("Delete everything this run created"), or undefined for any other. */
 function evaluateCleanup(expr: string, ctx: EvalContext): string | undefined {
@@ -64,9 +64,13 @@ function evaluate(value: string, ctx: EvalContext): string {
     if (input) return String(ctx.inputs[input[1] as keyof Inputs]);
     const fixed: Record<string, string> = {
       "github.workspace": path.dirname(ctx.out),
+      "github.server_url": "https://github.com",
+      "github.repository": "manaflow-ai/cmux",
       "github.run_id": "4242",
       "github.run_attempt": "1",
       "github.sha": "abc123def456",
+      "env.TAG": `ci-${ctx.inputs.team_vm ? "team-" : ""}4242-1`,
+      "steps.smoke.outcome": ctx.smokeOutcome ?? "success",
       "secrets.FREESTYLE_API_KEY": ctx.key,
       "steps.bake.outputs.snapshot": ctx.snapshot,
       "steps.bake.outputs.large_snapshot": LARGE_SNAPSHOT,
@@ -77,15 +81,15 @@ function evaluate(value: string, ctx: EvalContext): string {
   });
 }
 
-async function runStep(name: string, inputs: Inputs, dir: string, snapshot = "sh-test", extra: { key?: string; plan?: Record<string, string>; ref?: string; bunOut?: string; missing?: string; smokePassed?: boolean } = {}) {
+async function runStep(name: string, inputs: Inputs, dir: string, snapshot = "sh-test", extra: { key?: string; plan?: Record<string, string>; ref?: string; bunOut?: string; missing?: string; smokePassed?: boolean; smokeOutcome?: string } = {}) {
   const out = path.join(dir, "cmux-vm-image-out");
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, "bun");
   writeFileSync(stub, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${path.join(dir, "bun.argv")}"\n[ -z "$FREESTYLE_API_KEY_FILE" ] || echo "key-in-env=$(env | grep -c s3cr3t || true) file-mode=$(stat -c %a "$FREESTYLE_API_KEY_FILE" 2>/dev/null || stat -f %Lp "$FREESTYLE_API_KEY_FILE")" >> "${path.join(dir, "bun.env")}"\ncase "$1" in *bake.ts) echo "IMAGE_ID ${snapshot}"; case " $* " in *" --large "*) echo "LARGE_IMAGE_ID ${LARGE_SNAPSHOT}";; esac;; *prod-copy.ts) [ "$2" != plan ] || printf '%b' '${extra.bunOut ?? ""}';; esac\n`);
   chmodSync(stub, 0o755);
-  const ctx = { inputs, out, snapshot, key: extra.key ?? "", plan: extra.plan ?? {}, missing: extra.missing, smokePassed: extra.smokePassed };
-  const env: Record<string, string> = { PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "github-output"), GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_REF: extra.ref ?? "refs/heads/feat-cmux-next", RUNNER_TEMP: dir };
+  const ctx = { inputs, out, snapshot, key: extra.key ?? "", plan: extra.plan ?? {}, missing: extra.missing, smokePassed: extra.smokePassed, smokeOutcome: extra.smokeOutcome };
+  const env: Record<string, string> = { HOME: dir, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "github-output"), GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_REF: extra.ref ?? "refs/heads/feat-cmux-next", RUNNER_TEMP: dir };
   for (const [k, v] of Object.entries(job.env)) env[k] = evaluate(v, ctx);
   for (const [k, v] of Object.entries(step(name).env ?? {})) env[k] = evaluate(v, ctx);
   const result = await runChild("bash", ["-e", "-c", step(name).run!], { env, cwd: dir });
@@ -140,10 +144,109 @@ describe("cloud-vm-image-bake.yml", () => {
     expect(devTreeSmoke.argv.some((a) => a.startsWith("../images/cmux-vm/smoke.ts") && a.includes("--idle-seconds 120 "))).toBe(true);
   });
 
-  test("a first-session probe and an image roll's bake queue apart from the bakes; bakes keep one queue per ref", () => {
+  test("a first-session probe, an image roll's bake and a PR's canary queue apart from the bakes; bakes keep one queue per ref", () => {
     const group = String((workflow as unknown as { concurrency: { group: string } }).concurrency.group);
-    expect(group).toBe("cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}");
+    // A canary runs on pull_request_target, whose ref is feat-cmux-next: without its own suffix it would take a dispatched bake's pending slot.
+    expect(group).toBe("cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}${{ inputs.canary_pr && format('-canary-{0}', inputs.canary_pr) || '' }}");
     expect((workflow as unknown as { concurrency: { "cancel-in-progress": boolean } }).concurrency["cancel-in-progress"]).toBe(false);
+  });
+
+  // The pre-merge canary (cloud-vm-image-canary.yml) runs this trusted base checkout and takes from the PR head
+  // only the lock and the guest payload, regular files only; runner code stays the base's.
+  describe("Take the PR's guest payload (pre-merge canary)", () => {
+    const git = async (cwd: string, ...args: string[]) => {
+      const r = await runChild("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.error?.message ?? r.stderr}`);
+      return r.stdout.trim();
+    };
+    /** A base checkout with origin holding refs/pull/7/head; `change` edits the PR head's tree. */
+    async function setup(change: (head: string) => void) {
+      const dir = mkdtempSync(path.join(tmpdir(), "cmux-canary-"));
+      dirs.push(dir);
+      const work = path.join(dir, "work");
+      mkdirSync(path.join(work, "images/cmux-vm/guest"), { recursive: true });
+      mkdirSync(path.join(work, "web/scripts/cmux-vm-image"), { recursive: true });
+      mkdirSync(path.join(work, "web/services/vms/images/devbox"), { recursive: true });
+      writeFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), '{"v":1}\n');
+      writeFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "base\n");
+      writeFileSync(path.join(work, "images/cmux-vm/guest/gone.py"), "base\n");
+      writeFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "base\n");
+      writeFileSync(path.join(work, "web/services/vms/images/devbox/Dockerfile"), "ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.299\n");
+      await git(dir, "init", "-q", "work");
+      await git(work, "add", "-A");
+      await git(work, "commit", "-q", "-m", "base");
+      const base = await git(work, "rev-parse", "HEAD");
+      await git(dir, "clone", "-q", "--bare", "work", "origin.git");
+      await git(dir, "clone", "-q", "origin.git", "head");
+      const head = path.join(dir, "head");
+      change(head);
+      await git(head, "add", "-A");
+      await git(head, "commit", "-q", "-m", "pr");
+      const sha = await git(head, "rev-parse", "HEAD");
+      await git(head, "push", "-q", "origin", "HEAD:refs/pull/7/head");
+      await git(work, "remote", "add", "origin", path.join(dir, "origin.git"));
+      return { dir, work, base, sha };
+    }
+    async function run(work: string, env: Record<string, string>) {
+      const s = job.steps.find((x) => x.name === "Take the PR's guest payload (pre-merge canary)")!;
+      const summary = path.join(work, "..", "summary.md");
+      return runChild("bash", ["-e", "-c", s.run!], {
+        cwd: work,
+        env: { HOME: path.dirname(work), PATH: process.env.PATH!, GITHUB_STEP_SUMMARY: summary, GITHUB_SHA: "0".repeat(40), MODE: "bake", ROLL: "", KEEP: "", PR: "7", ...env },
+      });
+    }
+
+    test("is gated on canary_head_sha, and its inputs default empty", () => {
+      const s = job.steps.find((x) => x.name === "Take the PR's guest payload (pre-merge canary)")!;
+      expect(s.if).toBe("inputs.canary_head_sha != ''");
+      const call = (workflow.on as unknown as { workflow_call: { inputs: Record<string, { default: unknown }> } }).workflow_call.inputs;
+      expect(call.canary_pr).toMatchObject({ default: "" });
+      expect(call.canary_head_sha).toMatchObject({ default: "" });
+      expect(workflow.on.workflow_dispatch.inputs).not.toHaveProperty("canary_head_sha");
+    });
+
+    test("takes the PR's lock and guest files, deletions included, and keeps the base's runner code", async () => {
+      const { work, base, sha } = await setup((head) => {
+        writeFileSync(path.join(head, "images/cmux-vm/inputs.lock.json"), '{"v":2}\n');
+        writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n");
+        rmSync(path.join(head, "images/cmux-vm/guest/gone.py"));
+        writeFileSync(path.join(head, "web/scripts/cmux-vm-image/bake.ts"), "pr code\n");
+        writeFileSync(path.join(head, "images/cmux-vm/chief-not-payload"), "outside\n");
+        mkdirSync(path.join(head, "images/cmux-vm/net-baseline"), { recursive: true });
+        writeFileSync(path.join(head, "images/cmux-vm/net-baseline/new.sh"), "added\n");
+        mkdirSync(path.join(head, "web/services/vms/images/devbox"), { recursive: true });
+        writeFileSync(path.join(head, "web/services/vms/images/devbox/Dockerfile"), "ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.335\n");
+      });
+      const r = await run(work, { HEAD_SHA: sha });
+      expect(r.status).toBe(0);
+      expect(await git(work, "rev-parse", "HEAD~1")).toBe(base);
+      expect(readFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), "utf8")).toBe('{"v":2}\n');
+      expect(readFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "utf8")).toBe("pr\n");
+      expect(await git(work, "ls-files", "images/cmux-vm/guest")).toBe("images/cmux-vm/guest/clean.py");
+      expect(readFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "utf8")).toBe("base\n");
+      expect(readFileSync(path.join(work, "images/cmux-vm/net-baseline/new.sh"), "utf8")).toBe("added\n");
+      expect(readFileSync(path.join(work, "web/services/vms/images/devbox/Dockerfile"), "utf8")).toBe("ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.335\n");
+      expect(existsSync(path.join(work, "images/cmux-vm/chief-not-payload"))).toBe(false);
+      expect(await git(work, "status", "--porcelain")).toBe("");
+    });
+
+    test("refuses a symlink in the payload", async () => {
+      const { work, sha } = await setup((head) => {
+        rmSync(path.join(head, "images/cmux-vm/guest/clean.py"));
+        symlinkSync("/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py"));
+      });
+      const r = await run(work, { HEAD_SHA: sha });
+      expect(r.status).not.toBe(0);
+      expect(r.stdout + r.stderr).toContain("not regular files");
+    });
+
+    test("refuses a head the PR moved past, a kept or rolled image, and a bad sha", async () => {
+      const { work, sha } = await setup((head) => writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n"));
+      expect((await run(work, { HEAD_SHA: "f".repeat(40) })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: sha, KEEP: "true" })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: sha, ROLL: "true" })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: "main" })).status).not.toBe(0);
+    });
   });
 
   test("team_vm is a boolean input that defaults to off", () => {
@@ -181,6 +284,29 @@ describe("cloud-vm-image-bake.yml", () => {
     for (const s of job.steps) if (s.run) expect(s.run).not.toContain("${{");
   });
 
+  test("a failed smoke exposes its concrete checks and artifact to the caller", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "cmux-bake-smoke-failure-"));
+    dirs.push(dir);
+    const inputs = { ...BASE };
+    const out = path.join(dir, "cmux-vm-image-out");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "smoke-ci-4242-1.json"), JSON.stringify({
+      error: "edge-rule phase after 12 s: no answer",
+      passed: false,
+      checks: {
+        "edge-rule-resolve": { ok: false, detail: "resolve-public: no answer | resolve-api: no answer" },
+        "daemon-listening": { ok: true, detail: "ok" },
+      },
+    }));
+    const summary = await runStep("Summarize smoke failure", inputs, dir, "sh-test", { smokeOutcome: "failure" });
+    expect(summary.result.status).toBe(0);
+    const output = readFileSync(path.join(dir, "github-output"), "utf8");
+    expect(output).toContain("details<<SMOKE_FAILURE_EOF");
+    expect(output).toContain("Error: edge-rule phase after 12 s: no answer");
+    expect(output).toContain("- edge-rule-resolve: resolve-public: no answer | resolve-api: no answer");
+    expect(output).toContain("https://github.com/manaflow-ai/cmux/actions/runs/4242#artifacts");
+  });
+
   test("bake.ts --team-vm selects the team image", () => {
     expect(bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t"]).teamVm).toBe(false);
     expect(bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t", "--team-vm"]).teamVm).toBe(true);
@@ -201,12 +327,15 @@ describe("cloud-vm-image-bake.yml", () => {
 
       const smoke = await runStep("Smoke", inputs, dir);
       expect(smoke.result.status).toBe(0);
-      expect(smoke.argv.at(-1)).toBe(`../images/cmux-vm/smoke.ts --snapshot sh-test --tag ${tag} --clones 2 --idle-seconds 120 --out-dir ${smoke.out}${teamVm ? " --team-vm" : ""}`);
+      expect(smoke.argv.at(-1)).toBe(`../images/cmux-vm/smoke.ts --snapshot sh-test --tag ${tag} --clones 2 --idle-seconds 120 --out-dir ${smoke.out} --edge-baseline none${teamVm ? " --team-vm" : ""}`);
+      // An image roll judges the edge-rule clone against the live image (smoke.ts --edge-baseline live).
+      const rollSmoke = await runStep("Smoke", { ...inputs, roll: true }, dir);
+      expect(rollSmoke.argv.at(-1)).toContain(" --edge-baseline live");
 
       // What bake.ts and smoke.ts write into the out dir.
       const name = `cmuxnp-dev-vmimg-${tag}`;
       // The team image's bake recorded no inputs key (as a --dev-tree bake would not): its candidate carries none.
-      writeFileSync(path.join(bake.out, `bake-${name}.json`), JSON.stringify({ name, lockSha256: "f".repeat(64), desktop: { role: "desktop", program: "cmux-rd", version: "0.2.3", socketUnit: "cmux-agent-rd.socket", socket: "/run/cmux-rd/desktop.sock" }, ...(teamVm ? { teamFilesRoot: "/srv/team root:cmux-ssh 2750" } : { inputsSha256: "e".repeat(64) }) }));
+      writeFileSync(path.join(bake.out, `bake-${name}.json`), JSON.stringify({ name, lockSha256: "f".repeat(64), desktop: { role: "desktop", program: "cmux-rd", version: "0.2.3", socketUnit: "cmux-agent-rd.socket", socket: "/run/cmux-rd/desktop.sock" }, ...(teamVm ? { teamFilesRoot: "/srv/team root:cmux-ssh 2750" } : { inputsSha256: "e".repeat(64), disk: { schema: 1, source: "bake", root: { used_mib: 5324 } } }) }));
       const smokeReport = path.join(bake.out, `smoke-${tag}.json`);
       writeFileSync(smokeReport, JSON.stringify({ passed: false, checks: { a: { ok: false } } }));
       const refused = await runStep("Dev channel candidate", inputs, dir);
@@ -232,6 +361,9 @@ describe("cloud-vm-image-bake.yml", () => {
       else expect(recorded).not.toHaveProperty("team_files_root");
       if (teamVm) expect(recorded).not.toHaveProperty("inputs_sha256");
       else expect(recorded.inputs_sha256).toBe("e".repeat(64));
+      // The bake's disk record (disk-record.ts) rides into channels/dev.json history; a bake without one adds nothing.
+      if (teamVm) expect(recorded).not.toHaveProperty("disk");
+      else expect(recorded.disk).toEqual({ schema: 1, source: "bake", root: { used_mib: 5324 } });
     });
   }
 });
@@ -247,12 +379,6 @@ describe("cloud-vm-image-bake.yml large_image", () => {
   const bakeRecord = { name, lockSha256: "f".repeat(64), inputsSha256: "e".repeat(64) };
   const largeRecord = { name: `${name}-large`, snapshotId: LARGE_SNAPSHOT, size: { vcpu: 4, memGiB: 16, diskGiB: 64 }, grow: { callMs: 400, guestViewMs: 1300 }, snapshotMs: 900, ms: 2500 };
   const candidateOf = (out: string) => JSON.parse(readFileSync(path.join(out, "channel-dev.json"), "utf8")) as Record<string, unknown>;
-  /** The candidate without its two timestamps and without `large`. */
-  const fields = (c: Record<string, unknown>) => {
-    const { baked_at: _at, smoke, large: _large, ...rest } = c;
-    return { ...rest, smoke: { ...(smoke as Record<string, unknown>), at: "" } };
-  };
-
   test("is off by default for a dispatch and for the image roll's call", () => {
     expect(workflow.on.workflow_dispatch.inputs.large_image).toMatchObject({ type: "boolean", default: false });
     expect((workflow.on as unknown as { workflow_call: { inputs: Record<string, { default: unknown }> } }).workflow_call.inputs.large_image).toMatchObject({ default: false });
@@ -295,24 +421,37 @@ describe("cloud-vm-image-bake.yml large_image", () => {
     const largeSmoke = path.join(out, `smoke-large-${tag}.json`);
     writeFileSync(path.join(out, `smoke-${tag}.json`), JSON.stringify({ passed: true, checks: { a: { ok: true } } }));
 
+    // jq loads HOME/.jq for each invocation. Replay the second boundary that failed in CI without waiting.
+    const before = "2026-11-21T23:15:13Z";
+    const after = "2026-11-21T23:15:14Z";
+    const setClock = (at: string) => writeFileSync(path.join(dir, ".jq"), `def now: "${at}" | fromdate;\n`);
+    setClock(before);
+
     // Today's candidate: no large image baked.
     writeFileSync(bakeJson, JSON.stringify(bakeRecord));
     expect((await runStep("Dev channel candidate", inputs, dir)).result.status).toBe(0);
     const today = candidateOf(out);
+    expect(today).toMatchObject({ baked_at: before, smoke: { at: before }, cmux_tui: { committed_at: before } });
     expect(today).not.toHaveProperty("large");
 
-    // Baked and smoked: `large` is added, every other field is today's.
+    // Baked and smoked one second later.
+    setClock(after);
+    // Compare both candidates at the same instant, including future timestamp fields.
+    expect((await runStep("Dev channel candidate", inputs, dir)).result.status).toBe(0);
+    const withoutLarge = candidateOf(out);
+    expect(withoutLarge).not.toHaveProperty("large");
     writeFileSync(bakeJson, JSON.stringify({ ...bakeRecord, large: largeRecord }));
     writeFileSync(largeSmoke, JSON.stringify({ snapshotId: LARGE_SNAPSHOT, passed: true, checks: { a: { ok: true }, b: { ok: true }, c: { ok: true } } }));
     expect((await runStep("Dev channel candidate", inputs, dir)).result.status).toBe(0);
     const recorded = candidateOf(out);
+    expect(recorded).toMatchObject({ baked_at: after, smoke: { at: after }, cmux_tui: { committed_at: after } });
     expect(recorded.large).toMatchObject({
       snapshot: `${name}-large`,
       snapshot_id: LARGE_SNAPSHOT,
       size: { vcpu: 4, mem_gib: 16, disk_gib: 64 },
-      smoke: { result: "PASSED", detail: "large-smoke.ts (CI run 4242): 3 checks passed" },
+      smoke: { result: "PASSED", at: after, detail: "large-smoke.ts (CI run 4242): 3 checks passed" },
     });
-    expect(fields(recorded)).toEqual(fields(today));
+    expect(recorded).toEqual({ ...withoutLarge, large: recorded.large });
     expect(recorded.snapshot_id).toBe("sh-test");
 
     // A failed large smoke, a smoke of another snapshot, and no smoke at all: the candidate is today's.

@@ -9,8 +9,9 @@
 // - a click at the far end of the row, away from its words, opens it once and closes it once, with a
 //   steady hand and a shaky one;
 // - through the whole morph the row's line keeps its words and its place, frame by frame;
-// - the rest unfolds under the line as one move, one way, with no frame that pops, and folds back
-//   the same way;
+// - the rest takes its whole height in one frame and leaves in one, only its ink fading (fold.ts;
+//   Leo, 2026-11-27, #60630: "no collapsible animates height", transcript-motion-model rule 7,
+//   "Layout properties are never animated"): it comes or goes once and its bottom never moves;
 // - the row is one hover target from its brain to its far end;
 // - a thought its line holds whole does not open and does not move.
 // The report and a recording per scenario go to $CMUX_FEEL_OUT/thought-row (test/feel/report.ts).
@@ -37,7 +38,11 @@ await requireBrowserLane("feel-thought-row.test.ts", async () => {
     // `rest` is the fold's wrapper, the box the morph sizes; it is in the page only while open.
     boxes: { row: ROW, line: LINE, rest: `${ROW} + .cv-fold` },
     texts: { line: LINE },
-    states: { open: { selector: ROW, attr: "aria-expanded" }, hovered: { selector: `${ROW}:hover` } },
+    states: {
+      open: { selector: ROW, attr: "aria-expanded" },
+      hovered: { selector: `${ROW}:hover` },
+      rest: { selector: `${ROW} + .cv-fold` },
+    },
   };
 
   /** No finite animation is running (a fold, a hover tint), then two more painted frames. */
@@ -54,11 +59,17 @@ await requireBrowserLane("feel-thought-row.test.ts", async () => {
     variant: "long",
     component: "thought-row",
     viewport: { width: 900, height: 900 },
-    // The thought sits inside the turn's worked group: open the group so its row is on the page.
+    // The thought sits inside the turn's worked group, and with its one call it folds under the run's
+    // line (toolRunSummary.ts `isFoldedRun`; Lawrence, 2026-11-24, #55248: a fully collapsed turn
+    // showed too much thinking): open the group, then the run, so its row is on the page.
     prepare: async (page) => {
       await page.locator(`${ROW}, button.cv-worked.is-toggle`).first().waitFor({ state: "visible" });
-      const group = page.locator("button.cv-worked.is-toggle").last();
-      if ((await group.count()) && (await group.getAttribute("aria-expanded")) !== "true") await group.click();
+      for (const toggle of ["button.cv-worked.is-toggle", ".cv-tools > .cv-tool.is-toggle"]) {
+        if (await page.locator(ROW).first().isVisible()) break;
+        const button = page.locator(toggle).last();
+        if ((await button.count()) && (await button.getAttribute("aria-expanded")) !== "true") await button.click();
+        await settle(page);
+      }
       await page.locator(ROW).first().waitFor({ state: "visible" });
       await settle(page);
     },
@@ -93,13 +104,10 @@ await requireBrowserLane("feel-thought-row.test.ts", async () => {
     v.atMost("times the line's words changed", line.swaps, 0);
     v.atMost("line strayed from its place", strayed(trace, "line"), 0.5, " px");
     v.atMost("row's top-left strayed", strayed(trace, "row"), 0.5, " px");
-    v.atLeast("the rest's travel", unfold.travel, 10, " px");
-    v.equals("separate moves of the rest", unfold.moves, 1);
-    v.atMost("times the rest turned back", unfold.reversals, 0);
-    // A pop is 1 (the whole travel in one frame). The fold opens on the settle curve, which spends
-    // most of its travel early, and the frame that mounts the rest runs long on a loaded CI runner:
-    // 0.7 measured there on two runs of three, so the limit sits between that and a pop.
-    v.atMost("largest single-frame step, share of the travel", unfold.maxStepShare, 0.85);
+    // One frame takes the rest's height (fold.ts): it is in the page or not, once, and while it shows
+    // its bottom edge stays where that frame drew it.
+    v.equals("times the rest came or went", flips(trace, "rest"), 1);
+    v.atMost("the rest's bottom moved while it showed", unfold.travel, 0.5, " px");
     return { line: { swaps: line.swaps }, lineStrayed: strayed(trace, "line"), unfold };
   };
 

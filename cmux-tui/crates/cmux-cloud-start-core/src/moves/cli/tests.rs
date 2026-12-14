@@ -157,6 +157,11 @@ fn a_plan_names_its_machine_keys_and_setup_and_without_keys_is_no_answer() {
     );
     // A machine the plan found (or a reservation it bound) is not this send's to delete.
     assert!(!plan.made_for_send);
+    // A plan names a reused machine that may fall back only when it says so.
+    assert!(!plan.falls_back);
+    let reused = json!({"ok": true, "machine": "vm-3", "create_key": "c", "tab_key": "t", "falls_back": true});
+    let (answer, object) = parse(&output(&reused.to_string(), "", 0));
+    assert!(start_chat_plan(answer, object.as_ref()).1.falls_back, "{reused}");
     let made = json!({"ok": true, "machine": "vm-2", "create_key": "c", "tab_key": "t", "ensured": {"created": true}});
     let (answer, object) = parse(&output(&made.to_string(), "", 0));
     assert!(start_chat_plan(answer, object.as_ref()).1.made_for_send, "{made}");
@@ -244,6 +249,24 @@ fn a_trust_answer_names_this_macs_level_else_none() {
 }
 
 #[test]
+fn start_chat_ledger_preserves_explicit_provider() {
+    let call = |value: Value| invocation(&serde_json::from_value(value).unwrap());
+    for provider in ["gcp", "own-host", "freestyle"] {
+        for mut request in [
+            json!({"verb": "start-chat-pin", "key": "k", "account": "a", "machine": "m"}),
+            json!({"verb": "start-chat-create-begin", "key": "k", "account": "a", "name": "n", "createKey": "c"}),
+        ] {
+            let default = call(request.clone());
+            request["provider"] = json!(provider);
+            let explicit = call(request);
+            assert_eq!(&explicit.args[..default.args.len()], default.args.as_slice());
+            assert_eq!(explicit.args[default.args.len()..], ["--provider", provider]);
+            assert_eq!(explicit.timeout_seconds, default.timeout_seconds);
+        }
+    }
+}
+
+#[test]
 fn each_verb_carries_its_arguments() {
     let call = |value: Value| invocation(&serde_json::from_value(value).unwrap());
     let moved = call(
@@ -281,6 +304,18 @@ fn each_verb_carries_its_arguments() {
         ]
     );
     assert_eq!(agent_move_flags(&[], false, None, None), ["--interrupt"]);
+    // The hybrid start's move never stops a turn; the app's answer without the field still does.
+    assert!(agent_move_flags_at_boundary(&[], false, None, None).is_empty());
+    let hybrid = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
+        "cwd": "/w", "vmKind": "owner", "interrupt": false}));
+    assert_eq!(hybrid.args[11..], ["--vm-kind", "owner"]);
+    let today = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
+        "cwd": "/w", "vmKind": "owner"}));
+    assert_eq!(today.args[11..], ["--interrupt", "--vm-kind", "owner"]);
+    // The owner's login: a flag that says it is on stdin, never the value in argv.
+    let login = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
+        "cwd": "/w", "vmKind": "owner", "login": true}));
+    assert_eq!(login.args[11..], ["--interrupt", "--vm-kind", "owner", "--login-stdin"]);
     // Move to Another Machine: a pull from the old machine, then a seed of the new one, in that order.
     let relay =
         call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b", "cwd": "/w",
@@ -361,6 +396,11 @@ fn each_verb_carries_its_arguments() {
     assert_eq!(
         call(json!({"verb": "inference-gateway-status", "team": "team_0123456789abcdef0123"})).args,
         ["inference", "gateway", "status", "--json", "--team", "team_0123456789abcdef0123"]
+    );
+    // The gate hands over the install token it holds (hq#19758): no nested mint inside the 10 s read.
+    assert_eq!(
+        call(json!({"verb": "inference-gateway-status", "team": "team_0123456789abcdef0123", "held": true})).args,
+        ["inference", "gateway", "status", "--json", "--team", "team_0123456789abcdef0123", "--token-stdin"]
     );
     let release = call(json!({"verb": "start-chat-reservation", "release": true, "request": "{}"}));
     assert_eq!((release.args[2].as_str(), release.timeout_seconds), ("release", Some(15)));
@@ -448,6 +488,27 @@ fn each_verb_carries_its_arguments() {
         ["link", "start-chat", "preflight", "--local", "/Users/me/Projects"]
     );
     assert_eq!(preflight.timeout_seconds, Some(START_CHAT_PREFLIGHT_TIMEOUT_SECONDS));
+    // `cloud new-machine --environment`: the workspace ensure in that environment, keyed by the create's own key.
+    let ensure = call(
+        json!({"verb": "start-chat-ensure", "key": "k", "environment": "env_0123456789abcdef01234567", "platform": "https://p"}),
+    );
+    assert_eq!(
+        ensure.args,
+        [
+            "link",
+            "start-chat",
+            "ensure",
+            "--workspace",
+            "k",
+            "--key",
+            "k",
+            "--environment",
+            "env_0123456789abcdef01234567",
+            "--platform",
+            "https://p"
+        ]
+    );
+    assert_eq!(ensure.timeout_seconds, Some(150));
     // A plan reaches the platform and a copy moves the folder: they keep the default.
     assert_eq!(call(json!({"verb": "start-chat-plan", "request": "{}"})).timeout_seconds, None);
     assert_eq!(
@@ -590,4 +651,29 @@ fn a_copy_answer_carries_its_bytes_and_what_it_left_on_this_mac() {
         (&small["fallbackCode"], &small["copyBytes"], &small["machineTitle"]),
         (&json!("machine.too_small"), &json!(5), &json!("cloud-chats"))
     );
+}
+
+#[test]
+fn an_answers_phases_and_its_sync_spans_read_flat() {
+    let line = r#"{"ok":true,"session_id":"s","phases":{"state":3,"begin":40,"frozen_sync":900,"bad":"x"},"frozen_sync_phases":{"spans":{"pull.read_here":{"ms":350,"n":1},"git cat-file":{"ms":12,"n":1}},"remote":[]},"total_ms":1000}"#;
+    let (answer, _) = parse(&output(line, "", 0));
+    let want: BTreeMap<String, u64> = [
+        ("state", 3),
+        ("begin", 40),
+        ("frozen_sync", 900),
+        ("pull.read_here", 350),
+        ("git cat-file", 12),
+    ]
+    .into_iter()
+    .map(|(name, ms)| (name.to_owned(), ms))
+    .collect();
+    assert_eq!(answer.phases, want);
+    let (pull, _) = parse(&output(
+        r#"{"ok":true,"sync_phases":{"spans":{"pull.export":{"ms":60,"n":2}}}}"#,
+        "",
+        0,
+    ));
+    assert_eq!(pull.phases.get("pull.export"), Some(&60));
+    let (none, _) = parse(&output(r#"{"ok":true}"#, "", 0));
+    assert!(none.phases.is_empty());
 }

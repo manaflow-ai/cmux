@@ -1,0 +1,17 @@
+{
+  "id": "sign-in-code-paste",
+  "title": "A copied sign-in code pastes into the code boxes: a hold on the boxes shows the system edit menu and its Paste fills them, the Paste button under the empty boxes fills them, a whole code verifies at once, and iOS never asks Allow Paste; the Mac pairing layout (4 + 4 boxes) takes ABCD-EFGH; the largest text size, light and dark; typing still takes letters",
+  "source": ["request:aziz-2026-12-05", "aziz:T47"],
+  "kit": ["CmuxMobileOnboardingTests/EmailCodeEntryTests", "CmuxMobileOnboardingTests/CodeFieldPasteTests"],
+  "ui": ["CodePasteUITests", "EmailCodeUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/CodeField.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/CodeEntryCharacters.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/CodeBoxesLab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Materials.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailCodeEntry.swift",
+    "cmux-next-ios/UITests/CodePasteUITests.swift",
+    "cmux-next-ios/UITests/EmailCodeUITests.swift"
+  ]
+}

@@ -55,6 +55,24 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session route",
+        &[
+            (
+                "Decide the next step for a dead session from its facts",
+                "acpmux session route --facts facts.json",
+            ),
+            ("Read the facts from stdin", "acpmux session route --facts -"),
+            (
+                "Name it: this machine's hub fills its host's state and its copy of the chat",
+                "acpmux session route vm-a/review-27 --facts fleet-facts.json --show-facts",
+            ),
+            (
+                "Ask what to do with a dead session: restart, move or a successor",
+                "acpmux session route --facts /tmp/review-27-death.json",
+            ),
+        ],
+    ),
+    (
         "session cancel",
         &[
             ("Cancel the turn coord is running", "acpmux session cancel coord"),
@@ -123,6 +141,15 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session icon",
+        &[
+            ("Give the session this shell runs in a mango icon", "acpmux session icon @ 🥭"),
+            ("Use an SF Symbol", "acpmux session icon @ sf:leaf.fill"),
+            ("Print a session's icon", "acpmux session icon Mango"),
+            ("Clear it", "acpmux session icon @ none"),
+        ],
+    ),
+    (
         "session detach",
         &[
             (
@@ -140,6 +167,17 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux session inbox coord",
             ),
             ("Send them to coord now as one prompt", "acpmux session inbox coord --digest"),
+        ],
+    ),
+    (
+        "session rebalance",
+        &[
+            (
+                "Say which chats would leave this over-full machine, and where",
+                "acpmux session rebalance --dry-run",
+            ),
+            ("Move them, at most two this pass", "acpmux session rebalance --max-moves 2"),
+            ("Move one back", "acpmux session rebalance --undo rb-1790000000000-0"),
         ],
     ),
     (
@@ -260,6 +298,30 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session undelete",
+        &[(
+            "Bring back a chat deleted with --purge in the last 7 days",
+            "acpmux session undelete api-review",
+        )],
+    ),
+    (
+        "session deleted",
+        &[
+            (
+                "List the deleted chats that can still come back, and until when",
+                "acpmux session deleted",
+            ),
+            ("The same list as JSON", "acpmux --json session deleted"),
+        ],
+    ),
+    (
+        "session last-message",
+        &[
+            ("Print coord's last agent reply", "acpmux session last-message coord"),
+            ("Print its last three replies, newest last", "acpmux session last-message coord -n 3"),
+        ],
+    ),
+    (
         "session tail",
         &[
             ("Print coord's last 50 raw events", "acpmux session tail coord"),
@@ -275,6 +337,27 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux session tag review-27310 task=review pr=27310 --ttl 3600",
             ),
             ("Remove a label", "acpmux session tag review-27310 --remove pr"),
+        ],
+    ),
+    (
+        "session settle",
+        &[(
+            "Settle a finished chat: off the lists, on the Settled shelf",
+            "acpmux session settle fix-login",
+        )],
+    ),
+    (
+        "session unsettle",
+        &[("Bring a settled chat back to the lists", "acpmux session unsettle fix-login")],
+    ),
+    (
+        "session auto-settle",
+        &[
+            ("Never settle this chat on its own", "acpmux session auto-settle coord never"),
+            (
+                "Let the agents.autoSettle settings decide again",
+                "acpmux session auto-settle coord follow",
+            ),
         ],
     ),
     (
@@ -366,6 +449,42 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "Take every other agent's message out",
                 "acpmux session queue clear coord --from-agents",
             ),
+        ],
+    ),
+    (
+        "session hold",
+        &[
+            ("Pause coord's next prompts", "acpmux session hold coord"),
+            (
+                "Hold every session here but coord for 4 hours",
+                "acpmux session hold --fleet --allow coord --for 4h --reason \"migration\"",
+            ),
+            ("Show the fleet hold", "acpmux session hold --fleet --status"),
+        ],
+    ),
+    (
+        "session release",
+        &[
+            ("Let coord run its next prompt", "acpmux session release coord"),
+            ("Release the fleet-wide hold", "acpmux session release --fleet"),
+        ],
+    ),
+    (
+        "session place",
+        &[
+            ("Run coord in the cloud", "acpmux session place coord --on cloud"),
+            ("Let acpmux pick", "acpmux session place coord --on auto --reason \"laptop asleep\""),
+        ],
+    ),
+    (
+        "session place-set",
+        &[
+            ("Run an existing chat in the cloud", "acpmux session place-set coord --mode cloud"),
+            (
+                "Move it to one of your machines",
+                "acpmux session place-set coord --mode machine --machine studio --yes",
+            ),
+            ("Move it back where it was", "acpmux session place-set coord --undo"),
         ],
     ),
 ];

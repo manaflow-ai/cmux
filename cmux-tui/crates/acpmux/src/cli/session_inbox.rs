@@ -4,12 +4,15 @@
 //! (`_acpmux/inbox_thread`). The MCP tool `inbox_read` reads the same, as text from
 //! [`describe`].
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
+
+/// How long the inbox read waits for the session's sent list before showing the inbox without it.
+const SENT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn run(
     client: &Client,
@@ -119,18 +122,21 @@ pub async fn run(
     // The thread list ends with the messages this session sent and their delivery state: queued
     // here, delivering, delivered or failed (`hub/outbox.rs`). A daemon from before the list,
     // or a session on a peer (whose outbox is that daemon's), adds nothing.
+    // The sent list is an extra: a daemon slow to answer it (its outbox book held by a save
+    // under load) leaves it out after [`SENT_WAIT`] rather than holding the inbox read.
     let sent = match thread {
         Some(_) => None,
-        None => client
-            .request(
+        None => tokio::time::timeout(
+            SENT_WAIT,
+            client.request(
                 method::MUX_SEND_STATUS,
                 json!({"list": true, "caller": id, "limit": SENT_SHOWN}),
-            )
-            .await
-            .ok()
-            .filter(|v| {
-                v.get("deliveries").and_then(Value::as_array).is_some_and(|d| !d.is_empty())
-            }),
+            ),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|v| v.get("deliveries").and_then(Value::as_array).is_some_and(|d| !d.is_empty())),
     };
     if json_out {
         let mut reply = reply;
@@ -190,9 +196,12 @@ pub fn describe(reply: &Value) -> String {
         }
         for m in messages {
             text.push_str(&format!(
-                "\n\n[{}] from {}, promptId {}:\n{}",
+                "\n\n[{}] from {}{}{}{}, promptId {}:\n{}",
                 s(&m["kind"]),
                 s(&m["from"]),
+                sender_link(m, "agent_link"),
+                sender_link(m, "tab_link"),
+                sent_at(m),
                 s(&m["promptId"]),
                 s(&m["text"])
             ));
@@ -202,22 +211,23 @@ pub fn describe(reply: &Value) -> String {
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn describe_lists_threads_and_messages() {
-        assert_eq!(describe(&json!({"threads": []})), "The inbox is empty.");
-        let threads = json!({"threads": [{"threadId": "pr:12", "label": "#12", "class": "action", "unread": 2, "count": 3, "from": ["lane-a", "lane-b"], "newestPreview": "merged"}]});
-        assert_eq!(
-            describe(&threads),
-            "#12 (action): 2 unread of 3, from lane-a, lane-b; newest: merged [thread pr:12]"
-        );
-        let thread = json!({"threadId": "pr:12", "label": "#12", "messages": [{"kind": "blocker", "from": "lane-a", "promptId": "p1", "text": "rebase"}]});
-        assert_eq!(
-            describe(&thread),
-            "Thread #12 (pr:12), newest first:\n\n[blocker] from lane-a, promptId p1:\nrebase"
-        );
-    }
+/// When the message reached the inbox, in UTC (", at 2026-12-05 06:13Z"); "" when it has no time.
+/// A thread lists its whole history, newest first, so a message days old reads like a new one
+/// without it: a reader that pipes a thread through `tail` gets its oldest messages and took
+/// a week-old warning for a fresh one.
+fn sent_at(message: &Value) -> String {
+    let at = &message["at"];
+    let ms = at.as_i64().or_else(|| at.as_str().and_then(|text| text.parse().ok()));
+    ms.and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+        .map(|time| format!(", at {}", time.format("%Y-%m-%d %H:%MZ")))
+        .unwrap_or_default()
 }
+
+/// A thread can have several senders. Show the address beside its own message.
+fn sender_link(message: &Value, key: &str) -> String {
+    message["sender"][key].as_str().map(|link| format!(" {link}")).unwrap_or_default()
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_inbox_tests.rs"]
+mod tests;

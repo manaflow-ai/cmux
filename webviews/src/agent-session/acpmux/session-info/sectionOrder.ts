@@ -1,7 +1,7 @@
 // The order of Session Info's sections (SessionInfo.tsx): the person drags a section by its
 // six-dot handle (SessionInfoGroup.tsx) anywhere in the panel, and the order stays (Leo, 2026-10-29:
-// "LITERALLY BE THE EXACT SAME FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO
-// REARRANGE"; 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY"). Until a drag, the panel
+// "Literally be the exact same situtaion as before but now you can fclick and drag to
+// REARRANGE"; 2026-10-31: "The click drag" ... "Where is my parity"). Until a drag, the panel
 // keeps its default order, so it is the one it was. The order is the person's, not a chat's: one
 // localStorage key every pane reads, and a pane follows another's drag through the `storage` event.
 // With no storage (a private window, a test) the page's own copy holds it.
@@ -21,7 +21,7 @@ export type SessionInfoGroupId = "about" | "made" | "running";
 export const GROUP_SECTIONS: Readonly<Record<SessionInfoGroupId, readonly SessionInfoSectionId[]>> = {
   about: ["environment", "context", "usage", "connectors"],
   made: ["changes", "sources", "outputs"],
-  running: ["progress", "subagents", "tasks", "alsoHere"],
+  running: ["subagents", "tasks"],
 };
 
 const GROUPS = Object.keys(GROUP_SECTIONS) as SessionInfoGroupId[];
@@ -33,19 +33,17 @@ const GROUPS = Object.keys(GROUP_SECTIONS) as SessionInfoGroupId[];
 export const MORE_LINE = "more" satisfies SessionInfoSectionId;
 
 /// Every section in its default place, top to bottom: the machine (Cloud or this Mac), Context, what
-/// it runs (its plan's Progress first), then Sources and Outputs (Leo, 2026-11-03: "1. Machines
+/// it runs, then Sources and Outputs (Leo, 2026-11-03: "1. Machines
 /// showing up so I know if it's cloud or not 2. context 3. Subagents/background tasks running 4.
 /// Sources"). Under the Show more line: pull requests, Usage and Connectors. A person's saved order
 /// (a drag) still wins over this one.
 export const DEFAULT_ORDER: readonly SessionInfoSectionId[] = [
   "environment",
   "context",
-  "progress",
   "subagents",
   "tasks",
   "sources",
   "outputs",
-  "alsoHere",
   MORE_LINE,
   "changes",
   "usage",
@@ -79,11 +77,6 @@ export function tuckedSections(
   const line = order.indexOf(MORE_LINE);
   if (line < 0) return [];
   return shown.filter((id) => id !== MORE_LINE && order.indexOf(id) > line);
-}
-
-/// The block a section belongs to by default.
-export function sectionGroup(id: SessionInfoSectionId): SessionInfoGroupId {
-  return GROUPS.find((group) => GROUP_SECTIONS[group].includes(id)) ?? "about";
 }
 
 export const ORDER_KEY = "cmux.agentPane.inspector.order";

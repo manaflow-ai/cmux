@@ -1,47 +1,41 @@
-// The page's half of the always-on flicker detector (Swift AgentPageFlickerLog, which writes the
-// ring file under the app's state root): so a flash Leo mentions can be matched to its time (Leo,
-// 2026-11-04: "it's because of an entire re-render of the thing ... a flicker across nearly the
-// full screen"). It records, with the wall-clock time:
+// The page's half of the always-on flicker detector (Swift AgentPageFlickerLog writes the ring file under the app's
+// state root), so a flash Leo reports can be matched to its time (Leo, 2026-11-04: "it's because of an entire
+// re-render of the thing ... a flicker across nearly the full screen"). Events carry wall-clock time:
 //
-// - `page-load`: this document loaded (`type`: navigate, reload, back_forward).
-// - `visibility`: the document became hidden or visible (WebKit follows the window's occlusion).
-// - `transcript-mount`: the transcript's root mounted; `n` over 1 is a remount on this page.
-// - `transcript-replace`: the chat on screen drew a frame with none of its rows from before (an
-//   empty transcript, or every row built anew), after a reset of it (direct.ts `noteReplace`):
+// - `page-load`: document loaded (`type`: navigate, reload, back_forward).
+// - `visibility`: document hidden or visible (WebKit follows window occlusion).
+// - `transcript-mount`: transcript root mounted; `n` over 1 is a remount on this page.
+// - `transcript-replace`: after a reset (direct.ts `noteReplace`) the chat drew a frame with none of its earlier rows:
 //   `cause` names the reset, `blank` an empty frame, `n` the chat's count on this page.
-// - `long-frame`: a frame over 100 ms while the page is visible, from a `long-animation-frame`
-//   observer where the engine has one, else from the frame watch below.
-// - `frames`: how smoothly the page drew while it changed, at most once a second: `n` frames that
-//   followed a DOM change, their intervals' `p50`, `p95` and `max` in ms, `miss120` and `miss60`
-//   (intervals that missed a 120 Hz or a 60 Hz frame), `over50`, and `ms` the span covered (Leo,
-//   2026-11-07: "find, like, where we're dropping frames"). `cmux perf record` reads them.
-// - `remount`: a transcript row or a tool call's row unmounted and mounted again in one commit
-//   (`what`: row or tool, `kind`): it draws again from nothing, a flash where nothing changed.
-// - `reply-unpainted`: a turn ended with a reply the chat holds, and once the page settled the
-//   followed view did not paint it (conversation/replyPainted.ts): `why` and the row's height `h`.
-// - `focus-lost`: a text input lost the keyboard with no key or click in the last half second
-//   (focusLossWatch.ts): `cause`, `what`, `to`; the app also writes it to its focus log.
-// - `layout-undeclared`: in a dev build, a box moved on no event the layout-motion contract declares for
-//   its surface (layout/motionAudit.ts): `surface`, `px` (its largest change) and `during` (what was open).
-// - `first-load`: how a chat page loaded shown, judged frame by frame as the first-load bench judges
-//   it (firstLoadWatch.ts): `copy` (a drawn copy showed first), `first` and `settled` (ms from
-//   navigation), `shifts` (frames that moved the composer or the bottom row), `blank`, `why`.
+// - `long-frame`: a frame over 100 ms while visible, from a `long-animation-frame` observer where the engine has
+//   one, else from the frame watch.
+// - `frames`: at most once a second, how smoothly the page drew while it changed: `n` frames after a DOM change,
+//   their intervals' `p50`, `p95`, `max` (ms), `miss120`, `miss60` (intervals missing a 120 or 60 Hz frame),
+//   `over50`, `ms` span (Leo, 2026-11-07: "find, like, where we're dropping frames"). `cmux perf record` reads them.
+// - `remount`: a transcript row or tool call's row unmounted and mounted in one commit (`what`: row or tool, `kind`):
+//   it redraws from nothing, a flash where nothing changed.
+// - `reply-unpainted`: a turn ended with a reply the chat holds, but once settled the followed view did not paint it
+//   (conversation/replyPainted.ts): `why`, row height `h`.
+// - `focus-lost`: a text input lost the keyboard with no key or click in the last 0.5 s (focusLossWatch.ts): `cause`,
+//   `what`, `to`; the app also writes its focus log.
+// - `layout-undeclared`: dev builds, a box moved on no event the layout-motion contract declares for its surface
+//   (layout/motionAudit.ts): `surface`, `px` (largest change), `during` (what was open).
+// - `host-line`: a host line (HostError.tsx: Restoring sessions… chip, or a failure with its action) appeared or went:
+//   `line`, `state` (shown, cleared), `ms` shown.
+// - `first-load`: how a chat page loaded, judged frame by frame like the first-load bench (firstLoadWatch.ts): `copy`
+//   (a drawn copy showed first), `first` and `settled` (ms from navigation), `shifts` (frames that moved the composer
+//   or bottom row), `blank`, `why`.
 //
-// Frames are timed only while the page changes: a DOM mutation arms a frame watch that stops a
-// second after the last one, never a loop that runs while the page is still. That watch (the
-// document-wide MutationObserver and its display frames: the `frames` event and, where the engine has
-// no `long-animation-frame` entries, `long-frame`) runs only while its debug flag is on:
-// `localStorage["cmux.diag.frameWatch"] = "on"` in any page of the origin, or `setFrameWatch(true)`.
-// Off, a page asks for no frame for it at all (CMUX-672: a chat renderer at 96 to 157% CPU with its
-// chats mostly still, where each minute label or presence row that changed armed frames). The other
-// events record things that happened, with no loop, and stay on. Pages follow the flag as it changes
-// (the `storage` event) and read it again when they are shown.
+// Frames are timed only while the page changes: a DOM mutation arms a watch that stops 1 s after the last one, never a
+// loop on a still page. That watch (document-wide MutationObserver and its frames: `frames`, and `long-frame` where
+// the engine lacks `long-animation-frame`) runs only while its flag is on: `localStorage["cmux.diag.frameWatch"] =
+// "on"` in any page of the origin, or `setFrameWatch(true)`. Off, a page requests no frame (CMUX-672: a chat renderer
+// at 96 to 157% CPU while mostly still, each minute label or presence change arming frames). Other events record
+// things that happened, no loop, always on. Pages follow the flag (`storage` event) and reread it when shown.
 //
-// No text of the chat goes out: kinds, numbers and short words. Events are sent in batches at
-// most once a second, fire and forget: on the shared page host as the `cmux.agent.diag.flicker` op
-// (AgentPageProvider), else through the app's own WebKit handler. The gallery's stand-in for that
-// handler, and tests that hand it no sender, send nothing. Before the page host sent them (Leo's
-// NIGHTLY, 2026-11-11), the ring file held no page line at all, only the app's own.
+// No chat text goes out: kinds, numbers, short words. Batches go out at most once a second, fire and forget: on the
+// shared page host as the `cmux.agent.diag.flicker` op (AgentPageProvider), else via the app's WebKit handler. The
+// gallery's stand-in handler, and tests with no sender, send nothing.
 
 import { watchFirstLoad } from "./firstLoadWatch";
 import { watchFocusLoss } from "./focusLossWatch";
@@ -50,33 +44,26 @@ import { acpmuxPerf } from "./perf";
 import { perfReporter } from "./perfReporter";
 
 export type FlickerEvent = { kind: string; at: number } & Record<string, string | number | boolean>;
-/// Hands one batch to the app; it may return the host's (ignored) answer.
+/// Hands one batch to the app; may return the host's (ignored) answer.
 export type FlickerSend = (events: FlickerEvent[]) => unknown;
 type Send = (events: FlickerEvent[]) => void;
 
 export const LONG_FRAME_MS = 100;
-/// How long after the last DOM change frames are still timed.
+/// How long after the last DOM change frames are timed.
 const WATCH_MS = 1000;
-const FLUSH_MS = 1000;
-/// The most events held between flushes; older ones are dropped and counted.
+/// Most events held between flushes; older ones are dropped and counted.
 const MAX_HELD = 64;
 
 export class FlickerLog {
   private held: FlickerEvent[] = [];
   private dropped = 0;
-  private timer: ReturnType<typeof setTimeout> | undefined;
   /// A flush waits for the end of the recording task (`soon`).
   private queued = false;
-  /// When the last batch went out (`now`'s clock).
-  private sentAt = -Infinity;
   private mounts = 0;
 
   constructor(
     private readonly send: Send,
     private readonly now: () => number = Date.now,
-    // Called through a closure: Chromium refuses `setTimeout` called as this object's method.
-    private readonly schedule: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = (run, ms) =>
-      setTimeout(run, ms),
     private readonly soon: (run: () => void) => void = (run) => queueMicrotask(run),
   ) {}
 
@@ -87,16 +74,11 @@ export class FlickerLog {
     }
     const at = this.now();
     this.held.push({ ...fields, kind, at });
-    if (this.timer !== undefined || this.queued) return;
-    // A batch a second at most, sent at the end of the task that recorded it when the last one went out over a
-    // second ago: a page at rest arms no timer for the records a change left (a chat switch's mount and frames
-    // records woke the pane at rest a second later, bench/chat-switch.bench.ts idle_wakeups). Only a record
-    // within a second of the last batch waits, for the rest of that second.
-    const wait = this.sentAt + FLUSH_MS - at;
-    if (wait > 0) {
-      this.timer = this.schedule(() => this.flush(), wait);
-      return;
-    }
+    if (this.queued) return;
+    // The batch goes out at the end of the recording task, already awake: no timer. A throttle timer woke a chat at rest
+    // after a switch (the long frame reached the PerformanceObserver ~280 ms later and armed one;
+    // bench/chat-switch.bench.ts idle_wakeups, read-ahead arm 1 -> 0). Records are a few a second at most, so one post
+    // per task costs no more.
     this.queued = true;
     this.soon(() => {
       this.queued = false;
@@ -104,27 +86,23 @@ export class FlickerLog {
     });
   }
 
-  /// The transcript's root mounted: the first is the page's own, any later one a remount.
+  /// Transcript root mounted: the first is the page's own, later ones are remounts.
   transcriptMounted(): void {
     this.mounts += 1;
     this.record("transcript-mount", { n: this.mounts });
   }
 
   flush(): void {
-    if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = undefined;
     if (!this.held.length) return;
     const events = this.held;
     if (this.dropped) events[0] = { ...events[0]!, dropped: this.dropped };
     this.held = [];
     this.dropped = 0;
-    this.sentAt = this.now();
     this.send(events);
   }
 }
 
-/// Interval bounds of the `frames` event: a 120 Hz frame is 8.3 ms and a 60 Hz one 16.7 ms, so an
-/// interval past one and a half of either is a frame the page missed.
+/// Interval bounds of `frames`: 120 Hz is 8.3 ms, 60 Hz 16.7 ms; past 1.5x either is a missed frame.
 const MISS_120_MS = 12.5;
 const MISS_60_MS = 25;
 const OVER_MS = 50;
@@ -142,7 +120,7 @@ export type FrameStats = {
   ms: number;
 };
 
-/// The `frames` fields of one window's intervals (ms, any order); nothing for an empty window.
+/// The `frames` fields for one window's intervals (ms, any order); nothing if empty.
 export function frameStats(intervals: readonly number[], span: number): FrameStats | undefined {
   if (!intervals.length) return undefined;
   const sorted = [...intervals].sort((a, b) => a - b);
@@ -160,8 +138,8 @@ export function frameStats(intervals: readonly number[], span: number): FrameSta
   };
 }
 
-/// Times frames while `arm` keeps being called; reports each over LONG_FRAME_MS while visible,
-/// and the intervals of frames that drew a change as one `frames` summary a second at most.
+/// Times frames while `arm` keeps being called; reports frames over LONG_FRAME_MS while visible, and intervals of
+/// frames that drew a change as one `frames` summary a second at most.
 export class FrameWatch {
   private last: number | undefined;
   private until = 0;
@@ -171,14 +149,13 @@ export class FrameWatch {
   /// The last frame drew a change: the interval after it is that change's cost.
   private drew = false;
   private intervals: number[] = [];
-  /// The span of the counted intervals: the first one's start and the newest one's end.
+  /// Span of counted intervals: first one's start to newest one's end.
   private windowStart: number | undefined;
   private windowEnd = 0;
 
-  /// `stopWhenStill`: the engine reports long frames itself (`long-animation-frame`), so a frame that drew no
-  /// change has nothing to time: the watch stops at the first such frame, not WATCH_MS after the change. A page at
-  /// rest then asks for no frame at all; before, each change at rest (a minute label, a presence row) cost a second
-  /// of frames, 43 to 60 wakeups (bench chat_switch.*.idle_wakeups).
+  /// `stopWhenStill`: the engine reports long frames itself (`long-animation-frame`), so a frame that drew no change
+  /// has nothing to time and the watch stops there, not WATCH_MS later. A page at rest asks for no frame; before, each
+  /// change at rest cost a second of frames, 43 to 60 wakeups (bench chat_switch.*.idle_wakeups).
   constructor(
     private readonly report: (ms: number) => void,
     private readonly visible: () => boolean,
@@ -200,7 +177,7 @@ export class FrameWatch {
     this.frame((time) => this.tick(time));
   }
 
-  /// The page was hidden: the next gap spans the hidden time, so it is not a frame.
+  /// Page hidden: the next gap spans hidden time, so it is not a frame.
   reset(): void {
     this.last = undefined;
     this.drew = false;
@@ -212,9 +189,8 @@ export class FrameWatch {
     if (visible && this.last !== undefined) {
       const ms = time - this.last;
       if (ms > LONG_FRAME_MS) this.report(Math.round(ms));
-      // A change is drawn in the frame after it, so its cost is the interval that starts at that
-      // frame: one interval per frame that drew a change, however many changes it drew. The first
-      // interval runs from the change, not from a frame, so it is no frame's length.
+      // A change draws in the next frame, so its cost is the interval starting there: one per frame that drew a change.
+      // The first interval runs from the change, not a frame, so it is no frame's length.
       if (this.drew) {
         this.windowStart ??= this.last;
         this.windowEnd = time;
@@ -226,8 +202,8 @@ export class FrameWatch {
     this.pending = false;
     this.last = visible ? time : undefined;
     if (this.stopWhenStill && !this.drew && this.now() < this.until) {
-      // Still: no frame until the next change. The window stays open, so changes a few frames apart still make
-      // one summary a second; the next change closes a window that is a second old (`arm`).
+      // Still: no frame until the next change. The window stays open so changes a few frames apart make one summary a
+      // second; the next change closes a window a second old (`arm`).
       this.running = false;
       return;
     }
@@ -249,10 +225,10 @@ export class FrameWatch {
 
 let log: FlickerLog | undefined;
 
-/// The debug flag that turns the frame watch on (the top of this file); any other value is off.
+/// Debug flag that turns the frame watch on (see file top); any other value is off.
 export const FRAME_WATCH_KEY = "cmux.diag.frameWatch";
 
-/// Whether the frame watch's flag is on in `win`'s storage (off where storage is missing or refused).
+/// Whether the frame watch flag is on in `win`'s storage (off if storage is missing or refused).
 export function frameWatchFlag(win: Window = window): boolean {
   try {
     return win.localStorage?.getItem(FRAME_WATCH_KEY) === "on";
@@ -261,11 +237,10 @@ export function frameWatchFlag(win: Window = window): boolean {
   }
 }
 
-/// The installed detector's switch for its frame watch; none before startFlickerLog.
+/// The installed detector's frame-watch switch; none before startFlickerLog.
 let applyFrameWatch: ((on: boolean) => void) | undefined;
 
-/// Turns the frame watch on or off: in this page at once, in the origin's other pages through their
-/// `storage` event, and in pages loaded later.
+/// Turns the frame watch on or off: here at once, in the origin's other pages via `storage`, and in later pages.
 export function setFrameWatch(on: boolean, win: Window = window): void {
   try {
     if (on) win.localStorage?.setItem(FRAME_WATCH_KEY, "on");
@@ -276,23 +251,38 @@ export function setFrameWatch(on: boolean, win: Window = window): void {
   applyFrameWatch?.(on);
 }
 
-/// The transcript's root mounted (App.tsx VirtualTranscript); nothing before startFlickerLog.
+/// Transcript root mounted (App.tsx VirtualTranscript); no-op before startFlickerLog.
 export function noteTranscriptMount(): void {
   log?.transcriptMounted();
-  // The perf watch's page-load span (perfReporter.ts): the first mount, once per page.
+  // Perf watch's page-load span (perfReporter.ts): first mount, once per page.
   acpmuxPerf.markLaunch("transcriptMount");
 }
 
-/// The chat on screen was replaced whole (direct.ts `noteReplace`); nothing before startFlickerLog.
+/// The chat on screen was replaced whole (direct.ts `noteReplace`); no-op before startFlickerLog.
 export function noteTranscriptReplace(cause: string, blank: boolean, n: number): void {
   log?.record("transcript-replace", { cause, blank, n });
   perfReporter.transcriptReplaced();
 }
 
-/// The ended turn's final reply is not painted where the reader follows (conversation/replyPainted.ts):
-/// `why` names what hides it, `h` the row's height; nothing before startFlickerLog.
+/// A host line (HostError.tsx) appeared (`state: shown`) or went (`state: cleared`, with `ms` shown): `line` is
+/// `reconnecting`, `restoring`, `waiting` ("Waiting for the agent service") or `unavailable`. Counts the line Leo sees,
+/// not the link state behind it (Leo, 2026-11-22: "you guys shouldn't be showing that message/shouldn't have that
+/// issue in the first place"); no-op before startFlickerLog.
+export function noteHostLine(line: string, state: "shown" | "cleared", ms?: number): void {
+  log?.record("host-line", ms === undefined ? { line, state } : { line, state, ms });
+}
+
+/// The ended turn's final reply is not painted where the reader follows (conversation/replyPainted.ts): `why` names
+/// what hides it, `h` the row's height; no-op before startFlickerLog.
 export function noteReplyUnpainted(why: string, h: number): void {
   log?.record("reply-unpainted", { why, h });
+}
+
+/// The transcript removed fold copies no playing fold owned (conversation/turnFold.ts `sweepFoldCopies`): `n`
+/// copies, `fold` the turn-end fold's state (`running`, `settled`, `none`). Each is a leftover copy drawn over the
+/// rows (CMUX-896).
+export function noteFoldCopyOrphan(n: number, fold: string): void {
+  log?.record("fold-copy-orphan", { n, fold });
 }
 
 /// Ids of drawn things (`row:<id>`, `tool:<call id>`) unmounted in the commit now running: one that
@@ -308,16 +298,16 @@ export function noteUnmounted(id: string): void {
   unmountedNow.add(id);
 }
 
-/// A transcript row or a tool call's row mounted: in the commit that unmounted it, a `remount`
-/// (`what`: row or tool, `kind`: the row's or the call's kind). Nothing before startFlickerLog.
+/// A row or tool call's row mounted: if unmounted in the same commit, a `remount` (`what`: row or tool, `kind`:
+/// row's or call's kind). No-op before startFlickerLog.
 export function noteMounted(id: string, what: "row" | "tool", kind: string | undefined): void {
   if (!log || !unmountedNow.has(id)) return;
   unmountedNow.delete(id);
   log.record("remount", { what, kind: kind ?? "" });
 }
 
-/// Long frames from the engine's `long-animation-frame` entries; false when it has none or refuses
-/// the observer (the frame watch takes over).
+/// Long frames from `long-animation-frame` entries; false if the engine lacks it or refuses the observer (the
+/// frame watch takes over).
 function observeLongFrames(
   types: readonly string[] | undefined,
   doc: Document,
@@ -335,15 +325,14 @@ function observeLongFrames(
   }
 }
 
-/// The shared page host's sender: each batch is the `cmux.agent.diag.flicker` op, which the app
-/// writes to the ring file and answers at once (AgentPageProvider, before the pane's model).
+/// Shared page host's sender: each batch is the `cmux.agent.diag.flicker` op, which the app writes to the ring file
+/// and answers at once (AgentPageProvider, before the pane's model).
 export function pageHostFlickerSend(post: typeof postNative = postNative): FlickerSend {
   return (events) => post("diag.flicker", { events });
 }
 
-/// Starts the detector once: through `send` (the page host's, pageHostFlickerSend) when given, else
-/// through the app's own WebKit handler. A detector that cannot start never stops the pane from
-/// mounting.
+/// Starts the detector once, through `send` (page host's, pageHostFlickerSend) if given, else the app's WebKit
+/// handler. A detector that cannot start never stops the pane mounting.
 export function startFlickerLog(win: Window = window, send?: FlickerSend): void {
   try {
     install(win, send);
@@ -360,7 +349,7 @@ export function resetFlickerLogForTests(): void {
   log = undefined;
 }
 
-/// `send` that never throws and never waits: a batch the app refuses or loses is dropped.
+/// `send` that never throws or waits: a batch the app refuses or loses is dropped.
 function quiet(send: FlickerSend): Send {
   return (events) => {
     try {
@@ -372,7 +361,7 @@ function quiet(send: FlickerSend): Send {
 }
 
 /// The old host's sender: the app's `agentSession` handler; none for the gallery's stand-in
-/// (gallery/frame/agentPane.ts) or a page without the handler.
+/// (gallery/frame/agentPane.ts) or a page without it.
 function webKitSend(win: Window): Send | undefined {
   const handler = win.webkit?.messageHandlers?.agentSession;
   if (!handler || (handler as { standIn?: boolean }).standIn) return undefined;
@@ -391,6 +380,16 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
   const navigation = win.performance?.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
   flicker.record("page-load", { type: navigation?.type ?? "unknown" });
   watchFirstLoad(win, (fields) => flicker.record("first-load", fields));
+  // GRACEFUL-SWAP: what a web swap brought back (pages/shared/swapHandoff.ts), for graceful-swap.py.
+  win.addEventListener("cmux-swap-probe", (event) => {
+    const detail = (event as CustomEvent<Record<string, unknown>>).detail ?? {};
+    const fields: Record<string, string | number | boolean> = {};
+    for (const [key, value] of Object.entries(detail)) {
+      if (key === "kind" || key === "at") continue;
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") fields[key] = value;
+    }
+    flicker.record("swap", fields);
+  });
 
   const longFrame = (ms: number) => {
     flicker.record("long-frame", { ms });
@@ -398,7 +397,7 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
   };
   const types = (globalThis as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver
     ?.supportedEntryTypes;
-  // With the engine's long frames, the watch's own would be the same frames twice.
+  // With the engine's long frames, the watch's own would duplicate them.
   const engineLongFrames = observeLongFrames(types, doc, longFrame);
   const watch = new FrameWatch(
     engineLongFrames ? () => undefined : longFrame,
@@ -408,8 +407,8 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
     (stats) => flicker.record("frames", stats),
     engineLongFrames,
   );
-  // The frame watch's DOM observer, only while the debug flag is on. Stop condition: the flag going off
-  // disconnects it; a watch already running stops by itself WATCH_MS after the last change.
+  // The frame watch's DOM observer, only while the flag is on. Flag off disconnects it; a running watch stops by
+  // itself WATCH_MS after the last change.
   let observer: MutationObserver | undefined;
   const follow = (on: boolean) => {
     if (on === (observer !== undefined)) return;
@@ -434,17 +433,17 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
     perfReporter.visibilityChanged(doc.visibilityState === "visible");
     watch.reset();
     if (doc.visibilityState !== "visible") return;
-    // A flag set in this page's own console fires no `storage` event here: it is read again on show.
+    // A flag set in this page's own console fires no `storage` event here, so reread it on show.
     follow(frameWatchFlag(win));
     if (observer) watch.arm();
   });
   win.addEventListener("pagehide", () => flicker.flush());
-  // A text input that loses the keyboard with no key or click: the app's focus log (focusLossWatch.ts).
+  // A text input losing the keyboard with no key or click: the app's focus log (focusLossWatch.ts).
   watchFocusLoss(win, (fields) => flicker.record("focus-lost", fields));
 }
 
-/// A layout move the layout-motion contract does not declare (layout/motionAudit.ts, dev builds): the surface,
-/// how far the box went (`px`, its largest change) and the events open then. No chat text, no row id.
+/// A layout move the layout-motion contract does not declare (layout/motionAudit.ts, dev builds): surface, `px`
+/// (largest change) and the events open then. No chat text or row id.
 export function noteUndeclaredMove(surface: string, px: number, during: string): void {
   log?.record("layout-undeclared", { surface, px, during });
 }

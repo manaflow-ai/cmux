@@ -96,26 +96,37 @@ open class ComposerReturnTextView: UITextView {
         return height
     }
 
-    /// The text's own height at `width` (all of it, however tall). SwiftUI asks for the
-    /// field's size several times in one update, each a full text layout; the last
-    /// answer stands while the text, width, font and insets are the same.
+    /// The text's own height at `width` (all of it, however tall).
+    ///
+    /// The last answer is kept with everything it was measured from, and the same question gets it back without
+    /// laying the text out again. SwiftUI asks a field its size two or three times in one layout pass (a stack
+    /// prioritizing its children, then sizing them) and again on every pass that touches the row, and each
+    /// `sizeThatFits` resizes the text container, which drops its layout and lays every line out again (TextKit 2).
+    /// Every terminal tab beside an open workspace tab has a composer, so opening an agent tab spent 20 to 50 ms of
+    /// the main thread measuring empty fields (2026-12-04 hang tour).
     public func contentHeight(width: CGFloat) -> CGFloat {
-        let key = MeasureKey(text: text ?? "", width: max(width, 1), font: font, inset: textContainerInset,
-                             padding: textContainer.lineFragmentPadding)
-        if let measured, measured.key == key { return measured.height }
-        let height = sizeThatFits(CGSize(width: key.width, height: .greatestFiniteMagnitude)).height
-        measured = (key, height)
+        let question = Measure(width: max(width, 1), text: text ?? "", font: font, inset: textContainerInset,
+                               padding: textContainer.lineFragmentPadding)
+        if let lastMeasure, lastMeasure.question == question { return lastMeasure.height }
+        let height = sizeThatFits(CGSize(width: question.width, height: .greatestFiniteMagnitude)).height
+        lastMeasure = (question, height)
+        measuredLayouts += 1
         return height
     }
 
-    private struct MeasureKey: Equatable {
-        var text: String
-        var width: CGFloat
-        var font: UIFont?
-        var inset: UIEdgeInsets
-        var padding: CGFloat
+    /// What a measured height depends on: the text, its font, the container's insets and padding, and the width.
+    private struct Measure: Equatable {
+        let width: CGFloat
+        let text: String
+        let font: UIFont?
+        let inset: UIEdgeInsets
+        let padding: CGFloat
     }
-    private var measured: (key: MeasureKey, height: CGFloat)?
+
+    private var lastMeasure: (question: Measure, height: CGFloat)?
+
+    /// How many measures laid the text out (the rest were answered from `lastMeasure`).
+    public private(set) var measuredLayouts = 0
 
     /// The field's size for a proposed width (SwiftUI's `sizeThatFits`):
     /// as wide as offered, as tall as `fieldHeight` says for the text.
@@ -151,16 +162,6 @@ open class ComposerReturnTextView: UITextView {
         let top = -adjustedContentInset.top
         if contentOffset.y != top { contentOffset.y = top }
     }
-
-    #if DEBUG
-    /// A typed key to the frame that draws it (`InputLatencyTrace`: `<field id>_key_frame`).
-    override open func insertText(_ text: String) {
-        guard let trace = InputLatencyTrace.shared else { return super.insertText(text) }
-        let start = CACurrentMediaTime()
-        super.insertText(text)
-        trace.sampleAtNextFrame("\(accessibilityIdentifier ?? "composer")_key_frame", since: start)
-    }
-    #endif
 
     override open func layoutSubviews() {
         super.layoutSubviews()

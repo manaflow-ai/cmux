@@ -145,9 +145,12 @@ impl Inner {
             .collect();
         // The metadata, then the logs. Neither makes a folder that is gone (`meta.rs`).
         self.apply_metas(metas)?;
-        for (chat, journaled) in chats {
+        let work: Vec<(String, Vec<(Lsn, Vec<u8>)>)> =
+            chats.into_iter().filter(|(_, lines)| !lines.is_empty()).collect();
+        let repaired = self.repair_all(&work);
+        for ((chat, journaled), repaired) in work.into_iter().zip(repaired) {
             let Some(first_lsn) = journaled.first().map(|(lsn, _)| *lsn) else { continue };
-            match self.repair(&chat, &journaled) {
+            match repaired {
                 Ok(Repaired::Done) => {
                     self.order.lock_or_recover().dirty.insert(chat);
                 }
@@ -180,6 +183,63 @@ impl Inner {
             order.log_lsn.insert(chat, newest);
         }
         Ok(())
+    }
+
+    /// Repairs every replayed chat's log ([`Inner::repair`]), each chat's result in `work`'s order.
+    ///
+    /// The chats' repairs run side by side: each reads and writes only its own chat's log, and the
+    /// shared state (`order`, the journal) is taken for a moment, as the appends of different
+    /// chats do. Run one after another, a restart after a shutdown that left its last checkpoint
+    /// to the replay (`checkpoint.rs`) read and wrote back thousands of chats' logs before the
+    /// first chat could attach: 3.6 to 4.1 s in the degenerate lab's god shape (base-red
+    /// `god_daemon.rs:1356`, restart to chat attach within 2 s). Tests run them on the open's
+    /// thread, where their thread-local switches (`STOP_AFTER_CUT`, `FAIL_NEXT_WRITE_BACK`) act.
+    fn repair_all(
+        &self,
+        work: &[(String, Vec<(Lsn, Vec<u8>)>)],
+    ) -> Vec<std::result::Result<Repaired, RepairError>> {
+        let threads = if cfg!(test) {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map_or(1, std::num::NonZeroUsize::get)
+                .min(REPAIR_THREADS)
+                .min(work.len())
+        };
+        if threads <= 1 {
+            return work.iter().map(|(chat, journaled)| self.repair(chat, journaled)).collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<Mutex<Option<std::result::Result<Repaired, RepairError>>>> =
+            work.iter().map(|_| Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((chat, journaled)) = work.get(at) else { break };
+                        let repaired = self.repair(chat, journaled);
+                        if let Some(slot) = slots.get(at) {
+                            *slot.lock_or_recover() = Some(repaired);
+                        }
+                    }
+                });
+            }
+        });
+        slots
+            .into_iter()
+            .zip(work)
+            .map(|(slot, (chat, _))| {
+                slot.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()).unwrap_or_else(
+                    || {
+                        Err(RepairError::Chat {
+                            error: anyhow::anyhow!("the repair of chat {chat} did not finish"),
+                            keep: Vec::new(),
+                        })
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Repairs `id`'s log with its journaled lines (`journaled`, in LSN order): it never deletes a
@@ -317,6 +377,12 @@ impl Inner {
                 range.get_or_insert_with(|| (piece.offset, Vec::new())).1.extend_from_slice(line);
             }
             let Some((offset, bytes)) = range else { continue };
+            // Never into a cold segment's archive (`store/cold_segments.rs`): its bytes are the
+            // ones just read through it, synced when it went cold, which only a checkpoint that
+            // covered them allows. Nothing is written there.
+            if super::super::cold_segments::is_cold(&path) {
+                continue;
+            }
             #[cfg(test)]
             if FAIL_NEXT_WRITE_BACK.with(|fail| fail.replace(false)) {
                 anyhow::bail!("a failed write-back of {} (a test)", path.display());
@@ -391,6 +457,15 @@ impl Inner {
     /// again: else a crash could bring a removed segment back beside them.
     fn cut_at(&self, id: &str, segment: u32, offset: u64) -> Result<()> {
         let segments = self.local.segments(id)?;
+        // A cut never reaches into a cold segment (`store/cold_segments.rs`): it went cold only
+        // once a checkpoint covered it, so no replay is past it; refused, the chat's lines stay
+        // in its repair file and nothing is cut.
+        if let Some((index, _)) = segments
+            .iter()
+            .find(|(index, path)| *index >= segment && super::super::cold_segments::is_cold(path))
+        {
+            anyhow::bail!("a cut of chat {id}'s log reaches cold segment {index:06}: refused");
+        }
         for (index, _) in segments.iter().filter(|(index, _)| *index >= segment) {
             self.forget_index_copy(id, *index)?;
         }
@@ -647,7 +722,8 @@ impl Inner {
 /// Reads `path` (segment `segment`) from `from` into `out`, piece by piece.
 fn read_pieces(path: &Path, segment: u32, from: u64, out: &mut Vec<Piece>) -> Result<()> {
     use std::io::{Seek, SeekFrom};
-    let mut file = crate::config::private_state_file(path)?;
+    // A cold segment reads back through its archive (`store/cold_segments.rs`).
+    let mut file = super::super::cold_segments::open_segment(path)?;
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
@@ -704,7 +780,7 @@ fn sync_if_there(path: &Path) -> Result<()> {
 /// The offset right after the last whole line of `path` whose `seq` reads and is below
 /// `from_seq`; 0 when there is none.
 fn end_of_last_line_before(path: &Path, from_seq: u64) -> Result<u64> {
-    let mut reader = BufReader::new(crate::config::private_state_file(path)?);
+    let mut reader = BufReader::new(super::super::cold_segments::open_segment(path)?);
     let mut line = Vec::new();
     let (mut offset, mut keep) = (0u64, 0u64);
     loop {

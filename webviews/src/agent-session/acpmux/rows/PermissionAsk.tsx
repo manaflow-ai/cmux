@@ -1,10 +1,27 @@
+import { useEffect, useState } from "react";
+import { lazyChunk } from "../../../lazyChunk";
 import { type AcpmuxPermission } from "../model";
 import { PermissionCard } from "../PermissionCard";
-import { PermissionQuestion } from "../question/PermissionQuestion";
 import type { QuestionReply } from "../question/model";
 import { useT } from "../i18n";
 import { callNative } from "../callNative";
 import type { PlanBuildElsewhere } from "../permissions/planBuild";
+
+type PermissionQuestionModule = typeof import("../question/PermissionQuestion");
+let permissionQuestionModule: PermissionQuestionModule | undefined;
+let permissionQuestionLoad: Promise<PermissionQuestionModule> | undefined;
+
+/** Fetches the agent question prompt chunk once. */
+const loadPermissionQuestion = lazyChunk((): Promise<PermissionQuestionModule> => {
+  permissionQuestionLoad ??= import("../question/PermissionQuestion").then(
+    (module) => (permissionQuestionModule = module),
+    (error: unknown) => {
+      permissionQuestionLoad = undefined;
+      throw error;
+    },
+  );
+  return permissionQuestionLoad;
+});
 
 /// Answers `permission` with the option a button or key picked; rejects when acpmux refused it, which
 /// the card shows.
@@ -14,8 +31,13 @@ const answerPermission = (permission: AcpmuxPermission) => (optionId: string) =>
 /// Builds a plan approval's plan elsewhere (`_acpmux/plan/build`): a new worktree, or two harnesses
 /// to compare. acpmux answers the ask itself once the new chats started; a refusal rejects, which
 /// the card shows.
-const buildPlan = (permission: AcpmuxPermission) => (target: PlanBuildElsewhere) =>
-  callNative("chat.plan.build", { permissionId: permission.permissionId, target });
+const buildPlan = (permission: AcpmuxPermission) => (target: PlanBuildElsewhere, plan?: string) =>
+  callNative("chat.plan.build", { permissionId: permission.permissionId, target, ...(plan ? { plan } : {}) });
+
+/// Approves a plan the person edited on the card (`_acpmux/plan/build` here, with `plan`): the
+/// agent builds the edited plan.
+const approveEditedPlan = (permission: AcpmuxPermission) => (plan: string) =>
+  callNative("chat.plan.build", { permissionId: permission.permissionId, target: "here", plan });
 
 /// Sends a question card's reply: the harness's option (absent cancels) and its answers. The card
 /// shows a refusal (the promise rejects) and takes input again for a retry.
@@ -61,6 +83,18 @@ export function PermissionAsk({
   buildsPlan?: boolean;
 }) {
   const t = useT();
+  const [questionModule, setQuestionModule] = useState(permissionQuestionModule);
+  useEffect(() => {
+    if (questionModule || !permission.question) return;
+    let live = true;
+    void loadPermissionQuestion().then(
+      (loaded) => live && setQuestionModule(() => loaded),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [permission.question, questionModule]);
   if (!permission.question)
     return (
       <PermissionCard
@@ -73,6 +107,9 @@ export function PermissionAsk({
         onAnswer={answerPermission(permission)}
         onDenyWithFeedback={shownChat && denyWithFeedback(permission, shownChat)}
         onBuildPlan={buildsPlan && permission.plan ? buildPlan(permission) : undefined}
+        onApproveEditedPlan={
+          buildsPlan && permission.plan && permission.planEditable ? approveEditedPlan(permission) : undefined
+        }
         onDraft={onDraft}
         waiting={waiting}
       />
@@ -80,7 +117,13 @@ export function PermissionAsk({
   return (
     <>
       {waiting > 0 && <p className="acpmux-permission-waiting">{t("permission.moreWaiting", { n: waiting })}</p>}
-      <PermissionQuestion permission={permission} question={permission.question} send={replyToQuestion} />
+      {questionModule && (
+        <questionModule.PermissionQuestion
+          permission={permission}
+          question={permission.question}
+          send={replyToQuestion}
+        />
+      )}
     </>
   );
 }

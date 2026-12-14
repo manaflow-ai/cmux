@@ -1,6 +1,7 @@
 import AppKit
 import CmuxHomeCore
 import CmuxNextDaemon
+import CmuxNextDesignTokens
 @testable import CmuxNextHome
 @testable import CmuxNextHomeModel
 @testable import CmuxNextHomeEngine
@@ -11,7 +12,17 @@ import Testing
 /// UniiChat as an official Chief backend next to Claude and Codex: the shared backend list and
 /// its names, the Chief Settings harness picker's items, the New Chief sheet's choice, and the
 /// local create path that hands `harness: "unii"` to this Mac's Chief owner.
-@Suite struct ChiefBackendTests {
+@Suite(.serialized) struct ChiefBackendTests {
+    /// New Chief past the first is behind Debug Settings' Multiple Chiefs (`HomeTunables.multipleChiefs`, off by
+    /// default since Lawrence 2026-12-05): these cases make another Chief, so they turn it on for their run.
+    @MainActor private static func multipleChiefsOn() -> @MainActor () -> Void {
+        let store = TunableStore.shared
+        store.register(HomeTunables.messagingControls)
+        store.activate(file: nil)
+        _ = store.set(HomeTunables.multipleChiefs.key, .bool(true))
+        return { _ = store.set(HomeTunables.multipleChiefs.key, nil) }
+    }
+
     @Test func theOfficialBackendsAreClaudeCodexAndUniiChatInThatOrder() {
         #expect(ChiefBackend.official.map(\.id) == ["claude", "codex", "muse", "unii"])
         #expect(ChiefBackend.official.filter(\.isDefault) == [.claude])
@@ -28,7 +39,8 @@ import Testing
         #expect(ChiefBackend.title(for: "unii") == ChiefBackend.unii.title)
         #expect(!ChiefBackend.unii.title.isEmpty && ChiefBackend.unii.title != "unii")
         #expect(ChiefBackend.title(for: "claude-cr") == "\(ChiefBackend.claude.title) (CodeRouter)")
-        #expect(ChiefBackend.title(for: "gemini") == "Gemini CLI")
+        // acpmux's `gemini` harness reads as Antigravity (#63013, cmux-home-rules names.rs BUILTINS).
+        #expect(ChiefBackend.title(for: "gemini") == "Antigravity")
         #expect(ChiefBackend(id: "unii") == .unii)
         #expect(ChiefBackend(id: "claude-sr") == nil)
         #expect(ChiefBackend.unii.hint != nil)
@@ -42,7 +54,7 @@ import Testing
         #expect(ChiefBackend.badge(for: "unii") == ChiefBackend.unii.title)
         #expect(ChiefBackend.badge(for: "codex") == ChiefBackend.codex.title)
         #expect(ChiefBackend.badge(for: "muse") == ChiefBackend.muse.title)
-        #expect(ChiefBackend.badge(for: "gemini") == "Gemini CLI")
+        #expect(ChiefBackend.badge(for: "gemini") == "Antigravity")
         for harness in [nil, "", "default", "claude", "claude-cr", "claude-sr"] as [String?] {
             #expect(ChiefBackend.badge(for: harness) == nil, "\(String(describing: harness))")
         }
@@ -66,7 +78,7 @@ import Testing
         #expect(HomeChiefSettingsView.harnesses(routeConfigured: true, listed: listed)
             == ["claude", "claude-cr", "codex", "muse", "unii", "opencode", "pi", "gemini", "claude-sr"])
         let items = HomeChiefSettingsView.harnessItems(routeConfigured: false, listed: ["gemini"])
-        #expect(items.last?.value == "gemini" && items.last?.title == "Gemini CLI")
+        #expect(items.last?.value == "gemini" && items.last?.title == "Antigravity")
     }
 
     @MainActor @Test func theNewChiefSheetHandsTheChosenBackendToItsCreate() async throws {
@@ -188,6 +200,8 @@ import Testing
     /// New Chief on the default engine (Claude) stays the signed-in account's cloud `chief.create`;
     /// this Mac's Chief owner is not asked.
     @MainActor @Test func aNewChiefOnTheDefaultEngineIsTheCloudChiefCreate() async throws {
+        let restore = Self.multipleChiefsOn()
+        defer { restore() }
         let calls = Calls()
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.home.localChiefCreator = { Self.localCreator(calls, chief: "agent_local01", conversation: "conv_local") }
@@ -209,6 +223,8 @@ import Testing
     /// Picking "Make it on this Mac" makes a Claude Chief on this Mac's Chief owner
     /// (`chief.profile.create`, no harness for the default engine) and opens its DM; no cloud create.
     @MainActor @Test func aClaudeChiefPickedForThisMacIsMadeOnThisMacsChiefOwner() async throws {
+        let restore = Self.multipleChiefsOn()
+        defer { restore() }
         let calls = Calls()
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.home.localChiefCreator = { Self.localCreator(calls, chief: "agent_scout01", conversation: "conv_scout") }
@@ -240,6 +256,8 @@ import Testing
     /// Chief list (ChiefConversationListView, #21063): one click makes another Chief at once, with
     /// no sheet to fill first, so the person can ask it something right away.
     @MainActor @Test(.timeLimit(.minutes(1))) func homesNewChiefButtonStartsANewChiefInOneClick() async throws {
+        let restore = Self.multipleChiefsOn()
+        defer { restore() }
         let calls = Calls()
         let (opened, open) = AsyncStream<Void>.makeStream()
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -251,9 +269,8 @@ import Testing
             return HomeChiefRecord(id: "agent_compose01", name: name, isDefault: false, rev: 0, mainConversation: "conv_compose", placed: true)
         }
         let page = TopHomePageView(services: services, windowKey: { "compose-new-chief" })
-        #expect(page.list.newChief.accessibilityLabel() == HomeConversationStrings.chiefTitle)
         #expect(page.list.compose.accessibilityLabel() == HomeConversationStrings.newMessage)
-        page.list.newChief.performClick(nil)
+        page.startChiefConversation()
         var iterator = opened.makeAsyncIterator()
         _ = await iterator.next()
         let sent = try #require(await calls.sends.first)
@@ -266,6 +283,8 @@ import Testing
     /// The button counts the names the list shows (records and renames being saved), not only the
     /// rows' conversation titles: a name only the list shows is not given to the new Chief.
     @MainActor @Test(.timeLimit(.minutes(1))) func theNewChiefButtonSkipsANameTheListShows() async throws {
+        let restore = Self.multipleChiefsOn()
+        defer { restore() }
         let calls = Calls()
         let (opened, open) = AsyncStream<Void>.makeStream()
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -280,21 +299,11 @@ import Testing
         services.home.chiefRenames.rename(ConversationID("conv_renamed"), to: HomeStrings.chiefName, record: nil)
         #expect(services.home.chiefNames[ConversationID("conv_renamed")] == HomeStrings.chiefName)
         let page = TopHomePageView(services: services, windowKey: { "new-chief-shown-names" })
-        page.list.newChief.performClick(nil)
+        page.startChiefConversation()
         var iterator = opened.makeAsyncIterator()
         _ = await iterator.next()
         let sent = try #require(await calls.sends.first)
         #expect(sent.params == ["display_name": .string("\(HomeStrings.chiefName) 2")])
-    }
-
-    /// Each click's Chief gets the next free name ("Chief 2", "Chief 3"), never a second "Chief":
-    /// identical rows could not be told apart, and `cmux chief` could not pick one of them by name.
-    @Test func aNewChiefTakesTheNextFreeName() {
-        let base = HomeStrings.chiefName
-        #expect(HomeChiefName.next(taken: []) == base)
-        #expect(HomeChiefName.next(taken: [base]) == "\(base) 2")
-        #expect(HomeChiefName.next(taken: [base, "\(base) 2", "Scout"]) == "\(base) 3")
-        #expect(HomeChiefName.next(taken: [base, "\(base) 3"]) == "\(base) 2")
     }
 
     /// A Chief with no message yet says what it is for, as classic cmux's list does ("Ask Chief
@@ -337,7 +346,6 @@ import Testing
         let reader = HomeChiefHarnesses(muxHome: home, list: { listed })
         let harnesses = await reader.read(chiefs: ["agent_mux", "agent_scout01", "agent_plain01"])
         #expect(harnesses == ["agent_mux": "codex", "agent_scout01": "unii"])
-        #expect(HomeChiefHarnesses.recordHarnesses(nil).isEmpty)
     }
 
     /// Delete Chief on one of this Mac's Chiefs: the same `chief.profile.list` read names the deleted

@@ -4,15 +4,22 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-14: "this is just such a f***ing hog of CPU and f***ing
-/// battery and f***ing RAM as well". The energy step's `hidden-terminals-4`
+/// Leo, 2026-11-14: "this is just such a hog of CPU and
+/// battery and RAM as well". The energy step's `hidden-terminals-4`
 /// case streams `stream 1000000 20` in four mock terminals. The mock made all
 /// million rows before writing the first, about 90 MB a terminal: 360 MB of
 /// the case's 450 MB footprint was the mock's rows, not the app, and their
 /// allocation alone moved the footprint by about 30 MB from one build to the
 /// next (read as a regression of #43046). It now makes each row as it writes it.
+///
+/// It reads the process's footprint, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`: the kit's
+/// macOS serial pass in ci/steps.toml and cmux-next-ios-kit.yml, which already ran it alone). The simulator ran it
+/// beside every other suite and it counted what they allocated: 53 MB against its 40 MB bound on a loaded fleet Mac
+/// (ios-kit step 82f6d855d4fb, 2026-12-13), where the mock's own rows cost nothing.
 @MainActor
-@Suite(.serialized) struct MockTerminalStreamMemoryTests {
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                             "reads the process footprint: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+struct MockTerminalStreamMemoryTests {
     /// The process's `phys_footprint` (Xcode's memory gauge), in bytes.
     static func footprint() -> Int64 {
         var info = task_vm_info_data_t()

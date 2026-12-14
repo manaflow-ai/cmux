@@ -44,14 +44,14 @@ fn vm_shaped(selector: &str) -> bool {
 /// with no app); `stream`: the app's link socket for a machine id, or its refusal.
 pub(super) fn decide(
     selector: &str,
-    machines: impl FnOnce() -> Option<Vec<Value>>,
+    machines: impl FnOnce() -> Option<Result<Value, String>>,
     stream: impl FnOnce(&str) -> Result<String, Value>,
 ) -> Route {
     // The local daemon's own words: `current`, and its `machine_…` ids.
     if selector == "current" || selector.starts_with("machine_") {
         return Route::Local;
     }
-    let Some(machines) = machines() else {
+    let Some(listed) = machines() else {
         if !vm_shaped(selector) {
             return Route::Local;
         }
@@ -62,14 +62,36 @@ pub(super) fn decide(
             json!({"machine": selector}),
         ));
     };
-    let machine_id = match super::cloud_workspaces::find(&machines, selector) {
+    let rows = listed
+        .as_ref()
+        .ok()
+        .and_then(|reply| reply.get("machines"))
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let machine_id = match super::cloud_workspaces::find(rows, selector) {
         Ok(Some(machine)) => machine.get("id").and_then(Value::as_str).map(str::to_owned),
         Ok(None) => None,
         Err(ambiguous) => return Route::Refused(ambiguous),
     };
+    use super::cloud_machines::{Lookup, lookup};
     let Some(machine_id) = machine_id else {
         if vm_shaped(selector) {
             let id = super::vm_words::bare_id(selector);
+            // A degraded list says nothing about a VM missing from it: never "no such VM".
+            if let Lookup::Unknown(why) = lookup(None::<()>, listed.as_ref().map_err(Clone::clone))
+            {
+                let mut refusal = error(
+                    "cloud.list_unread",
+                    format!(
+                        "can't tell whether vm:{id} is one of your Cloud VMs: {why}; run this again in a moment"
+                    ),
+                    json!({"scope": "machine", "selector": selector}),
+                );
+                if let Some(fields) = refusal.as_object_mut() {
+                    fields.insert("retryable".to_owned(), json!(true));
+                }
+                return Route::Refused(refusal);
+            }
             return Route::Refused(error(
                 "selector.not_found",
                 format!("no Cloud VM of yours has the id {id}; run `cmux vm ls` for your VMs"),
@@ -132,7 +154,7 @@ fn route_for(global: &super::GlobalArgs) -> Option<Route> {
     }
     let route = decide(
         selector,
-        || super::cloud_workspaces::read(global),
+        || super::cloud_workspaces::read_reply(global),
         |machine| link_socket(global, machine),
     );
     (route != Route::Local).then_some(route)

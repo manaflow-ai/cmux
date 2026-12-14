@@ -3,9 +3,9 @@
 //! daemon keeps beside the log, instead of a grep over the harness's transcript.
 
 use crate::cli::orchestrate::expand_session_key;
-use crate::cli::output::{age, print_json};
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::{age, print_json};
 use crate::rpc::method;
 use anyhow::Result;
 use clap::Args;
@@ -90,7 +90,9 @@ impl HistoryQuery {
 pub async fn run(client: Arc<Client>, args: SearchArgs, json_out: bool) -> Result<()> {
     let id = resolve_id(&client, &expand_session_key(&args.session)?).await?;
     let mut params = args.query.params()?;
-    params["sessionId"] = json!(id);
+    if let Some(fields) = params.as_object_mut() {
+        fields.insert("sessionId".to_owned(), json!(id));
+    }
     let v = client.request(method::MUX_SESSION_SEARCH, params).await?;
     if json_out {
         print_json(&v);

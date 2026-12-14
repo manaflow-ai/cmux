@@ -22,6 +22,15 @@ final class SidebarIconButton: ClickableButton {
     var icon: IconName { didSet { if icon != oldValue { renderedSize = 0; renderIcon() } } }
     /// The icon's form: the outline (default) or the filled one, as a row's hover pin draws Pin and Unpin.
     var iconStyle: IconStyle = .line { didSet { if iconStyle != oldValue { renderedSize = 0; renderIcon() } } }
+    /// The icon draws only under the pointer; at rest the button is a clear target over a mark its host draws (a pin
+    /// that is its own Unpin, `SidebarPinToggle`). The button stays opaque, so a row's hit test still reaches it.
+    var drawsIconOnlyOnHover = false { didSet { if drawsIconOnlyOnHover != oldValue { renderedSize = 0; renderIcon() } } }
+    /// Runs after the pointer enters or leaves the button (`isHovering` reads the new state).
+    var onHoverChange: (() -> Void)?
+    /// The pointer is over the button now.
+    var isHovering: Bool { hover.state.hovering }
+    /// The hover state ``renderIcon()`` last drew (``drawsIconOnlyOnHover``).
+    private var renderedHover = false
     var label: String {
         didSet {
             guard label != oldValue else { return }
@@ -92,7 +101,12 @@ final class SidebarIconButton: ClickableButton {
         refusesFirstResponder = true
         focusRingType = .none
         // Hover follows the pointer and the button's frame (cx-3wu5).
-        hover.followPointer(onChange: { [weak self] in self?.needsDisplay = true })
+        hover.followPointer(onChange: { [weak self] in
+            guard let self else { return }
+            needsDisplay = true
+            if drawsIconOnlyOnHover, renderedHover != isHovering { renderedSize = 0; renderIcon() }
+            onHoverChange?()
+        })
     }
 
     /// A + button: the window's standard + (``PlusButtonLook``), the same glyph, size, weight, ink and hover fill
@@ -142,7 +156,7 @@ final class SidebarIconButton: ClickableButton {
     var menuProvider: (() -> NSMenu?)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        menuProvider?() ?? super.menu(for: event)
+        NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event))
     }
 
     /// Told `true` while a right-click menu this button opened is open, `false` once it closes
@@ -170,8 +184,10 @@ final class SidebarIconButton: ClickableButton {
         let side = glyphSide()
         guard side != renderedSize else { return }
         renderedSize = side
-        // The + look draws the +: the button keeps a clear image of the icon's side, so it sizes as every icon button.
-        let image = plusLook != nil ? NSImage(size: NSSize(width: side, height: side))
+        renderedHover = isHovering
+        // The + look draws the +, and a hover-only icon draws nothing at rest: the button keeps a clear image of the
+        // icon's side, so it sizes as every icon button.
+        let image = plusLook != nil || (drawsIconOnlyOnHover && !renderedHover) ? NSImage(size: NSSize(width: side, height: side))
             : symbol.map { NSImage.icon(symbol: $0, size: side, style: iconStyle) } ?? NSImage.icon(icon, size: side, style: iconStyle)
         image.accessibilityDescription = label
         self.image = image

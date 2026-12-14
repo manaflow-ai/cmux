@@ -42,6 +42,14 @@ pub(super) async fn serve(path: &str) -> Response {
     }
     let exe = std::env::current_exe().unwrap_or_default();
     let configured = std::env::var_os("ACPMUX_APP_ASSETS_DIR").map(PathBuf::from);
+    // A signed patch bundle's file wins over the shipped copy (RFD 0224 phase 5); a missing
+    // or partial patch root falls back file by file, so it never fails a page.
+    if configured.is_none()
+        && let Some(patched) = patch_web_root(&crate::config::default_home())
+        && let Some(response) = patched_file(&patched, relative, kind).await
+    {
+        return response;
+    }
     if configured.is_none() && !SHIPPED.is_empty() {
         return shipped(relative, kind);
     }
@@ -55,6 +63,27 @@ pub(super) async fn serve(path: &str) -> Response {
         b"NEXT pane assets are not installed with this daemon".to_vec(),
         "text/plain",
     )
+}
+
+/// Where `host self-update` writes a patch bundle's `web/` files for this host's release
+/// target (`host_self_update_bundle.rs`: `<home>/patches/<target>/files`). Bundles ship to
+/// the Linux hosts self-update keeps; anywhere else there is none.
+fn patch_web_root(home: &Path) -> Option<PathBuf> {
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        _ => return None,
+    };
+    Some(home.join("patches").join(target).join("files").join("web"))
+}
+
+/// The patched copy of `relative`, when the patch root has that file; None falls back.
+async fn patched_file(root: &Path, relative: &str, kind: &'static str) -> Option<Response> {
+    if !tokio::fs::metadata(root.join(relative)).await.is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let response = read(root, relative, kind).await;
+    (response.0 == "200 OK").then_some(response)
 }
 
 fn shipped(relative: &str, kind: &'static str) -> Response {
@@ -72,14 +101,23 @@ fn shipped(relative: &str, kind: &'static str) -> Response {
     ("200 OK", body.into_bytes(), kind)
 }
 
+/// Suffix of a chunk the app build stores raw-deflated (CMUX-570, app size):
+/// scripts/cmux-next/pack-webviews-chunks.py replaces the app copy's
+/// `chunks/<name>` by `chunks/<name>.deflate`.
+const PACKED_SUFFIX: &str = ".deflate";
+/// The largest a packed chunk may inflate to (the read limit of a plain file).
+const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
+
 async fn read(root: &Path, relative: &str, kind: &'static str) -> Response {
     let Ok(root) = tokio::fs::canonicalize(root).await else { return missing() };
-    let Ok(file) = tokio::fs::canonicalize(root.join(relative)).await else { return missing() };
+    let Ok(file) = tokio::fs::canonicalize(root.join(relative)).await else {
+        return read_packed(&root, relative, kind).await;
+    };
     if !file.starts_with(&root) {
         return missing();
     }
     let Ok(meta) = tokio::fs::metadata(&file).await else { return missing() };
-    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
         return missing();
     }
     let Ok(mut body) = tokio::fs::read(file).await else { return missing() };
@@ -92,82 +130,35 @@ async fn read(root: &Path, relative: &str, kind: &'static str) -> Response {
     ("200 OK", body, kind)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn app_assets_paths_are_only_production_outputs() {
-        for path in [
-            "/app/",
-            "/app/index.html",
-            "/app/pane.js",
-            "/app/pane.css",
-            "/app/pane-copy.css",
-            "/app/chunks/chunk-AB12.js",
-            "/app/locales/zh-Hant.js",
-            "/app/highlight-worker.js",
-            "/app/image-worker.js",
-            "/app/chat-snapshot.js",
-            "/app/__snapshot/chat.js",
-        ] {
-            assert!(asset(path).is_some(), "{path}");
-        }
-        for path in [
-            "/app",
-            "/app/../config.json",
-            "/app/%2e%2e/config.json",
-            "/app/chunks/../../secret.js",
-            "/app/chunks/%2e%2e.js",
-            "/app/chunks/..\\secret.js",
-            "/app/chunks/.hidden.js",
-            "/app/pane.js.map",
-            "/app/config.json",
-            "/app/locales/",
-            "/app//pane.js",
-            "/app/chunks/a/b.js",
-        ] {
-            assert!(asset(path).is_none(), "{path}");
-        }
+/// A file the folder holds only packed (`<relative>.deflate` beside where it
+/// would be), inflated in memory. The packed copy must be a regular file below
+/// `root` whose real name is the file's name plus the suffix, as for a plain
+/// file; one that does not inflate within the limit is a 404.
+async fn read_packed(root: &Path, relative: &str, kind: &'static str) -> Response {
+    let wanted = root.join(format!("{relative}{PACKED_SUFFIX}"));
+    let Ok(packed) = tokio::fs::canonicalize(&wanted).await else { return missing() };
+    if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
+        return missing();
     }
-
-    #[tokio::test]
-    async fn app_assets_preserve_bytes_and_only_change_browser_csp() {
-        let dir = tempfile::tempdir().unwrap();
-        let original = b"<meta content=\"script-src 'self'; connect-src 'none'\">";
-        tokio::fs::write(dir.path().join("index.html"), original).await.unwrap();
-        let (status, body, kind) = read(dir.path(), "index.html", "text/html").await;
-        assert_eq!(status, "200 OK");
-        assert_eq!(kind, "text/html");
-        assert_eq!(body, b"<meta content=\"script-src 'self'; connect-src 'self'\">");
-        assert_eq!(tokio::fs::read(dir.path().join("index.html")).await.unwrap(), original);
-        let bytes = [0, 255, 128, 42];
-        tokio::fs::write(dir.path().join("pane.js"), bytes).await.unwrap();
-        assert_eq!(read(dir.path(), "pane.js", "text/javascript").await.1, bytes);
-        assert_eq!(read(dir.path(), "missing.js", "text/javascript").await.0, "404 Not Found");
+    let Ok(meta) = tokio::fs::metadata(&packed).await else { return missing() };
+    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
+        return missing();
     }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn app_assets_symlinks_cannot_escape_the_resource_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let secret = outside.path().join("secret.js");
-        tokio::fs::write(&secret, "private").await.unwrap();
-        std::os::unix::fs::symlink(secret, dir.path().join("pane.js")).unwrap();
-        assert_eq!(read(dir.path(), "pane.js", "text/javascript").await.0, "404 Not Found");
+    let Ok(stored) = tokio::fs::read(packed).await else { return missing() };
+    let mut body = Vec::new();
+    let inflated = std::io::Read::read_to_end(
+        &mut std::io::Read::take(
+            flate2::read::DeflateDecoder::new(stored.as_slice()),
+            MAX_ASSET_BYTES + 1,
+        ),
+        &mut body,
+    );
+    if inflated.is_err() || body.len() as u64 > MAX_ASSET_BYTES {
+        return missing();
     }
-
-    #[test]
-    fn app_assets_use_only_explicit_or_adjacent_resources() {
-        let exe = Path::new("/Applications/cmux.app/Contents/Resources/bin/acpmux");
-        let candidates = roots(exe, None);
-        assert!(candidates.contains(&PathBuf::from(
-            "/Applications/cmux.app/Contents/Resources/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane"
-        )));
-        assert_eq!(
-            roots(exe, Some("/packaged/pane".into())),
-            vec![PathBuf::from("/packaged/pane")]
-        );
-    }
+    ("200 OK", body, kind)
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "app_assets_tests.rs"]
+mod tests;

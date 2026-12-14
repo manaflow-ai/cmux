@@ -952,7 +952,7 @@ fn a_launchagent_log_others_can_write_through_an_acl_is_refused() {
     if skip_as_root() {
         return;
     }
-    let cases: [(&str, fn(&Path) -> PathBuf); 3] = [
+    let cases: [(_, fn(&Path) -> _); 3] = [
         ("group:everyone allow add_file,delete_child", |logs| logs.to_path_buf()),
         ("group:everyone allow add_subdirectory,delete_child", |logs| {
             logs.parent().unwrap().parent().unwrap().to_path_buf()

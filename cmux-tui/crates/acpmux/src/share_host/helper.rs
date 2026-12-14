@@ -2,11 +2,6 @@
 //! Sharing.app` in older builds; bundle id `<app id>.screen-sharing`, executable
 //! `Contents/MacOS/cmux-screen-sharing serve`), and the join's facts the registration carries.
 //!
-//! The join (lane share-join-zero-touch, `acpmux::screen_share`) installs a verified copy of the
-//! helper beside the daemon's state and keeps the machine's screen-share status; until that
-//! module is in this tree, [`installed`], [`share_by_join_here`] and [`status`] read the files
-//! it writes, each marked `TODO(share-join-zero-touch)`, so the swap to its API is one line each.
-//!
 //! In order, a share runs: `CMUX_SCREEN_HELPER_APP`, the join's install, then a helper of the
 //! cmux app holding this binary, cmux NIGHTLY or cmux in /Applications. The join's install runs
 //! where it is, checked against cmux's Developer ID requirement (the floor). A helper inside an
@@ -29,11 +24,11 @@ const APPS: [&str; 2] = cmux_signed_bundle::INSTALLED_APPS;
 /// The join's folder under the acpmux home (`screen_share::DIR`) and its files.
 const JOIN_DIR: &str = "screen-sharing";
 const JOIN_HELPER_RECORD: &str = "helper.json";
-const JOIN_STATUS_RECORD: &str = "status.json";
 const JOIN_MARK: &str = "joined-from-another-device";
-const STATUS_SCHEMA: &str = "cmux.screen-share.status/1";
 /// What the last share resolved, for `share-host status`.
 const RESOLVED_RECORD: &str = "helper.json";
+/// The grants the helper last read in its own process (`<helper> permissions`).
+const GRANTS_RECORD: &str = "helper-permissions.json";
 
 /// The join's installed helper executable, when there is one.
 ///
@@ -54,17 +49,6 @@ pub(crate) fn share_by_join_here(home: &Path) -> bool {
     let Ok(Some(credential)) = crate::machine_record::load_at(home) else { return false };
     let marked = home.join(JOIN_DIR).join(JOIN_MARK).is_file();
     marked || credential.joined_by.as_deref() != Some(crate::machine_record::JOINED_BY_SIGN_IN)
-}
-
-/// The machine's screen-share status (`cmux.screen-share.status/1`) the hub record carries, or
-/// None when there is none to send (`PUT /v1/devices/:id/screen-share` is then skipped).
-///
-/// TODO(share-join-zero-touch): `serde_json::to_value(crate::screen_share::current(home)).ok()`;
-/// until then the status the join last kept, never a probe.
-pub(crate) fn status(home: &Path) -> Option<Value> {
-    let text = std::fs::read_to_string(home.join(JOIN_DIR).join(JOIN_STATUS_RECORD)).ok()?;
-    let status: Value = serde_json::from_str(&text).ok()?;
-    (status.get("schema").and_then(Value::as_str) == Some(STATUS_SCHEMA)).then_some(status)
 }
 
 /// Whether `id` is a cmux Screen Sharing helper's bundle id.
@@ -224,11 +208,102 @@ fn keep(home: &Path, resolved: &Resolved) {
     let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
 }
 
-/// What the last share resolved, as `share-host status` shows it, with the join's install.
+/// What the last share resolved, as `share-host status` shows it, with the join's install and
+/// the grants the helper read itself (`permissions`). With no reading kept yet, the helper reads
+/// them once per process before the first status answers (a fresh NIGHTLY whose helper is granted
+/// read as "cmux app ... off" until a share ran it: hq run 45924035242 on cmux21).
 pub(crate) fn status_json(home: &Path) -> Value {
-    let last = cmux_hub_host::identity::read_private(&super::dir(home).join(RESOLVED_RECORD))
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    json!({"joinInstall": installed(home), "lastResolved": last})
+    read_grants_once(home, || {
+        #[cfg(target_os = "macos")]
+        {
+            resolve(home).ok().map(|resolved| resolved.executable)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    });
+    status_records(home)
+}
+
+/// The helper diagnostics already recorded by the running host.
+pub(super) fn status_records(home: &Path) -> Value {
+    let read = |name: &str| {
+        cmux_hub_host::identity::read_private(&super::dir(home).join(name))
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    };
+    json!({
+        "joinInstall": installed(home),
+        "lastResolved": read(RESOLVED_RECORD),
+        "permissions": read(GRANTS_RECORD),
+    })
+}
+
+/// The System Settings item `executable`'s grants are listed under: its innermost app bundle's
+/// name (`cmux NIGHTLY Screen Sharing.app/Contents/MacOS/cmux-screen-sharing` is "cmux NIGHTLY
+/// Screen Sharing"), else "cmux Computer Use".
+pub(crate) fn listed_as(executable: &Path) -> String {
+    executable
+        .ancestors()
+        .filter_map(|p| p.file_name()?.to_str()?.strip_suffix(".app"))
+        .next()
+        .unwrap_or("cmux Computer Use")
+        .to_owned()
+}
+
+/// The record of the helper's own grant reading (`<helper> permissions` printed `printed`), as
+/// `cmux remote-host grants` reads it: the item that actually captures, named.
+pub(crate) fn grants_record(executable: &Path, printed: &str, at_ms: u64) -> Option<Value> {
+    let reading: Value = serde_json::from_str(printed.trim()).ok()?;
+    let flag = |key: &str| reading.get(key).and_then(Value::as_bool);
+    Some(json!({
+        "screen_recording": flag("screen_recording")?,
+        "accessibility": flag("accessibility")?,
+        "listed_as": listed_as(executable),
+        "at": at_ms,
+    }))
+}
+
+/// [`read_grants`] for the helper `find` names, once per `home` in this process and only while no
+/// reading is kept: a share's own read (session start) refreshes it after. A second caller waits
+/// for the first, so a status right after the daemon starts answers with the reading, not null.
+pub(crate) fn read_grants_once(home: &Path, find: impl FnOnce() -> Option<PathBuf>) {
+    static TRIED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut tried = TRIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if tried.iter().any(|h| h == home) || super::dir(home).join(GRANTS_RECORD).exists() {
+        return;
+    }
+    tried.push(home.to_path_buf());
+    if let Some(executable) = find() {
+        read_grants(home, &executable);
+    }
+}
+
+/// Runs `<helper> permissions` as its own responsible process (macOS checks the helper's grants,
+/// as when it captures) and keeps what it read for `share-host status`. A helper too old to
+/// answer, or one that fails, leaves the last reading as it was.
+pub(crate) fn read_grants(home: &Path, executable: &Path) {
+    let _ = probe_grants(home, executable);
+}
+
+/// A fresh reading for readiness. A failed probe never reuses a previous grant result.
+pub(super) fn probe_grants(home: &Path, executable: &Path) -> Result<Value, &'static str> {
+    let mut command = cmux_process::Command::new(executable);
+    command.arg("permissions");
+    #[cfg(target_os = "macos")]
+    command.disclaim_responsibility().new_session();
+    let output = command
+        .output_within(std::time::Duration::from_secs(10))
+        .map_err(|_| "the permission check could not run or timed out")?;
+    if !output.status.success() {
+        return Err("the permission check exited unsuccessfully");
+    }
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let record = grants_record(executable, &printed, crate::store::now_ms())
+        .ok_or("the permission check returned no grant result")?;
+    let file = super::dir(home).join(GRANTS_RECORD);
+    let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
+    Ok(record)
 }

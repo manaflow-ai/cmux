@@ -12,7 +12,7 @@ public import CoreGraphics
 /// Only the built-in densities with browser rows are tunable; a custom density keeps the defaults.
 ///
 /// ```swift
-/// let square = BrowserChromeTuning.value(.closeSize) // 14 at Default, unless tuned
+/// let square = BrowserChromeTuning.value(.closeSize) // 20 at Default, unless tuned
 /// ```
 public nonisolated struct BrowserChromeTuning {
     public nonisolated init() {}
@@ -61,22 +61,27 @@ public nonisolated struct BrowserChromeTuning {
         defaultValue(metric, tokens: Metrics.tokens, row: Metrics.tabHeight)
     }
 
-    /// `metric`'s default at `tokens`: Helium's share of `row` (the density's `browserRowHeight` when nil), or the
-    /// density's own token for the row and the gap.
-    static func defaultValue(_ metric: BrowserChromeMetric, tokens: DensityTokens, row: CGFloat?) -> CGFloat {
+    /// `metric`'s default at `tokens`: the workspace-row-matched close button metrics (``Metrics/rowControlSize(rowHeight:)``,
+    /// ``Metrics/rowCloseGlyphSide(tokens:rowHeight:)``, ``Metrics/buttonCornerRadius(proportionalTo:)``,
+    /// ``Metrics/rowCloseTrailingInset(rowHeight:)``), or the density's own token for the row, gap and omnibar.
+    @MainActor static func defaultValue(_ metric: BrowserChromeMetric, tokens: DensityTokens, row: CGFloat?) -> CGFloat {
         let row = row ?? tokens.tokens["browserRowHeight"].map { CGFloat($0) } ?? 28
         let chromeColumn = (tokens.tokens["omnibarChromeColumn"] ?? 0) > 0
-        let factor = tokens.uniformScale ?? 1
-        let sizeRow = tokens.uniformScale == nil ? row : CGFloat(DensityPreset.referenceTokens.tokens["browserRowHeight"] ?? 28)
-        // A density's own value (the Density Playground's tab close button tokens) wins over Helium's share.
+        // A density's own value (the Density Playground's tab close button tokens) wins over the derived default.
         if let key = metric.densityKey, let exact = tokens.tokens[key] { return CGFloat(exact) }
         switch metric {
         case .rowHeight, .rowGap: return metric.token.flatMap { tokens.tokens[$0] }.map { CGFloat($0) } ?? 0
-        case .closeSize: return half(share(14, of: sizeRow) * factor)
-        case .closeCorner: return half(half(share(14, of: sizeRow) * 4 / 14) * factor)
-        case .closeInk: return half(share(8, of: sizeRow) * factor)
-        case .closeTrailing: return half(share(6, of: sizeRow) * factor)
-        case .closeHoverOpacity: return 16 // tab_close_button.cc's highlight opacity, at every density
+        // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): square box `2/3` of the row,
+        // proportional continuous corner, icon-pack glyph at the row symbol size, and even trailing inset.
+        case .closeSize: return Metrics.rowControlSize(rowHeight: row)
+        case .closeCorner:
+            let side = override(.closeSize, tokens: tokens)
+                ?? tokens.tokens["tabCloseSize"].map { CGFloat($0) }
+                ?? Metrics.rowControlSize(rowHeight: row)
+            return Metrics.rowCloseCornerRadius(side: side, tokens: tokens, rowHeight: row)
+        case .closeInk: return Metrics.rowCloseGlyphSide(tokens: tokens, rowHeight: row)
+        case .closeTrailing: return Metrics.rowCloseTrailingInset(rowHeight: row)
+        case .closeHoverOpacity: return 16 // legacy fallback for custom theme overrides (`appearance.tabClose.*`)
         // The omnibar's own tokens where the density sets them (its bar can differ from the tab row: 28 on 29 at Default).
         case .chipLeading:
             if let leading = tokens.tokens["omnibarIconLeading"] { return CGFloat(leading) }
@@ -107,6 +112,32 @@ public nonisolated struct BrowserChromeTuning {
         guard chromeColumn else { return half(bar * 31 / 28) }
         let chip = chipLeading(bar: bar, chromeColumn: true)
         return chip + (bar - 4) + max(5, (bar * 42 / 30 - chip - (bar - 4)).rounded()) + 3
+    }
+
+    /// Helium's tab x (imputnet/helium: tabs.patch's tab_close_button.cc and tab_style.cc, layout-constants.patch, with
+    /// Chromium's rounded icons, which Helium turns on). Its icon and visible square are `kTabCloseButtonSize`, 14 pt; the
+    /// icon is close_weight500_custom, 13.42 of its 24 units of ink with a 2.25 unit stroke (7.83 pt of ink, 1.31 pt
+    /// stroke). The hover plate is a `RoundRectHighlightPathGenerator` with a 4 pt corner: at Helium's Default density
+    /// (a 28 pt tab) the 14 pt square itself (the button's contents, `Insets::VH(1, 0)` off its 14 x 16), its end 6 pt
+    /// inside the tab's end (the tab's 8 pt bottom extension and 2 pt of padding, less its 4 pt shape inset); at its
+    /// Spacious density (a 32 pt tab) the whole 26 pt button less `Insets(1)`, 24 pt around the same 14 pt square, which
+    /// sits 8 pt inside the tab's end (`kTabHorizontalPadding`), so the plate's end is 3 pt in. Highlight 16%, pressed
+    /// 14%, of black or white (the tab's max contrast), with no fade.
+    public enum HeliumClose {
+        /// The x's icon and visible square: `kTabCloseButtonSize` with rounded icons.
+        public static let slot: CGFloat = 14
+        /// The plate's corner: `kCornerRadius` in tab_close_button.cc.
+        public static let corner: CGFloat = 4
+        /// The icon's ink: close_weight500_custom spans 13.42 of its 24 units, drawn at 14 pt.
+        public static let ink: CGFloat = 14 * 13.42 / 24
+        /// The tab height from which cmux draws Helium's Spacious x: Spacious's tab is 32 pt, Default's 28.
+        public static let spaciousRow: CGFloat = 32
+        /// Whether a `row` tall tab draws Helium's Spacious x.
+        public static func isSpacious(row: CGFloat) -> Bool { row >= spaciousRow }
+        /// The plate's side: the 14 pt square at Default, the 24 pt button at Spacious.
+        public static func plateSide(row: CGFloat) -> CGFloat { isSpacious(row: row) ? slot + 10 : slot }
+        /// The visible square's inset from the tab's end: 6 at Default, 8 at Spacious.
+        public static func trailing(row: CGFloat) -> CGFloat { isSpacious(row: row) ? 8 : 6 }
     }
 
     /// `points` of Helium's 28 pt row as the same share of `row`, in half points.

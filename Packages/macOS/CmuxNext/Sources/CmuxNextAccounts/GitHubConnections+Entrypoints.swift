@@ -7,8 +7,13 @@ import Foundation
 /// Accounts part of the Settings page. The App only binds them (code-quality.md SW14).
 extension GitHubConnections {
     /// The `accounts.githubConnect` result: connect, then report the page's outcome and detail.
-    public func connectResult() async -> Result<[String: ActionResultValue], ActionWorkFailure> {
-        await connect()
+    /// A chat's Connect GitHub card (webviews githubConnect.ts) names the failed call's `repo` and
+    /// the chat's link (`returnTo`), both checked by the pane (AgentPaneRequest+Decoding.swift): the
+    /// person stays in the chat and GitHub's return comes back to it (``connect(repo:returnTo:)``).
+    /// Without a repository (the palette, Settings, `cmux accounts github-connect`) the App opens
+    /// Settings > Accounts first, as before.
+    public func connectResult(_ invocation: ActionInvocation? = nil) async -> Result<[String: ActionResultValue], ActionWorkFailure> {
+        await connect(repo: invocation?["repo"]?.stringValue, org: invocation?["org"]?.stringValue, returnTo: invocation?["returnTo"]?.stringValue)
         let state = pageState
         let detail = state["detail"]?.stringValue ?? ""
         if error { return .failure(ActionWorkFailure(detail)) }
@@ -20,9 +25,11 @@ extension GitHubConnections {
     /// `signIn`: the daemon's sign-in accounts under "signInAccounts" (SettingsHarnesses+AccountSignIn.swift).
     public func accountsPageState(_ accounts: AccountsModel, agentKeys: TeamAgentKeys? = nil, signIn: SettingsHarnesses? = nil) -> JSONValue {
         guard let encoded = try? JSONValue.parse(JSONEncoder().encode(accounts.pageState)), case .object(var state) = encoded else { return .null }
-        state["github"] = pageState
+        let signInAccounts = signIn?.signInAccountsState
+        // One GitHub list: the App's installations and gh's logins joined by identity (GitHubConnections+Identities.swift).
+        state["github"] = pageState(joining: signInAccounts)
         if let agentKeys { state["agentKeys"] = agentKeys.pageState }
-        if let signIn { state["signInAccounts"] = signIn.signInAccountsState }
+        if let signInAccounts { state["signInAccounts"] = signInAccounts }
         return .object(state)
     }
 

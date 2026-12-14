@@ -31,6 +31,15 @@
 #                              CMUX_NEXT_LANGUAGE_PACKS_OUT, pinned to
 #                              CMUX_NEXT_LANGUAGE_PACKS_BASE_URL (default
 #                              https://files-next.cmux.com/language-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS       "1" moves bin/cmux-mobile-host (the iPhone host, off unless
+#                              Allow iPhone Connections is on) into a tool pack
+#                              (scripts/cmux-next/tool-packs.py) written to
+#                              CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, pinned to
+#                              CMUX_NEXT_TOOL_PACKS_BASE_URL (default
+#                              https://files-next.cmux.com/tool-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS_TOOLS  space-separated tool names to split (default: tool-packs.py's
+#                              DEFAULT_TOOLS); NIGHTLY passes cmux-cloud-v2-bridge so the iPhone
+#                              host stays inside the app
 #   CMUX_SIGN_MODE             "all" (default) or "main-only" (re-seal only the
 #                              main bundle, keeping every nested signature).
 #
@@ -196,7 +205,7 @@ if [[ "$SIGN_MODE" == "all" ]]; then
     fi
     # The remote browser host (Contents/Helpers, embed-remote-browser-host.sh), after
     # the app's CEF framework, which it links through a symlink: its five helper apps
-    # with CEF's per-helper entitlements (allow-jit for the plain, GPU and Renderer helpers), then the host
+    # with CEF's per-helper entitlements (allow-jit for the plain, GPU and Renderer helpers, and disable-library-validation for the plain one, which loads the Widevine CDM), then the host
     # app, all with the hardened runtime and a secure timestamp (rbh_sign).
     for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
       [[ -d "$rb_host" ]] || continue
@@ -224,6 +233,21 @@ if [[ "$SIGN_MODE" == "all" ]]; then
       python3 -I "$SCRIPT_DIR/cmux-next/language-packs.py" split "$APP_PATH" \
         "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_LANGUAGE_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}" \
         --base-url "${CMUX_NEXT_LANGUAGE_PACKS_BASE_URL:-https://files-next.cmux.com/language-packs}"
+    fi
+  fi
+
+  # 4c. Tools few people use download on first use (bundle size). Step 1 signed each one; its
+  # signature travels inside the pack, bin/<name> becomes a link to cmux (which answers to the
+  # name: cmux-tui-core tool_packs.rs) and step 5 seals the pin. Same re-sign rule as 4b.
+  if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 ]]; then
+    if [[ -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
+      echo "==> tool packs: already split (Contents/Resources/tool-packs.json)"
+    else
+      echo "==> moving tools few people use into tool packs"
+      python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
+        "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
     fi
   fi
 fi
@@ -255,7 +279,8 @@ fi
 share_extension="$APP_PATH/Contents/PlugIns/$SHARE_EXTENSION"
 if [[ -d "$share_extension" ]]; then
   /usr/bin/codesign --verify --strict --verbose=2 "$share_extension"
-  /usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null | grep -q "com.apple.security.app-sandbox" || {
+  # Read whole, then match: `codesign | grep -q` under pipefail fails when grep's early exit SIGPIPEs codesign.
+  [[ "$(/usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null || true)" == *com.apple.security.app-sandbox* ]] || {
     echo "error: $SHARE_EXTENSION is not signed with the App Sandbox; macOS would not load it" >&2
     exit 1
   }
@@ -279,11 +304,11 @@ fi
 # The Chromium helpers that start pages, extensions and the GPU process can JIT.
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
+APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
 
 if [[ -n "$APP_ID" ]]; then
-  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 | grep -q "$APP_ID" || {
+  [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {
     echo "error: signed app missing application-identifier $APP_ID" >&2
     exit 1
   }
@@ -312,6 +337,11 @@ trap 'rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUM
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
+
+# Every keychain access group the channel requests must reach the signature.
+# cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
+# a signature without it cannot read the shared item, and each update signs the person out.
+python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
 for entitlement in \
   com.apple.security.personal-information.addressbook \

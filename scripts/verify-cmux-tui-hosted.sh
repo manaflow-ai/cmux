@@ -10,10 +10,14 @@ usage() {
 Usage:
   ./scripts/verify-cmux-tui-hosted.sh --filter <rust-test-name>
   ./scripts/verify-cmux-tui-hosted.sh --filter chatmux_relay
+  ./scripts/verify-cmux-tui-hosted.sh --filter windows
   ./scripts/verify-cmux-tui-hosted.sh --full
   ./scripts/verify-cmux-tui-hosted.sh [--cancel-on-timeout] --filter <name> | --full
+  ./scripts/verify-cmux-tui-hosted.sh --full --no-fail-fast
 
 --filter runs matching Rust tests on hosted Linux and macOS.
+The reserved `windows` filter runs the Windows Rust tests alone, on the Windows
+runner, with no macOS or Linux test job (a Windows change before it merges).
 The reserved `chatmux_relay` filter runs the complete `chatmux-relay` package;
 Cargo test names do not include their package name, so a plain test-name filter
 cannot select that crate.
@@ -26,7 +30,7 @@ cmux-tui artifact (when it built) instead.
 One open run per commit, mode and filter: when a cmux-tui run for the same
 commit, mode and test filter is still open (queued, in progress, waiting), the
 script does not dispatch a second one. It prints that run's id and URL and
-exits with status 4; wait on that run with glaeda-gh wait run instead.
+exits with status 4; wait on that run with cmux-gh wait run instead.
 
 The wait ends after CMUX_TUI_HOSTED_TIMEOUT_SECONDS (default 7200). The hosted
 run is not cancelled then: the script prints the run URL and how to keep
@@ -37,16 +41,25 @@ A run state that cannot be read is not "still running": after
 CMUX_TUI_HOSTED_UNREADABLE_READS (default 3) failed reads in a row the script
 stops waiting, prints the read's error and the run URL, and exits with status
 5. The run is not cancelled.
+
+Fail fast (--filter and --full): the first job that fails cancels the rest of the run, so a
+red run ends at its first failure instead of running every other job on (each
+job's "Fail fast (cancel the run)" step). The script then reports the failure
+at once, with no wait for a CI rescue. --no-fail-fast runs every job to its
+end (to see every failure of one commit in one run).
 EOF
 }
 
 mode=""
 test_filter=""
 cancel_on_timeout=false
+fail_fast=true
 args=()
 for arg in "$@"; do
   if [[ "$arg" == "--cancel-on-timeout" ]]; then
     cancel_on_timeout=true
+  elif [[ "$arg" == "--no-fail-fast" ]]; then
+    fail_fast=false
   else
     args+=("$arg")
   fi
@@ -265,6 +278,10 @@ interrupt_hosted_run() {
 cancel_on_interrupt=false
 run_id=""
 run_url=""
+# The jobs whose "Fail fast (cancel the run)" step ran and succeeded, one
+# "name<TAB>url" line each (tests/test_verify_cmux_tui_hosted.py runs it on
+# the jobs of a real fail-fast run).
+fail_fast_jobs_jq='.jobs[] | select(any(.steps[]?; .name == "Fail fast (cancel the run)" and .conclusion == "success")) | [.name, (.url // "")] | @tsv'
 trap cleanup EXIT
 trap 'exit_on_signal 129' HUP
 trap interrupt_hosted_run INT
@@ -305,14 +322,20 @@ while IFS=$'\t' read -r open_id open_status open_title open_url; do
   fi
   echo "error: cmux-tui run $open_id ($open_status) already verifies $commit in $mode mode${test_filter:+ with filter $test_filter}; not dispatching a second run" >&2
   echo "Run: $open_url" >&2
-  echo "Wait on it: glaeda-gh wait run $REPO/$open_id" >&2
+  echo "Wait on it: cmux-gh wait run $REPO/$open_id" >&2
   echo "When it is done: gh run view --repo $REPO $open_id --log-failed, or gh run download --repo $REPO $open_id" >&2
   exit 4
-done <<< "$open_run_lookup"
+done < <(printf '%s\n' "$open_run_lookup")
 
 echo "Dispatching $mode verification for $commit"
 # return_run_details makes the dispatch answer with the run it created, so
 # there is no run list to poll for it.
+# Sent only to opt out: a branch whose cmux-tui.yml predates the fail_fast
+# input refuses a dispatch naming it, and the input's default is true.
+fail_fast_input=()
+if [[ "$fail_fast" == false ]]; then
+  fail_fast_input=(-f "inputs[fail_fast]=false")
+fi
 dispatch() {
   gh api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
     -f "ref=$remote_branch" \
@@ -320,6 +343,7 @@ dispatch() {
     -f "inputs[mode]=$mode" \
     -f "inputs[test_filter]=$test_filter" \
     -f "inputs[request_id]=$request_id" \
+    ${fail_fast_input[@]+"${fail_fast_input[@]}"} \
     -F return_run_details=true \
     --jq '.workflow_run_id // ""' 2>"$temp_dir/dispatch.err"
 }
@@ -350,7 +374,7 @@ for ((try = 1; ; try++)); do
   [[ $dispatch_status -eq 0 ]] && break
   dispatch_error="$(cat "$temp_dir/dispatch.err")"
   # GitHub refused the request (4xx): it created no run, and a new try gets the same answer.
-  if grep -Eq 'HTTP 4[0-9][0-9]' <<<"$dispatch_error"; then
+  if grep -Eq 'HTTP 4[0-9][0-9]' < <(printf '%s\n' "$dispatch_error"); then
     printf 'error: the workflow dispatch failed: %s\n' "$dispatch_error" >&2
     echo "error: GitHub refused the dispatch, so no run was created" >&2
     exit 1
@@ -366,7 +390,7 @@ for ((try = 1; ; try++)); do
     echo "error: not dispatched again, so there is no second run; check with: $check_runs_hint" >&2
     exit 1
   fi
-  run_id="$(head -n 1 <<<"$run_id")"
+  run_id="$(head -n 1 < <(printf '%s\n' "$run_id"))"
   if [[ "$run_id" =~ ^[0-9]+$ ]]; then
     echo "GitHub created run $run_id for request $request_id despite the error; using it"
     break
@@ -393,7 +417,7 @@ cancel_on_interrupt=true
 # GitHub can answer 404 or 500 for a few seconds after it creates a run (run
 # 42688604218: HTTP 404; run 42688525295: HTTP 500). The run exists, so a
 # failed read is not a failure and is not retried here: the script names the
-# run, gives the wait to glaeda-gh wait run (the single poller), and checks the
+# run, gives the wait to cmux-gh wait run (the single poller), and checks the
 # revision again before it accepts the result or an artifact.
 run_identity_confirmed=false
 check_run_identity() {
@@ -401,7 +425,7 @@ check_run_identity() {
   identity="$(gh run view --repo "$REPO" "$run_id" \
     --json headSha,headBranch,event \
     --jq '[.headSha, .headBranch, .event] | @tsv' 2>"$temp_dir/identity.err")" || return 2
-  IFS=$'\t' read -r run_head_sha run_head_branch run_event <<< "$identity"
+  IFS=$'\t' read -r run_head_sha run_head_branch run_event < <(printf '%s\n' "$identity")
   if [[ "$run_head_sha" != "$commit" || "$run_head_branch" != "$remote_branch" || \
         "$run_event" != "workflow_dispatch" ]]; then
     echo "error: dispatched workflow run $run_id is not this revision; refusing it" >&2
@@ -490,6 +514,21 @@ exec 3<> "$watch_result_fifo"
   # passed), so that answer is read again without it, attempt "?". A read
   # that fails or answers no known status sets run_status to "unreadable",
   # never to a state that means "not done yet".
+  # Whether a job of the run cancelled it (its "Fail fast (cancel the run)" step
+  # ran and succeeded). One read, made only for a cancelled run; a read that
+  # fails answers no, which keeps the rescue wait. The job is picked by that
+  # step, not by its conclusion: the job whose step cancels the run ends
+  # "cancelled" itself (runs 46534332673 and 46535330530, 2026-11-30), so a
+  # filter on conclusion "failure" never matched and every fail-fast run waited
+  # out the rescue window as "cancelled outside this script". The answer file
+  # keeps "name<TAB>url" of each such job for the report.
+  run_failed_fast() {
+    local answer="$temp_dir/fail-fast"
+    : > "$answer"
+    run_child 60 gh run view --repo "$REPO" "$run_id" --json jobs \
+      --jq "$fail_fast_jobs_jq" > "$answer" 2>/dev/null
+    [[ "$child_status" -eq 0 && -s "$answer" ]]
+  }
   read_run_state() {
     : > "$run_state_file"
     run_child 60 gh run view --repo "$REPO" "$run_id" --json status,conclusion,attempt \
@@ -520,9 +559,9 @@ exec 3<> "$watch_result_fifo"
     fi
   }
 
-  # One waiter per round, no tight loop: glaeda-gh shares one cheap poller per
+  # One waiter per round, no tight loop: cmux-gh shares one cheap poller per
   # machine; without it, gh run watch checks once per five minutes. A waiter
-  # can return before the run is done: glaeda-gh rules on each attempt, and
+  # can return before the run is done: cmux-gh rules on each attempt, and
   # ci-owned-pool-rescue cancels a run whose macOS jobs wait for a busy owned
   # pool and re-runs it on Blacksmith (run 42503576472, 2026-11-08: attempt 1
   # cancelled at 17:14:26Z, attempt 2 queued at 17:14:34Z). So a round that
@@ -534,9 +573,15 @@ exec 3<> "$watch_result_fifo"
   run_state_file="$temp_dir/run-state"
   run_state_err="$temp_dir/run-state.err"
   unreadable_reads=0
-  have_glaeda=false
-  command -v glaeda-gh >/dev/null 2>&1 && have_glaeda=true
-  use_glaeda=$have_glaeda
+  wait_program=""
+  if command -v cmux-gh >/dev/null 2>&1; then
+    wait_program=cmux-gh
+  elif command -v glaeda-gh >/dev/null 2>&1; then
+    wait_program=glaeda-gh
+  fi
+  have_waiter=false
+  [[ -n "$wait_program" ]] && have_waiter=true
+  use_waiter=$have_waiter
   ended_since=""
   run_status="unknown"
   run_conclusion="unknown"
@@ -544,17 +589,17 @@ exec 3<> "$watch_result_fifo"
     remaining=$((deadline - SECONDS))
     [[ "$remaining" -gt 0 ]] || break
     round_start=$SECONDS
-    if [[ "$use_glaeda" == true ]]; then
-      # --jobs: glaeda-gh holds a failure that a runner's refusal caused while
+    if [[ "$use_waiter" == true ]]; then
+      # --jobs: cmux-gh holds a failure that a runner's refusal caused while
       # the rescue re-runs the failed jobs (--rescue-grace).
-      run_child "$((remaining + 30))" glaeda-gh wait run "$REPO/$run_id" --until "done" --jobs \
+      run_child "$((remaining + 30))" "$wait_program" wait run "$REPO/$run_id" --until "done" --jobs \
         --timeout "$remaining" > "$waiter_log" 2>&1
-      waiter="glaeda-gh wait run"
+      waiter="cmux-gh wait run"
     else
       run_child "$remaining" gh run watch --repo "$REPO" "$run_id" --interval 300 > "$waiter_log" 2>&1
       waiter="gh run watch"
-      # A daemon restart is brief: the next round tries glaeda-gh again.
-      use_glaeda=$have_glaeda
+      # A daemon restart is brief: the next round tries cmux-gh again.
+      use_waiter=$have_waiter
     fi
     waiter_status=$child_status
     waited=$((SECONDS - round_start))
@@ -571,10 +616,16 @@ exec 3<> "$watch_result_fifo"
 
     # A run that ended other than in success may be re-run by the CI rescue:
     # cancelled (the run waited for a busy owned pool) or failed (a runner
-    # refused a job; glaeda-gh --jobs already held that one for a while).
+    # refused a job; cmux-gh --jobs already held that one for a while).
     if [[ "$run_status" == "completed" ]]; then
       if [[ "$run_conclusion" == "success" ]]; then
         ended_since=""
+        break
+      fi
+      # The run cancelled itself after a job failed (fail fast): that is the
+      # result, and no rescue re-runs a job that failed in its own steps.
+      if [[ "$run_conclusion" == "cancelled" && -z "$ended_since" ]] && run_failed_fast; then
+        run_conclusion="failure (fail fast)"
         break
       fi
       if [[ -z "$ended_since" ]]; then
@@ -597,12 +648,12 @@ exec 3<> "$watch_result_fifo"
         fi
       fi
     fi
-    # glaeda-gh exits 3 when its daemon is down or failing and 64 on a usage
-    # error; the next round uses gh run watch, and the one after glaeda-gh again.
-    if [[ "$use_glaeda" == true && "$waiter" == "glaeda-gh wait run" && \
+    # cmux-gh exits 3 when its daemon is down or failing and 64 on a usage
+    # error; the next round uses gh run watch, and the one after cmux-gh again.
+    if [[ "$use_waiter" == true && "$waiter" == "cmux-gh wait run" && \
           ( "$waiter_status" -eq 3 || "$waiter_status" -eq 64 ) ]]; then
-      echo "warning: glaeda-gh cannot wait now (exit $waiter_status); the next round uses gh run watch (one check per 5 minutes)" >&2
-      use_glaeda=false
+      echo "warning: cmux-gh cannot wait now (exit $waiter_status); the next round uses gh run watch (one check per 5 minutes)" >&2
+      use_waiter=false
     fi
     # At most one round per round_seconds (30), so a waiter that keeps
     # returning at once (a cancelled attempt, a failed read) does not spin on
@@ -640,7 +691,7 @@ if [[ "$run_status" == "unreadable" ]]; then
   cancel_on_interrupt=false
   stop_owned_process watch_owner_pid
   echo "error: could not read hosted run $run_id's state ${unreadable_reads_limit} times in a row (${run_conclusion}); not cancelled: $run_url" >&2
-  echo "Read it with: glaeda-gh status run $REPO/$run_id --jobs (or wait on it: glaeda-gh wait run $REPO/$run_id)" >&2
+  echo "Read it with: cmux-gh status run $REPO/$run_id --jobs (or wait on it: cmux-gh wait run $REPO/$run_id)" >&2
   exit 5
 fi
 # The deadline came with the run not done. The macOS queue can be longer than
@@ -655,7 +706,7 @@ if [[ "$run_finished" != true ]]; then
     exit 1
   fi
   echo "Hosted verification is still running (run ${run_status:-still running}) after the wait of ${timeout_seconds}s: $run_url" >&2
-  echo "still running, wait with glaeda-gh wait run $REPO/$run_id" >&2
+  echo "still running, wait with cmux-gh wait run $REPO/$run_id" >&2
   echo "Running this script again for this commit and filter while the run is open exits 4 without a second run. When it is done: gh run view --repo $REPO $run_id --log-failed, or gh run download --repo $REPO $run_id" >&2
   exit 3
 fi
@@ -680,6 +731,11 @@ if [[ "$run_conclusion" != "success" ]]; then
   echo "Hosted verification failed: $run_url" >&2
   if [[ "$run_conclusion" == "cancelled" ]]; then
     echo "The run was cancelled outside this script and was not re-run within ${rescue_window_seconds}s." >&2
+  elif [[ "$run_conclusion" == "failure (fail fast)" ]]; then
+    echo "A job failed and cancelled the rest of the run (fail fast; --no-fail-fast runs every job)." >&2
+    while IFS=$'\t' read -r failed_job failed_job_url; do
+      [[ -n "$failed_job" ]] && echo "Failed job: $failed_job ${failed_job_url}" >&2
+    done < "$temp_dir/fail-fast"
   fi
   gh run view --repo "$REPO" "$run_id" --log-failed || true
   exit 1

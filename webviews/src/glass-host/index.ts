@@ -296,22 +296,45 @@ class Host implements GlassHost {
   }
 
   /** While any element is attached, whatever can move it without resizing it (a scroll, a positioner
-   * rewritten on a window resize, a transition or an animation) or take it out of the document (a DOM
-   * change) reads the attached elements again for a few frames (`tick`). Installed by the first
-   * attach, removed with the last. */
+   * rewritten on a window resize, a style or class change on it or an ancestor, a transition or an
+   * animation) or take it out of the document (a DOM change) reads the attached elements again for a
+   * few frames (`tick`). Installed by the first attach, removed with the last. */
   private follow() {
     if (this.stopFollowing) return;
-    const kick = () => this.kick();
     const view = this.view;
     const doc = view.document;
-    const removal = new view.MutationObserver(kick);
-    removal.observe(doc, { childList: true, subtree: true });
-    view.addEventListener("scroll", kick, { capture: true, passive: true });
+    const root = doc.documentElement;
+    const affectsTracked = (target: EventTarget | null) => {
+      if (target === view || target === doc || target === root || target === doc.body) return true;
+      if (!target || typeof (target as Node).contains !== "function") return true;
+      const node = target as Node;
+      for (const entry of this.entries.values()) {
+        if (!entry.element) continue;
+        if (!entry.element.isConnected || node === entry.element || node.contains(entry.element)) return true;
+      }
+      return false;
+    };
+    const kick = () => this.kick();
+    const onScroll = (event: Event) => {
+      if (affectsTracked(event.target)) this.kick();
+    };
+    const removal = new view.MutationObserver((records) => {
+      for (const record of records) {
+        if (affectsTracked(record.target)) {
+          this.kick();
+          return;
+        }
+      }
+    });
+    // `style` and `class`: a page that moves an element by its inline position, transform or a class
+    // (no transition) changes no size and fires no event, so only the attribute change says it moved.
+    removal.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+    view.addEventListener("scroll", onScroll, { capture: true, passive: true });
     view.addEventListener("resize", kick);
     for (const type of FOLLOW_EVENTS) doc.addEventListener(type, kick, true);
     this.stopFollowing = () => {
       removal.disconnect();
-      view.removeEventListener("scroll", kick, { capture: true });
+      view.removeEventListener("scroll", onScroll, { capture: true });
       view.removeEventListener("resize", kick);
       for (const type of FOLLOW_EVENTS) doc.removeEventListener(type, kick, true);
     };

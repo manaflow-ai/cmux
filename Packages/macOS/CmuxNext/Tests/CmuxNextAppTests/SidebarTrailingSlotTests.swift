@@ -4,7 +4,7 @@ import AppKit
 import Testing
 
 /// Leo 2026-10-29, on the sidebar's right edge (a hovered row's ⋮ ⌄ ✕ over rows with a red ⓘ and blue unread dots): "I SAID
-/// THE SHIT WAS MISALIGNED LAST FUCCKING NIGHT". Every trailing mark sits on one column and every trailing control on one
+/// the stuff was misaligned last night". Every trailing mark sits on one column and every trailing control on one
 /// slot grid: slot 0 is the column (the dot, the status, a hovered row's ✕, a header's chevron), and each slot left of it
 /// steps one `trailingSlotPitch`. A hovered row stepped 22 pt to its chevron and 20 pt to its menu; a row badge floored
 /// its x to whole points, so at a fractional sidebar width its dot sat up to a point left of the ✕ above it. The widths
@@ -202,13 +202,14 @@ import Testing
                     #expect(pinned.isHovered, "\(c): debug pointer did not hover the pinned workspace")
                     pinned.layoutSubtreeIfNeeded()
                     defer { PointerHover.setDebugPointer(nil, in: h.window); pinned.layoutSubtreeIfNeeded() }
-                    // A pinned row has no hover close (Lawrence msg 19392): its more button takes the column.
-                    let pinnedControls: [(String, NSView?)] = [("pinned-more", pinned.hoverMore)]
+                    // A pinned row keeps its hover close on the column, as a workspace row does (Leo 2026-11-23, ask
+                    // c-b5d3e0efb6); its more button sits one slot in.
+                    let pinnedControls: [(String, NSView?)] = [("pinned-close", pinned.hoverClose), ("pinned-more", pinned.hoverMore)]
                     #expect(pinnedControls.contains { $0.1 != nil }, "\(c): pinned workspace did not create hover controls")
                     for (name, view) in pinnedControls.compactMap({ name, view in
                         view.map { (name, $0 as NSView) }
                     }) where !view.isHidden && T.drawnAlpha(view, below: h.list) > 0.01 {
-                        accessories.append((name, h.list.convert(view.frame, from: pinned), name == "pinned-more"))
+                        accessories.append((name, h.list.convert(view.frame, from: pinned), name == "pinned-close"))
                     }
 
                     // A hovered group header exposes its disclosure, menu and add controls on

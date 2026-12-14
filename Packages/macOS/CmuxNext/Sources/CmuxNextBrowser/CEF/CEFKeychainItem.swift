@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import Darwin
 import Foundation
 import Security
 
@@ -74,9 +75,29 @@ nonisolated enum CEFKeychainMigration {
         case addFailed(OSStatus)
     }
 
-    /// Chromium writes `Local State` at the root cache when it first runs, so its absence means no data under any key.
+    /// Timestamps the keychain call on its own thread so a busy launch cannot inflate the measured span.
+    static func prepareForStartup(
+        item: CEFKeychainItem,
+        root: URL,
+        switches: [String],
+        keychain: CEFLoginKeychainAccess
+    ) -> Task<Outcome, Never> {
+        // task-owner: the runtime retains and shares the task across the first Chromium callers
+        Task.detached(priority: .userInitiated) {
+            let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let outcome = CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches, keychain: keychain)
+            let prepared = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            CEFRuntime.markOffMain("keychain_started", at: started)
+            CEFRuntime.markOffMain("keychain_prepared", at: prepared)
+            return outcome
+        }
+    }
+
+    /// Chromium writes `Local State` at the root cache when it first runs; also check `Default`/`Profile-*`
+    /// `Cookies` databases so a crash or interrupted update that loses `Local State` is never treated as fresh.
     static func hasProfile(root: URL, fileManager: FileManager = .default) -> Bool {
-        fileManager.fileExists(atPath: root.appending(path: "Local State").path)
+        let profiles = ((try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0 == "Default" || $0.hasPrefix("Profile-") }
+        return (["Local State"] + profiles.map { $0 + "/Cookies" }).contains { fileManager.fileExists(atPath: root.appending(path: $0).path) }
     }
 
     static func prepare(item: CEFKeychainItem, profileRoot: URL, keychain: any CEFKeychainAccess,

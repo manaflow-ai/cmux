@@ -11,7 +11,7 @@ import Testing
 /// The `focus` dismissal took the ring away the moment the pane became the viewed one, before (or
 /// without) any entry read, so the ring only faded.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .inTreePagesOff)
 struct FocusUnreadPaneFlashTests {
     /// One workspace, two panes side by side; only `unreadPane`'s tab holds an unread notification.
     /// `agentChat`: the unread tab is an agent chat (a conversation tab on an acpmux session), whose
@@ -45,7 +45,7 @@ struct FocusUnreadPaneFlashTests {
     static func open(unreadKind: TabKind = .pty, agentChat: Bool = false) async throws -> Fixture {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]), keyWindowSource: { nil }, appActiveSource: { true },
-                                   heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) })
+                                   heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) }, memoryPressureSource: ManualMemoryPressureSource())
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         let store = services.machines.local.store

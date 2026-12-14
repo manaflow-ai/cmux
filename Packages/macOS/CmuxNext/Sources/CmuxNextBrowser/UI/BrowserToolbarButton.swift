@@ -6,13 +6,20 @@ import Foundation
 /// tab plays media, the zoom level while
 /// the page is not at 100 %, Favorites, Downloads once this session has
 /// downloaded something, then the classic browser pane's
-/// design mode, profile, theme, DevTools and More. Each press runs one
+/// design mode, theme and DevTools, the tab's browser profile, and More. Each press runs one
 /// catalog action (`BrowserToolbarHandlers` in the App), so the palette,
 /// the CLI, the socket and the menus share it.
 ///
-/// Only pinned buttons show (cx-d0d.81, `browser.toolbarButtons`): by default
-/// the media hub, zoom and Downloads, each only while it has something to
-/// show, so a page shows Back, Forward, Reload, the address bar and More.
+/// A pinned button always shows (cx-d0d.81, `browser.toolbarButtons`, the Settings switches): Leo
+/// 2026-12-07, "these buttons dont seem to work", "the functional buttons/displays of the buttons
+/// are not there", because a switched-on media hub, zoom or Downloads showed only while it had
+/// something to show. Now a switch that is on puts the button there, idle or not (the media hub
+/// says Nothing Playing, Downloads No Downloads). Unpinned, the media hub and Downloads still show
+/// while they have something (as Chrome's), and zoom is never a switch: it shows while the page is
+/// zoomed (as Edge's and Chrome's). Design mode (the omnibar's pointer) and the page theme (a More
+/// menu row) are not toolbar buttons any more (Leo: "it's also a bit weird to have some of those
+/// options actually"). By default only the profile is pinned, so a page shows Back, Forward,
+/// Reload, the address bar, its profile and More.
 /// The rest are rows of the More menu, whose Show in Toolbar items pin them.
 public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Sendable {
     /// The media hub (`browser.media.show`): what every tab plays, with
@@ -27,9 +34,12 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
     /// Chrome's toolbar does; never for downloads kept from an earlier run.
     case downloads
     case designMode
-    case profile
     case theme
     case devTools
+    /// The tab's browser profile, as its avatar: the last button before More, outside the address
+    /// bar (Leo 2026-11-22, "move it outside the omnibar like a normal ... browser ... have their
+    /// profiles on the right"; cmuxterm-hq RFD 0050, D1). A press opens the profile menu.
+    case profile
     case overflow
 
     /// A press opens a menu or popover (media, Downloads, profile, theme,
@@ -51,6 +61,22 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
     /// Accessibility identifier (UI automation, `debug.extensions.toolbar`).
     public var identifier: String { "browser.toolbar.\(rawValue)" }
 
+    /// The catalog action a press runs (`BrowserToolbarHandlers.actionID(for:)` in the App). The theme button runs
+    /// `browserTheme` from its menu, one item per scheme.
+    public var actionName: String {
+        switch self {
+        case .media: "browser.media.show"
+        case .zoom: "browserZoomReset"
+        case .favorites: "bookmark.manager"
+        case .downloads: "browser.downloads.show"
+        case .designMode: "toggleBrowserDesignMode"
+        case .profile: "browser.profile.choose"
+        case .theme: "browserTheme"
+        case .devTools: "toggleBrowserDeveloperTools"
+        case .overflow: "browser.overflow.menu"
+        }
+    }
+
     /// How early the button hides as the pane narrows (`BrowserToolbarButtonsView.collapse`):
     /// design mode and DevTools at level 1, the rest at level 2; More always
     /// stays and lists the hidden ones.
@@ -65,11 +91,27 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
     /// Whether the button is hidden at collapse `level`.
     public func isCollapsed(at level: Int) -> Bool { collapseLevel.map { $0 <= level } ?? false }
 
-    /// Whether a person can pin or unpin it (More always shows).
-    public var isPinnable: Bool { self != .overflow }
+    /// Whether a person can pin or unpin it (a Settings switch, a Show in Toolbar row): the media
+    /// hub, Favorites, Downloads, the profile and DevTools. More always shows; zoom shows by itself;
+    /// design mode and the theme are not toolbar buttons.
+    public var isPinnable: Bool {
+        switch self {
+        case .media, .favorites, .downloads, .profile, .devTools: true
+        case .zoom, .designMode, .theme, .overflow: false
+        }
+    }
 
     /// The buttons a person can pin, in toolbar order.
     public static var pinnable: [BrowserToolbarButton] { allCases.filter(\.isPinnable) }
+
+    /// Whether the button shows by itself, unpinned, while it has something to show
+    /// (``hasContent(_:)``): the media hub, zoom and Downloads.
+    public var showsByItself: Bool {
+        switch self {
+        case .media, .zoom, .downloads: true
+        case .favorites, .designMode, .theme, .devTools, .profile, .overflow: false
+        }
+    }
 
     /// Whether the button has something to show: the media hub only while a
     /// tab has media, zoom only while the page is zoomed, Downloads only once
@@ -83,11 +125,14 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// Whether the button shows at collapse `level`: pinned (More always),
-    /// not collapsed, and with something to show.
+    /// Whether the button shows at collapse `level`, when not collapsed: More always, a pinned
+    /// button always (idle or not), and an unpinned media hub, zoom or Downloads while it has
+    /// something to show.
     public func isShown(at level: Int, _ facts: BrowserToolbarFacts, pinned: Set<BrowserToolbarButton>) -> Bool {
-        guard !isPinnable || pinned.contains(self) else { return false }
-        return !isCollapsed(at: level) && hasContent(facts)
+        guard !isCollapsed(at: level) else { return false }
+        if self == .overflow { return true }
+        if isPinnable, pinned.contains(self) { return true }
+        return showsByItself && hasContent(facts)
     }
 
     /// The Show in Toolbar item's title.
@@ -98,9 +143,9 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         case .favorites: Strings.toolbarFavorites
         case .downloads: Strings.toolbarDownloads
         case .designMode: Strings.toolbarDesignMode
-        case .profile: Strings.toolbarProfileUnknown
         case .theme: Strings.toolbarPinTheme
         case .devTools: Strings.toolbarPinDevTools
+        case .profile: Strings.toolbarProfileUnknown
         case .overflow: Strings.toolbarMore
         }
     }

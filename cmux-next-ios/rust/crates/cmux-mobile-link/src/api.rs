@@ -183,10 +183,19 @@ impl ApiClient {
         }
     }
 
-    /// A new HTTP client with the API's timeouts.
+    /// Ask the system for the service's proxy now, off the runtime's threads
+    /// (a PAC file may be fetched and run), so the client's proxy callback
+    /// finds the answer cached instead of asking on a worker thread.
+    async fn find_proxy(&self) {
+        crate::egress::proxy::warm(&self.base).await;
+    }
+
+    /// A new HTTP client with the API's timeouts, through the system's proxy
+    /// and verifying against the OS trust store ([`crate::egress`]). Every
+    /// connection passes the egress gate (`cmux_egress`, docs/privacy.md).
     pub fn http_client() -> reqwest::Client {
         crate::install_crypto_provider();
-        reqwest::Client::builder()
+        crate::egress::http_client_builder("cmux_mobile_link::api")
             .timeout(std::time::Duration::from_secs(20))
             .pool_idle_timeout(std::time::Duration::from_secs(90))
             .build()
@@ -202,8 +211,35 @@ impl ApiClient {
         Err(ApiError::Status { status: status.as_u16(), body: body.chars().take(512).collect() })
     }
 
+    /// `GET /v1/diagnostics/timeline`: whether the service grants this account
+    /// the verbose session timeline (docs/OBSERVABILITY.md "Session timeline").
+    pub async fn timeline_granted(&self) -> Result<bool, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::GET, "/v1/diagnostics/timeline")
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let body: serde_json::Value =
+            Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
+        Ok(body.get("granted").and_then(serde_json::Value::as_bool).unwrap_or(false))
+    }
+
+    /// `POST /v1/diagnostics/telemetry`: one batch of telemetry records.
+    pub async fn post_telemetry(&self, batch: &serde_json::Value) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::POST, "/v1/diagnostics/telemetry")
+            .json(batch)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
+    }
+
     /// `GET /v1/ice`.
     pub async fn ice(&self) -> Result<IceConfig, ApiError> {
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::GET, "/v1/ice")
             .send()
@@ -217,6 +253,7 @@ impl ApiClient {
         &self,
         registration: &DeviceRegistration,
     ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::POST, "/v1/devices")
             .json(registration)
@@ -236,6 +273,7 @@ impl ApiClient {
         mac_device_id: &str,
         event: &NotifyEvent,
     ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::POST, &format!("/v1/devices/{mac_device_id}/notify"))
             .json(event)
@@ -251,6 +289,7 @@ impl ApiClient {
         mac_device_id: &str,
         body: &serde_json::Value,
     ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::POST, &format!("/v1/devices/{mac_device_id}/notify"))
             .json(body)
@@ -266,6 +305,7 @@ impl ApiClient {
         struct Devices {
             devices: Vec<MyDevice>,
         }
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::GET, "/v1/me/devices")
             .send()
@@ -282,6 +322,7 @@ impl ApiClient {
         struct Macs {
             macs: Vec<crate::signaling::MacPresence>,
         }
+        self.find_proxy().await;
         let response = self
             .request(reqwest::Method::GET, &format!("/v1/teams/{team_id}/macs"))
             .send()
@@ -290,6 +331,35 @@ impl ApiClient {
         let macs: Macs =
             Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
         Ok(macs.macs)
+    }
+
+    /// `PUT /v1/devices/:deviceId/standby` (PROTOCOL.md "Starting cmux from a phone"): this Mac's
+    /// standby public key (X9.63 hex). Returns the service's `standby` object.
+    pub async fn put_standby(
+        &self,
+        mac_device_id: &str,
+        public_key: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::PUT, &format!("/v1/devices/{mac_device_id}/standby"))
+            .json(&serde_json::json!({ "publicKey": public_key }))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
+    }
+
+    /// `DELETE /v1/devices/:deviceId/standby`: the service forgets the standby key and closes the
+    /// helper's standby socket.
+    pub async fn delete_standby(&self, mac_device_id: &str) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::DELETE, &format!("/v1/devices/{mac_device_id}/standby"))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
     }
 }
 
@@ -320,10 +390,6 @@ pub struct MyDevice {
 #[derive(Debug, Default)]
 pub struct IceCache {
     entry: std::sync::Mutex<Option<(Vec<IceServer>, std::time::Instant)>>,
-    /// The last servers fetched, kept past their expiry and through
-    /// [`IceCache::mark_stale`] (a wake or a network change), so an answer
-    /// can use them while a refresh runs in the background.
-    last: std::sync::Mutex<Option<Vec<IceServer>>>,
 }
 
 impl IceCache {
@@ -360,25 +426,10 @@ impl IceCache {
         let expires = std::time::Instant::now() + Self::lifetime(config);
         *self.entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((config.ice_servers.clone(), expires));
-        *self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(config.ice_servers.clone());
     }
 
-    /// Forget everything, the last servers too.
     pub fn clear(&self) {
         *self.entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        *self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-
-    /// No longer fresh (a wake can outlast the credentials), but kept as
-    /// [`IceCache::last`]: the next caller answers with them and refreshes.
-    pub fn mark_stale(&self) {
-        *self.entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-
-    /// The last servers fetched, fresh or not.
-    pub fn last(&self) -> Option<Vec<IceServer>> {
-        self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// The cached servers when fresh (`true`), else `GET /v1/ice` within
@@ -452,12 +503,8 @@ mod tests {
         cache.store(&config(&["turn:t"], Some(1)));
         assert!(cache.fresh().is_none());
         cache.store(&turn);
-        cache.mark_stale();
-        assert!(cache.fresh().is_none());
-        assert_eq!(cache.last().unwrap(), turn.ice_servers, "stale servers stay as the last ones");
         cache.clear();
         assert!(cache.fresh().is_none());
-        assert!(cache.last().is_none());
     }
 
     #[test]

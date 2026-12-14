@@ -2,6 +2,7 @@ public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Settings > MCP Servers: the services the person connected for their agents (on a connect card
 /// in a chat, or by a Chief), from the machine's one store of connections. The rows are the bundled
@@ -34,17 +35,14 @@ public final class SettingsMcpServers: PageProvider {
         var error: String?
     }
 
-    /// One line of a sign-in: `waiting` with its page, then `connected` or `failed` with why.
-    public typealias SignInLine = JSONValue
-
     private(set) var rows: [Row] = []
     private(set) var loading = false
     /// `unavailable` (no executable optchat-chief beside the CLI) or `failed` (the list did not answer).
     private(set) var problem: String?
     @ObservationIgnored private let chief: @MainActor () async -> URL?
     @ObservationIgnored private let home: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
-    @ObservationIgnored private let streamCLI: @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let streamCLI: @concurrent @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32
     @ObservationIgnored private let openPage: @MainActor (URL) -> Void
     @ObservationIgnored private var resolvedHome: URL??
     @ObservationIgnored private var generation = 0
@@ -60,8 +58,8 @@ public final class SettingsMcpServers: PageProvider {
     public init(chief: @escaping @MainActor () async -> URL?,
                 home: @escaping @MainActor () async -> URL?,
                 openPage: @escaping @MainActor (URL) -> Void,
-                runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run,
-                streamCLI: @escaping @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32 = SettingsMcpServers.stream) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run,
+                streamCLI: @escaping @concurrent @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32 = SettingsMcpServers.stream) {
         self.chief = chief
         self.home = home
         self.openPage = openPage
@@ -119,7 +117,8 @@ public final class SettingsMcpServers: PageProvider {
                 signIns.removeValue(forKey: name)?.cancel()
                 // No answer at all is a refusal with no words of its own.
                 let refusal: String?
-                if let reply = try? await runCLI(chief, ["integrations", "--json", "remove", name], await environment()) {
+                let env = await environment()
+                if let reply = try? await awaitConcurrently({ try await runCLI(chief, ["integrations", "--json", "remove", name], env) }) {
                     refusal = await Self.refusal(reply)
                 } else {
                     refusal = ""
@@ -152,7 +151,7 @@ public final class SettingsMcpServers: PageProvider {
             // A sign-in prints two or three lines; the newest few are all that matter.
             let lines = AsyncStream<JSONValue>(bufferingPolicy: .bufferingNewest(16)) { continuation in
                 Task {
-                    _ = await stream(chief, ["integrations", "--json", "signin", name], environment) { continuation.yield($0) }
+                    _ = await awaitConcurrently({ await stream(chief, ["integrations", "--json", "signin", name], environment) { continuation.yield($0) } })
                     continuation.finish()
                 }
             }
@@ -206,7 +205,8 @@ public final class SettingsMcpServers: PageProvider {
         generation += 1
         let mine = generation
         loading = true
-        let reply = try? await runCLI(chief, ["integrations", "--json", "list"], await environment())
+        let env = await environment()
+        let reply = try? await awaitConcurrently({ try await runCLI(chief, ["integrations", "--json", "list"], env) })
         guard mine == generation else { return }
         loading = false
         guard let reply, reply.0 == 0, var read = await Self.rows(reply.1) else {

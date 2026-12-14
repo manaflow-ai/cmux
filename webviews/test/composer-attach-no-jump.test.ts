@@ -285,7 +285,7 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
     const summary = shown
       .map(
         (frame) =>
-          `${frame.where}@${Math.round(frame.tile!.x)},${Math.round(frame.tile!.y)} ${Math.round(frame.tile!.width)}x${Math.round(frame.tile!.height)} box=${Math.round(frame.box)}`,
+          `${frame.where}@${Math.round(frame.tile!.x)},${Math.round(frame.tile!.y)} ${Math.round(frame.tile!.width)}x${Math.round(frame.tile!.height)} box=${Math.round(frame.box)} bottom=${Math.round(frame.top + frame.box)}`,
       )
       .filter((line, index, all) => index === 0 || line !== all[index - 1]);
     console.log(`composer-attach-no-jump ${label}: ${summary.join(" | ")}`);
@@ -308,19 +308,29 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
     for (const frame of shown) {
       // Never somewhere else in between.
       expect(close(frame.tile!, last.tile!)).toBe(true);
-      // Never above the row the attachments sit in.
-      if (frame.row) expect(frame.tile!.y).toBeGreaterThanOrEqual(frame.row.y - 1);
+      // A shape-aware tile can be taller than the existing tile. When they share a line, the
+      // inline chips are bottom-aligned. A wrapped tile starts below the existing row, never above it.
+      if (frame.row) {
+        const tileBottom = frame.tile!.y + frame.tile!.height;
+        const rowBottom = frame.row.y + frame.row.height;
+        const sharesRow = frame.tile!.y < rowBottom - 1 && frame.row.y < tileBottom - 1;
+        if (sharesRow) expect(Math.abs(tileBottom - rowBottom)).toBeLessThanOrEqual(1);
+        else expect(frame.tile!.y).toBeGreaterThanOrEqual(rowBottom - 1);
+      }
     }
     // Every tile, in every frame, is in the text (the inline view draws no strip), and the one
-    // already there keeps its place in the composer (which grows upward from its bottom edge, so
-    // its place is read from the composer's top) and its size.
+    // already there keeps its place and size: in the composer (which grows upward from its bottom
+    // edge, so that place is read from the composer's top), or, while the card grows on its spring
+    // with its bottom held (fieldGrowth.ts), on the screen where it ends. Either way it moves once,
+    // to the line the paste wraps it to, and never anywhere in between.
     const final = frames.at(-1)!;
     for (const frame of frames) {
       expect(frame.tiles.filter((each) => each.where === "strip")).toEqual([]);
       if (frame.row && final.row)
-        expect(close({ ...frame.row, y: frame.row.y - frame.top }, { ...final.row, y: final.row.y - final.top })).toBe(
-          true,
-        );
+        expect(
+          close({ ...frame.row, y: frame.row.y - frame.top }, { ...final.row, y: final.row.y - final.top }) ||
+            close(frame.row, final.row),
+        ).toBe(true);
     }
     // The composer never grows past where it ends.
     const finalBox = frames.at(-1)!.box;
@@ -352,8 +362,11 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
       const last = frames.at(-1)!.tiles;
       const fresh = last.find((each) => each.fresh)!;
       const old = last.find((each) => !each.fresh)!;
-      // Beside the attachment, on its line: the 48 px tile fit in the 60 px left.
-      expect(Math.abs(fresh.rect.y - old.rect.y)).toBeLessThanOrEqual(1);
+      // Beside the attachment, on its line: the 48 px tile fits in the 60 px left and
+      // bottom-aligns with the shorter rendered tile.
+      const freshBottom = fresh.rect.y + fresh.rect.height;
+      const oldBottom = old.rect.y + old.rect.height;
+      expect(Math.abs(freshBottom - oldBottom)).toBeLessThanOrEqual(1);
     });
 
     test(`${engine}: a tall image pasted beside an attachment takes its final slot from its first frame`, async () => {

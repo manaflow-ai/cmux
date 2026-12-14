@@ -339,10 +339,12 @@ impl Supervisor {
         let value = params.get("value").cloned().unwrap_or(Value::Null);
         let tell = inner.signal_sources.publish(&source, value, Instant::now(), now_ms())?;
         match tell {
-            Tell::Now => Self::publish_stream_locked(&inner, &source.stream(), json!({})),
+            Tell::Now => {
+                Self::publish_stream_locked(&inner, &source.stream(), json!({}));
+            }
             Tell::After(after) => {
                 let me = self.me.clone();
-                let name = source.name.clone();
+                let name = source.name;
                 self.timers.schedule(after, move || {
                     if let Some(me) = me.upgrade() {
                         me.signal_source_due(&name);
