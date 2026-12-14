@@ -1,15 +1,22 @@
 ---
 name: cmux-settings
-description: "View and edit cmux settings in ~/.config/cmux/cmux-next.json, including appearance, terminal, browser, diff, files, sidebar, notifications and Computer Use behavior. Use when the user wants to change cmux preferences, set a value by JSON path, open the settings file in an editor, or look up which keys cmux recognizes. Triggers on '/cmux-settings', 'change cmux setting', 'customize viewer', 'set <something> in cmux', 'cmux config', 'cmux.json', or 'rebind a cmux shortcut'."
+description: "View and edit cmux NEXT settings (cmux-next.json), including appearance, terminal, browser, diff, files, sidebar, notifications and Computer Use behavior. Use when the user wants to change cmux preferences, set a value by JSON path, open the settings file in an editor, or look up which keys cmux recognizes. Triggers on '/cmux-settings', 'change cmux setting', 'customize viewer', 'set <something> in cmux', 'cmux config', 'cmux.json', or 'rebind a cmux shortcut'."
 ---
 
 # cmux-settings
 
-cmux-next reads user settings from `~/.config/cmux/cmux-next.json` (JSONC;
-`CMUX_NEXT_CONFIG_FILE` overrides the path). On first launch the app copies
-classic cmux's `~/.config/cmux/cmux.json` into it once; after that, edits to
-`cmux.json` do not reach cmux-next. The app applies changes on save, with no
-restart.
+cmux-next reads user settings from its own JSONC file:
+
+- macOS: `~/.config/cmux-next/cmux-next.json`.
+- Linux and other platforms: `~/.config/cmux/cmux-next.json`.
+- `CMUX_NEXT_CONFIG_FILE` overrides the path, including for tagged builds.
+
+On macOS, an existing NEXT file at the old path moves to the new directory
+when the default path is first resolved, without overwriting an existing new
+file. Importing Classic's `~/.config/cmux/cmux.json` is a separate, consent-based
+app operation. Classic settings are never a fallback for NEXT. Prefer the
+running build's settings commands over guessing the path. Changes apply on save,
+with no restart.
 
 The schema is `schemas/settings/settings-schema.json`: its `rows` list every
 path, kind, accepted values, default and whether an agent may set it
@@ -17,10 +24,10 @@ path, kind, accepted values, default and whether an agent may set it
 `markdown.*`, `fileEditor.*` and `diffViewer.*` are not cmux-next keys; several
 were renamed (`diffViewer.defaultLayout` is `diff.layout`). `settings set`
 validates values for schema keys and refuses retired keys with `removed`. It
-writes any other path without validation. That raw write is how custom actions
-and `shortcuts.bindings.*` are set; any other unknown path succeeds and changes
-nothing, so look the key up first. Every write prints the `file` it
-wrote.
+writes any other path without schema validation. Custom actions use this raw
+path; a successful unknown-key write does not establish that the app uses it.
+For shortcut edits, use the dedicated binding workflow below. Every write
+prints the `file` it wrote.
 
 ## Read and change a setting
 
@@ -90,7 +97,7 @@ first; do not invent keys the schema does not list.
 - Browser: `browser.defaultEngine`, `browser.hostsToOpenInEmbeddedBrowser` (user-only), `browser.links.*`, `browser.hibernation`.
 - Diff and files: `diff.layout` (`split | unified`), `diff.wordWrap`, `files.textEditor` (user-only).
 - Computer Use: `computerUse.mode` (`fullAccess` by default; `off`, `lookOnly`, `askEveryTime`, `approvedApps`), `computerUse.deniedApps`, `computerUse.allowOwnMachines`, `computerUse.pauseOnTakeover`, `computerUse.showCursor`, `computerUse.allowForeground`, `computerUse.livePreview`, `computerUse.menus` (`open` by default; `refuse`); all user-only. `computerUse.enabled` and `computerUse.driver` are retired.
-- Shortcuts: `shortcuts.bindings.<actionId>` = `"cmd+b"`, `["ctrl+b","c"]`, `{"any": ["ctrl+tab","cmd+]"]}` for several keys on one action, `null`, or `""` to unbind. Action ids in [references/shortcut-actions.md](references/shortcut-actions.md).
+- Shortcuts: prefer Settings > Keyboard Shortcuts or `keybindings.json` beside the settings file. Use [cmux-keyboard-shortcuts](../cmux-keyboard-shortcuts/SKILL.md) for NEXT binding syntax, live resolution and reverts. The Classic action-id reference is for Classic.
 
 ## The bundled helper is classic-only
 
@@ -101,12 +108,12 @@ defaults to `~/.config/cmux/cmux.json`, its key list comes from
 `validate` need a CLI whose `config validate` checks classic `cmux.json`, named
 by `CMUX_CLI_BIN`; the Rust `cmux config validate` checks `cmux-next.json`
 against the cmux-next schema instead. Use it only for classic cmux, and pass
-`--file ~/.config/cmux/cmux-next.json` if you read the cmux-next file with it.
+`--file` with the actual NEXT path above if you read the cmux-next file with it.
 
 ## Rules
 
 - Change settings with `cmux settings set` (it validates the value for the running build) and check with `cmux settings validate` (schema values only). Never write a schema key into cmux-next.json by hand: the app ignores a value it refuses. Hand-edit only what `settings set` cannot (custom `actions`), copy the file to a timestamped `.bak` first, run `cmux settings validate` after, and check that the app shows no "was ignored" toast: `validate` does not check action ids, chords or removed keys.
 - Never tell the user to restart cmux. The app reloads on save.
 - Never pass `--confirm` on your own initiative; it asks the person to approve a user-only change.
-- Shortcut action ids must match the schema enum. Look them up before binding.
+- Look up NEXT shortcut action IDs in the running app's binding table or NEXT action catalog before binding.
 - Colors are `#RRGGBB`; opacities are `0..1`.

@@ -459,8 +459,8 @@ pub(super) fn plain_ignores(top: &Path, dir: &Path) -> Vec<Gitignore> {
     let mut found = Vec::new();
     let mut at = top.to_path_buf();
     let below = dir.strip_prefix(top).unwrap_or(Path::new(""));
-    let mut names = std::iter::once(None).chain(below.iter().map(Some));
-    while let Some(name) = names.next() {
+    let names = std::iter::once(None).chain(below.iter().map(Some));
+    for name in names {
         if let Some(name) = name {
             at.push(name);
         }
