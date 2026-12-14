@@ -965,30 +965,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     onProgrammaticWrite: noteProgrammaticWrite,
   });
 
-  // The Thinking line rides the translate geometry gives it, which a measured size reaches a frame after the
-  // text that grew the row above it: for that frame it sat inside the reply, then jumped. A commit that grew
-  // the row above moves the line under it by the gap it had, read from the row's box as it is now.
-  const liveSeen = useRef<{ edge: number; gap: number } | undefined>(undefined);
+  // The Thinking line rides the translate geometry gives it, and geometry knows a row's size only after a
+  // ResizeObserver pass and a later commit: for a frame it sat inside the reply that had just grown, then
+  // jumped. Each commit places it at the row above's bottom as drawn now, plus the gap geometry gives it.
   useLayoutEffect(() => {
     const root = scroller.current;
-    const live = root?.querySelector<HTMLElement>(`#${CSS.escape(rowDomId(LIVE_THINKING))}`);
-    if (!root || !live) {
-      liveSeen.current = undefined;
-      return;
-    }
-    let above: HTMLElement | undefined;
-    for (const row of root.querySelectorAll<HTMLElement>(".acpmux-row")) {
-      if (row === live) break;
-      if (row.offsetHeight > 0) above = row;
-    }
-    const placed = /translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
-    if (!above || !placed) return;
-    const edge = (parseFloat(above.style.top) || 0) + (parseFloat(above.style.marginTop) || 0) + above.offsetHeight;
-    const seen = liveSeen.current;
-    const at = Number(placed[1]);
-    if (seen && Math.abs(edge - seen.edge) > 0.5) live.style.transform = `translateY(${edge + seen.gap}px)`;
-    else liveSeen.current = { edge, gap: at - edge };
-    if (seen && Math.abs(edge - seen.edge) > 0.5) liveSeen.current = { edge, gap: seen.gap };
+    const at = rows.length - 1;
+    if (!root || at < 1 || rows[at]?.id !== LIVE_THINKING) return;
+    const live = root.querySelector<HTMLElement>(`#${CSS.escape(rowDomId(LIVE_THINKING))}`);
+    const above = root.querySelector<HTMLElement>(`#${CSS.escape(rowDomId(rows[at - 1]!.id))}`);
+    if (!live || !above || above.offsetHeight === 0) return;
+    if (!/^translateY\(/.test(live.style.transform)) return;
+    const bottom =
+      (parseFloat(above.style.top) || 0) +
+      (parseFloat(above.style.marginTop) || 0) +
+      above.getBoundingClientRect().height;
+    const target = bottom + placedLayoutRef.current.geometry.gapAt(at);
+    const now = /^translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
+    if (now && Math.abs(Number(now[1]) - target) > 0.01) live.style.transform = `translateY(${target}px)`;
   });
   const chaseWantedRef = useRef(false);
   chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
