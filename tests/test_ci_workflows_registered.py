@@ -10,11 +10,15 @@ from #58074 (2026-11-26) on, every post-merge tick logged "hourly full tier kick
 Such a workflow gets a push trigger on feat-cmux-next limited to its own path (the push that adds it registers
 it). REGISTERED: dispatch-only workflows GitHub already listed on 2026-11-26 (GET /actions/workflows), frozen.
 UNREGISTERED: dispatch-only workflows it did not list then; each dispatch 404s until it gains that push. Both
-lists only shrink: an entry whose file is gone, or an UNREGISTERED one that gained a push, fails until removed.
+lists only shrink: an UNREGISTERED one that gained a push fails until removed. An entry whose file is gone needs no
+edit (a deleted workflow is never dispatched, so it cannot 404): it is printed so the next edit can drop it. A cmux
+PR that deletes a listed workflow would otherwise need this copy (cmux-infra) edited and synced first, and that
+edit fails cmux's base until the PR merges (cmux#76002 deleting cmux-api-prod-logs.yml, 2026-12-08).
 """
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
@@ -25,11 +29,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
 
 REGISTERED = frozenset({
-    "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
+    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "billing-nightly.yml",
     "build-ghosttykit.yml", "cloud-capture-provision.yml", "cloud-chat-proof.yml",
-    "chat-size-ladder.yml", "cloud-composer-journey.yml", "cloud-rd-link-readback.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
+    "chat-size-ladder.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
     "cloud-vm-image-promote.yml", "cloud-vm-migrate.yml", "cmux-actions.yml",
-    "cmux-api-prod-logs.yml", "cmux-next-agent-conn-chaos.yml", "cmux-next-daemon-macos-shadow.yml", "cmux-next-dev-daily.yml",
+    "cmux-api-prod-logs.yml", "cmux-next-agent-conn-chaos.yml", "cmux-next-dev-daily.yml",
     "cmux-next-fast-gates.yml", "cmux-next-frame-pacing.yml", "cmux-next-notices.yml", "cmux-next-perf-bench.yml",
     "cmux-next-perf-budgets.yml", "cmux-next-tip-test-compile.yml", "cmux-next-web-bundles.yml",
     "cmux-next-web-pieces.yml", "cmux-next-web.yml", "cmux-platform-prod-logs.yml", "cmux-tui-release-cut.yml",
@@ -42,15 +46,17 @@ REGISTERED = frozenset({
     "presence.yml", "reload-build.yml", "repair-nightly-appcast-content-types.yml",
     "resume-nightly-notarization.yml", "screen-stream-eval.yml", "sdk-publish-crates.yml", "sdk-publish-go.yml",
     "sdk-publish-java.yml", "sdk-publish-npm.yml", "sdk-publish-python.yml", "stable-next-rollback.yml",
-    "swift-acpmux-protocol.yml", "test-feed-reply-providers.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
+    "swift-acpmux-protocol.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
 })
 
 UNREGISTERED = frozenset({
-    "classic-migration-staging.yml", "cmux-mobile-link-stats.yml", "cmux-next-fast-tier-batch.yml",
+    "cmux-next-fast-tier-batch.yml",
     "cmux-next-pr-pipeline-ios-batch.yml", "cmux-next-pr-pipeline-linux-batch.yml",
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
-    "cmux-web-layer-fork.yml", "internal-token-staging.yml",
+    "cmux-web-layer-fork.yml", 
     "ios-asc-subscription-records.yml", "ios-testflight.yml",
+    # #74735 one-shot key handoff; test_ci_signing_owned_mac.py requires workflow_dispatch only.
+    "signer-key-handoff.yml",
 })
 
 
@@ -82,11 +88,12 @@ class WorkflowsRegisteredTests(unittest.TestCase):
 
     def test_the_lists_only_shrink(self) -> None:
         self.assertFalse(REGISTERED & UNREGISTERED)
-        for name in sorted(REGISTERED | UNREGISTERED):
-            with self.subTest(workflow=name):
-                path = WORKFLOWS / name
-                self.assertTrue(path.exists(), f"{name} is gone: drop it from the list")
+        gone = sorted(name for name in REGISTERED | UNREGISTERED if not (WORKFLOWS / name).exists())
+        if gone:
+            print(f"listed workflows that are gone (drop them at the next edit): {gone}", file=sys.stderr)
         for name in sorted(UNREGISTERED):
+            if not (WORKFLOWS / name).exists():
+                continue
             with self.subTest(workflow=name):
                 on = triggers(WORKFLOWS / name)
                 self.assertFalse(registers_itself(WORKFLOWS / name, on),

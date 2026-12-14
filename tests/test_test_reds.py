@@ -2800,6 +2800,29 @@ class CutShortWordsAreWords(unittest.TestCase):
                 self.assertEqual(reds.read(log(line, *self.GO)).truncated, [line.removeprefix("##[error]")])
 
 
+class AnAssertionMessageQuotingCrashWordsIsNotACrash(unittest.TestCase):
+    """cmux#76419, run 47811592468: test_ci_pr_runner_pool's assertNotIn printed a whole workflow file whose comment
+    quotes SwiftPM's "Exited with unexpected signal code N"; the log read as "the test process crashed (no signal
+    named)" and land-judge refused a normal exit 1 with named failures."""
+
+    FAILS = ("FAIL: test_b (m.T.test_b)\nTraceback (most recent call last):\n"
+             "AssertionError: 'x' unexpectedly found in 'name: CI\\n# SwiftPM (\"Exited with unexpected signal code N\")'\n"
+             "FAILED (failures=1)\n##[error]Process completed with exit code 1.\n")
+
+    def test_crash_words_inside_an_assertion_message_are_no_crash(self):
+        found = reds.read(self.FAILS)
+        self.assertEqual(found.crashes, [])
+        self.assertIn("test_b (m.T.test_b)", " ".join(found.failed))
+
+    def test_the_same_words_on_their_own_line_still_crash(self):
+        found = reds.read("error: Exited with unexpected signal code 11\n" + self.FAILS)
+        self.assertTrue(found.crashes)
+
+    def test_a_signal_exit_after_an_assertion_still_crashes(self):
+        found = reds.read(self.FAILS.replace("exit code 1", "exit code 139"))
+        self.assertTrue(found.crashes)
+
+
 class UnittestOutputQuotingADiagnosticIsNotACrash(unittest.TestCase):
     """hq#26226, run 45717138906 job 139565977393: parallel_suite printed 4 FAILED modules, but a test's own output
     on its `name (mod.Cls.name) ... ` line quoted `crash report cmux-1.ips: EXC_BAD_ACCESS`, and the log read as

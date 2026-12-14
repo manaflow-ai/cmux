@@ -1,0 +1,195 @@
+name: Changed test files
+
+# Every test file a pull request changes runs on that pull request, or this check fails naming it. A suite that runs
+# only the test files its steps name, or a tier that runs no suite until the land ask, lets a pull request's own
+# changed tests go unrun while its checks are green. scripts/ci/changed_test_files.py routes each changed test file
+# from the diff alone: a Python or shell test file runs here (a tests/ file through its registry lane,
+# tests/test-execution.d; a manual or macOS lane is reported with its reason); a webviews test runs in ci-web.yml
+# (webviews_affected.py runs a changed test file itself); any other kind routes to a pull-request workflow that starts
+# for it and runs its runner; a file nothing runs fails the route step by name.
+# Leo: "Explicitly test cases where a small input change must invalidate downstream results."
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # docs-only paths: BEGIN (scripts/ci/docs_only_paths.py --sync writes this block; edit DOCS_ONLY_PATHS there)
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**/*.png"
+      - "!docs/**/*.jpg"
+      - "!docs/**/*.gif"
+      - "!docs/**/*.webp"
+      - "!plans/**/*.png"
+      - "!plans/**/*.jpg"
+      - "!plans/**/*.gif"
+      - "!plans/**/*.webp"
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - "**/SKILL.md"
+      - ".github/**"
+      - "**/skills/**"
+      - "**/references/**"
+      - "**/templates/**"
+      - "**/Resources/**"
+      - "**/fixtures/**"
+      - "**/testdata/**"
+      - "**/test/**"
+      - "**/tests/**"
+      - "CHANGELOG.md"
+      - "THIRD_PARTY_LICENSES.md"
+      - "release-notes/**"
+      - "docs/agent-hooks.md"
+      - "docs/chief-setup-prompts.md"
+      - "docs/configuration.md"
+      - "docs/ci/node-product-cache-maintenance.md"
+      - "plans/cmux-next/actions.md"
+      - "docs/mdm/managed-preferences.md"
+      - "cmux-tui/crates/cmux-app-host/generated/REFERENCE.md"
+      - "docs/ci/health-report.md"
+      - "docs/privacy.md"
+      - "docs/network-requirements.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+      - "docs/benches/coverage-map.md"
+      - "README.md"
+      - "README.ja.md"
+      - "**/notices/**"
+      - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
+      - "cmux-tui/README.md"
+      - "cmux-next-ios/FlowSuite/README.md"
+      - "cmux-next-ios/verify/public-beta.md"
+      - "cmux-tui/spec/**"
+      - "cmux-tui/docs/**"
+      - "cmux-tui/bindings/**"
+      - "cmux-tui/frontends/README*.md"
+      - "cmux-tui/frontends/web/README*.md"
+      - "docs/remote-agents-and-cloud.md"
+      - "docs/cmux-next/customize-recipes.md"
+      - "cmux-tui/crates/acpmux/README.md"
+      - "cmux-tui/crates/acpmux/docs/**"
+      - "cmux-tui/crates/cmux-browser-host/js/guide.md"
+      - "cmux-tui/crates/cmux-extension-sdk/README.md"
+      - "cmux-tui/vendor/terminput-crossterm/README.md"
+      - "mux/packages/brain/conformance/README.md"
+      - "Native/OptChat/chief-kernel/src/turn_checks.md"
+    # docs-only paths: END
+  # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
+  # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+# A newer push cancels the older head's run. ready_for_review gets a group of its own: in the shared group the run it
+# starts cancelled the draft's run at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
+concurrency:
+  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  changed-tests:
+    name: Changed test files run
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout routing inputs
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/
+            /ci/
+            /scripts/ci/
+            /scripts/cmux-next/**/*.py
+            /tests/test-execution.d/
+            /tests/**/*.py
+
+      - name: Look for test paths in the complete diff
+        id: candidates
+        run: |
+          set -euo pipefail
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
+          python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts/ci")
+          from changed_test_files import kind_of
+
+          paths = Path(sys.argv[1]).read_text().splitlines()
+          print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
+          PY
+
+      # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
+      - name: Checkout the full tree for changed tests
+        if: steps.candidates.outputs.full == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          # The first checkout left a sparse-checkout config in the workspace; without this input the second checkout
+          # keeps it and materializes only the routing paths (FileNotFoundError across changed tests). "/*" widens
+          # the same config to every path, fetching the blobs with the checkout's credentials.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+
+      - name: Verify the full checkout for changed tests
+        if: steps.candidates.outputs.full == 'true'
+        run: python3 tests/test_ci_changed_tests_full_tree.py
+
+      # `gh run rerun --failed` reruns this job alone and reuses attempt 1's overlay artifacts, so a ci-stable advance
+      # or a newly staged test copy never reached the rerun (2026-12-10, cmux#79289). A rerun re-resolves
+      # ci-infra/stable here: the checkout's tests come back to the commit's bytes, then the current copies are laid,
+      # less any the commit holds staged bytes of. A failed fetch fails the step naming the full rerun.
+      - name: A rerun lays ci-infra/stable as it is now (RFD 0284)
+        if: ${{ github.run_attempt != '1' }}
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          set -euo pipefail
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra-rerun"; rm -rf "$d"; mkdir -p "$d"
+          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not re-resolve $ref ($1); attempt 1's overlay may be stale: rerun every job (gh run rerun $GITHUB_RUN_ID, without --failed)"; exit 1; }
+          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
+          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
+          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
+            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+          fi
+          git checkout -q HEAD -- tests
+          cp -a "$d/scripts/ci/." scripts/ci/
+          cp -a "$d/tests/." tests/
+          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over attempt 1's overlay"
+
+      - name: Route every changed test file (scripts/ci/changed_test_files.py)
+        id: route
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/changed_test_files.py < "$RUNNER_TEMP/changed-tests-paths" | tee -a "$GITHUB_OUTPUT"
+
+      - name: The routing's own tests
+        run: python3 tests/test_ci_changed_test_files.py
+
+      - name: Run each changed Python and shell test file
+        if: ${{ !cancelled() && steps.route.outputs.changed_tests != '' }}
+        env:
+          CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+        run: |
+          set -euo pipefail
+          read -ra files <<< "$CHANGED_TESTS"
+          # A changed shell test that calls a workflow-guard module (yaml, bashlex) gets CI's pinned python3 first
+          # on PATH, as the car guards do: scripts/ci/car-guard-python.sh.
+          pinned="$(bash scripts/ci/car-guard-python.sh)"
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"

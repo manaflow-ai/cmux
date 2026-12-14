@@ -35,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 # The path rules live in docs/benches/relevance-map.toml's [[live_rule]] table, the same map `cmux-bench for-paths`
 # reads (one table, two consumers); the block below is generated from it and a test fails when they differ.
@@ -51,7 +52,8 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # scenario files whose runner is gone. design/ holds the sources generators read (design/icons, design/agent-icons:
 # their outputs are committed where the app reads them, cmux-icons.json, AgentBrandCatalog+Generated.swift, brand.rs)
 # and design pages. vault/ is the cmux-vault Go service (its own go.mod; the app's Rust uses cmux-vault-egress);
-# capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift resource or build script copies any of them.
+# capture-scratch/ holds screenshot replay output. cloud-ts/ is Cloud v2 (a Bun workspace: control plane, machine agent, clients and the
+# cmux bridge a harness profile runs from the checkout). No Xcode phase, Package.swift resource or build script copies any of them.
 # Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
 # nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
 # the Node pin setup-node and scripts/ci read; no app target reads them.
@@ -62,7 +64,7 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
 # The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
 # it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
-NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
+NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
 WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")
@@ -419,11 +421,21 @@ def classify_paths(files):
     return result
 
 
+def _file_input(text):
+    """`text` as a child's stdin from an unlinked temp file, not a pipe. With `input=`, Python feeds a pipe while it
+    drains the child's stdout; under load on macOS (2026-12-08: load 35, review.sh's build_select.py) its stdin write
+    blocked while `git cat-file --batch` blocked writing a blob it was not reading yet, and both waited 70 min."""
+    f = tempfile.TemporaryFile()
+    f.write(text.encode())
+    f.seek(0)
+    return f
+
+
 def blobs(repo, specs):
     """`REV:PATH` -> its text (None when missing), read with one `git cat-file --batch`."""
     if not specs:
         return {}
-    out = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="\n".join(specs).encode() + b"\n",
+    out = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], stdin=_file_input("\n".join(specs) + "\n"),
                          check=True, capture_output=True).stdout
     texts, at = {}, 0
     for spec in specs:
@@ -444,6 +456,13 @@ def classify_range(repo, base, head):
         return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
                               errors="replace").stdout
     files = parse_name_status(git("diff", "--name-status", "--no-renames", base, head))
+    # Path rules already decide iOS, test and resource Swift files; a deletion alone
+    # needs no diff either. Avoid hydrating their blobs in partial clones unless a
+    # Swift body or the FFI manifest checksum line actually needs inspection.
+    if not any(path.endswith(".swift") and status != "D" and (
+        (status == "M" and path == FFI_MANIFEST) or not any(rule[0].search(path) for rule in PATH_RULES)
+    ) for status, path in files):
+        return classify(files, {})
     swift = [p for s, p in files if p.endswith(".swift") and s != "D"]
     diffs = parse_diff(git("diff", "-U0", "--no-renames", base, head, "--", *swift), numbered=True) if swift else {}
     changed = {p for s, p in files if s == "M" and p in diffs}
@@ -470,19 +489,25 @@ def classify_range(repo, base, head):
     names = []
     classify(files, diffs, lambda name: names.append(name) and False)
     users = {name: set() for name in names}
+    grep_complete = True
     if users:
-        out = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
-                             input="\n".join(users), capture_output=True, text=True, errors="replace").stdout
-        for hit in out.splitlines():
-            where, _, word = hit.partition("\0")
-            if word in users:
-                users[word].add(where.split(":", 1)[1])
+        with _file_input("\n".join(users)) as patterns:
+            result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
+                                    stdin=patterns, capture_output=True, text=True, errors="replace")
+        # Git exits 1 for a complete search with no matches. A failed search
+        # (e.g. an unavailable blob in a partial clone) proves no confinement.
+        grep_complete = result.returncode in (0, 1)
+        if grep_complete:
+            for hit in result.stdout.splitlines():
+                where, _, word = hit.partition("\0")
+                if word in users:
+                    users[word].add(where.split(":", 1)[1])
 
     def confined(name):
         """Whether every Swift file that names `name` at `head` (a word match, app code and packages, tests aside)
         is one this change patches (modified): then every caller of its old signature is replaced too."""
         paths = users.get(name, set())
-        return all(p in changed or "/Tests/" in p or p.startswith("Tests/") for p in paths)
+        return grep_complete and all(p in changed or "/Tests/" in p or p.startswith("Tests/") for p in paths)
     return classify(files, diffs, confined)
 
 

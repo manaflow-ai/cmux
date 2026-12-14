@@ -23,6 +23,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402
 import seed_derived_data as seed  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
@@ -739,7 +740,9 @@ def late_attempt_failure(workflow, name, job, runs_on, labels, side):
         # workflow_dispatch only (setup=kernel-free): no bot re-run ladder, the owned light label is its one route
         # (tests/test_ci_fast_checks_kernel_free.py pins it), and the cmux-ci client's fallback leaves the minis.
         return None
-    if any(str(item).startswith("glaeda-") for item in labels):
+    # The side lane is the owned pool's own late route (CI v2 R5, #75070 folded CI_SIDE_LANE_RUNNER into the
+    # expressions): a late attempt on it is the owned pool route the nightly jobs above already pin, not a picked mini.
+    if any(str(item).startswith("glaeda-") and item != side for item in labels):
         return f"{name}'s last attempt still takes a mini: {labels}"
     return None
 
@@ -764,7 +767,7 @@ def evaluate(expression, context):
     text = expression.strip()
     # A template (`a-${{ x }}${{ y }}`, #62221's ready_for_review group) is its literal text with each
     # expression's value in place, the way Actions renders one.
-    parts = re.split(r"\$\{\{(.*?)\}\}", text, flags=re.S)
+    parts = gh_expressions.EXPRESSION.split(text)
     if len(parts) > 3 or (len(parts) == 3 and (parts[0] or parts[2])):
         out = []
         for i, part in enumerate(parts):
@@ -998,7 +1001,9 @@ class Wiring(unittest.TestCase):
         probe = (ROOT / ".github/workflows/main-compile-probe.yml").read_text()
         self.assertEqual(set(re.findall(r"seed_derived_data\.py (\w+)", probe)), {"adopt"})
         self.assertNotIn("cache-save", probe)
-        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)), set())
+        # Its only secret is the read-only CI_INFRA_READ_TOKEN that the ci-infra-overlay job passes on (RFD 0284,
+        # #78543; tests/test_ci_infra_overlay_steps.py keeps it in that job alone); no seed-writing secret.
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)) - {"CI_INFRA_READ_TOKEN"}, set())
         self.assertEqual(workflow_jobs.secret_names(adopt), set())
 
     def test_the_seed_downloads_while_packages_resolve(self):
@@ -1069,17 +1074,18 @@ class Wiring(unittest.TestCase):
         pull["inputs"]["source_parent1"] = "parent"
         self.assertEqual(evaluate(onto, pull), "parent")
 
-    def test_fork_pull_request_admission_stays_on_blacksmith(self):
+    def test_fork_pull_request_admission_takes_hosted_macos(self):
         # MACOS_RUNNER_PR (pool-pr here) may name an owned Mac. A fork pull
-        # request keeps the pool picker's choice only when it is Blacksmith,
-        # and never reads the pull-request lane's Xcode pin.
+        # request takes GitHub-hosted macos-26 whatever the pool picker named
+        # (#68244 retired the Blacksmith labels it used to keep), and never
+        # reads the pull-request lane's Xcode pin.
         admission = load("ci-macos.yml")["jobs"]["macos-compile-admission"]
         for head, picked, runner in (
-            ("someone/cmux", "", "blacksmith-6vcpu-macos-15"),
-            ("someone/cmux", "blacksmith-12vcpu-macos-26", "blacksmith-12vcpu-macos-26"),
-            ("someone/cmux", "owned-mac", "blacksmith-6vcpu-macos-15"),
+            ("someone/cmux", "", "macos-26"),
+            ("someone/cmux", "blacksmith-12vcpu-macos-26", "macos-26"),
+            ("someone/cmux", "owned-mac", "macos-26"),
             # A deleted head repository reads as null and counts as a fork.
-            (None, "", "blacksmith-6vcpu-macos-15"),
+            (None, "", "macos-26"),
             ("manaflow-ai/cmux", "", "pool-pr"),
         ):
             context = github_context("pull_request", ref="refs/pull/1/merge")
@@ -1247,8 +1253,9 @@ class Wiring(unittest.TestCase):
                 pattern = (r"run_attempt <= ?[4-9]" if path.name in MINIS_FIRST_THROUGH_ATTEMPT_3
                            else r"run_attempt (?:<= ?[3-9]|== ?[3-9])")
                 self.assertIsNone(re.search(pattern, text))
-        self.assertIn("(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor))",
-                      load("ci-macos.yml")["jobs"]["late-placement"]["if"])
+        # ci-macos.yml's late-placement job, whose `if` this once pinned, went with the placement pickers
+        # (ci-v2 R2, #75170).
+        self.assertNotIn("late-placement", load("ci-macos.yml")["jobs"])
         # The guard reaches owned jobs at all: attempts 1 and 2 of the main lanes take the fleet.
         owned = {(workflow, job) for workflow, job, on_fleet in checked if on_fleet}
         self.assertTrue({("ci-macos.yml", "macos-compile-admission"), ("ci-macos.yml", "cli-product-tests"),

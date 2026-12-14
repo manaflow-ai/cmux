@@ -222,6 +222,12 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
   # first use. It is architecture- and driver-specific, so shipping it costs
   # 0.9 MiB without removing any runtime capability.
   rm -f "$fw/Versions/A/Resources/gpu_shader_cache.bin"
+  # The V8 code cache of Chromium's own chrome:// WebUI pages (webui_code_cache.<arch>.pak,
+  # 3.7 MB since CEF 159). Only renderers read it, through AddOptionalDataPackFromPath
+  # (chrome/app/chrome_main_delegate.cc), and only for chrome:// WebUI scripts, which
+  # cmux never shows (cef-pak-drop.py above drops most of their pages). Without it such a
+  # script compiles on first use, as it did before CEF 159; cmux's own pages never used it.
+  rm -f "$fw/Versions/A/Resources"/webui_code_cache.*.pak
   # SwiftShader, Chromium's CPU Vulkan driver (libvk_swiftshader.dylib, its ICD
   # manifest and the Vulkan loader libvulkan.dylib: 16.0 MB). Chromium 157 on
   # macOS loads it only when a switch asks for it (--enable-unsafe-swiftshader,
