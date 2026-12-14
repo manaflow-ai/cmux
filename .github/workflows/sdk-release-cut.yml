@@ -21,6 +21,7 @@ concurrency:
 jobs:
   validate-release:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
@@ -161,6 +162,7 @@ jobs:
       - typescript-preflight
       - python-preflight
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
@@ -364,6 +366,7 @@ jobs:
       - registry-preflight
     # This job enters the release environment and uses the same runner pool as cut-tags.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
@@ -1442,6 +1445,7 @@ jobs:
       - publish-python-wheel
       - publish-python-sdist
     runs-on: ubuntu-latest # github-hosted-required: npm provenance verification
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -1555,6 +1559,7 @@ jobs:
       - publish-python-sdist
       - verify-stable-provenance
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     permissions: {}
     steps:
       - name: Summarize release

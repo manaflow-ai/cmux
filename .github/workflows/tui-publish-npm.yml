@@ -146,6 +146,7 @@ jobs:
   publish:
     needs: validate-version
     runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
