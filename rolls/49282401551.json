@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49282401551",
+  "recorded_at": "2026-12-14T12:22:24Z",
+  "reason": "cmux-tui cbccdace3d65 changes the image's cmux-tui (pinned 3e41bef2c9e6)",
+  "dry_run": false,
+  "cmux_tui": "cbccdace3d656e00a8adfb046196043b989322b8",
+  "fixes": [
+    {
+      "sha": "f0cfa6f35204702f3705f312fea09be62dcec520",
+      "mergedAt": "2026-12-14T11:11:16+00:00",
+      "subject": "perf(palette): limit filter-only ranking work to visible sections (#83159)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T12:22:24Z",
+    "snapshot_id": "sh-d0450c6e0f7b4bf698da1332b21aa0de",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49282401551): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "63bcbfaf5064821f289d51734dbc11a9a5019798",
+    "image": "cloud-native-auto-cbccdace-49282401551-1",
+    "revision": "ci-49282401551-1",
+    "at": "2026-12-14T12:22:24Z"
+  },
+  "rolled_back": false
+}
