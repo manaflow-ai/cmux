@@ -6,6 +6,7 @@ import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import CmuxNextHostedChief
 import CmuxNextFeedClient
+import CmuxNextSettings
 
 /// Every Chief in the Home list on every host, one tagged Main (Lawrence
 /// 2026-10-19: "idk which is main one"; 2026-10-20: "local chiefs and cloud
@@ -100,9 +101,7 @@ extension HomeService {
 
     /// Keeps the default Chief's transcript showing the Feed's open notices (``HomeFeedRow``: lines for
     /// the person only, never sent to the Chief), following the Feed, which Chief is the default and
-    /// Settings > Chief > Show the Feed in Chief (`home.feedInChief`, on by default). Leo 2026-10-20:
-    /// "we don't necessarily want to bother the chief with lots of TMI type information, but we want
-    /// to make it like easily accessible ... you can opt out if you want".
+    /// Settings > Chief > Show the Feed in Chief (`home.feedInChief`, off by default).
     func observeFeedRows() {
         // task-owner: lives as long as the service; event-driven (Observation, then the daemon's feed changes)
         feedRowsObservation = Task { [weak self] in
@@ -110,7 +109,7 @@ extension HomeService {
             defer { reading?.cancel() }
             for await (enabled, conversation) in ObservationStream({ [weak self] () -> (Bool, String?) in
                 guard let self else { return (false, nil) }
-                return (services.settings?.snapshot.homeFeedInChief ?? true, defaultChiefConversation)
+                return (services.settings?.snapshot.homeFeedInChief ?? HomeFeedRowsSetting.fallback, defaultChiefConversation)
             }) {
                 reading?.cancel()
                 reading = nil

@@ -6,13 +6,13 @@ import CmuxNextIcons
 /// (theme grays, no accent color): a title, one short line, an editable
 /// message that carries the plain public download link, a Copy Link button
 /// that copies the message as shown and turns into "Copied", and an x.
-/// Escape closes it too. No referral or gift tracking: the link is the
-/// public download page. The App presents it (`app.shareCmux`).
+/// Escape closes it too. No referral or gift tracking: the link is
+/// cmux.com. The App presents it (`app.shareCmux`).
 @MainActor
 public final class ShareCmuxView: NSView {
-    /// The public download page (the same link the team invite email uses).
-    /// A constant URL (a test parses it); /dev/null stands in rather than a trap.
-    public static let downloadURL = URL(string: "https://cmux.com/download") ?? URL(fileURLWithPath: "/dev/null")
+    /// cmux's home page, which leads with the Download button (cmux.com/download serves the
+    /// classic cmux build). A constant URL (a test parses it); /dev/null stands in rather than a trap.
+    public static let downloadURL = URL(string: "https://cmux.com") ?? URL(fileURLWithPath: "/dev/null")
 
     /// The prefilled message: one localized sentence, a blank line, the link.
     public static var defaultMessage: String { "\(ShareCmuxStrings.message)\n\n\(downloadURL.absoluteString)" }

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-release-notes",
+  "step": "Checkout the build's CI scripts (host git mirror)",
+  "plumbing": true
+}

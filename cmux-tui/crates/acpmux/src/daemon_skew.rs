@@ -121,8 +121,12 @@ impl RestartLock {
     /// The lock at `path`, waiting up to [`LOCK_WITHIN`]. None when the file cannot be opened or
     /// the wait ran out: the caller then restarts as it did before, never stuck on the lock.
     fn take(path: &Path) -> Option<Self> {
-        let file =
-            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+        let file = crate::home_fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .ok()?;
         let start = std::time::Instant::now();
         loop {
             if file.try_lock().is_ok() {

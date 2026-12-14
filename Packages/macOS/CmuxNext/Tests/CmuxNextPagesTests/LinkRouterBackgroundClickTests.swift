@@ -18,6 +18,19 @@ import Testing
         #expect(background == [false, true, true], "a plain click opened in the background or a Cmd-click in front")
     }
 
+    @Test func aShiftMiddleClickDoesNotSelectTheOtherBrowser() {
+        let flags = LinkRouter.clickFlags(.shift, button: 2)
+        #expect(flags == [.shift], "Shift-middle must not synthesize Command")
+        #expect(!LinkRouter.isOtherTarget(flags), "Shift-middle must stay in the selected browser")
+        #expect(!LinkRouter.opensInBackground(flags), "Shift-middle must not inherit the background-tab Command behavior")
+    }
+
+    @Test func anExplicitCommandShiftMiddleClickStillSelectsTheOtherBrowser() {
+        let flags = LinkRouter.clickFlags([.command, .shift], button: 2)
+        #expect(flags == [.command, .shift])
+        #expect(LinkRouter.isOtherTarget(flags))
+    }
+
     /// An app link (a cmux.com agent link) that falls back to its web page keeps the click: a
     /// Cmd-click still opens that page in the background, beside the tab it was clicked in.
     @Test func anAppLinkFallbackKeepsTheClick() throws {

@@ -542,14 +542,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-api-compat"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-braid-class"
 version = "0.1.0"
 
@@ -637,11 +629,9 @@ dependencies = [
  "anyhow",
  "base64",
  "bytes",
- "cmux-api-compat",
  "cmux-build-space",
  "cmux-egress",
  "cmux-message-preview",
- "cmux-mobile-api",
  "cmux-mobile-link",
  "cmux-rd-core",
  "cmux-rd-engine",
@@ -681,6 +671,7 @@ dependencies = [
  "cmux-wg",
  "core-foundation",
  "core-foundation-sys",
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
  "rcgen 0.13.2",

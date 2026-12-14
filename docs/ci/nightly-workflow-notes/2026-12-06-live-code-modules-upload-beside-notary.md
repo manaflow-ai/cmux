@@ -26,3 +26,7 @@ If notarization fails, the module outputs may already be on R2 with no record na
 the record. A later run of the same commit that rebuilt the overlay has other tarball bytes, and the write-once key
 refuses them; that was already so for any second run of a commit whose variant published, and now also covers a
 commit whose first variant failed notarization.
+
+Superseded 2026-12-13: the module outputs upload moved to its own Linux job, upload-live-code-modules, which runs
+beside the signer from the overlay artifact; `upload-start` is gone. See
+`2026-12-13-live-code-variant-signer-split.md`.

@@ -11,7 +11,9 @@ import {
   detailFromLegacy,
   detailParts,
   detailRows,
+  isGeminiThoughtSession,
   presentationOfDetail,
+  showsThoughts,
   transcriptViewOfDetail,
 } from "./chatDetail";
 
@@ -92,6 +94,33 @@ describe("the ladder", () => {
     expect(presentationOfDetail("verbose")).toBe("transcript");
     expect(transcriptViewOfDetail("thinking")).toBe("thinking");
     expect(transcriptViewOfDetail("messages")).toBe("normal");
+  });
+
+  test("Normal keeps thoughts for Gemini and Antigravity sessions, not other models", () => {
+    expect(showsThoughts("normal")).toBe(false);
+    expect(showsThoughts("normal", { family: "claude", model: "claude-opus-5-5" })).toBe(false);
+    expect(showsThoughts("normal", { family: "codex", model: "gpt-6.2-sol" })).toBe(false);
+    // Antigravity can also serve non-Gemini models; an explicit non-Gemini model stays hidden in Normal.
+    expect(showsThoughts("normal", { family: "antigravity", model: "claude-opus-5-5" })).toBe(false);
+
+    for (const session of [
+      { family: "gemini" },
+      { harness: "gemini-cli" },
+      { family: "antigravity" },
+      { harness: "antigravity-acp" },
+      { harness: "agy" },
+      { family: "antigravity", model: "MODEL_PLACEHOLDER_M26" },
+      { family: "antigravity", model: "gemini-4-neon" },
+      { family: "opencode", model: "openrouter/google/gemini-3.1-pro-preview" },
+      { family: "claude", model: "google/gemini-3-pro" },
+    ]) {
+      expect(isGeminiThoughtSession(session)).toBe(true);
+      expect(showsThoughts("normal", session)).toBe(true);
+      // Messages still hides tools and thoughts for every model.
+      expect(showsThoughts("messages", session)).toBe(false);
+    }
+    expect(showsThoughts("thinking", { family: "claude", model: "claude-opus-5-5" })).toBe(true);
+    expect(showsThoughts("verbose", { family: "codex", model: "gpt-6.2-sol" })).toBe(true);
   });
 });
 

@@ -255,8 +255,9 @@ class WorkflowShapeTests(unittest.TestCase):
         for cell in resolved.runs_on_cells:
             self.assertNotIn("macos", cell.lower())
             self.assertNotIn("self-hosted", cell.lower())
-        self.assertEqual(workflow_jobs.secret_names(self.text), set())
-        for name, each in workflow_jobs.jobs(self.workflow).items():
+        own = workflow_jobs.document(self.text)
+        self.assertEqual(workflow_jobs.secret_names(own), set())
+        for name, each in workflow_jobs.jobs(own).items():
             self.assertEqual(workflow_jobs.secret_names(each), set(), name)
 
     def test_not_ruleset_required_gated_and_draft_skipping(self) -> None:

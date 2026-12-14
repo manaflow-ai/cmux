@@ -145,13 +145,14 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(!snapshot.isCurrent(stage: .permissions, screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982)))
     }
 
-    /// Onboarding opens where the person is: the pointer's display, never the primary one by default.
-    @Test func onboardingOpensOnThePointersDisplay() {
+    /// Onboarding always opens on the user's main (primary) display regardless of pointer location.
+    @Test func onboardingOpensOnThePrimaryDisplay() {
         let builtIn = NSRect(x: 0, y: 0, width: 1512, height: 982)
         let studio = NSRect(x: 1512, y: -200, width: 3008, height: 1692)
-        #expect(OnboardingScreen.index(of: NSPoint(x: 2400, y: 600), in: [builtIn, studio]) == 1)
-        #expect(OnboardingScreen.index(of: NSPoint(x: 300, y: 300), in: [builtIn, studio]) == 0)
-        #expect(OnboardingScreen.index(of: NSPoint(x: -900, y: 300), in: [builtIn, studio]) == nil)
+        #expect(OnboardingScreen.primaryIndex(in: [builtIn, studio]) == 0)
+        #expect(OnboardingScreen.primaryIndex(in: [studio, builtIn]) == 1)
+        #expect(OnboardingScreen.primaryIndex(in: [studio]) == 0)
+        #expect(OnboardingScreen.primaryIndex(in: []) == nil)
     }
 
     // MARK: Every hand-off takes the route
@@ -219,6 +220,58 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(presenter.events == ["begin cmuxSignIn", "begin checkout", "begin checkout"])
         #expect(tripsAtBegin == [[], ["signIn"], ["signIn", "checkout:next_pro"]], "the stack steps aside before the browser opens")
         #expect(services.accountTrips == ["signIn", "checkout:next_pro", "billing"])
+    }
+
+    @Test func immersivePricingYieldsForTheLiveAccountFlows() async throws {
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .agents)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        let provider = ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+        let op = "cmux.onboarding.immersive"
+        let scripted = PageCallContext(page: op)
+        let click = PageCallContext(page: op, userGesture: true, gestureEvent: 1)
+        var requestedPlan: String?
+        var browserURLs: [URL] = []
+        let (checkouts, checkoutReady) = AsyncStream<@MainActor (URL) -> Void>.makeStream()
+        let (signIns, signInStarted) = AsyncStream<[OnboardingHandoffReason]>.makeStream()
+        let stop = state.bindRuntimeFeatureFlags(
+            read: { OnboardingFeatureFlags(pricingWall: true) }, isSignedIn: { false },
+            refresh: {}, observe: { _ in {} }, recordExposure: { _ in },
+            openBilling: { plan, open in
+                requestedPlan = plan
+                checkoutReady.yield(open)
+                checkoutReady.finish()
+            },
+            signIn: {
+                signInStarted.yield(model.handoff.log)
+                signInStarted.finish()
+            },
+            openCheckoutURL: { url in
+                #expect(model.handoff.log == [.checkout])
+                browserURLs.append(url)
+            }
+        )
+        defer { stop() }
+        state.stage = .pricingWall
+
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: scripted)
+        }
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: scripted)
+        }
+        #expect(requestedPlan == nil)
+        _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: click)
+        var checkoutAttempts = checkouts.makeAsyncIterator()
+        let openCheckout = try #require(await checkoutAttempts.next())
+        #expect(requestedPlan == "next_pro")
+        #expect(model.handoff.log.isEmpty)
+        let url = try #require(URL(string: "https://cmux.com/pricing"))
+        openCheckout(url)
+        #expect(browserURLs == [url])
+
+        _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: click)
+        var attempts = signIns.makeAsyncIterator()
+        #expect(await attempts.next() == [.checkout, .cmuxSignIn])
     }
 
     /// The onboarding page runs no app action itself (no `cmux.app.action.run`): a screen reaches cmux.com, System

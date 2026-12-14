@@ -51,6 +51,9 @@ pub struct SessionSpec {
 /// compactor nodes), valued with its home id; its children never carry it
 /// (they keep `mux.parent`). Quit counts and endAgents exclude these.
 pub const CHIEF_TAG: &str = "cmux.chief";
+/// acpmux's tag naming the session that answers for a short-lived one (acpmux `reply_to.rs`):
+/// on each turn, this Chief's stable session (`brain/chief_inbox.rs`).
+pub const REPLY_TO_TAG: &str = "session.reply_to";
 /// `turn` or `compactor`, next to `cmux.chief`.
 pub const CHIEF_ROLE_TAG: &str = "cmux.chief.role";
 /// The compactor's `cmux.chief.role`.
@@ -370,6 +373,13 @@ pub trait AgentPort: Send + Sync {
     /// an engine set may pick.
     fn offered_models(&self, _harness: &str) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
+    }
+
+    /// The model `harness` runs while a Chief chooses none: acpmux's catalog
+    /// `defaultModel` for it (Codex: `gpt-6.2-sol`), else None. The engine
+    /// answer names it so the Chief card selects what runs, not its first row.
+    fn default_model(&self, _harness: &str) -> Option<String> {
+        None
     }
 
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
@@ -701,6 +711,21 @@ impl Acpmux {
         store(&self.ready, ready);
         store(&self.with_args, with_args);
         store(&self.with_prompt, with_prompt);
+    }
+
+    /// `harness`'s entry of this acpmux's `_acpmux/models` answer (Null when it lists none).
+    fn models_entry(&self, harness: &str) -> Result<Value, String> {
+        let catalog = self
+            .client()?
+            .request("_acpmux/models", models_params(harness))
+            .map_err(|e| format!("models: {e}"))?;
+        Ok(catalog["harnesses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|h| h["harness"] == harness)
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     fn client(&self) -> Result<Arc<RpcClient>, String> {
@@ -1324,6 +1349,25 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
         "harness": spec.harness,
         "tags": {(PRIORITY_TAG): INTERACTIVE},
     });
+    // The Chief's own session says so at create (`cmux.chief`, `cmux.chief.role`), not only in
+    // the `_acpmux/tag` after it: acpmux's saturated hold lets the Chief's own session through
+    // (acpmux `hub/admission.rs` `CHIEF_TAG`; Leo, 2026-12-09: "i dont think the chief should be
+    // limited like this. it should be granted an exception").
+    for key in [CHIEF_TAG, CHIEF_ROLE_TAG] {
+        if let Some(value) = spec.tags.get(key) {
+            meta["tags"][key] = json!(value);
+        }
+    }
+    // And it asks past the hold itself (`forceAdmit`, `acpmux new --force-admit`), so a daemon
+    // without the exemption admits it too. Only on this machine: a peer never honours it. A Chief
+    // turn is the person's own reply: from 2026-12-08 22:30 PT to 12-09 07:40 PT every Chief turn
+    // failed "new session refused: ... past its cap of 16, and is saturated" (38 in a row).
+    // Subagents and peers stay subject to the hold.
+    if spec.peer.is_none()
+        && (spec.tags.contains_key(CHIEF_TAG) || spec.tags.contains_key(CHIEF_ROLE_TAG))
+    {
+        meta[FORCE_ADMIT] = json!(true);
+    }
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
         meta["policy"] = json!(spec.policy);
     }
@@ -1344,10 +1388,6 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     if waits_on_harness(spec) {
         meta["waitStart"] = json!(true);
-        // A Chief turn is the person's own reply, so a saturated host's hold must not refuse it: from 2026-12-08
-        // 22:30 PT to 12-09 07:40 PT every Chief turn failed "new session refused: ... past its cap of 16, and is
-        // saturated" (38 in a row). Subagents and peers stay subject to the hold.
-        meta[FORCE_ADMIT] = json!(true);
     }
     if is_compactor(spec) {
         meta["throwaway"] = json!(true);
@@ -1775,16 +1815,9 @@ impl AgentPort for Acpmux {
     }
 
     fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
+        let entry = self.models_entry(harness)?;
+        Ok(entry["models"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .and_then(|h| h["models"].as_array())
             .into_iter()
             .flatten()
             .filter_map(|m| {
@@ -1802,6 +1835,11 @@ impl AgentPort for Acpmux {
                 Some(offered)
             })
             .collect())
+    }
+
+    fn default_model(&self, harness: &str) -> Option<String> {
+        let entry = self.models_entry(harness).ok()?;
+        entry["catalog"]["defaultModel"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -2160,6 +2198,29 @@ mod wait_start_tests {
                 "{what}: {meta}"
             );
         }
+    }
+
+    /// The Chief's own sessions (its turns and compactor nodes) declare `cmux.chief` at create,
+    /// which acpmux's saturated hold exempts (Leo, 2026-12-09); a subagent never does.
+    #[test]
+    fn the_chiefs_own_sessions_declare_the_chief_tag_at_create() {
+        for role in ["turn", super::COMPACTOR_ROLE] {
+            let spec = SessionSpec {
+                tags: chief_tags("home", role),
+                ..SessionSpec::default()
+            };
+            let meta = session_meta(&spec, None);
+            assert_eq!(meta["tags"][super::CHIEF_TAG], "home", "{role}: {meta}");
+            assert_eq!(meta["tags"][super::CHIEF_ROLE_TAG], role, "{role}: {meta}");
+            assert_eq!(meta[super::FORCE_ADMIT], true, "{role}: {meta}");
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let meta = session_meta(&subagent, None);
+        assert!(meta["tags"].get(super::CHIEF_TAG).is_none(), "{meta}");
+        assert!(meta.get(super::FORCE_ADMIT).is_none(), "{meta}");
     }
 
     /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by

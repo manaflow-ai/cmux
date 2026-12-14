@@ -13,6 +13,10 @@ extension SidebarSpacePaging {
     /// space that is gone, reduced motion, or a list that is not on screen.
     func prepareSwitchSlide(leaving left: ProfileKey?, entering shown: ProfileKey?) -> (() -> Void)? {
         endSwitchSlide()
+        if suppressNextSwitchSlide {
+            suppressNextSwitchSlide = false
+            return nil
+        }
         guard pagesSpaces, pager == nil, pendingTarget == nil, let left, let shown, left != shown,
               let from = host.model.profiles.firstIndex(where: { $0.id == left }),
               let to = host.model.profiles.firstIndex(where: { $0.id == shown }),

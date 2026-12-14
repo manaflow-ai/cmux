@@ -59,7 +59,7 @@ LEGACY = {"sign_stage"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
-# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB) builds and publishes in one job, with the outputs both name.
+# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB, default on) builds and publishes in one job, with the outputs both name.
 ONE_JOB = "nightly-next-one"
 
 

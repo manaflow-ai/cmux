@@ -28,10 +28,10 @@
 //! waits for it a short budget and otherwise serves its last good listing (`ls_far.rs`).
 //! Leo, 2026-11-05, on sends between lane machines: "Just do what's expected. Just do the magic."
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
-use crate::cli::sender::{FROM_ENV, Subagent};
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 use crate::prompt_class::PromptClass;
+use crate::sender::{FROM_ENV, Subagent};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -106,7 +106,7 @@ pub(crate) fn relay_ls(relay: &SendRelay, deadline: Option<Instant>) -> Result<O
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let child = cmd.spawn().with_context(|| format!("cannot run the relay listing {program:?}"))?;
     let deadline = deadline.unwrap_or_else(|| Instant::now() + LS_DEADLINE);
-    let done = crate::cli::bounded_child::wait(child, None, Some(deadline), "the relay listing")
+    let done = crate::bounded_child::wait(child, None, Some(deadline), "the relay listing")
         .map_err(|e| anyhow!("the relay listing {program:?}: {e}"))?;
     if !done.status.success() {
         return Err(anyhow!(
@@ -219,7 +219,7 @@ pub(crate) async fn listed_row(key: &str) -> Lookup {
     let Some(relay) = configured().filter(|r| r.ls_argv.is_some()) else {
         return Lookup::NotListed;
     };
-    let cache = crate::cli::ls_far::cache_file();
+    let cache = crate::ls_far::cache_file();
     let key = key.to_owned();
     let source = relay.ls_argv.as_deref().and_then(<[String]>::first).map_or_else(
         || VIA.to_owned(),
@@ -242,20 +242,20 @@ pub(crate) fn lookup(
     now: u64,
     read: impl FnOnce() -> Result<Option<Vec<Value>>>,
 ) -> Lookup {
-    let kept = crate::cli::ls_far::read_cache(cache, now);
+    let kept = crate::ls_far::read_cache(cache, now);
     if let Some(row) = kept.as_ref().and_then(|(_, rows)| find_row(rows, key)) {
         return Lookup::Listed(row.clone());
     }
-    if crate::cli::ls_far::missed_mark_live(cache, now) {
+    if crate::ls_far::missed_mark_live(cache, now) {
         return Lookup::Unknown(format!(
             "the send relay's listing has not answered since it last missed ({})",
-            crate::cli::ls_far::NO_ANSWER_YET
+            crate::ls_far::NO_ANSWER_YET
         ));
     }
     match read() {
         Ok(None) => Lookup::NotListed,
         Ok(Some(rows)) => {
-            crate::cli::ls_far::write_cache(cache, source, &rows, now);
+            crate::ls_far::write_cache(cache, source, &rows, now);
             find_row(&rows, key).cloned().map_or(Lookup::NotListed, Lookup::Listed)
         }
         Err(e) => Lookup::Unknown(format!("the send relay's listing did not answer: {e:#}")),
@@ -271,7 +271,7 @@ pub(crate) fn unknown_refusal(key: &str, e: anyhow::Error, why: &str) -> anyhow:
     let mut app = app.clone();
     app.message = format!(
         "no session matches {key:?} here or on a peer, and whether the send relay lists it is unknown: {why}; `{} send {key} MESSAGE` still hands it to the relay",
-        crate::cli::entry::program()
+        crate::program_name::program()
     );
     app.retryable = true;
     let mut data = app.data.take().unwrap_or_else(|| json!({}));
@@ -300,7 +300,7 @@ pub(crate) fn listed_refusal(key: &str, row: Value) -> AppError {
         "no_session",
         format!(
             "{key:?} is {target}, which only the send relay lists (sendRelay.lsArgv): this daemon has no link to read or attach to it; prompt it with `{} send {target} MESSAGE`, which the send relay delivers",
-            crate::cli::entry::program()
+            crate::program_name::program()
         ),
     )
     .with_data(json!({"via": VIA, "target": target, "row": row}))
@@ -432,7 +432,7 @@ impl RelayMetadata {
             let word = |key: &str| {
                 sub.get(key)
                     .and_then(Value::as_str)
-                    .filter(|w| crate::cli::sender::subagent_word(w))
+                    .filter(|w| crate::sender::subagent_word(w))
                     .map(str::to_owned)
             };
             Some(Subagent { kind: word("type")?, id: word("id")? })
@@ -543,7 +543,7 @@ pub(crate) fn relay_with_deadline(
     };
     let child = cmd.spawn().with_context(|| format!("cannot run the send relay {program:?}"))?;
     // Written beside the wait, so a relay that answers before reading it all never blocks us.
-    let done = crate::cli::bounded_child::wait(
+    let done = crate::bounded_child::wait(
         child,
         Some(text.as_bytes().to_owned()),
         deadline,

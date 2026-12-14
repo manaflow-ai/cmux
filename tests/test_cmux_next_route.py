@@ -1483,7 +1483,8 @@ class WorkflowRoute(unittest.TestCase):
     def test_a_job_no_pull_request_runs_adds_no_tier(self):
         """#26896 changed only the DEV landing compile, which runs on feat-cmux-next pushes: its pull request
         ran every tier and still never ran that job. The base push runs it."""
-        for job in ("dev-landing-compile", "dev-landing-place", "release-compile-fast", "request-nightly-next"):
+        # The DEV landing jobs now run in their own push-only file (cmux-next-dev-landing.yml), outside the route.
+        for job in ("release-compile-fast", "request-nightly-next"):
             with self.subTest(job=job):
                 result = self.route_with_base(self.base_with_job_edited(job) if job != "request-nightly-next"
                                               else self.base_without("  request-nightly-next:\n", "  request-nightly-next:\n    continue-on-error: false\n"))
@@ -1564,7 +1565,7 @@ class WorkflowRoute(unittest.TestCase):
     def test_never_on_pull_request(self):
         from cmux_next_route import never_on_pull_request
         jobs = yaml_jobs(self.HEAD)
-        for job in ("dev-landing-place", "dev-landing-compile", "release-compile-fast", "request-nightly-next",
+        for job in ("release-compile-fast", "request-nightly-next",
                     "request-cmux-next-dev-publish", "dev-daily-tree-wait", "dev-daily-place",
                     # pr-pipeline.yml's `mac` job runs a pull request's fast tier (note-556).
                     "fast-tier"):
@@ -1630,7 +1631,7 @@ class RunnerAndScriptRoutes(unittest.TestCase):
             self.assertEqual(result[tier], "false", tier)
 
     def test_a_python_only_script_runs_no_swift_test_or_daemon(self):
-        for script in ("scripts/ci/owned_pool_rescue.py", "scripts/cmux-next/gen-layout-grid.py"):
+        for script in ("scripts/ci/triage-radar.py", "scripts/cmux-next/gen-layout-grid.py"):
             with self.subTest(script=script):
                 result = tiers([script])
                 self.assertEqual((result["swift"], result["daemon"], result["full"]), ("false", "false", "false"))

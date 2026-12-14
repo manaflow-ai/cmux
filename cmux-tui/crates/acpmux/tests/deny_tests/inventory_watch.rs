@@ -2,8 +2,6 @@
 //! credentials, registry requests or health checks are needed by a watcher.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, ProfileSources, StoreMode};
 use acpmux::harness_health::Settings;
 use acpmux::hub::Hub;

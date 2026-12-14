@@ -6,19 +6,14 @@
 // stand-in acpmux that replays a recorded chat: a turn that opened a pull request and is still
 // writing its reply, with prompts queued behind it.
 //
-// - The queued prompts sit under the pull request bar, over the composer (the
-//   bottom stack's order, #20521), never under either; the list is named "Queued prompts" (its rows
-//   carry no header or number, Leo 2026-10-21), and a long one opens whole
-//   (acpmux lists only a 200-character preview; the pane keeps the text its `queued` record had).
+// - Pending prompts appear in the transcript with their full text, including when a later queue
+//   listing carries only the 200-character preview.
 // - A prompt sent now to an agent that cannot steer waits first in the queue with no "Steering" label, apart from the
 //   queued ones, and its bubble's read receipt reads read once it runs.
 // - A steer's read receipt (in its bubble's hover row, Claude Code desktop's ✓ / ✓✓) is one check
 //   while the reply it went into still streams, and two once the agent's next message starts; a
 //   second steer in the same step does not mark the first read. No "Steering" / "Steered" line
 //   shows under the bubble (Leo, 2026-10-20).
-//
-// - A queued prompt shows one line, cut with an ellipsis, until it is opened, in WebKit (the engine
-//   cmux NEXT draws with) too: a live run showed a five-line prompt whole before any click.
 //
 // The stand-in sends what acpmux sends: the attach's `kinds` filter its page and its live events,
 // with acpmux's list of transcript records (cmux-tui/crates/acpmux/src/hub/paging.rs). A live run
@@ -32,7 +27,6 @@ import { chromium, webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -84,7 +78,12 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         sessionUpdate: "tool_call_update",
         toolCallId: "t1",
         status: "completed",
-        content: [{ type: "content", content: { type: "text", text: "https://github.com/acme/cmux/pull/20308\n" } }],
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "https://github.com/acme/cmux/pull/20308\n" },
+          },
+        ],
         rawOutput: { exit_code: 0 },
       }),
     ],
@@ -183,11 +182,11 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
   /// steer, a prompt sent now goes first (`queue_order` with `next`) and the running turn is
   /// cancelled; it runs once that turn ends. The test ends the turn itself.
   const onQueueEdit = (edit: { promptId?: string; op?: string }): unknown => {
-    if (edit.op !== "send_now" || steering) return { ok: false };
+    if (edit.op !== "steer" || steering) return { ok: false };
     const id = String(edit.promptId);
     const order = [id, ...queue.map((q) => q.promptId).filter((q) => q !== id)];
     setTimeout(() => send(["mux", "queue_order", { promptId: id, order, next: true }]), 0);
-    return { ok: true, outcome: "interrupt" };
+    return { ok: true, sent: "interrupt" };
   };
   function answer(ws: Socket, method: string, params: { kinds?: string[] } = {}): unknown {
     switch (method) {
@@ -198,7 +197,11 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       case "_acpmux/attach":
         socket = ws;
         kinds = params.kinds;
-        return { session: summary(), lastSeq: seq, events: history.filter((rec) => passes(rec as never)) };
+        return {
+          session: summary(),
+          lastSeq: seq,
+          events: history.filter((rec) => passes(rec as never)),
+        };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: seq };
       case "_acpmux/queue_edit":
@@ -221,7 +224,11 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       },
       websocket: {
         message(ws, raw) {
-          const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: { kinds?: string[] } };
+          const message = JSON.parse(String(raw)) as {
+            id?: number;
+            method: string;
+            params?: { kinds?: string[] };
+          };
           const result = answer(ws, message.method, message.params);
           if (message.id !== undefined) ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
         },
@@ -277,50 +284,33 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
     page.locator(".cv-user", { hasText: text }).locator(read ? ".cv-user__time" : ".cv-user__pending");
 
   describe("queued and steering prompts", () => {
-    test("queued prompts sit above the composer, named Queued prompts, and a long one opens whole", async () => {
+    test("a later queue listing leaves the full prompt in the transcript", async () => {
       const page = await openChat(true);
-      // acpmux's later listing carries only the preview.
       changed();
       await caughtUp(page, "queued prompts.");
-      const list = await page.locator(".acpmux-composer-queue").boundingBox();
-      // A chat that has sent shows no location strip (#20869): the queue stands on the card.
-      const composer = await page.locator(".acpmux-composer-box").boundingBox();
-      expect(list!.y + list!.height).toBeLessThanOrEqual(composer!.y + 1);
-      expect(await page.locator(".acpmux-queue-header").count()).toBe(0);
-      expect(await page.locator(".acpmux-composer-queue").getAttribute("aria-label")).toBe("Queued prompts (2)");
-      const long = page.locator(".acpmux-queued-text", { hasText: "the pr thing" });
-      await long.click();
-      await expect(long.getAttribute("aria-expanded")).resolves.toBe("true");
-      expect(await long.innerText()).toBe(LONG);
+      const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
+      expect(await list.getAttribute("aria-label")).toBe("Queued prompts (2)");
+      expect(await list.locator(".cv-user__bubble", { hasText: "the pr thing" }).innerText()).toBe(LONG);
       await page.close();
     });
 
-    test("in WebKit a queued prompt shows one line until it is opened, then all of it", async () => {
-      const FIVE = "alpha one\nbravo two\ncharlie three\ndelta four\necho five";
+    test("in WebKit a multiline pending prompt shows every line without a click", async () => {
+      const fiveLines = "alpha one\nbravo two\ncharlie three\ndelta four\necho five";
       const page = await openChat(
         true,
         undefined,
-        [["mux", "queued", { text: FIVE, promptId: "q-5", turnId: "turn-5" }]],
+        [["mux", "queued", { text: fiveLines, promptId: "q-5", turnId: "turn-5" }]],
         "webkit",
       );
-      const text = page.locator(".acpmux-queued-text", { hasText: "alpha one" });
+      const text = page.locator(".acpmux-transcript-queue .cv-user__bubble", { hasText: "alpha one" });
       await text.waitFor();
-      // A line is the chat font's (#26523 scaled queued prompts with the chat font size).
       const line = await text.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
-      // One line, closed.
-      const closed = (await text.boundingBox())!.height;
-      expect(closed).toBeLessThanOrEqual(line + 1);
-      await text.click();
-      await expect(text.getAttribute("aria-expanded")).resolves.toBe("true");
-      // All five lines once opened.
-      const opened = (await text.boundingBox())!.height;
-      expect(opened).toBeGreaterThanOrEqual(5 * line - 1);
+      expect((await text.boundingBox())!.height).toBeGreaterThanOrEqual(5 * line - 1);
+      expect(await text.textContent()).toBe(fiveLines);
       await page.close();
     });
 
-    test("the queue takes its own place in the stack: nothing is cut off or drawn over", async () => {
-      // The pane's size in a cmux window (Leo's recording, cosmic-gray).
-      // The next command waits for an answer while the queue holds a long prompt.
+    test("the transcript queue stays clear of a permission request and the composer", async () => {
       const asks: Step[] = [
         [
           "in",
@@ -349,48 +339,16 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         ],
       ];
       const page = await openChat(true, { width: 900, height: 655 }, asks);
-      await page.locator(".acpmux-permission-card").waitFor();
-      await page.locator(".acpmux-queued-text", { hasText: "the pr thing" }).click();
-      // The prompt has opened, and the list has come to rest fitted to it: a frame for the fit,
-      // then its max-height transition (#24718) and any other finite animation run out.
-      await page.locator('.acpmux-queued-text[aria-expanded="true"]', { hasText: "the pr thing" }).waitFor();
-      // The list keeps its height while the pointer that opened the row is on it, and fits whole
-      // rows again once it leaves (ComposerQueue `held`).
-      await page.mouse.move(4, 4);
-      await page.evaluate(async () => {
-        await window.cmuxPaintFrame();
-        const finite = () =>
-          document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
-        for (let tries = 0; tries < 20 && finite().some((animation) => animation.playState === "running"); tries++) {
-          await Promise.all(finite().map((animation) => animation.finished.catch(() => undefined)));
-          await window.cmuxPaintFrame();
-        }
-      });
-      const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
-      const list = await box(".acpmux-composer-queue");
-      const composer = await box(".acpmux-composer-box");
-      // Every queued prompt shows whole: the list never hides part of one. A list past its cap
-      // scrolls and rests on whole rows (ComposerQueue fitList), so a prompt is in it or wholly
-      // under its edge; a font that wraps the opened prompt further (CI's) takes this one past it.
-      const [content, cap] = await page
-        .locator(".acpmux-composer-queue")
-        .evaluate((el) => [
-          el.scrollHeight,
-          parseFloat(getComputedStyle(el).getPropertyValue("--acpmux-queue-max")) || 132,
-        ]);
-      for (const row of await page.locator(".acpmux-queued").all()) {
-        const r = (await row.boundingBox())!;
-        if (content > cap + 1 && r.y >= list.y + list.height - 1) continue;
-        expect(r.y).toBeGreaterThanOrEqual(list.y - 1);
-        expect(r.y + r.height).toBeLessThanOrEqual(list.y + list.height + 1);
-      }
-      // The stack holds the question above the queue and the queue above the composer.
-      const card = await box(".acpmux-permission-card");
-      const stack = await box(MAIN_DOCK);
-      expect(stack.y).toBeLessThanOrEqual(card.y + 1);
-      expect(card.y + card.height).toBeLessThanOrEqual(list.y + 1);
-      // The queue shows its own bottom edge: nothing below tucks it under.
-      expect(list.y + list.height).toBeLessThanOrEqual(composer.y + 1);
+      const card = page.locator(".acpmux-permission-card").first();
+      const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
+      const composer = page.locator(".acpmux-composer-box");
+      await list.scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.cmuxPaintFrame());
+      const listBox = (await list.boundingBox())!;
+      const cardBox = (await card.boundingBox())!;
+      const composerBox = (await composer.boundingBox())!;
+      expect(listBox.y + listBox.height).toBeLessThanOrEqual(cardBox.y + 1);
+      expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(composerBox.y + 1);
       await page.close();
     });
 
@@ -402,7 +360,7 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       // No "Steering" state: it waits as an ordinary queued row, first in line, with no Steer button.
       await now.waitFor({ timeout: 10_000 });
       expect(await page.locator(".acpmux-queued-kind").count()).toBe(0);
-      expect(await now.getByRole("button", { name: "Steer", exact: true }).count()).toBe(0);
+      expect(await now.getByRole("button", { name: "Stop & send", exact: true }).count()).toBe(0);
       // The queued prompts carry no number (Leo, 2026-10-21).
       expect(await page.locator(".acpmux-queued-mark").count()).toBe(0);
       send(["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }]);
@@ -412,20 +370,24 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         "user_message",
         { text: "stop and fix the space thing first", promptId: "q-now", turnId: "turn-4" },
       ]);
-      await footer(page, "fix the space thing first", true).waitFor({ state: "attached", timeout: 10_000 });
+      await footer(page, "fix the space thing first", true).waitFor({
+        state: "attached",
+        timeout: 10_000,
+      });
       expect(await page.locator(".cv-user__steer").count()).toBe(0);
       await page.close();
     });
 
-    test("Steer on a queued prompt keeps its row, with no Steering label, until it runs (live run, 2026-10-14)", async () => {
+    test("Stop & send keeps the pending row visible until it runs", async () => {
       // A live run: after Send now (now Steer) the row went at once and nothing showed until the stopped turn
       // ended, because the queue hid the row as if it were leaving.
       const page = await openChat(false);
       const row = page.locator(".acpmux-queued", { hasText: "space thing" });
       await row.hover();
-      // A queued row shows Steer, Delete and ⋯ (ChatGPT's order, 2026-10-21): click Steer by its name.
-      await row.getByRole("button", { name: "Steer", exact: true }).click();
-      await row.getByRole("button", { name: "Steer", exact: true }).waitFor({ state: "detached", timeout: 10_000 });
+      await row.getByRole("button", { name: "Stop & send", exact: true }).click();
+      await row
+        .getByRole("button", { name: "Stop & send", exact: true })
+        .waitFor({ state: "detached", timeout: 10_000 });
       expect(await page.locator(".acpmux-queued-kind").count()).toBe(0);
       // The stopped turn has not ended yet: once the page has handled what came after Steer, the
       // row still shows.
@@ -446,7 +408,10 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
     test("a steer keeps queue controls while its reply streams and switches to hover actions once read", async () => {
       const page = await openChat(true);
       send(["mux", "user_message", { text: "use the cache dir", promptId: "s-1", turnId: "turn-1", steer: true }]);
-      await footer(page, "use the cache dir", false).waitFor({ state: "attached", timeout: 10_000 });
+      await footer(page, "use the cache dir", false).waitFor({
+        state: "attached",
+        timeout: 10_000,
+      });
       // The rest of the reply it went into still streams: not read yet.
       await caughtUp(page, "remapped paths.");
       expect(await footer(page, "use the cache dir", false).count()).toBe(1);
@@ -461,11 +426,17 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       const page = await openChat(true);
       send(["mux", "user_message", { text: "use the cache dir", promptId: "s-1", turnId: "turn-1", steer: true }]);
       send(["mux", "user_message", { text: "and keep the old path", promptId: "s-2", turnId: "turn-1", steer: true }]);
-      await footer(page, "and keep the old path", false).waitFor({ state: "attached", timeout: 10_000 });
+      await footer(page, "and keep the old path", false).waitFor({
+        state: "attached",
+        timeout: 10_000,
+      });
       expect(await footer(page, "use the cache dir", false).count()).toBe(1);
       send(["in", "agent_message_chunk", say("Using the cache dir and the old path.", "m2")]);
       await footer(page, "use the cache dir", true).waitFor({ state: "attached", timeout: 10_000 });
-      await footer(page, "and keep the old path", true).waitFor({ state: "attached", timeout: 10_000 });
+      await footer(page, "and keep the old path", true).waitFor({
+        state: "attached",
+        timeout: 10_000,
+      });
       await page.close();
     });
   });

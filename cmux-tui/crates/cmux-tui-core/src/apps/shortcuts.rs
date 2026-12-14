@@ -36,7 +36,7 @@ fn chord(key: &str) -> Option<Value> {
         let name = match *modifier {
             "cmd" => "cmd",
             "ctrl" => "ctrl",
-            "alt" => "opt",
+            "alt" | "option" | "opt" => "opt",
             "shift" => "shift",
             _ => return None,
         };
@@ -86,5 +86,22 @@ mod tests {
             ]
         );
         assert!(shortcuts(&json!({ "palette": { "title": "Go" } })).is_empty());
+    }
+
+    #[test]
+    fn option_aliases_are_normalized_to_opt() {
+        let entry = json!({ "keyboard": [
+            { "key": "alt+o" },
+            { "key": "option+shift+o" },
+            { "key": "opt+o" },
+        ] });
+        assert_eq!(
+            shortcuts(&entry),
+            vec![
+                json!({ "key": "o", "modifiers": ["opt"] }),
+                json!({ "key": "o", "modifiers": ["opt", "shift"] }),
+                json!({ "key": "o", "modifiers": ["opt"] }),
+            ]
+        );
     }
 }

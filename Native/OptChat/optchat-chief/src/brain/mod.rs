@@ -213,10 +213,20 @@ pub enum Input {
         made: Option<crate::action_lifetime::Made>,
         /// It starts under the goal (goal.rs).
         goal: bool,
+        /// Its first prompt (view and task) and that prompt's id, kept until
+        /// its session shows it (`Brain::confirm_brief`).
+        brief: Option<crate::state::Brief>,
     },
     /// A subagent's first prompt (view and task) is sent: its inbox follows.
     SubagentPrompted {
         id: String,
+    },
+    /// The answer of a subagent's first prompt `prompt_id` was lost with its
+    /// acpmux link (`TurnSignal::Lost`): whether the prompt arrived is read
+    /// from its session, and it goes again if not (`Brain::brief_lost`).
+    SubagentPromptLost {
+        id: String,
+        prompt_id: String,
     },
     /// A subagent's task turn started at acpmux: `turn_started` after the
     /// echo of its task prompt `prompt_id` (`Spawner::forward_answer`).
@@ -962,8 +972,8 @@ pub struct Brain {
     length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
-    /// of the turn names them.
-    turn_landed: Vec<(String, String)>,
+    /// of the turn names them or their work (`wakes::Landed`).
+    turn_landed: Vec<(String, wakes::Landed)>,
     /// The words the turn posted (`send`, `reply`), to see whom it named.
     turn_posts: String,
     /// This turn was refused once for a landed report it had not told.
@@ -1305,6 +1315,9 @@ impl Brain {
         let file = file.attach(chat.clone());
         let mut state = file.load();
         let acpmux = matches!(settings.engine, Engine::Acpmux);
+        // The kept turn session an update's handoff left: prompted again by the next turn
+        // when its shape still matches (`turns::KeptTurn::restore`).
+        let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
@@ -1376,7 +1389,7 @@ impl Brain {
             ttl_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             prewarm_ttl: None,
             prewarm_ours: None,
-            kept: None,
+            kept,
             keep_pending: None,
             ttl_stale: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chief,
@@ -2006,7 +2019,9 @@ impl Brain {
                 harness,
                 made,
                 goal,
-            } => self.sub_started(&id, session_id, policy, harness, made, goal),
+                brief,
+            } => self.sub_started(&id, session_id, policy, harness, made, goal, brief),
+            Input::SubagentPromptLost { id, prompt_id } => self.brief_lost(&id, &prompt_id),
             Input::SubagentPrompted { id } => {
                 self.sub_prompted(&id);
                 self.stop_if_cancelled(&id);

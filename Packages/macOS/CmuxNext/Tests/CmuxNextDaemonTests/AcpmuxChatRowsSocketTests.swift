@@ -91,6 +91,9 @@ struct AcpmuxChatRowsSocketTests {
         var host: AcpmuxChatRowsHost? = socketHost(daemon, handles: handles, receiver: receiver)
         #expect(await host?.open(sid: "rows.1", request: ChatWire.open) == .success("rows.1"))
         #expect(await eventually { receiver.rowIds.count == 10 })
+        // The fake daemon writes its script on accept and records what the client sent on another
+        // thread, so rows arriving do not prove that thread has recorded the sub yet: wait for it to.
+        #expect(await eventually { daemon.count("\"method\":\"sub\"", in: 0) >= 1 }, "the sub recorded")
         #expect(daemon.count("\"method\":\"sub\"", in: 0) == 1)
         host?.pageGone()
         #expect(await eventually { daemon.count("\"method\":\"unsub\"", in: 0) == 1 }, "unsub on the wire")
@@ -109,6 +112,9 @@ struct AcpmuxChatRowsSocketTests {
         await driver.flushForTesting()
         _ = await host?.snapshotForTesting()
         #expect(daemon.connections == 2 && handles.count == 2)
+        // As above: the daemon's read thread records the sub on its own schedule (base run 49242034332
+        // read 0 subs here after a stall of the whole test process).
+        #expect(await eventually { daemon.count("\"method\":\"sub\"", in: 1) >= 1 }, "the sub recorded")
         #expect(daemon.count("\"method\":\"sub\"", in: 1) == 1)
         #expect(again.kinds().filter { $0 == "chatWindow" }.count == 1)
         host?.pageGone()

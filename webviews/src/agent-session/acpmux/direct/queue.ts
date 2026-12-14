@@ -10,6 +10,7 @@ import type {
   PromptDeliveryHop,
 } from "../model";
 import {
+  attachmentBlocks,
   attachmentSource,
   promptBlocks,
   promptText,
@@ -219,6 +220,42 @@ export function recordImages(msg: any): QueuedPromptImage[] {
   }));
 }
 
+/// The inline parts of a prompt queued by this pane before acpmux echoes its `queued` record:
+/// inline-placed prompts already have `inlineParts`, and strip-mode prompts still carry their
+/// non-image attachments (linked images, files, PDFs, audio, videos) so the queued row draws them
+/// instead of a blank strip.
+export function queuedInlineParts(
+  attachments: readonly ComposerAttachment[],
+  inlineParts?: PromptContentPart[],
+): PromptContentPart[] | undefined {
+  if (inlineParts?.length) return inlineParts;
+  if (!attachments.length) return undefined;
+  const parts: PromptContentPart[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === "image" || attachment.kind === "pasted") continue;
+    const kind = attachment.kind === "link" || attachment.kind === "text" ? "file" : attachment.kind;
+    const text = attachment.kind === "text" ? promptText("", [attachment]) : undefined;
+    const blocks = text ? [{ type: "text" as const, text }] : attachmentBlocks(attachment);
+    const first = blocks[0];
+    if (!first) continue;
+    parts.push({
+      kind,
+      attachmentId: attachment.id,
+      name: attachment.name,
+      ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+      ...(attachment.size > 0 ? { size: attachment.size } : {}),
+      ...(text ? { text } : {}),
+      ...(attachment.pageCount ? { pageCount: attachment.pageCount } : {}),
+      ...("uri" in first ? { uri: first.uri } : {}),
+      ...(attachment.video
+        ? { video: attachment.video, width: attachment.video.width, height: attachment.video.height }
+        : {}),
+      ...(attachment.source ? { source: attachment.source } : {}),
+    } as PromptContentPart);
+  }
+  return parts.length ? parts : undefined;
+}
+
 /// The images of a prompt this pane sends, from the composer's attachments: its queue row shows
 /// them from the send on, before acpmux names them.
 export function attachedImages(attachments: readonly ComposerAttachment[]): QueuedPromptImage[] {
@@ -231,6 +268,7 @@ export function attachedImages(attachments: readonly ComposerAttachment[]): Queu
     return [
       {
         id: attachment.id,
+        attachmentId: attachment.id,
         mimeType: attachment.mimeType,
         name: attachment.name,
         src,
@@ -343,7 +381,12 @@ export function mergeQueue(
       const had = known.get(id);
       // A held prompt keeps its record's content whatever the list's preview says (THE RULE, Hold).
       const heldRecord = had?.awaitingOwner === true && had.revision !== undefined && entry?.awaitingOwner !== false;
-      const whole = had !== undefined && (heldRecord || oneLine(had.prompt).startsWith(preview.replace(/…$/, "")));
+      const previousLine = had && oneLine(had.prompt);
+      const whole =
+        had !== undefined &&
+        (heldRecord ||
+          previousLine === preview ||
+          (preview.endsWith("…") && previousLine?.startsWith(preview.slice(0, -1)) === true));
       // acpmux lists its images (after a reload or a restart too); one that lists none (an older
       // acpmux) keeps those the pane had.
       const listedImages = Array.isArray(entry?.images)
@@ -433,7 +476,7 @@ export function mergeQueue(
           ? undefined
           : "subagentRetry" in (entry ?? {})
             ? withRecovered(listedRetry(entry.subagentRetry), had?.retry)
-            : whole && (preview.endsWith("…") || oneLine(had.prompt) === preview)
+            : whole && (preview.endsWith("…") || previousLine === preview)
               ? had.retry
               : undefined,
         // A guest's prompt that waits for the owner (acpmux lists `awaitingOwner`; an older one, none).
@@ -462,7 +505,8 @@ export function mergeQueue(
             : keepStopHold(classified, had);
       // An entry the list left as it was stays the same object: the transcript keys a waiting message's
       // card by its entry (queuedMessages.ts), so an unchanged one draws nothing again.
-      return had && sameQueuedEntry(had, next) ? had : next;
+      const drawn: QueuedPrompt = whole && !had.previewOnly ? next : { ...next, previewOnly: true };
+      return had && sameQueuedEntry(had, drawn) ? had : drawn;
     });
   // The chat's own change carries its whole queue each time (a step, its usage): the same entries
   // give the same list back, so nothing that reads the queue sees a change.
@@ -477,6 +521,7 @@ function sameQueuedEntry(a: QueuedPrompt, b: QueuedPrompt): boolean {
   return (
     a.id === b.id &&
     a.prompt === b.prompt &&
+    a.previewOnly === b.previewOnly &&
     a.next === b.next &&
     a.sending === b.sending &&
     a.heldByStop === b.heldByStop &&
