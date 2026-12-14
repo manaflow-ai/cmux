@@ -267,8 +267,10 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let served = status(&dir);
-        if served.status.success() {
-            let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        // `status` exits 0 with `"running": false` in the gap between the hung holder's end and the
+        // supervised start binding its socket: that is "not serving yet", not an answer.
+        if served.status.success() && said["running"] != Value::Bool(false) {
             assert_eq!(said["pid"], owner.id().unwrap(), "the supervised start serves: {said}");
             break;
         }
