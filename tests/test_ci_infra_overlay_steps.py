@@ -42,8 +42,10 @@ CHECKED_IN_WORKFLOWS = {
     "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
     "cmux-tui-tree-loop.yml", "nightly-sim.yml",
 }
-EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
-          "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
+# nightly-build-app.yml is nightly.yml's build-nightly-app job moved into a reusable workflow (cmux#82665) to keep
+# nightly.yml under its size budget: the same job, so the same per-job ci-stable step and the same exemption.
+EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-build-app.yml", "nightly-sign.yml",
+          "app-ffi-release.yml", "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
