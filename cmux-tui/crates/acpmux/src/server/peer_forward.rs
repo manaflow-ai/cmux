@@ -206,6 +206,8 @@ const MOVED_FORWARDED: &[&str] = &[
     method::MUX_DRAFT_SET,
     method::MUX_COMPOSER_SET,
     method::MUX_COMPOSERS,
+    method::MUX_PERMISSION_GROUPS,
+    method::MUX_PERMISSION_GROUP_RESPOND,
     method::MUX_PERMISSION_RESPOND,
     method::MUX_QUEUE_GET,
     method::MUX_QUEUE_REMOVE,
