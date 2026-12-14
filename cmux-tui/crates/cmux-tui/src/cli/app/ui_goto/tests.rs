@@ -118,13 +118,13 @@ fn table_is_well_formed() {
             for step in &plan.steps {
                 match step {
                     Step::Cmux { words, .. } => {
-                        assert!(!words.is_empty(), "{wanted}: empty cmux step")
+                        assert!(!words.is_empty(), "{wanted}: empty cmux step");
                     }
                     Step::Rpc { method, .. } => {
-                        assert!(!method.is_empty(), "{wanted}: rpc with no method")
+                        assert!(!method.is_empty(), "{wanted}: rpc with no method");
                     }
                     Step::TerminalWorkspace { workspace, .. } => {
-                        assert!(!workspace.name.is_empty(), "{wanted}: terminal with no name")
+                        assert!(!workspace.name.is_empty(), "{wanted}: terminal with no name");
                     }
                 }
             }

@@ -27,11 +27,11 @@ on:
         default: ""
         type: string
       check:
-        description: "chat-move: every CLI move; chat-repo: signed-in Cloud chat from a repository; cloud-mvp: signed-in Cloud v2 setup and first reply; autocloud-toggle: a chat's own AutoCloud switch; move-entry-routes: every Move to Cloud / Bring Back Local route timed"
+        description: "chat-move: every CLI move; chat-repo: signed-in Cloud chat from a repository; cloud-mvp: signed-in Cloud v2 setup and first reply; cloud-managed-first: signed-in Cloud default with no picker; autocloud-toggle: a chat's own AutoCloud switch; move-entry-routes: every Move to Cloud / Bring Back Local route timed"
         required: false
         default: chat-move
         type: choice
-        options: [chat-move, chat-repo, cloud-mvp, autocloud-toggle, cloud-api-idle-spawns, move-entry-routes]
+        options: [chat-move, chat-repo, cloud-mvp, cloud-managed-first, autocloud-toggle, cloud-api-idle-spawns, move-entry-routes]
       seed:
         description: "cloud-api-idle-spawns only: seed=handoffs:N before launch (empty = none)"
         required: false
@@ -76,6 +76,7 @@ jobs:
       # Only the client action is checked out here. The display worker checks out this commit and runs the
       # script from it.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -126,6 +127,7 @@ jobs:
             chat-repo) script=scripts/measure/chat-repo-nightly-readback.sh; report=.build/chat-repo-nightly-readback/report.tgz ;;
             # Leo, ask-cee71c05c5: measure the signed-in Cloud workspace setup and first visible response.
             cloud-mvp) script=scripts/measure/cloud-mvp-nightly-readback.sh; report=.build/cloud-mvp-nightly-readback/report.tgz ;;
+            cloud-managed-first) script=scripts/measure/cloud-mvp-nightly-readback.sh; report=.build/cloud-mvp-nightly-readback/report.tgz ;;
             autocloud-toggle) script=scripts/measure/autocloud-toggle-look.sh; report=.build/autocloud-toggle-look/report.tgz ;;
             # How many `cmux cloud api` children an idle signed-in NIGHTLY starts (Leo's did ~13/s; lane
             # cloud-api-spawn-churn). No fleet Mac and no lane holds the agent account, so this job is its route.
@@ -142,6 +144,7 @@ jobs:
             args+=("--arg=repo=manaflow-ai/cmux@$REF_SHA" "--arg=name=chat-repo-readback-$GITHUB_RUN_ID")
           fi
           if [ "$CHECK" = cloud-mvp ]; then args+=(--arg=proof=cloud-start-timing); fi
+          if [ "$CHECK" = cloud-managed-first ]; then args+=(--arg=proof=managed-first-send); fi
           if [ -n "$SEED" ]; then
             if [ "$CHECK" != cloud-api-idle-spawns ] || ! printf '%s' "$SEED" | grep -Eqx 'handoffs:[0-9]{1,4}'; then
               echo "::error::seed takes handoffs:N and only with check=cloud-api-idle-spawns"

@@ -126,3 +126,10 @@ fn an_unusable_launcher_is_not_an_install() {
         assert!(result_line(id, &path).is_err(), "{id}");
     }
 }
+
+/// A full Hermes install took 570 s with a 191 MB Chromium and a 66 MB cua-driver (install sweep,
+/// 2026-12-13): a bound under 15 minutes ends a slow install that would have finished.
+#[test]
+fn an_install_may_run_at_least_fifteen_minutes() {
+    assert!(super::INSTALL_LIMIT >= std::time::Duration::from_secs(15 * 60));
+}

@@ -9,7 +9,7 @@
 //!    chat's whole journal, which is gigabytes for a coordinator.
 use super::*;
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 
 /// A read message older than this leaves memory for the archive file.
@@ -222,16 +222,48 @@ fn person_addressed(item: &Item) -> bool {
         )
 }
 
+#[derive(serde::Deserialize)]
+struct ArchiveThreadLine {
+    thread: Option<String>,
+    scanned: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct ArchivePromptIdLine {
+    #[serde(rename = "promptId")]
+    prompt_id: Option<String>,
+}
+
+/// Streams `path` line by line without loading the whole archive or parsing ignored fields.
+fn for_each_archive_line(path: &Path, mut visit: impl FnMut(&str)) {
+    let Ok(file) = std::fs::File::open(path) else { return };
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    while matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+        visit(line.trim_end_matches(['\r', '\n']));
+        line.clear();
+    }
+}
+
 /// Appends `lines` to the archive in `dir`, skipping ids it holds. One write, one file.
 pub(super) fn append_archive(dir: &Path, lines: &[Value]) -> std::io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
     let path = dir.join(ARCHIVE_FILE);
-    let have: HashSet<String> = read_archive(&path, |_| true)
-        .into_iter()
-        .filter_map(|l| l.get("promptId").and_then(Value::as_str).map(str::to_owned))
-        .collect();
+    let wanted: HashSet<&str> =
+        lines.iter().filter_map(|l| l.get("promptId").and_then(Value::as_str)).collect();
+    let mut have: HashSet<String> = HashSet::new();
+    if !wanted.is_empty() {
+        for_each_archive_line(&path, |raw| {
+            if let Ok(parsed) = serde_json::from_str::<ArchivePromptIdLine>(raw)
+                && let Some(id) = parsed.prompt_id
+                && wanted.contains(id.as_str())
+            {
+                have.insert(id);
+            }
+        });
+    }
     let mut out = String::new();
     for line in lines {
         if line.get("promptId").and_then(Value::as_str).is_some_and(|id| have.contains(id)) {
@@ -248,34 +280,35 @@ pub(super) fn append_archive(dir: &Path, lines: &[Value]) -> std::io::Result<()>
     file.write_all(out.as_bytes())
 }
 
-/// The archive's lines `keep` keeps. A line that does not read is skipped: the file is a cache
-/// of the journal, which keeps every original.
-fn read_archive(path: &Path, mut keep: impl FnMut(&Value) -> bool) -> Vec<Value> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| keep(v)).collect()
-}
-
 /// The threads the archive holds, and the ones a journal read already filled it with.
 pub(super) fn archive_threads(dir: &Path) -> (HashSet<String>, HashSet<String>) {
     let (mut held, mut scanned) = (HashSet::new(), HashSet::new());
-    for line in read_archive(&dir.join(ARCHIVE_FILE), |_| true) {
-        if let Some(t) = line.get("thread").and_then(Value::as_str) {
-            held.insert(t.to_owned());
-        } else if let Some(t) = line.get("scanned").and_then(Value::as_str) {
-            scanned.insert(t.to_owned());
+    for_each_archive_line(&dir.join(ARCHIVE_FILE), |raw| {
+        let Ok(parsed) = serde_json::from_str::<ArchiveThreadLine>(raw) else { return };
+        if let Some(t) = parsed.thread {
+            held.insert(t);
+        } else if let Some(t) = parsed.scanned {
+            scanned.insert(t);
         }
-    }
+    });
     (held, scanned)
 }
 
 /// `thread`'s archived messages, newest first.
 pub(super) fn archived_thread(dir: &Path, thread: &str) -> Vec<Value> {
-    let mut found = read_archive(&dir.join(ARCHIVE_FILE), |l| l["thread"].as_str() == Some(thread));
-    for line in &mut found {
-        if let Some(map) = line.as_object_mut() {
-            map.remove("thread");
+    let mut found = Vec::new();
+    for_each_archive_line(&dir.join(ARCHIVE_FILE), |raw| {
+        let Ok(parsed) = serde_json::from_str::<ArchiveThreadLine>(raw) else { return };
+        if parsed.thread.as_deref() != Some(thread) {
+            return;
         }
-    }
+        if let Ok(mut v) = serde_json::from_str::<Value>(raw) {
+            if let Some(map) = v.as_object_mut() {
+                map.remove("thread");
+            }
+            found.push(v);
+        }
+    });
     found.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
     found
 }
