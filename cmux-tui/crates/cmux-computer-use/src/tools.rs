@@ -49,7 +49,7 @@ fn format_arg() -> Value {
 
 /// `full`: the whole outline instead of the changes.
 fn full_arg() -> Value {
-    json!({"type": "boolean", "description": "true: whole tree, including offscreen elements; use for long lists/pages. Default: changes since last look."})
+    json!({"type": "boolean", "description": "true: whole tree, including offscreen elements; use for long lists/pages. Default: first look whole, then changes."})
 }
 
 /// One tool.
@@ -123,7 +123,7 @@ fn obj(props: Value, required: &[&str]) -> Value {
 }
 
 fn delivery() -> Value {
-    json!({"type": "string", "enum": ["background", "foreground"], "description": "background (default): preserves focus and pointer. foreground: raises window, system-wide input; only if needed and person allowed it."})
+    json!({"type": "string", "enum": ["background", "foreground"], "description": "background (default): preserves focus and pointer. foreground: raises window, system-wide input; only if background fails and person allowed it."})
 }
 
 fn window_id() -> Value {
@@ -343,7 +343,7 @@ pub static TOOLS: &[Tool] = &[
                             "type": "object",
                             "properties": {
                                 "action": {"type": "string", "enum": ["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait", "wait_for"]},
-                                "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "Stop unless confirmed (read back), on no_effect, or on error only (no_error, default)."},
+                                "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "confirmed: stop unless read back. not_no_effect: stop on no_effect. no_error (default): stop on error."},
                                 "target": target,
                                 "element_id": {"type": "string"},
                                 "perform": {"type": "string", "description": "perform_action's accessibility action (action names the step)."},
@@ -364,7 +364,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "launch_app",
         access: Access::Act,
-        description: "Start app by bundle/executable/desktop id (macOS also name), in background where possible. Returns pid and windows (id,title,frame); cold starts may have none yet. Use returned window without listing. To show app to person, use allowed foreground action.",
+        description: "Start app by bundle/executable/desktop id (macOS also name), in background where possible. Returns pid and windows (window_id,title,frame); cold starts may have none yet. Use returned window without listing. To show app to person, use allowed foreground action.",
         schema: || obj(json!({"app_id": {"type": "string"}}), &["app_id"]),
     },
     Tool {
