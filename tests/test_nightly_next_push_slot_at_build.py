@@ -365,8 +365,8 @@ def run_checks() -> None:
         names = [s.get("name") for s in one_steps]
         if leave_step.get("name") != LEAVE_ONE_STEP:
             failures.append(f"nightly-next-one's leave step is named {LEAVE_ONE_STEP!r} (main's tick reads it by name)")
-        # "Claim the whole Mac for signing" until cmux#79086 named it for the signing slot.
-        if not {"Claim the signing slot", "Claim the whole Mac for signing"} & set(names[:leave_at]) or leave_at > names.index(
+        # "Claim the signing slot" until cmux#79086 named it for the signing slot.
+        if not {"Claim the signing slot", "Claim the signing slot"} & set(names[:leave_at]) or leave_at > names.index(
                 "Point the signing steps at the build products"):
             failures.append("the leave step runs right after the whole-Mac claim, before any build step")
         leave_if = str(leave_step.get("if", ""))

@@ -6285,7 +6285,7 @@
 "Adopt the Nightly build source reservation": 18,
 "Build nightly app (Release)": 22,
 "Build the web bundles (cmux-next)": 5,
-"Claim the whole Mac for signing": 7,
+"Claim the signing slot": 7,
 "Set up runner": 10
 },
 "queue": [
@@ -11318,7 +11318,7 @@
 "republish-nightly-deltas": {
 "fail": 8,
 "failed_step": {
-"Claim the whole Mac for signing": 8
+"Claim the signing slot": 8
 },
 "queue": [
 2,
