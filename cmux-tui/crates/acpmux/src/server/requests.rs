@@ -2967,13 +2967,7 @@ async fn dispatch_method(
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
         method::MUX_SESSION_RESOURCES => session_resources::handle(hub, &params).await,
-        method::MUX_HISTORY => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let turns = hub.history(&s, limit);
-            hub.lane_report_history_read(conn.caller(), &s.id, &turns);
-            Ok(json!({"sessionId": s.id, "turns": turns}))
-        }
+        method::MUX_HISTORY => super::history::handle_turns(hub, conn, &params).await,
         method::MUX_SESSION_SEARCH => {
             let s = hub.resolve(session_key(&params)?)?;
             let query = crate::session_search::Query::from_params(&params)
@@ -3534,6 +3528,10 @@ async fn dispatch_method(
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
             let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
+            // The count of changes to lines already written (`Store::log_stamp`, as
+            // `_acpmux/events` says it): a reader that keeps older pages reads them again when
+            // it differs. Its presence says this daemon sends it on every page.
+            reply["logStamp"] = json!(hub.page_log_stamp(&s.id));
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;

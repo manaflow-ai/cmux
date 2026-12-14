@@ -96,6 +96,22 @@ class OverCapOnLiveUnits(unittest.TestCase):
         self.assertNotIn("old-00000000000000ff.rlib", left)
         self.assertEqual(len(left), 3, "the last three builds' units fit the cap and all stay")
 
+    def test_a_hard_linked_unit_counts_once_and_under_the_cap_stays(self):
+        # rustc links an object of incremental/ into deps/ (and the fleet's dedupe links identical files): one file's
+        # blocks, which a per-link sum counted twice and read as over the cap (a slot Mac, 2026-12-14: du 13.2 GiB,
+        # the loop's sum 46.5 GiB, 11.7 GiB of units dropped every pass).
+        now = time.time()
+        self.build(now - 3600, ["libold-00000000000000aa.rlib"], 3)
+        inc = self.prof / "incremental" / "old-1"
+        inc.mkdir(parents=True)
+        os.link(self.prof / "deps" / "libold-00000000000000aa.rlib", inc / "s-old.o")
+        (self.prof / loop.LIVE_STAMP).write_text(f"{now - 60}\n")
+        report = []
+        freed = loop.budget_profile(self.p, report, cap_gb=4 * MIB / loop.GIB)
+        self.assertEqual(freed, 0, report)
+        self.assertTrue((self.prof / "deps" / "libold-00000000000000aa.rlib").exists())
+        self.assertTrue((inc / "s-old.o").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

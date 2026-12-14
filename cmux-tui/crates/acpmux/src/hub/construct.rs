@@ -132,6 +132,8 @@ impl Hub {
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
             #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
             live_row_renders: AtomicU64::new(0),
@@ -386,6 +388,7 @@ impl Hub {
             trust_waits: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
+            inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),

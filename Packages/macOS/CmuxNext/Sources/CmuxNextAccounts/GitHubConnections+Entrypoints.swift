@@ -25,9 +25,11 @@ extension GitHubConnections {
     /// `signIn`: the daemon's sign-in accounts under "signInAccounts" (SettingsHarnesses+AccountSignIn.swift).
     public func accountsPageState(_ accounts: AccountsModel, agentKeys: TeamAgentKeys? = nil, signIn: SettingsHarnesses? = nil) -> JSONValue {
         guard let encoded = try? JSONValue.parse(JSONEncoder().encode(accounts.pageState)), case .object(var state) = encoded else { return .null }
-        state["github"] = pageState
+        let signInAccounts = signIn?.signInAccountsState
+        // One GitHub list: the App's installations and gh's logins joined by identity (GitHubConnections+Identities.swift).
+        state["github"] = pageState(joining: signInAccounts)
         if let agentKeys { state["agentKeys"] = agentKeys.pageState }
-        if let signIn { state["signInAccounts"] = signIn.signInAccountsState }
+        if let signInAccounts { state["signInAccounts"] = signInAccounts }
         return .object(state)
     }
 

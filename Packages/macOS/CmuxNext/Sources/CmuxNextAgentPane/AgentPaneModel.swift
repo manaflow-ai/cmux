@@ -970,6 +970,7 @@ public final class AgentPaneModel {
     func adoptSession(_ id: String) {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
+        bootPaint.reset()
         sessionId = id
         newTab = nil
         onQuestionKeySessionChange?()

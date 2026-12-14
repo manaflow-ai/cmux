@@ -141,7 +141,7 @@ impl Hub {
             Default::default()
         };
         if let Some((model, levels)) =
-            options.and_then(|opts| crate::model_catalog::option_efforts(opts))
+            options.and_then(|opts| crate::model_catalog::option_efforts(opts, models))
         {
             efforts.entry(model).or_insert(levels);
         }
@@ -334,12 +334,11 @@ impl Hub {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
-            if let Some(token) = retry {
-                if let Some(only) = only.as_ref() {
-                    for name in only {
-                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
-                            .await;
-                    }
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
                 }
             }
             return;
@@ -360,13 +359,12 @@ impl Hub {
                 .map(|(n, p)| (n.clone(), p.clone()))
                 .collect()
         };
-        if let Some(token) = retry {
-            if let Some(only) = only.as_ref() {
-                for name in only {
-                    if !agents.iter().any(|(scheduled, _)| scheduled == name) {
-                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
-                            .await;
-                    }
+        if let Some(token) = retry
+            && let Some(only) = only.as_ref()
+        {
+            for name in only {
+                if !agents.iter().any(|(scheduled, _)| scheduled == name) {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
                 }
             }
         }
@@ -883,8 +881,11 @@ impl Hub {
                         agents = ?changed,
                         "an ACP harness binary or sign-in changed; probing again"
                     );
-                    // Spare pooled sessions may still run the previous binary or account.
-                    hub.drain_pool();
+                    // Evict pooled entries and advance invalidation epochs only for changed
+                    // harnesses, keeping unrelated harnesses' warm spares intact.
+                    for harness in &changed {
+                        hub.pool_evict_harness(harness);
+                    }
                 }
                 due.extend(changed);
             }
