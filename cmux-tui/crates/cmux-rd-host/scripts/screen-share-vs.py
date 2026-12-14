@@ -655,6 +655,15 @@ def nsrect(text):
     return tuple(float(n) for n in nums) if len(nums) == 4 else None
 
 
+def viewer_list_state(row):
+    """Whether hub row ROW's device list is the hub's latest answer, from the fields the app reports
+    (devices_listed, devices_list_error, push_count; absent in older builds): '' when none is there."""
+    row = row if isinstance(row, dict) else {}
+    parts = [f"{k}={json.dumps(row[k])[:200]}" for k in ("devices_listed", "devices_list_error", "push_count")
+             if k in row]
+    return " ".join(parts)
+
+
 def share_blocker(host_row, viewer_row, device):
     """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
     hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
@@ -2958,6 +2967,7 @@ def readline(proc, deadline):
 
 class Orchestrator:
     HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+    HUB_REFRESH_S = 10  # s between the viewer list re-reads wait_viewable asks for
     WINDOW_FIT = 0.9  # a viewer window under this share of the main display's width is zoomed
 
     def __init__(self, args):
@@ -3746,18 +3756,29 @@ class Orchestrator:
     def wait_viewable(self, device, rec):
         """Waits up to HUB_WAIT for the host app to share and the viewer's hub to list DEVICE
         online and shared (share_blocker), so the connect asks for a Mac the viewer knows as the
-        person's own. Raises naming what was still missing."""
-        why = [None]
+        person's own. A viewer whose list lacks DEVICE reads it again (`debug.device_hub refresh`,
+        DEV builds; a Release app has no such call and re-reads on its own after a failed read)
+        every HUB_REFRESH_S. Raises naming what was still missing and the viewer list's own state."""
+        why, last = [None], [{}]
+        refreshed = [time.monotonic()]
 
         def viewable():
             host = self.host_hub() if self.a.app_host_app else {}
             rec["host_sharing"] = {k: host.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote")
                                    if k in host}
-            why[0] = share_blocker(host, self.viewer_hub(), device)
+            viewer = last[0] = self.viewer_hub()
+            why[0] = share_blocker(host, viewer, device)
+            if why[0] and "does not list" in why[0] and time.monotonic() - refreshed[0] >= self.HUB_REFRESH_S:
+                refreshed[0] = time.monotonic()
+                rec["viewer_refreshes"] = rec.get("viewer_refreshes", 0) + 1
+                if not getattr(self, "app_release", False):
+                    self.app_rpc(self.viewer, self.a.app_viewer, "debug.device_hub", {"action": "refresh"})
             return why[0] is None
 
         if not self.until(self.HUB_WAIT, viewable, 2):
-            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}")
+            lst = viewer_list_state(last[0])
+            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}"
+                               + (f" (the viewer's list: {lst})" if lst else ""))
 
     def open_app_pane(self, rec):
         """Launch the app viewer, open a full-control Mac Screen pane to the host through the
