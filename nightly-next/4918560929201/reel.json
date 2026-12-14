@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "build": "4918560929201",
+  "notes": "notes/4918560929201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 82675,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-d7bdfbe4f4fbf618ad0fab5fe00bbe4ef8d33bb1",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82667,
+      "title": "ci: the trusted base router copies every scripts/ci sibling it imports",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77372,
+      "title": "settings(accounts): move Active Team under personal profile (#77362)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82649,
+      "title": "ci(nightly): the build-runner pick's bound follows its 1-minute dedicated wait",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82638,
+      "title": "Nightly: verify a fresh New Tab ID in the signer’s sparse checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82644,
+      "title": "reload: build Debug with implicit modules",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82661,
+      "title": "test(nightly): promotion checks read the scripts nightly.yml requires",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80825,
+      "title": "All chats: prevent stale row actions from opening chats on the wrong machine",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80825/hv-a08fca6a2adb-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 82619,
+      "title": "fix(chat): render queued transcript prompts as normal UserBubbles",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82611,
+      "title": "The phone's bandwidth windows count from link up, not six seconds later",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72688,
+      "title": "Skip unrelated crate graph reads during daemon CI routing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82656,
+      "title": "warm-slots & ci: align keep-warm disk admission with stop bound and seed shelf at opt-level=0",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81136,
+      "title": "Fix: model picker harness availability sticking as Unavailable",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82664,
+      "title": "[c-6ba943c71a] Capture tab-switch sidecar crash diagnostics",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82642,
+      "title": "ci(nightly): build-nightly-app stops on a doomed publish before the golden-shadow token steps",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82646,
+      "title": "ci(nightly): the run-name's promotion clause comes first again",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82108,
+      "title": "ios link: a presence frame saying the Mac went quiet no longer restarts a dial; link events and presence frames are logged",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82639,
+      "title": "tests: storage-maintenance routes lay ci-stable in each job, no overlay job (base red since #82199)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82559,
+      "title": "ci: split the two routers under their ratchet; sanction sparse-set router fetches by importer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78846,
+      "title": "ci: a label event never cancels a run at the same head",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82630,
+      "title": "acpmux: session_tmp is Unix-only again, so the Windows cargo check compiles",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82565,
+      "title": "acpmux punch: a far machine that restarted is not punch churn",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
