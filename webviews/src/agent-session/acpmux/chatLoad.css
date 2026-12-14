@@ -1,0 +1,24 @@
+/* A saved chat copy is real history while the live page catches up. Keep the cue out of flow so
+   restoring it cannot move the rows the person is already reading (chatSnapshot/shared.ts). */
+:root[data-chat-load="loading"] .acpmux-shell::before,
+:root[data-chat-load="loaded"] .acpmux-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: 3px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* The accent edge makes the saved copy's short hand-off visible without adding another card or a
+   moving spinner. The live page clears it by switching to the loaded phase. */
+:root[data-chat-load="loading"] .acpmux-shell::before {
+  background: var(--agent-accent);
+  box-shadow: 0 1px 8px color-mix(in srgb, var(--agent-accent) 42%, transparent);
+}
+
+:root[data-chat-load="loaded"] .acpmux-shell::before {
+  block-size: 0;
+  background: transparent;
+  box-shadow: none;
+}
