@@ -36,8 +36,7 @@ public final class ImmersiveOnboardingController {
     /// managers (Rectangle/Magnet/Raycast), and macOS tiling shortcuts cannot displace onboarding.
     weak var lockedStageScreen: NSScreen?
     var lockedStageScreenFrame: NSRect?
-    private var lockedAppWindowFrame: NSRect?
-    private var isProgrammaticallyUpdatingAppWindowFrame = false
+    private var frameLock = ImmersiveWindowFrameLock()
     private var isEnforcingWindowLock = false
 
     private(set) var backdropWindow: ImmersiveStageWindow?
@@ -418,6 +417,7 @@ public final class ImmersiveOnboardingController {
     public func dismiss(completed: Bool) {
         guard isPresented else { return }
         isPresented = false
+        frameLock.reset()
         state.cancelInFlightWork()
         handoff.stop()
         backdropFadeDisplayLink?.invalidate()
@@ -479,7 +479,7 @@ public final class ImmersiveOnboardingController {
                     tempWin.orderOut(nil)
                 }
                 self.featuredAppWindow = nil
-                self.lockedAppWindowFrame = nil
+                self.frameLock.reset()
                 self.resetSavedAppWindowState()
             } else if let appWindow = self.featuredAppWindow ?? self.host?.realAppWindow() {
                 self.featuredAppWindow = appWindow
@@ -892,7 +892,7 @@ public final class ImmersiveOnboardingController {
                     && abs(appWindow.frame.width - showcaseAppRect.width) < 2
                     && abs(appWindow.frame.height - showcaseAppRect.height) < 2
                 if alreadyAtTarget || isAnimatingSplashExpansion {
-                    lockedAppWindowFrame = showcaseAppRect
+                    frameLock.setTarget(showcaseAppRect, window: ObjectIdentifier(appWindow))
                     opticalScaler.setTreeAlpha(1, window: appWindow)
                     if isAppActive {
                         FocusRoute(.person, "immersive tour window key").makeKey(appWindow)
@@ -1562,21 +1562,20 @@ public final class ImmersiveOnboardingController {
         animatedDuration: TimeInterval = 0,
         timing: CAMediaTimingFunction? = nil
     ) {
-        lockedAppWindowFrame = frame
+        frameLock.setTarget(frame, window: ObjectIdentifier(appWindow))
         let alreadyAtFrame = abs(appWindow.frame.minX - frame.minX) < 0.5
             && abs(appWindow.frame.minY - frame.minY) < 0.5
             && abs(appWindow.frame.width - frame.width) < 0.5
             && abs(appWindow.frame.height - frame.height) < 0.5
         guard !alreadyAtFrame else { return }
 
+        let update = frameLock.begin()
         if animatedDuration <= 0 {
-            isProgrammaticallyUpdatingAppWindowFrame = true
             appWindow.setFrame(frame, display: true)
-            isProgrammaticallyUpdatingAppWindowFrame = false
+            frameLock.finish(update)
             return
         }
 
-        isProgrammaticallyUpdatingAppWindowFrame = true
         NSAnimationContext.runAnimationGroup({ ctx in // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
             ctx.duration = animatedDuration
             if let timing {
@@ -1586,9 +1585,7 @@ public final class ImmersiveOnboardingController {
         }, completionHandler: { [weak self] in
             MainDelivery().run { [weak self] in
                 guard let self else { return }
-                if self.lockedAppWindowFrame == frame {
-                    self.isProgrammaticallyUpdatingAppWindowFrame = false
-                }
+                self.frameLock.finish(update)
             }
         })
     }
@@ -1598,7 +1595,7 @@ public final class ImmersiveOnboardingController {
     /// Mission Control / Space transition tries to move, resize, minimize, or fullscreen it.
     private func enforceFeaturedAppWindowLock() {
         guard isPresented,
-              !isProgrammaticallyUpdatingAppWindowFrame,
+              !frameLock.isUpdating,
               !isAnimatingSplashExpansion,
               !isEnforcingWindowLock,
               let appWindow = featuredAppWindow else {
@@ -1619,7 +1616,7 @@ public final class ImmersiveOnboardingController {
             appWindow.collectionBehavior = Self.lockedCollectionBehavior
         }
 
-        if let target = lockedAppWindowFrame {
+        if let target = frameLock.target {
             let drifted = abs(appWindow.frame.minX - target.minX) > 0.5
                 || abs(appWindow.frame.minY - target.minY) > 0.5
                 || abs(appWindow.frame.width - target.width) > 0.5
@@ -1728,10 +1725,9 @@ public final class ImmersiveOnboardingController {
     }
 
     private func restoreAppWindow(_ appWindow: NSWindow, completed: Bool, behind backdrop: NSWindow?) {
-        lockedAppWindowFrame = nil
+        frameLock.reset()
         lockedStageScreen = nil
         lockedStageScreenFrame = nil
-        isProgrammaticallyUpdatingAppWindowFrame = false
         appWindow.ignoresMouseEvents = false
         opticalScaler.setTreeAlpha(1, window: appWindow)
         appWindow.isMovable = savedAppWindowMovable ?? true
