@@ -4640,8 +4640,11 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
                     side_mutation_started = True
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
