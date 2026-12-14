@@ -146,6 +146,7 @@ final class RemoteInputController {
 
     /// Ups for everything held; called on focus loss, mode change, release chord.
     func releaseAll() {
+        scroll = RemoteScrollAccumulator()
         textRoutedKeys.removeAll()
         systemShortcuts.reset()
         emit(keyboard.releaseAll())
