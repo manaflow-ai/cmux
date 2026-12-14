@@ -31,7 +31,7 @@ extension WindowRootView {
 
     /// This side's rail pins (reused when present), with their constants set.
     private func railPins(existing: [NSLayoutConstraint]) -> [NSLayoutConstraint] {
-        let inset = sidebar.model.contentInset, gutter = Metrics.mainPaneGutter
+        let inset = sidebar.model.contentInset, gutter = CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter
         func pin(_ item: NSView, _ attribute: NSLayoutConstraint.Attribute, constant: CGFloat,
                  priority: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
             let found = existing.first { $0.firstItem === item && $0.firstAttribute == attribute }
