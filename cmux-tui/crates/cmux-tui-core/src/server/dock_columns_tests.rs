@@ -744,7 +744,7 @@ fn replayed_conversation_tab_recovers_dock_after_creation_before_move() {
         "mutation_id": "dock-recovery-1",
     }));
     assert_eq!(created["replayed"], false, "{created}");
-    assert_eq!(wire.columns().len(), 1);
+    assert!(wire.screen().get("columns").is_none(), "a one-column screen uses its implicit column");
 
     let retry = wire.ok(json!({
         "cmd": "new-conversation-tab",
