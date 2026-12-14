@@ -155,8 +155,18 @@ PID = re.compile(r"\b(pid['\"]?\s*[:=]\s*)\d+")
 # bundle-pages.log`), whose random suffix differs between the base's run and the merge's, so the base's own bundle red
 # read as the merge's one new finding (cmux#54186's fast gates, run 46043766720, 11-27). The dir's name is kept, its
 # suffix dropped; a dir under a temp root, macOS's /var/folders/../T included.
-TEMP_DIR = re.compile(r"((?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T|/home/runner/work/_temp)/"
-                      r"[\w-]+)\.[A-Za-z0-9]{6,}(?=/|\s|$)")
+TEMP_ROOT = r"(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T|/home/runner/work/_temp)"
+TEMP_DIR = re.compile(rf"({TEMP_ROOT}/[\w-]+)\.[A-Za-z0-9]{{6,}}(?=/|\s|$)")
+# Two more temp names carry a random part into that comparison: Python's tempfile dirs (`tmp` and 8 of [a-z0-9_],
+# `/tmp/tmpk3j_x9ab`) and a GitHub-hosted runner's `$RUNNER_TEMP/<uuid>` dirs. Only directly under a temp root, so a
+# real directory that happens to look like one keeps its name.
+PY_TEMP = re.compile(rf"({TEMP_ROOT}/tmp)[a-z0-9_]{{8}}(?=[/\s'\":]|$)")
+UUID_TEMP = re.compile(rf"({TEMP_ROOT}/)[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}(?=[/\s'\":]|$)")
+
+
+def untemp(text: str) -> str:
+    """A temp dir's random part (mktemp suffix, Python tempfile name, runner uuid) as <tmp>."""
+    return UUID_TEMP.sub(r"\1<tmp>", PY_TEMP.sub(r"\1<tmp>", TEMP_DIR.sub(r"\1.<tmp>", text)))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Oxlint's graphical report (the type check, `vp lint`): `  x typescript(TS2339): message`, wrapped lines of the
 # message, `   ,-[path:line:col]`, a code frame and `help:` lines. One finding per diagnostic, its whole message.
@@ -203,7 +213,8 @@ def annotation(line: str, root: str = "") -> tuple[str, str] | None:
     where = ":".join(part for part in (path, props.get("line", ""), props.get("col", "")) if part)
     tag = f" [{level} {title}]" if title else f" [{level}]"
     shown = f"{where}: {message}{tag}" if where else f"{message}{tag}"
-    return f"{level} {unroot(path, root)}: {title}: {message}", shown
+    # The key drops a temp dir's random part (untemp) like a plain line's: a finding in a mktemp dir is the base's too.
+    return untemp(f"{level} {unroot(path, root)}: {title}: {message}"), shown
 
 
 # The run's count, a line that falls when the change fixes one of the base's errors: the type check's `Found 1 error
@@ -289,7 +300,7 @@ def key(line: str, root: str = "") -> str:
     """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings, process ids, Vite's
     temp config stamp and a mktemp dir's suffix dropped."""
     text = VITE_TEMP.sub(r".timestamp.\1", PID.sub(r"\1<pid>", unroot(line, root).strip()))
-    text = TEMP_DIR.sub(r"\1.<tmp>", text)
+    text = untemp(text)
     return TIMING.sub("<time>", LINE_REF.sub(r"\1", text))
 
 
@@ -315,7 +326,7 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
             path = record["path"]
             # The message is unrooted too: a type error naming a node_modules type prints the checkout's root in it
             # (fast gates 45874767698 charged the base's bench/browsers.ts TS2345 to cmux#57053).
-            found = unroot(f"{path}: {message}" if path else message, root)
+            found = untemp(unroot(f"{path}: {message}" if path else message, root))
             out.append((found, f"{path}: {message}" if path else message))
         record = None
 
@@ -353,15 +364,49 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     return out
 
 
+# A ratchet's over-baseline row prints its count: `new surface bypass (3 > 0): FILE raw-button`, `new design token
+# violation (2 > 1): FILE ...`. A pull request that lowers a row the base is already over prints `(1 > 0)`, which read
+# as a new finding beside the base's `(3 > 0)`: cmux#82104 (raw buttons 20 -> 1 in EnvironmentsSetup.tsx) was charged
+# for the rows it lowered (fast gates run 49087066190). The row is the key; it is new only above the base's count.
+RATCHET_ROW = re.compile(r"^(?P<head>.*?)\((?P<count>\d+) > \d+\)(?P<tail>.*)$")
+# ui-review's tally line restates its own findings (`ui-review: scanned 77 finding(s); 31 new; 3 stale baseline`):
+# each finding and stale entry is printed on a line of its own, so the tally is compared as a tally, never as text.
+UI_REVIEW_TALLY = re.compile(r"^(?P<head>ui-review: scanned) \d+ finding\(s\); (?P<count>\d+) new; (?P<stale>\d+) stale baseline$")
+
+
+def counted(found: str) -> tuple[str, int, int] | None:
+    """(row key, count, stale) of a ratchet row or ui-review tally finding, else None."""
+    row = RATCHET_ROW.match(found)
+    if row:
+        return f"{row['head']}(<n>){row['tail']}", int(row["count"]), 0
+    tally = UI_REVIEW_TALLY.match(found)
+    if tally:
+        return tally["head"], int(tally["count"]), int(tally["stale"])
+    return None
+
+
 def compare(merge_output: str, base_output: str, merge_root: str = "", base_root: str = "") -> tuple[list, list]:
     """(new, old): the merge's findings beyond the base's, and those the base has too, in the merge's order.
     Counted, not a set: a second finding that reads like one the base already has is still new. The base's
     webviews/node_modules is the merge's (a symlink), so a base frame there names the merge's root: that is <root>
-    too, or the base's vite stack would never match the merge's."""
-    left = Counter(unroot(found, merge_root) for found, _ in findings(base_output, base_root))
+    too, or the base's vite stack would never match the merge's. A ratchet row (RATCHET_ROW) or ui-review tally
+    is the base's when its count is not above the base's count for the same row: lowering one is never new."""
+    left: Counter = Counter()
+    rows: dict[str, tuple[int, int]] = {}
+    for found, _ in findings(base_output, base_root):
+        found = unroot(found, merge_root)
+        row = counted(found)
+        if row:
+            rows[row[0]] = max(rows.get(row[0], (0, 0)), row[1:])
+        else:
+            left[found] += 1
     new, old = [], []
     for found, shown in findings(merge_output, merge_root):
-        if left[found] > 0:
+        row = counted(found)
+        if row:
+            base = rows.get(row[0])
+            (old if base and row[1] <= base[0] and row[2] <= base[1] else new).append(shown)
+        elif left[found] > 0:
             left[found] -= 1
             old.append(shown)
         else:
@@ -416,8 +461,8 @@ def generate_strings(webviews: Path) -> None:
 def bun_install(cwd: Path) -> int:
     """bun install --frozen-lockfile in CWD. bun unpacks into a temporary directory ($BUN_TMPDIR, else the system
     one) and answers `error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` when it cannot
-    write there: cmux-next fast gates run 46038329362 (hetzner-1-23, 2026-11-27 17:01Z) and run 46050092532
-    (hetzner-2-17, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
+    write there: cmux-next fast gates run 46038329362 (a Linux host, 2026-11-27 17:01Z) and run 46050092532
+    (another Linux host, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
     first failure is asked again once with BUN_TMPDIR in a directory this process makes under the runner's own
     temp ($RUNNER_TEMP), which it owns."""
     code = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd).returncode
@@ -436,7 +481,7 @@ def bun_install(cwd: Path) -> int:
 
 
 # The base worktree's holder in the temp folder, ~1.1 GB (webviews and its node_modules). A run killed by a timeout,
-# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (gcp-codex-lane-5,
+# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (a cloud lane VM,
 # 2026-11-27: 5.4 GiB of them in one session's TMPDIR, five holders 1.2 to 6.4 h old, none with an owner file, so no
 # sweep could tell a dead run's from a live one). Each holder names its owner (.owner-pid) and the next base checkout
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).

@@ -1,5 +1,6 @@
 //! Resource layout operations: pane zoom, split ratio and viewport width through the resource API.
 
+use super::super::layout_resize::split_ratio_changes;
 use super::*;
 
 impl Mux {
@@ -705,39 +706,10 @@ fn apply_layout_size_value(
             if current.layout_columns.iter().any(|column| column.is_row_split(split)) {
                 return Err(refused(LayoutRatioError::RowSplitCompatReadonly { split }));
             }
-            if let Some(position) = layout
-                .layout_columns
-                .iter()
-                .position(|column| column.id == split)
-                .filter(|position| *position > 0)
+            if !split_ratio_changes(&layout.root, &layout.layout_columns, split, ratio)
+                .map_err(refused)?
             {
-                let width_before = layout
-                    .layout_columns
-                    .get(..position)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|column| column.width)
-                    .sum::<f32>();
-                let width = width_before * (1.0 - ratio) / ratio;
-                if !width.is_finite()
-                    || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
-                {
-                    return Err(refused(LayoutRatioError::UnrepresentableViewportWidth {
-                        split,
-                        ratio,
-                        width,
-                    }));
-                }
-                if layout.layout_columns.get(position).is_some_and(|column| column.width == width) {
-                    return Ok((false, false));
-                }
-            } else {
-                let Some(current_ratio) = layout.root.split_ratio(split) else {
-                    return Err(refused(LayoutRatioError::UnknownSplit { split }));
-                };
-                if current_ratio == ratio {
-                    return Ok((false, false));
-                }
+                return Ok((false, false));
             }
             set_layout_split_ratio(layout, split, ratio)
                 .map_err(|_| refused(LayoutRatioError::UnknownSplit { split }))?;

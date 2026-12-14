@@ -6,6 +6,10 @@ use super::*;
 use crate::harness_health::{REFRESH_EVERY, Subject};
 use cmux_json::JsonSet as _;
 
+// The model picker's rule over the daemon RPC, declared here: `hub/mod.rs` is past its size bound.
+#[path = "pick_view.rs"]
+mod pick_view;
+
 impl Hub {
     pub(super) async fn harness_turn(
         &self,
@@ -21,7 +25,7 @@ impl Hub {
     /// Every configured harness as the health check sees it.
     pub async fn health_subjects(&self) -> Vec<Subject> {
         let cfg = self.config.read().await;
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let probe_errors = self.probe_failures_raw();
         cfg.harnesses
             .iter()
             .filter_map(|(id, p)| {
@@ -74,12 +78,14 @@ impl Hub {
             self.wait_startup().await;
             rows = self.health.first_check(self.health_subjects().await).await;
         }
+        self.refresh_for_version_changes(&rows, None).await;
         if update {
             self.announce_harnesses().await;
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
-        Ok(json!({"harnesses": rows}))
+        // Each row with its one verdict, which the picker, Settings and onboarding read.
+        Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks
@@ -112,11 +118,13 @@ impl Hub {
                 .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
                 .map(|(id, _)| id.clone())
                 .collect();
+            let rows = self.health.check(self.health_subjects().await, false).await;
             if !updated.is_empty() {
                 self.move_to_installed(&updated);
-                self.probe_live_models(false, Some(updated)).await;
+                self.probe_live_models(false, Some(updated.clone())).await;
             }
-            self.health.check(self.health_subjects().await, false).await
+            self.refresh_for_version_changes(&rows, Some(&updated)).await;
+            rows
         } else {
             rows
         };
@@ -194,8 +202,9 @@ impl Hub {
                 .collect();
             if !changed.is_empty() {
                 self.move_to_installed(&changed);
-                self.probe_live_models(false, Some(changed)).await;
+                self.probe_live_models(false, Some(changed.clone())).await;
             }
+            self.refresh_for_version_changes(&rows, Some(&changed)).await;
         }
         ran
     }
@@ -266,9 +275,64 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.refresh_for_version_changes(&rows, None).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
+    }
+
+    /// An external CLI upgrade (for example `codex update` run in a terminal, or an upgrade
+    /// behind a wrapper script whose own file metadata stays unchanged) shows up as a new
+    /// `version` in a health check. Drain stale pooled sessions and re-probe those harnesses'
+    /// live model lists in the background once per `(harness, version)` so pickers pick up new
+    /// models without waiting for the age TTL or a daemon restart.
+    async fn refresh_for_version_changes(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+        already_refreshed: Option<&std::collections::BTreeSet<String>>,
+    ) {
+        if self.health.fixed() {
+            return;
+        }
+        let live_candidates: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let version = row.version.as_ref()?;
+                (self.live_models_for(&row.id).is_some()
+                    && !already_refreshed.is_some_and(|done| done.contains(&row.id)))
+                .then(|| (row.id.clone(), version.clone()))
+            })
+            .collect();
+        let stale_cached = if live_candidates.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || {
+                let cache =
+                    crate::live_models::Cache::new(crate::live_models::Cache::default_dir());
+                live_candidates
+                    .into_iter()
+                    .filter(|(id, current)| {
+                        cache.recorded_version(id).is_some_and(|recorded| recorded != *current)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default()
+        };
+        let mut changed = self.health.claim_version_refreshes(stale_cached);
+        if let Some(done) = already_refreshed {
+            for id in done {
+                changed.remove(id);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.move_to_installed(&changed);
+        let hub = self.clone();
+        self.scope.spawn_named("version-change-live-models", async move {
+            hub.probe_live_models(false, Some(changed)).await;
+        });
     }
 }

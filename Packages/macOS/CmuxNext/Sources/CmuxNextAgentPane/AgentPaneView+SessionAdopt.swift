@@ -23,7 +23,7 @@ extension AgentPaneView {
     /// its open asks to show (a subagent's pane: `subagent:<id>`). `moved` runs each time the held page
     /// changes place (out of the window now, back once it drew), so a Chromium page's window follows.
     /// `place`: where a released page of the chat left it (``AgentPaneWakeState/place``), over the tab's kept one.
-    /// False when the page is no untouched, connected New Tab page (``AgentPaneModel/adoptSpareSession(_:)``).
+    /// False when the page is no untouched, connected New Tab page (``AgentPaneModel/adoptSpareSession(_:seed:)``).
     @discardableResult
     public func adoptSession(_ session: String, tab: String? = nil, revealTurn: String? = nil, place: AgentPaneScrollAnchor?? = nil,
                              moved: (@MainActor () -> Void)? = nil) -> Bool {
@@ -44,8 +44,9 @@ extension AgentPaneView {
         // 250 ms race, leaving the pane empty until acpmux's attach answered. So does where the
         // reader left the chat: the page awaited `chat.scrollAnchor.get` (the same 250 ms race)
         // before its switch on every sidebar open.
+        let subagentTone = model.shownSubagent.flatMap { SubagentTabTitles.shared.tone(of: $0.subagent, of: $0.session) }
         let json = Self.adoptEventDetail(session: session, revealTurn: revealTurn, tail: AgentPaneTailCache.shared.tail(for: session),
-                                         place: place ?? Self.adoptedPlace(session: session, tab: tab))
+                                         place: place ?? Self.adoptedPlace(session: session, tab: tab), subagentTone: subagentTone)
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-session-adopt', {detail: \(json)}))")
         return true
     }
@@ -88,9 +89,10 @@ extension AgentPaneView {
     /// is no place store (left out: the page asks `chat.scrollAnchor.get`, as before). Linear in the
     /// tail's size, which the cache bounds.
     nonisolated static func adoptEventDetail(session: String, revealTurn: String?, tail: JSONValue?,
-                                             place: AgentPaneScrollAnchor?? = nil) -> String {
+                                             place: AgentPaneScrollAnchor?? = nil, subagentTone: Int? = nil) -> String {
         var detail: [String: JSONValue] = ["sessionId": .string(session)]
         if let revealTurn { detail["revealTurn"] = .string(revealTurn) }
+        if let subagentTone, (0..<5).contains(subagentTone) { detail["subagentTone"] = .number(Double(subagentTone)) }
         if let tail { detail["tail"] = tail }
         if let place {
             detail["scrollAnchor"] = place.map { .object(["rowId": .string($0.rowId), "offset": .number($0.offset)]) } ?? .null
@@ -114,7 +116,7 @@ extension AgentPaneView {
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: topBar.pageFrame(in: bounds))
         moved?()
-        (bootReveals ? model.whenBootOrPainted : model.whenPainted) { [weak self] in
+        (bootReveals ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
             pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
             holdsPageAway = false

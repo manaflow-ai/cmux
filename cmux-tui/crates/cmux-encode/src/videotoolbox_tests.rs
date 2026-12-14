@@ -59,6 +59,37 @@ fn ultras_qp_floor_defaults_and_overrides() {
 }
 
 #[test]
+fn ultras_measurement_knobs_parse_only_their_ranges() {
+    assert_eq!(UltraKnobs::default(), UltraKnobs { max_qp: None, speed: None, quality: None });
+    assert_eq!(ultra_max_qp(None), None, "no ceiling by default");
+    assert_eq!(ultra_max_qp(Some(" 8 ")), Some(8));
+    assert_eq!(ultra_max_qp(Some("51")), Some(51));
+    assert_eq!(ultra_max_qp(Some("0")), None, "0 is out of range");
+    assert_eq!(ultra_max_qp(Some("52")), None, "past H.264's range");
+    assert_eq!(ultra_max_qp(Some("x")), None);
+    assert_eq!(ultra_quality(None), None);
+    assert_eq!(ultra_quality(Some("1.0")), Some(1.0));
+    assert_eq!(ultra_quality(Some(" 0.5")), Some(0.5));
+    assert_eq!(ultra_quality(Some("0")), Some(0.0));
+    assert_eq!(ultra_quality(Some("1.5")), None);
+    assert_eq!(ultra_quality(Some("-0.1")), None);
+    assert_eq!(ultra_quality(Some("NaN")), None);
+    assert_eq!(ultra_quality(Some("q")), None);
+}
+
+#[test]
+fn ultras_ceiling_is_the_lower_and_holds_the_keyframe_floor_under_it() {
+    assert_eq!(lower_ceiling(None, None), None);
+    assert_eq!(lower_ceiling(Some(40), None), Some(40));
+    assert_eq!(lower_ceiling(None, Some(8)), Some(8));
+    assert_eq!(lower_ceiling(Some(40), Some(8)), Some(8));
+    assert_eq!(lower_ceiling(Some(4), Some(8)), Some(4));
+    // Ultra's keyframe floor (QP 30) under an ultra ceiling of 8 must come down to 8, or
+    // VideoToolbox fails the keyframe with -12902.
+    assert_eq!(floor_under_ceiling(ULTRA_IDR_MIN_QP, lower_ceiling(None, Some(8))), 8);
+}
+
+#[test]
 fn the_name_says_which_rate_control_runs() {
     assert_eq!(
         session_name(false, false),

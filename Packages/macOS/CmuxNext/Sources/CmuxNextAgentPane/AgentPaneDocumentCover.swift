@@ -14,7 +14,7 @@ import CmuxNextWakeups
 /// health's reload and renderer restart, a crash retry, a web content process or Chromium renderer that
 /// ended.
 ///
-/// The picture is the page's own (``AgentPaneView/pageImage()``), taken when its document first draws, a
+/// The picture is the page's own (``AgentPaneView/pageImage(for:)``), taken when its document first draws, a
 /// moment after the person's last click or key in it, and once more when a reload is asked for while the old
 /// document still draws. With no picture of its size and look, the pane shows its loading state (page
 /// background and the busy mark), never an unpainted page.
@@ -39,7 +39,7 @@ public final class AgentPaneDocumentCover {
         public let picture: Bool
     }
 
-    /// The page's last frame, as ``AgentPaneView/pageImage()`` drew it.
+    /// The page's last frame, as ``AgentPaneView/pageImage(for:)`` drew it.
     struct Frame {
         let image: NSImage
         let size: CGSize
@@ -73,7 +73,7 @@ public final class AgentPaneDocumentCover {
     var giveUpsKept = 0
     public private(set) var blankReveals = 0
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage()`` (tests set it).
+    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage(for:)`` (tests set it).
     var takePicture: (@MainActor (AgentPaneView) async -> NSImage?)?
     private(set) var capturing = false
     /// A capture a moment after the page drew or the person touched it.

@@ -460,7 +460,17 @@ class BaseAutofixFinishes(unittest.TestCase):
         # window (one Linux read, cmux#49308), never the Mac exports.
         job = DOC["jobs"]["target-graph"]
         # The push preflight is one API read on a JIT Linux runner (2026-11-27), never the Mac job.
-        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"]))
+        # The Swift package dump (cmux#77922) is a Docker job on Linux that holds no secret, never the Mac job.
+        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"],
+                                                   ["window", "push-preflight", "package-dump"]))
+        if "package-dump" in (job.get("needs") or []):
+            dump = DOC["jobs"]["package-dump"]
+            self.assertEqual(dump.get("needs"), ["window"])
+            dump_cells = workflow_jobs.runs_on_cells(dump)
+            self.assertTrue(dump_cells)
+            for runner in dump_cells:
+                self.assertNotIn("macos", runner)
+                self.assertNotIn("mac-", runner)
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "target-graph runs-on reads a matrix value nothing resolves")
         self.assertTrue(cells)

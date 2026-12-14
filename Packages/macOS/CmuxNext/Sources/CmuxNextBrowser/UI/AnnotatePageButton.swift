@@ -128,11 +128,17 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
         performWithTheme {
-            // colour-allow: the pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen
-            image.contentTintColor = isOn ? NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) : OmnibarStyle.iconInk
+            // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.
+            let pick = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) // colour-allow: Annotate Page's pick blue
+            image.contentTintColor = isOn ? pick : OmnibarStyle.inBarIconInk(for: self)
         }
     }
 

@@ -64,6 +64,9 @@ nonisolated struct SidebarLayoutChange {
         var nodes: [Neighbour]
         var pending: [Int]
         var active: String?
+        /// Whether the session tree's keycaps are shown: under the tree the rule splices only without them, and
+        /// refuses a caller that does not say. Saying also asks for the delta's part of earlier rows (`follow`).
+        var keycaps: Bool
     }
 
     struct Remove: Encodable {
@@ -72,6 +75,8 @@ nonisolated struct SidebarLayoutChange {
         var node: Int
         var workspace: RowRef
         var active: String?
+        /// As `Insert.keycaps`.
+        var keycaps: Bool
     }
 
     struct Fold: Encodable {
@@ -84,8 +89,9 @@ nonisolated struct SidebarLayoutChange {
 
     /// Applies `op` to `layout` through its handle. `sent` counts the rows and nodes `op` carries; `content` gives a
     /// row the change makes its content. False (`layout` unchanged) when the rule refuses or the reducer fails: the
-    /// list lays out in full. Runs to its end in the caller's turn.
-    func apply(_ op: some Encodable, rows sent: Int, to layout: inout SidebarLayout,
+    /// list lays out in full. Runs to its end in the caller's turn. `earlier`: `op` says its keycaps (an insert or a
+    /// removal), so the delta ends with the rows above the change that it renumbered.
+    func apply(_ op: some Encodable, rows sent: Int, earlier: Bool = false, to layout: inout SidebarLayout,
                content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
         guard let request = try? JSONEncoder().encode(op) else { return false }
         let handle = layout.handle ?? SidebarLayoutHandle()
@@ -99,7 +105,7 @@ nonisolated struct SidebarLayoutChange {
             }
             var followed = false
             let outcome = handle.apply(token: layout.token, request: request, rows: sent, metrics: metrics, options: options) { delta, next in
-                followed = Self.follow(delta, in: &layout, content: content)
+                followed = Self.follow(delta, earlier: earlier, in: &layout, content: content)
                 // A delta this layout could not follow: the handle moved on alone, so the next splice seeds.
                 layout.token = followed ? next : 0
             }
@@ -117,17 +123,27 @@ nonisolated struct SidebarLayoutChange {
 
     /// Follows one delta (`sidebar_layout_state`'s byte form): `removed` rows at `at` replaced with the rows it
     /// carries, the rows after them moved by `dy`, the `renumbered` rows right after those given their node indices,
-    /// and the header row its count and fold flag. Everything is read and checked against `layout` before a row
-    /// changes; false leaves `layout` as it was.
-    private static func follow(_ delta: UnsafeRawBufferPointer, in layout: inout SidebarLayout,
+    /// and the header row its count and fold flag. With `earlier` one more part follows: the rows above the change whose
+    /// node indices moved with it, each by its position (under the session tree a sub-session draws under its parent,
+    /// so a later node's row can stand above). Everything is read and checked against `layout` before a row changes;
+    /// false leaves `layout` as it was.
+    private static func follow(_ delta: UnsafeRawBufferPointer, earlier: Bool, in layout: inout SidebarLayout,
                                content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
         var reader = SidebarLayoutBytes.Reader(delta)
         guard let at = reader.u32(), let removed = reader.u32(), let inserted = reader.u32(), let dy = reader.f64(),
               let total = reader.f64(), let count = reader.u32(), let header = reader.i32(), let childCount = reader.u32(),
               let collapsed = reader.u8(), let renumbered = reader.u32() else { return false }
         let indices = reader.offset
-        guard reader.skip(renumbered * 8), let rows = reader.rows(inserted, content: content), reader.isAtEnd,
-              at + removed <= layout.rows.count, layout.rows.count - removed + inserted == count,
+        guard reader.skip(renumbered * 8), let rows = reader.rows(inserted, content: content) else { return false }
+        var above: [(at: Int, sibling: Int, parent: Int)] = []
+        if earlier {
+            guard let moved = reader.u32(), moved <= at else { return false }
+            for _ in 0..<moved {
+                guard let position = reader.u32(), position < at, let sibling = reader.u32(), let parent = reader.i32() else { return false }
+                above.append((position, sibling, parent))
+            }
+        }
+        guard reader.isAtEnd, at + removed <= layout.rows.count, layout.rows.count - removed + inserted == count,
               at + inserted + renumbered <= count, header < count, abs(layout.totalHeight + dy - total) < 0.001 else { return false }
         layout.replaceRows(at..<at + removed, with: rows, shiftingFollowingBy: dy)
         if renumbered > 0 {
@@ -138,6 +154,9 @@ nonisolated struct SidebarLayoutChange {
                 row.siblingIndex = sibling
                 row.parentIndex = parent < 0 ? nil : parent
             }
+        }
+        for row in above {
+            layout.updateRows(row.at..<row.at + 1) { ($0.siblingIndex, $0.parentIndex) = (row.sibling, row.parent < 0 ? nil : row.parent) }
         }
         if header >= 0 {
             var row = layout.rows[header]

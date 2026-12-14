@@ -346,6 +346,26 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("waiting for a build slot", r.stderr)
 
+    def test_a_build_quiet_past_the_silence_limit_is_stopped_with_a_named_stop(self) -> None:
+        """2026-12-12: an ios-live pair xcodebuild sat 18.7 h with a quiet log. The slot wrapper supervises
+        its build, and a build whose watched log is quiet for IOS_LIVE_SILENCE_S fails the leg (exit 124)."""
+        (self.out / "release").touch()
+        tdir = self.start(1)
+        self.done(tdir)
+        (self.out / "release").unlink()  # the fake tool now waits for ever and writes nothing to run.log
+        env = dict(self.env, PATH=f"{tdir / 'bin'}{os.pathsep}{self.env['PATH']}", FAKE_KEY="quiet",
+                   IOS_LIVE_SILENCE_S="1")
+        t0 = time.time()
+        r = subprocess.run(["xcodebuild", "-scheme", "X", "build"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertIn("ios-live: STOPPED", r.stderr)
+        self.assertIn("silence watchdog", r.stderr)
+        self.assertLess(time.time() - t0, 25)
+        # A build that ends by itself is left alone and its exit code comes back.
+        (self.out / "release").touch()
+        r = subprocess.run(["cargo", "build"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def phone_slot(self) -> tuple[Path, dict]:
         """Slot 1 taken by agent-1 and up at the scratch commit, with the pinned xcodegen in place (phone-build needs
         both); the env to run phone-build in."""
@@ -732,6 +752,91 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertIn("slot 2: kept test run open (ended 4.0 h ago): open in pid 4242", out)
         self.assertIn("slot 2: removed test-dd", out)
         self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
+
+    def test_trim_empties_a_slot_the_cap_has_held_a_day(self) -> None:
+        # 2026-12-08: slots the cap held for days kept their checkouts and DerivedData.
+        free = self.tmp / "free"
+        free.write_text("50\n")
+        day = int(time.time()) - 25 * 3600
+        self.hold(3, "ios-live-disk-cap", since=day)  # parked: held over a day
+        self.hold(4, "ios-live-disk-cap")  # held just now: its checkout stays
+        self.hold(2, "agent-b", since=day)  # an agent's: never the trim's
+        for n in (2, 3, 4):
+            for rel in ("dd/Build", "test-src/cmux-next-ios", "src/cmux-next-ios"):
+                (self.slot(n) / rel).mkdir(parents=True)
+        out = self.trim(free)
+        for rel in ("dd", "test-src", "src"):
+            self.assertFalse((self.slot(3) / rel).exists(), f"parked slot 3 kept {rel}:\n{out}")
+            self.assertTrue((self.slot(2) / rel).exists(), f"agent slot 2 lost {rel}:\n{out}")
+        self.assertTrue((self.slot(4) / "src").exists(), out)
+        self.assertTrue((self.slot(4) / "test-src").exists(), out)
+        self.assertIn("slot 3: removed src (parked 25 h)", out)
+
+    def pair(self, n: int, *, agent: bool = True, idle_h: float = 0) -> Path:
+        # A built pair as pair-up leaves it: both DerivedData folders, the checkout, the phone set and its state.
+        d = self.root / "pairs" / str(n)
+        for rel in ("lease", "logs", "sims/phone", "src/cmux-next-ios", "rig-out", "src/cmux-tui/target/client-app",
+                    "dd/Build/Products/Demo-iphonesimulator", "dd/Build/Intermediates.noindex", "dd/ModuleCache.noindex",
+                    "mac-dd/Build/Products/Debug", "mac-dd/Build/Intermediates.noindex", "mac-dd/ModuleCache.noindex",
+                    "mac-dd/Index.noindex", "dd/SourcePackages/checkouts/pkg", "mac-dd/SourcePackages/checkouts/pkg"):
+            (d / rel).mkdir(parents=True, exist_ok=True)
+        (d / "src/cmux-next-ios/App.swift").write_text("// the checkout\n")
+        (d / "mac-dd/Build/Products/Debug/app").write_text("the running Mac app\n")
+        (d / "dd/Build/Products/Demo-iphonesimulator/app").write_text("the running phone app\n")
+        same = os.urandom(40000)
+        for dd in ("dd", "mac-dd"):
+            (d / dd / "SourcePackages/checkouts/pkg/pack").write_bytes(same)
+        (d / "mac-dd/SourcePackages/checkouts/pkg/own").write_bytes(b"m" * 40000)
+        (d / "dd/SourcePackages/checkouts/pkg/own").write_bytes(b"d" * 40000)
+        (d / "state.json").write_text(json.dumps({"base": TIP}))
+        if idle_h:
+            t = time.time() - idle_h * 3600
+            os.utime(d / "state.json", (t, t))
+        if agent:
+            agents = self.tmp / "home" / "Library" / "LaunchAgents"
+            agents.mkdir(parents=True, exist_ok=True)
+            (agents / f"com.cmux.ios-live.pair-{n}.plist").write_text("<plist/>\n")
+        return d
+
+    def test_trim_frees_a_running_pair_s_build_state_never_what_runs(self) -> None:
+        # A host whose only big user was a running pair: every trim under the floor freed nothing.
+        free = self.tmp / "free"
+        free.write_text("30\n")  # under the 40 GiB floor
+        p1 = self.pair(1)
+        p2 = self.pair(2)  # a pair-up build holds its drive lock: untouched
+        lock = open(p2 / "lease" / "drive.lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        p3 = self.pair(3, agent=False, idle_h=30)  # no agent runs it and nobody built it for a day
+        out = self.trim(free)
+        for rel in ("mac-dd/Index.noindex", "dd/ModuleCache.noindex", "mac-dd/ModuleCache.noindex",
+                    "dd/Build/Intermediates.noindex", "mac-dd/Build/Intermediates.noindex"):
+            self.assertFalse((p1 / rel).exists(), f"pair 1 kept {rel}:\n{out}")
+            self.assertTrue((p2 / rel).exists(), f"pair 2 (building) lost {rel}:\n{out}")
+        for kept in ("mac-dd/Build/Products/Debug/app", "dd/Build/Products/Demo-iphonesimulator/app",
+                     "src/cmux-next-ios/App.swift", "sims/phone", "state.json", "src/cmux-tui/target/client-app"):
+            self.assertTrue((p1 / kept).exists(), f"pair 1 lost {kept}:\n{out}")
+        self.assertEqual((p1 / "mac-dd/SourcePackages/checkouts/pkg/pack").read_bytes(),
+                         (p1 / "dd/SourcePackages/checkouts/pkg/pack").read_bytes())
+        self.assertEqual((p1 / "mac-dd/SourcePackages/checkouts/pkg/own").read_bytes(), b"m" * 40000)
+        if sys.platform == "darwin":  # cp -c: an APFS clone (GNU cp has no -c, and the files stay as they are)
+            self.assertIn("pair 1: 1 SourcePackages files of mac-dd are now APFS clones of dd", out)
+            self.assertEqual((p1 / "logs/spm-clones.base").read_text(), TIP + "\n")
+        self.assertIn("pair 2: kept: its drive.lock is held", out)
+        for rel in ("mac-dd", "dd", "src/cmux-tui/target", "rig-out"):
+            self.assertFalse((p3 / rel).exists(), f"abandoned pair 3 kept {rel}:\n{out}")
+        self.assertTrue((p3 / "src/cmux-next-ios/App.swift").exists(), out)
+        self.assertIn("pair 3: removed mac-dd (no pair agent, idle 30 h)", out)
+
+    def test_trim_over_the_floor_keeps_a_pair_s_warm_build_state(self) -> None:
+        free = self.tmp / "free"
+        free.write_text("50\n")  # under the 75 GiB mark, over the 40 GiB floor
+        p1 = self.pair(1)
+        out = self.trim(free)
+        self.assertFalse((p1 / "mac-dd/Index.noindex").exists(), out)
+        for rel in ("dd/ModuleCache.noindex", "mac-dd/ModuleCache.noindex", "dd/Build/Intermediates.noindex",
+                    "mac-dd/Build/Intermediates.noindex", "mac-dd", "dd"):
+            self.assertTrue((p1 / rel).exists(), f"pair 1 lost {rel} over the floor:\n{out}")
 
     def test_trim_stops_once_back_over_the_mark(self) -> None:
         # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the

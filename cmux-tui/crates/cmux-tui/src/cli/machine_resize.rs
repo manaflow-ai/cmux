@@ -13,15 +13,15 @@
 //! agent: why"), through `acpmux host notice`.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::time::Duration;
 
-use cmux_host::cloud::machine_resize::{chat_line, check_ask};
+#[cfg(unix)]
+use cmux_host::cloud::machine_resize::chat_line;
+use cmux_host::cloud::machine_resize::check_ask;
 use serde_json::{Map, Value, json};
 
-use super::OutputMode;
-
-/// One platform op answers it.
-const ASK_BOUND: Duration = Duration::from_secs(90);
+use super::{OutputMode, machine_request};
 
 pub(super) const USAGE: &str = "usage: cmux machine resize SIZE --for \"why\" [--apply now|pause] [--json]\n\
        cmux machine resize [--vcpu N] [--mem GIB] [--disk GIB] --for \"why\" [--apply now|pause]\n\n\
@@ -110,49 +110,25 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if scope != "machine" || verb != "resize" {
         return None;
     }
-    if rest.iter().any(|w| w == "--help" || w == "-h") {
-        println!("{USAGE}");
-        return Some(0);
-    }
-    let fail = |code: &str, message: &str, exit: i32| {
-        super::app::failure(code, &format!("cmux: {message}"), global.output, exit)
-    };
-    let ask = match parse(rest) {
-        Ok(ask) => ask,
-        Err(message) => return Some(fail("usage", &message, 2)),
-    };
-    Some(send(&ask, global.output, &mut std::io::stdout(), &fail))
-}
-
-#[cfg(unix)]
-fn send(
-    ask: &Map<String, Value>,
-    output: OutputMode,
-    out: &mut dyn Write,
-    fail: &dyn Fn(&str, &str, i32) -> i32,
-) -> i32 {
-    let line = json!({ "machine_resize": Value::Object(ask.clone()) });
-    let agent = cmux_apps::system::AgentSocket::default();
-    match agent.ask(&line, ASK_BOUND) {
-        Ok(reply) => {
-            let why = ask.get("for").and_then(Value::as_str).unwrap_or("");
-            if let Some(text) = chat_line(&reply, why) {
-                notice(&text);
+    Some(machine_request::run(
+        rest,
+        global.output,
+        USAGE,
+        "machine_resize",
+        "run `cmux machine resize` on a cmux Cloud machine",
+        parse,
+        |ask, reply, output, out| {
+            #[cfg(unix)]
+            {
+                let why = ask.get("for").and_then(Value::as_str).unwrap_or("");
+                if let Some(text) = chat_line(reply, why) {
+                    notice(&text);
+                }
             }
-            print(&reply, output, out)
-        }
-        Err(refused) => fail(&refused.code, &refused.message, 1),
-    }
-}
-
-#[cfg(not(unix))]
-fn send(
-    _: &Map<String, Value>,
-    _: OutputMode,
-    _: &mut dyn Write,
-    fail: &dyn Fn(&str, &str, i32) -> i32,
-) -> i32 {
-    fail("machine.unavailable", "run `cmux machine resize` on a cmux Cloud machine", 1)
+            let _ = ask;
+            print(reply, output, out)
+        },
+    ))
 }
 
 /// One muted line in every chat on this machine (`acpmux host notice`); a machine without acpmux
@@ -175,7 +151,9 @@ fn notice(text: &str) {
         .stdout(cmux_process::Stdio::null())
         .stderr(cmux_process::Stdio::null())
         .spawn();
+    // timeout: resize cleanup escalates after the child ignores its grace
     if let Ok(mut child) = child
+        // timeout: resize cleanup escalates after the child ignores its grace
         && matches!(child.wait_timeout(Duration::from_secs(10)), Ok(None))
     {
         let _ = child.kill();
@@ -184,21 +162,7 @@ fn notice(text: &str) {
 }
 
 pub(super) fn print(reply: &Value, output: OutputMode, out: &mut dyn Write) -> i32 {
-    let written = match output {
-        OutputMode::Human => writeln!(out, "{}", super::machine_request::human(reply)),
-        OutputMode::Json | OutputMode::JsonLines => {
-            let mut value = reply.clone();
-            if let Some(map) = value.as_object_mut() {
-                map.remove("ok");
-            }
-            writeln!(out, "{value}")
-        }
-        OutputMode::Quiet => Ok(()),
-    };
-    if written.is_err() {
-        return 1;
-    }
-    exit_code(reply)
+    machine_request::print_reply(reply, output, out, exit_code)
 }
 
 #[cfg(test)]

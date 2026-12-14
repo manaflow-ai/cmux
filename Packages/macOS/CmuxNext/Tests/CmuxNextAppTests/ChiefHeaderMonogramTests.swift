@@ -12,8 +12,7 @@ import Testing
 /// Lawrence 2026-10-30 (msg 17682, over a shot of the Home chat header): "bg of chief header is
 /// ugly. i dont like chief's default avatar. let's make it simpler, just maybe CH for chief? like
 /// in imessage. no profile pic by default." A Chief with no picture of its own shows an
-/// iMessage-style monogram (its initials, white, on a grey gradient disc), never a pet character
-/// or 🫡; and the header's band is the chat's own background, not a separate glass band.
+/// iMessage-style monogram (its initials, white, on a grey gradient disc), never 🫡; and the header's band is the chat's own background, not a separate glass band.
 @MainActor @Suite(.serialized, .closesItsWindows) struct ChiefHeaderMonogramTests {
     /// Home's chat for a Chief named `name`, as the host sets it, laid out in a window of `appearance`.
     private static func header(named name: String, appearance: NSAppearance.Name) -> (HomeNativeTranscriptView, NSWindow) {
@@ -72,8 +71,8 @@ import Testing
         #expect(initials == "ST")
     }
 
-    @Test func theDefaultChiefsTileIsItsMonogramNotAPetCharacter() {
-        #expect(HomeHostView.defaultTileAvatar(picture: nil) == .text("CH"))
+    @Test func theDefaultChiefsTileIsItsMonogram() {
+        #expect(HomeChiefAvatar.chiefDefault == .text("CH"))
         #expect(HomeChiefAvatar.chiefDefault.isMonogram, "the default Chief draws as a monogram")
     }
 

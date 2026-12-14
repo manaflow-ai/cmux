@@ -90,6 +90,72 @@ public struct WebMedia {
         return hosts.contains(host)
     }
 
+    // MARK: A video file on this Mac
+
+    // Lawrence, 2026-12-05, of the Chief pane's web videos: "like if the agent sends me a video". A video file an
+    // agent names on this Mac (a recording it just made, a path, a `file://` link, a Markdown link or picture to it)
+    // plays inline with no click in every chat pane: a local file is the person's own, so no site learns anything.
+    // `schemas/web-media/policy.json` `local` writes this rule down. The Chief pane (HomeWebVideos) decides by
+    // ``localVideo(_:home:roots:)``; the agent pane's host (AgentPaneReplyPaths, which also reads the chat's own folders
+    // and relative paths) takes ``localVideoExtensions``, ``deniedFolders`` and ``isDeniedName(_:)`` from here; the
+    // page's deny list (paths.ts) is tested against the file.
+
+    /// The movies AVFoundation reads, which a local video must be (WebM plays only from the web, in the page).
+    public static let localVideoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+
+    /// Folders under the home folder that hold credentials: nothing in one is ever shown or read for a reply.
+    public static let deniedFolders = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"]
+
+    /// Whether a file named `name` is a secret (a key, a certificate, an environment file), wherever it is.
+    public static func isDeniedName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".pem") || lower.hasSuffix(".key") || lower.hasPrefix(".env")
+    }
+
+    /// The absolute path a local source names, by its spelling alone (the disk is never read): `/path`, `~/path` from
+    /// `home`, or a `file://` URL with no host or `localhost`, decoded; `..` and `.` removed. Nil for a web address,
+    /// another scheme, a relative path (only a chat with a folder reads one) or a path with a NUL.
+    public static func localPath(_ src: String, home: String) -> String? {
+        guard !src.isEmpty, src.utf8.count <= 4096, !src.utf8.contains(0) else { return nil }
+        var path: String
+        if src.lowercased().hasPrefix("file://") {
+            guard let url = URL(string: src), url.isFileURL,
+                  (url.host(percentEncoded: false) ?? "").isEmpty || url.host(percentEncoded: false) == "localhost" else { return nil }
+            path = url.path(percentEncoded: false)
+        } else if src.hasPrefix("/") {
+            path = src
+        } else if src == "~" || src.hasPrefix("~/") {
+            path = home + src.dropFirst()
+        } else {
+            return nil
+        }
+        guard path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: false).standardizedFileURL.path(percentEncoded: false)
+    }
+
+    /// Whether the absolute `path` is a secret's name or inside one of ``deniedFolders`` of `home`.
+    public static func isDenied(_ path: String, home: String) -> Bool {
+        if isDeniedName((path as NSString).lastPathComponent) { return true }
+        return deniedFolders.contains { isInside(path, root: home + "/" + $0) }
+    }
+
+    /// Whether `path` is `root` or inside it, by whole path components.
+    public static func isInside(_ path: String, root: String) -> Bool {
+        let root = root.count > 1 && root.hasSuffix("/") ? String(root.dropLast()) : root
+        return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
+    }
+
+    /// The absolute path of the local video `src` names when it plays with no click: a movie (``localVideoExtensions``)
+    /// inside one of `roots` (the home folder, /tmp, the chat's folders) and not denied (``isDenied(_:home:)``). By
+    /// spelling only: a caller that reads the file checks its real path (symlinks resolved) with this rule again.
+    public static func localVideo(_ src: String, home: String, roots: [String]) -> String? {
+        guard let path = localPath(src, home: home),
+              localVideoExtensions.contains((path as NSString).pathExtension.lowercased()),
+              !isDenied(path, home: home),
+              roots.contains(where: { $0 != "/" && isInside(path, root: $0) }) else { return nil }
+        return path
+    }
+
     /// The container `data` begins with, by its first bytes (never the server's word or the name):
     /// mp4, mov, m4a, webm, mp3, wav or flac; nil for anything else, which is never played.
     public static func container(_ data: Data) -> String? {

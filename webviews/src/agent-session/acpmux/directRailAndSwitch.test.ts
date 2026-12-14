@@ -591,3 +591,442 @@ test("promptIndex next-page read respects retry backoff on RPC error", async () 
     client.close?.();
   }
 }, 15_000);
+
+test("promptIndex keeps unloaded person steers, drops non-person steers, and deduplicates re-logged steers", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { PromptHeads } = await import("./promptHeads");
+  const sessionId = "prompt-index-steers";
+  const indexEvents = [
+    {
+      seq: 1,
+      at: 1,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "First prompt", promptId: "p-1", turnId: "t-1" },
+    },
+    {
+      seq: 5,
+      at: 5,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "[notice from acpmux · WARN] Background command finished", promptId: "n-1", others: true },
+    },
+    {
+      seq: 7,
+      at: 7,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "here is another screen as well", promptId: "p-steer", steer: true, turnId: "t-2" },
+    },
+    {
+      seq: 8,
+      at: 8,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "[inbox] New messages from other agents", promptId: "n-steer", steer: true, others: true },
+    },
+    {
+      seq: 9,
+      at: 9,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "carried steer prompt", promptId: "p-carried", steer: true, turnId: "t-2" },
+    },
+    {
+      seq: 11,
+      at: 11,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "carried steer prompt", promptId: "p-carried", turnId: "t-3" },
+    },
+  ];
+  const tailEvents = turnRecords(sessionId, 4, 20);
+  const summary = {
+    sessionId,
+    harness: "claude",
+    title: "Steered prompts",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 24,
+    lastSeq: 23,
+    turnCount: 4,
+  };
+
+  class SteerIndexSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/list") return { sessions: [summary] };
+        if (method === "_acpmux/attach" && params.sessionId === sessionId) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          return {
+            ...base,
+            session: summary,
+            events: tailEvents,
+            hasMore: true,
+            lastSeq: 23,
+            pageThrough: 23,
+            turnOpener: null,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
+          return { events: indexEvents, hasMore: false, lastSeq: 23 };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  let latestEarlier = PromptHeads.EMPTY;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      if (snapshot.sessionId === sessionId && snapshot.earlierPrompts) latestEarlier = snapshot.earlierPrompts;
+    },
+    undefined,
+    () => new SteerIndexSocket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(sessionId);
+    expect(await settle(() => latestEarlier.length >= 4, 4_000)).toBe(true);
+    const persons = PromptHeads.persons(latestEarlier);
+    const texts = Array.from({ length: persons.length }, (_, i) => PromptHeads.text(persons, i));
+    const seqs = Array.from({ length: persons.length }, (_, i) => PromptHeads.seq(persons, i));
+    // Keeps person prompt 1, person steer (seq 7), and deduplicated carried steer (newest seq 11); omits notices.
+    expect(texts).toEqual(["First prompt", "here is another screen as well", "carried steer prompt"]);
+    expect(seqs).toEqual([1, 7, 11]);
+  } finally {
+    client.close?.();
+  }
+}, 15_000);
+
+test("promptIndex omits carried steers already held at the page cut, withdrawn steers, and raw non-person steers", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { PromptHeads } = await import("./promptHeads");
+
+  const sessionId = "steer-page-cut-dedup";
+  // Open page starts at seq 20, which is the re-logged turn opener for carried steer `p-split` (logged at seq 12),
+  // and holds `steer_withdrawn` for `p-gone` (logged as a steer at seq 14).
+  const tailEvents: EventRecord[] = [
+    {
+      sessionId,
+      seq: 20,
+      at: 20,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "split carried steer", promptId: "p-split", turnId: "t-split" },
+    },
+    {
+      sessionId,
+      seq: 21,
+      at: 21,
+      dir: "mux",
+      kind: "steer_withdrawn",
+      msg: { promptId: "p-gone" },
+    },
+    {
+      sessionId,
+      seq: 22,
+      at: 22,
+      dir: "in",
+      kind: "agent_message_chunk",
+      msg: {
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Carried reply." } },
+        },
+      },
+    } as EventRecord,
+    {
+      sessionId,
+      seq: 23,
+      at: 23,
+      dir: "mux",
+      kind: "turn_result",
+      msg: { status: "completed", turnId: "t-split" },
+    },
+  ];
+  const indexEvents: EventRecord[] = [
+    {
+      seq: 1,
+      at: 1,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "Older prompt", promptId: "p-1" },
+    },
+    {
+      seq: 12,
+      at: 12,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "split carried steer", promptId: "p-split", steer: true, turnId: "t-1" },
+    },
+    {
+      seq: 14,
+      at: 14,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "withdrawn before page cut", promptId: "p-gone", steer: true, turnId: "t-1" },
+    },
+    // Older daemon fallback: no `others` flag, only raw provenance / Chief promptId / harness queue text.
+    {
+      seq: 15,
+      at: 15,
+      dir: "mux",
+      kind: "user_message",
+      msg: {
+        text: "auto resume prompt",
+        promptId: "p-resume",
+        steer: true,
+        _meta: { provenance: { kind: "auto_resume", attempt: 1 } },
+      },
+    },
+    {
+      seq: 16,
+      at: 16,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "chief steer", promptId: "optchat-chief:9", steer: true },
+    },
+    {
+      seq: 17,
+      at: 17,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "<task-notification>done</task-notification>", promptId: "p-task", steer: true },
+    },
+    {
+      seq: 18,
+      at: 18,
+      dir: "mux",
+      kind: "user_message",
+      msg: {
+        text: '<cross-session-message from="s2" from-name="coord">status ping</cross-session-message>',
+        promptId: "p-xsession",
+        steer: true,
+      },
+    },
+  ];
+  const summary = {
+    sessionId,
+    harness: "claude",
+    title: "Split steer cut",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 24,
+    lastSeq: 23,
+    turnCount: 2,
+  };
+
+  class CutSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/list") return { sessions: [summary] };
+        if (method === "_acpmux/attach" && params.sessionId === sessionId) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          return {
+            ...base,
+            session: summary,
+            events: tailEvents,
+            hasMore: true,
+            lastSeq: 23,
+            pageThrough: 23,
+            turnOpener: null,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
+          return { events: indexEvents, hasMore: false, lastSeq: 23 };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  let latestEarlier: typeof PromptHeads.EMPTY | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      if (snapshot.sessionId === sessionId && snapshot.earlierPrompts) latestEarlier = snapshot.earlierPrompts;
+    },
+    undefined,
+    () => new CutSocket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(sessionId);
+    expect(await settle(() => latestEarlier !== undefined && latestEarlier.length > 0, 4_000)).toBe(true);
+    const persons = PromptHeads.persons(latestEarlier!);
+    const seqs = Array.from({ length: persons.length }, (_, i) => PromptHeads.seq(persons, i));
+    // Only `seq 1` survives: `seq 12` is held as `user-20` (`p-split`), `seq 14` was withdrawn by seq 21,
+    // and seqs 15-18 are raw non-person steers (including `<cross-session-message from="...">`).
+    expect(seqs).toEqual([1]);
+  } finally {
+    client.close?.();
+  }
+}, 15_000);
+
+test("jumpWindow handles far unloaded person steers, keeps withdrawnSteerIds across rebuild, and OrderedRows keeps version stable", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { OrderedRows } = await import("./direct/orderedRows");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { PromptHeads } = await import("./promptHeads");
+
+  // 1. OrderedRows in-place user row updates do not spuriously bump heldPromptIdsVersion / heldSteerPromptIdsVersion.
+  const ordered = new OrderedRows();
+  ordered.set("user-1", { id: "user-1", version: 1, at: 1, kind: "user", text: "hi", promptId: "p-1" });
+  const vUser1 = ordered.heldPromptIdsVersion;
+  const vSteer1 = ordered.heldSteerPromptIdsVersion;
+  ordered.set("user-1", {
+    id: "user-1",
+    version: 2,
+    at: 1,
+    kind: "user",
+    text: "hi",
+    promptId: "p-1",
+    delivery: { state: "read", promptId: "p-1", sessionId: "s-1", sentAt: 1, readAt: 2 },
+  });
+  expect(ordered.heldPromptIdsVersion).toBe(vUser1);
+  expect(ordered.heldSteerPromptIdsVersion).toBe(vSteer1);
+  ordered.set("user-2", {
+    id: "user-2",
+    version: 1,
+    at: 2,
+    kind: "user",
+    text: "steer",
+    promptId: "p-2",
+    steer: "waiting",
+  });
+  const vUser2 = ordered.heldPromptIdsVersion;
+  const vSteer2 = ordered.heldSteerPromptIdsVersion;
+  expect(vSteer2).toBe(vSteer1 + 1);
+  ordered.set("user-2", {
+    id: "user-2",
+    version: 2,
+    at: 2,
+    kind: "user",
+    text: "steer",
+    promptId: "p-2",
+    steer: "landed",
+  });
+  expect(ordered.heldPromptIdsVersion).toBe(vUser2);
+  expect(ordered.heldSteerPromptIdsVersion).toBe(vSteer2);
+
+  // 2. Far unloaded person steer jump uses `jumpWindow` (anchored at enclosing turn opener, sets `newerLeft`)
+  // and a withdrawn steer learned from the tail stays filtered after `jumpWindow` rebuilds without seq 5002.
+  const sessionId = "jump-window-person-steer";
+  const allEvents = [
+    ...turnRecords(sessionId, 1, 100).slice(0, 3),
+    {
+      sessionId,
+      seq: 105,
+      at: 105,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "far person steer", promptId: "p-far-steer", steer: true },
+    },
+    { sessionId, seq: 106, at: 106, dir: "mux", kind: "turn_result", msg: { status: "completed" } },
+    ...turnRecords(sessionId, 2, 110),
+    {
+      sessionId,
+      seq: 200,
+      at: 200,
+      dir: "mux",
+      kind: "user_message",
+      msg: { text: "ghost steer withdrawn later", promptId: "p-withdrawn-tail", steer: true },
+    },
+    ...turnRecords(sessionId, 3, 12_000),
+    {
+      sessionId,
+      seq: 12_005,
+      at: 12_005,
+      dir: "mux",
+      kind: "steer_withdrawn",
+      msg: { promptId: "p-withdrawn-tail" },
+    },
+  ];
+  const tailEvents = allEvents.filter((e) => e.seq >= 12_000);
+  const summary = {
+    sessionId,
+    harness: "claude",
+    title: "Far steer jump",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 12_005,
+    lastSeq: 12_005,
+    turnCount: 3,
+  };
+
+  class JumpSteerSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/list") return { sessions: [summary] };
+        if (method === "_acpmux/attach" && params.sessionId === sessionId) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          return {
+            ...base,
+            session: summary,
+            events: tailEvents,
+            hasMore: true,
+            lastSeq: 12_005,
+            pageThrough: 12_005,
+            turnOpener: null,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
+          return {
+            events: allEvents.filter((e) => e.kind === "user_message" && e.seq < Number(params.beforeSeq)),
+            hasMore: false,
+            lastSeq: 12_005,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId) {
+          const after = typeof params.afterSeq === "number" ? params.afterSeq : 0;
+          const before = typeof params.beforeSeq === "number" ? params.beforeSeq : Infinity;
+          return {
+            events: allEvents.filter((e) => e.seq > after && e.seq < before),
+            hasMore: false,
+            lastSeq: 12_005,
+          };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  let latestSnapshot: any;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      if (snapshot.sessionId === sessionId) latestSnapshot = snapshot;
+    },
+    undefined,
+    () => new JumpSteerSocket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(sessionId);
+    expect(await settle(() => (latestSnapshot?.earlierPrompts?.length ?? 0) > 0, 4_000)).toBe(true);
+    // Jump far back to person steer seq 105 (> HELD_RECORDS below seq 12_000): `jumpWindow` must succeed,
+    // holding turn 1 (seq 100) + steer (seq 105) with `hasNewerLeft() === true`.
+    expect(await client.loadThrough(105)).toBe(true);
+    expect(client.hasNewerLeft()).toBe(true);
+    expect(latestSnapshot.rows.map((r: { id: string }) => r.id)).toContain("user-105");
+    // `p-withdrawn-tail` (seq 200) must NOT resurrect in `laterPrompts` after `jumpWindow` rebuilt without seq 12_005.
+    const later = latestSnapshot.laterPrompts ?? PromptHeads.EMPTY;
+    const laterSeqs = Array.from({ length: later.length }, (_, i) => PromptHeads.seq(later, i));
+    expect(laterSeqs).not.toContain(200);
+    await client.returnToLatest();
+    expect(client.hasNewerLeft()).toBe(false);
+  } finally {
+    client.close?.();
+  }
+}, 15_000);

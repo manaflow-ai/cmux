@@ -63,13 +63,6 @@ enum BrowserHandlers {
             if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
             return .done
         })
-        // React Grab is part of Annotate Page now (its dock, hover and menu). The pinned app FFI still
-        // lists the old action until its re-pin, so it toggles Annotate Page; the re-pin takes it away.
-        registry.bindEffect("toggleReactGrab", requires: nil, effect: { invocation in
-            let entry = try context.page(invocation)
-            if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
-            return .done
-        })
         registry.bind("palette.browserOpenDefault", run: { invocation in
             guard let url = try context.page(invocation).tab.state.url, url.scheme != "about" else {
                 throw ActionFailure(message: MiscHandlerStrings.noPageURL)
@@ -127,7 +120,7 @@ enum BrowserHandlers {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
                 // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
-                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                if let pane = context.daemonPane(invocation), CloudChatFocus.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
                 return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })

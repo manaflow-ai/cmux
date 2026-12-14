@@ -18,7 +18,7 @@
 #   cargo-mem-jobs.sh ... --cpu-quota
 #       also at most one job per CPU of the tightest cgroup v2 cpu.max quota on the same path, rounded up. An elastic
 #       slot (ovh-N-el-wN, hetzner-N-el-wN) sees its host's 96 threads under a small memory.max, and its cpu.max is set
-#       per job (cmuxterm-hq#47481: ovh-3-el-w9 read cpu.max=1 at 19:25:45Z and 8 CPUs at 19:26:00Z, 2026-12-02); at a
+#       per job (cmuxterm-hq#47481: a Linux host's runner read cpu.max=1 at 19:25:45Z and 8 CPUs at 19:26:00Z, 2026-12-02); at a
 #       worker per visible thread the cmux-next CI guard group ran 96 workers there and its steps timed out (job
 #       143866347887). Off by default: a cargo caller keeps the count it had.
 #   cargo-mem-jobs.sh ... --cpu-quota --quota-floor F

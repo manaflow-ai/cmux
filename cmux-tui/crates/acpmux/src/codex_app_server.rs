@@ -21,6 +21,7 @@ use crate::codex_auth_file::{self, AccessFile};
 use cmux_json::JsonSet as _;
 
 mod background;
+pub(crate) mod broker_cache;
 mod catalog;
 mod message_phases;
 mod provider;
@@ -48,6 +49,7 @@ pub fn says_server_exited(message: &str) -> bool {
 /// it (`background.rs`).
 pub struct Translator {
     inner: cmux_codex_acp::Translator,
+    broker_cache: Option<String>,
     background: Mutex<background::Background>,
     catalog: Mutex<catalog::Catalog>,
     message_phases: Mutex<message_phases::MessagePhases>,
@@ -252,10 +254,21 @@ impl Translator {
         self.provider.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn outgoing(&self, mut out: Vec<Out>) -> Vec<Out> {
+        if let Some(root) = &self.broker_cache {
+            for item in &mut out {
+                if let Out::Server(request) = item {
+                    broker_cache::add_to_request(request, root);
+                }
+            }
+        }
+        self.provider().outgoing(out)
+    }
+
     /// One message from the hub.
     pub fn from_client(&self, msg: &Value) -> Vec<Out> {
         let out = self.translate_client(msg);
-        self.provider().outgoing(out)
+        self.outgoing(out)
     }
 
     fn translate_client(&self, msg: &Value) -> Vec<Out> {
@@ -334,7 +347,7 @@ impl Translator {
             return out;
         }
         let out = self.translate_server_line(raw);
-        self.provider().outgoing(out)
+        self.outgoing(out)
     }
 
     fn translate_server_line(&self, raw: &Value) -> Vec<Out> {
@@ -574,6 +587,13 @@ pub fn translator_for_person(for_person: bool) -> Arc<Translator> {
 }
 
 pub(crate) fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
+    translator_with_broker_cache(prompt_suggestions, None)
+}
+
+pub(crate) fn translator_with_broker_cache(
+    prompt_suggestions: bool,
+    broker_cache: Option<String>,
+) -> Arc<Translator> {
     Arc::new(Translator {
         inner: cmux_codex_acp::Translator::new(Options {
             client_name: "acpmux".into(),
@@ -583,6 +603,7 @@ pub(crate) fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
             prompt_suggestions,
             ..Options::default()
         }),
+        broker_cache,
         background: Mutex::default(),
         catalog: Mutex::default(),
         message_phases: Mutex::default(),

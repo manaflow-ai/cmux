@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// What one browser tab shows in its pane's chrome, kept with the tab while another tab of the pane shows
 /// (Chrome's model: one `BrowserView` and `ToolbarView` per window, and per tab only the state the toolbar
@@ -69,7 +70,7 @@ public final class BrowserChromeTabState: Sendable {
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }
-    public var rowFavicon: ((URL) async -> NSImage?)? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
 
     // MARK: The toolbar's per-tab parts
 
@@ -121,6 +122,20 @@ public final class BrowserChromeTabState: Sendable {
     var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
+    /// Last website chrome color and host shown for this tab so hibernation, wakes, and tab switches never flash.
+    public private(set) var lastSiteChromeARGB: UInt32?
+    private var lastSiteChromeHost: String?
+
+    public func rememberSiteChrome(_ argb: UInt32, for url: URL?) {
+        lastSiteChromeARGB = argb
+        lastSiteChromeHost = url?.host()?.lowercased()
+    }
+
+    func carriedSiteChromeARGB(for url: URL?) -> UInt32? {
+        guard let argb = lastSiteChromeARGB else { return nil }
+        guard let host = url?.host()?.lowercased(), let remembered = lastSiteChromeHost else { return argb }
+        return host == remembered ? argb : nil
+    }
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
     /// The host writes it from the window's focus (``BrowserEntry/followKeyboard(focusedTab:key:window:)``);
     /// the cookie import card shows only while it is true, never over a terminal, chat or Home.
@@ -160,8 +175,16 @@ struct BrowserChromeTabSwitch {
         guard state !== chrome.boundState else {
             if awaited {
                 // The same tab again (the new tab went before its page came): what it showed comes back.
-                restore(from: state)
+                restore(from: state, for: tab)
+                BrowserChromeTabHooks(chrome: chrome, state: state).apply()
+                chrome.toolbarButtons.bind(tab, modes: state.modes)
+                chrome.render()
+                BrowserWakingAddress.syncAnnotatePage(on: chrome, tab: tab, designMode: state.modes.designMode)
+                chrome.updateMachineBadge()
                 BrowserPageArea(container: chrome.contentContainer).show(chrome.tab.contentView)
+                restoreFind(state)
+                restoreCookieOffer(state, moved: nil)
+                chrome.syncToolbarChromeTheme(animated: false)
             }
             if tab !== chrome.tab { chrome.tab = tab }
             return
@@ -179,8 +202,9 @@ struct BrowserChromeTabSwitch {
         if let other { BrowserChromeTabSwitch(chrome: other).release(state) }
         state.chrome = chrome
         chrome.boundState = state
-        restore(from: state)
+        let seededURL = restore(from: state, for: tab)
         BrowserChromeTabHooks(chrome: chrome, state: state).apply()
+        if let seededURL { state.onPageURLChange?(seededURL) }
         // Before the page binds: the toolbar's modes become this tab's, and the leaving tab's stay as they were.
         chrome.toolbarButtons.bind(tab, modes: state.modes)
         if tab === leaving {
@@ -210,12 +234,30 @@ struct BrowserChromeTabSwitch {
         }
     }
 
+    /// A new tab of the pane waits for its page: saves the leaving tab's state, clears its badges and hidden state.
+    func awaitNewTab() {
+        guard let state = chrome.boundState, !chrome.isAwaitingTab else { return }
+        save(into: state)
+        chrome.extensionToolbar.hidePopups()
+        chrome.pageInfoIfMade?.close()
+        BrowserPageArea(container: chrome.contentContainer).leave(chrome.tab.contentView, parks: true)
+        let bar = chrome.addressBar
+        bar.restore(OmnibarState())
+        bar.setMachineBadge(nil, help: nil)
+        bar.setEgressSwitch(nil)
+        bar.setBookmarkStar(.hidden)
+        bar.setAnnotatePage(available: false, on: false)
+        chrome.showsFocusModeIndicator = false
+        chrome.isOmnibarHidden = false
+        chrome.wakingAddress = nil
+        chrome.setToolbarHidden(chrome.wantsToolbarHidden)
+        chrome.isAwaitingTab = true
+        chrome.syncToolbarChromeTheme(animated: false)
+    }
+
     /// The tab that leaves: what its toolbar shows goes into its state.
     func save(into state: BrowserChromeTabState) {
-        let bar = chrome.addressBar
-        if bar.field.currentEditor() != nil, let window = chrome.window { window.makeFirstResponder(nil) }
-        if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
-        state.omnibar = bar.controller.state
+        state.omnibar = chrome.addressBar.endEditingForTabSwitch()
         if let shown = chrome.shownFindBar {
             state.find = (shown.pill.query, shown.pill.matchCase)
             shown.isHidden = true
@@ -242,11 +284,18 @@ struct BrowserChromeTabSwitch {
     }
 
     /// The tab that shows: its own toolbar state, before the page binds and renders.
-    private func restore(from state: BrowserChromeTabState) {
-        chrome.addressBar.restore(state.omnibar ?? OmnibarState())
+    /// Returns the synthesized URL when `state.omnibar == nil` (first-time bind of a background tab) so
+    /// the caller notifies `onPageURLChange` once hooks are applied.
+    @discardableResult
+    private func restore(from state: BrowserChromeTabState, for tab: (any BrowserTab)? = nil) -> URL? {
+        let shown = tab.map { BrowserWakingAddress.shownState(for: $0.state, holding: state.wakingAddress) }
+        let shownURL = shown.flatMap(BrowserChromeView.omnibarURL(for:))
+        let resting = state.omnibar ?? OmnibarState(pageURL: shownURL)
+        Self.restore(resting, security: shown.map(PageInfoSite.omnibarSecurity(for:)), into: chrome.addressBar)
         chrome.isOmnibarHidden = state.isOmnibarHidden
         chrome.wakingAddress = state.wakingAddress
         chrome.loads = state.loads
+        return state.omnibar == nil ? shownURL : nil
     }
 
     /// The tab's find pill, as it left it: shown with its query, not focused (the page keeps the keyboard).
@@ -259,13 +308,31 @@ struct BrowserChromeTabSwitch {
         bar.isHidden = false
         chrome.needsLayout = true
     }
+    static func endEditing(in bar: AddressBarView, resignKeyboard: Bool = true) -> OmnibarState {
+        bar.pendingSearch = false
+        bar.commitMarkedText()
+        if resignKeyboard, bar.field.currentEditor() != nil {
+            bar.handKeyboardToWindow()
+        }
+        return bar.controller.endEditingForTabSwitch()
+    }
+
+    static func restore(_ resting: OmnibarState, security explicitSecurity: BrowserSecurityState? = nil, into bar: AddressBarView) {
+        bar.pendingSearch = false
+        var normalized = resting
+        normalized.showsFullURLs = bar.suggestionEngine.display.showsFullURLs
+        let targetSecurity: BrowserSecurityState = explicitSecurity
+            ?? ((normalized.pageURL?.scheme?.lowercased() == "https" && bar.security == .secure) ? .secure : .none)
+        let securityChanged = bar.security != targetSecurity
+        bar.security = targetSecurity
+        bar.reportedURL = normalized.pageURL
+        bar.controller.restore(normalized, forceChromeUpdate: securityChanged)
+    }
 }
 
-extension AddressBarView {
-    /// Puts back the resting omnibar a tab left; the reported address becomes that tab's, so the next page render
-    /// compares with the tab's own address, not the other tab's (which would clear the text it left).
-    func restore(_ resting: OmnibarState) {
-        reportedURL = resting.pageURL
-        controller.restore(resting)
-    }
+public extension AddressBarView {
+    /// Ends any active edit, dismisses the suggestion card, and returns the resting `OmnibarState` for the leaving tab.
+    @discardableResult func endEditingForTabSwitch(resignKeyboard: Bool = true) -> OmnibarState { BrowserChromeTabSwitch.endEditing(in: self, resignKeyboard: resignKeyboard) }
+    /// Puts back the resting omnibar a tab left (`BrowserChromeTabState`).
+    func restore(_ resting: OmnibarState) { BrowserChromeTabSwitch.restore(resting, into: self) }
 }

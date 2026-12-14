@@ -29,11 +29,13 @@ extension AgentTabStore {
     ///   - idempotencyKey: The creation's key; a retry with it returns the same tab. Fresh by default.
     ///   - split: The tab opens in a new pane on that side of `pane` (`conversation-tab-split-v1`): one daemon
     ///     commit, shown at once in a provisional pane, never in `pane`'s strip.
+    ///   - revealTurn: The selection the page opens with, including a subagent within the session.
     /// - Throws: ``AgentTabRefusal`` when the pane cannot hold one (nothing is shown).
     func open(in pane: PaneID, of daemon: DaemonService, session: String? = nil, seed: AgentPaneSeedSource? = nil,
               newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
               linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil,
-              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, after previousCreate: ActionWork? = nil) throws -> AgentTabPending {
+              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil,
+              after previousCreate: ActionWork? = nil, revealTurn: String? = nil) throws -> AgentTabPending {
         guard let localHost, holdsTabs(daemon), reachable(daemon) else {
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
             let reason = !reachable(daemon) ? RefusalStrings.agentTabsDisconnected
@@ -93,6 +95,8 @@ extension AgentTabStore {
             self?.tabCreated(provisional, as: AgentTabCreated(key: tab.id, surface: tab.surface), machine: machine)
         }
         let transaction = ClientTransactionID.generate()
+        // Publishing the provisional tab can immediately initialize its page, including a prewarmed spare.
+        if let revealTurn { pendingTurns[scoped] = revealTurn; SubagentTabTitles.shared.bind(reveal: revealTurn, of: session, toTab: key) }
         store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
                      transaction: transaction)
         if let session { sessions[scoped] = session }
@@ -206,7 +210,7 @@ extension AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         let realKey = AgentTabKey(machine: scoped.machine, key: real)
         aliases[scoped] = real
-        OutboundTab.rekeyed(key, to: real) // a tab on its way out of its pane stays out under its new id
+        OutboundTab.rekeyed(key, to: real); SubagentTabTitles.shared.rekey(key, to: real) // keep outbound + subagent identity on the daemon tab
         if remoteCreations[scoped] != nil || remoteSeeds[scoped] != nil { remoteAliases[scoped] = real }
         if let view = views.removeValue(forKey: scoped) {
             // A page made under the store's id meanwhile (another window) gives way to the one shown.
@@ -214,20 +218,20 @@ extension AgentTabStore {
             views[realKey] = view
         }
         if let value = sessions.removeValue(forKey: scoped) { sessions[realKey] = value }
-        unsentDrafts.move(key, to: real, machine: scoped.machine)
+        unsentDrafts.move(key, to: real, machine: scoped.machine); newTabOmnibars.rekey(from: scoped, to: realKey, oldTabKey: scoped.key, newTabKey: realKey.key, row: views[realKey]?.topBar.view as? NewTabOmnibarRow)
         if let value = newTabPages.removeValue(forKey: scoped) { newTabPages[realKey] = value }
         if let value = seeds.removeValue(forKey: scoped) { seeds[realKey] = value }
         if let value = remoteSeeds.removeValue(forKey: scoped) { remoteSeeds[realKey] = value }
         if let value = remoteCreations.removeValue(forKey: scoped) { remoteCreations[realKey] = value }
         if let value = remoteStarts.removeValue(forKey: scoped) { remoteStarts[realKey] = value }
-        if let value = pendingTurns.removeValue(forKey: scoped) { pendingTurns[realKey] = value }
+        let movedTurn = pendingTurns.removeValue(forKey: scoped); if let movedTurn, views[realKey] == nil { pendingTurns[realKey] = movedTurn }
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
-        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }; frontedChats.rekey(scoped, to: realKey) // cmux#73990
+        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }; if let origin = cloudPageOrigins.removeValue(forKey: scoped.key) { cloudPageOrigins[realKey.key] = origin }
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
         if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
         // The provisional alias goes once the tree settles: live callbacks then name the store tab (conversion, project reads).
-        if let view = views[realKey] { wire(view.model, key: real, machine: scoped.machine); followBound(realKey) }
+        if let view = views[realKey] { wire(view.model, key: real, machine: scoped.machine); followBound(realKey); if let movedTurn { view.revealTurn(movedTurn) } }
         seenLive.remove(scoped)
     }
 
@@ -244,17 +248,17 @@ extension AgentTabStore {
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
     /// the page switches to the chat in place (``AgentPaneView/adoptSession(_:revealTurn:moved:)``).
     /// A spare that refuses (no longer an untouched New Tab page) goes back to the pool or is retired,
-    /// and the tab gets nothing from it. A released chat's kept place rides on the adopt event, then is dropped.
+    /// and the tab gets nothing from it. A released chat's kept place rides on the adopt event, then is dropped. `session` nil: a new chat adopts it with `seed`, which the page gets after its handshake (``AgentPaneSeedAdopter``).
     @discardableResult
     func adoptSpare(_ spare: AgentPaneView, key: String, session: String, revealTurn: String?) -> Bool { adoptSpare(spare, key: tabKey(key), session: session, revealTurn: revealTurn) }
 
-    func adoptSpare(_ spare: AgentPaneView, key: AgentTabKey, session: String, revealTurn: String?) -> Bool {
+    func adoptSpare(_ spare: AgentPaneView, key: AgentTabKey, session: String?, revealTurn: String?, seed: AgentPaneSeedSource? = nil) -> Bool {
         let moved: @MainActor () -> Void = { [weak spare] in
             // A Chromium page's window follows its view only when told (CEFHostView.pagesNeedUpdate).
             guard let window = spare?.window else { return }
             NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window, userInfo: [browserPagesForceUpdateKey: true])
         }
-        guard spare.adoptSession(session, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) else {
+        guard session.map({ spare.adoptSession($0, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) }) ?? seed.map({ AgentPaneSeedAdopter(spare).adopt($0, moved: moved) }) ?? false else {
             AgentPaneSpareOutcome.refused.trace(note: spare.model.spareRefusal, why: spare.model.spareRefusalReason, into: retirer.sources)
             if let revealTurn { pendingTurns[key] = revealTurn }
             if recycle?(spare) != true { retirer.retire(spare) }
@@ -392,14 +396,14 @@ extension AgentTabStore {
         aliases.removeAliases(of: key, machine: scoped.machine)
         remoteAliases.removeAliases(of: key, machine: scoped.machine)
         linkedSessions.remove(tabKey(key, machine: machine))
-        pendingTurns[scoped] = nil
+        pendingTurns[scoped] = nil; SubagentTabTitles.shared.clear(key)
         wakeStates[scoped] = nil
         tabStores[scoped] = nil; openedInPane[scoped] = nil
-        unsentDrafts.set("", for: key, machine: scoped.machine)
+        unsentDrafts.set("", for: key, machine: scoped.machine); newTabOmnibars.release(scoped)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()
-        stopCustomizationWhenUnused(); if !frontedChats.isEmpty, record(for: scoped) == nil { frontedChats.gone(scoped) } // a gone tab ends its Cloud chat shown in place, or its Mac tab shows its own page (CloudFrontedChats)
+        stopCustomizationWhenUnused(); cloudPageOrigins.removeValue(forKey: scoped.key)
         // A page this release left with no owner (the pool's wait ended, a view a rekey replaced) closes now.
         scheduleOrphanSweep()
     }
