@@ -4,10 +4,9 @@
 // marker for them, since their words are not in it.
 import { useEffect, useState } from "react";
 import { lazyChunk } from "../../../lazyChunk";
-import { useT } from "../i18n";
+import { useT, type StringKey } from "../i18n";
 import { readAttachments } from "../attachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
-import { COMPOSER_LABELS } from "../composerModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import type {
   AnnotationLabels,
@@ -23,10 +22,13 @@ import {
   openAnnotationEditor,
   removeAnnotation,
   setAnnotationComment,
+  useAnnotationDraft,
+  MAX_ANNOTATION_ATTACHMENTS,
+  beginAnnotationRead,
+  type AttachmentRefusal,
+  type ResponseAnnotation,
   numberedAnnotations,
   useAnnotationNumberVersion,
-  useAnnotationDraft,
-  type ResponseAnnotation,
 } from "./annotationModel";
 import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
 import { useViewerAnnotationBridge } from "./viewerAnnotationBridge";
@@ -122,8 +124,10 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     delete: t("annotation.delete"),
     cancel: t("annotation.cancel"),
     save: t("annotation.save"),
-    attach: t(COMPOSER_LABELS.attachFiles),
+    attach: t("composer.attach"),
     removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
+    reading: t("annotation.fileReading"),
+    stillReading: t("annotation.stillReading"),
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
@@ -143,21 +147,48 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     // Files on a comment are read as the composer reads its own (attachments.ts: its size and type
     // rules, images metadata-free), then kept within the draft's caps (Leo, 2026-12-12: "i also think
     // attachment support for the annotations should be doable").
-    attach: async (id, files) => {
-      const { attachments, errors } = await readAttachments(
-        files,
-        annotationComposer(session)?.takesImages?.() ?? true,
-      );
-      const { refused } = addAnnotationAttachments(session, id, attachments);
-      const notes = [
-        ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
-        ...refused.map((name) => t(ATTACHMENT_LABELS.tooLarge, { name })),
-      ];
-      return notes.length ? notes.join(" · ") : undefined;
-    },
+    attach: (id, files) => readAnnotationFiles(session, id, files, t),
     detach: (id, attachmentId) => removeAnnotationAttachment(session, id, attachmentId),
   };
   const Overlay = overlay?.AnnotationOverlay;
   if (!Overlay) return null;
   return <Overlay doc={doc} enabled={Boolean(sessionId)} surface={transcriptSurface} store={store} labels={labels} />;
+}
+
+// Outside the component: the React Compiler skips a component holding a try with no catch.
+async function readAnnotationFiles(
+  session: string,
+  id: string,
+  files: File[],
+  t: ReturnType<typeof useT>,
+): Promise<string | undefined> {
+  // The composer's send waits for this read: a send in between would go without the files.
+  const done = beginAnnotationRead(session);
+  try {
+    const { attachments, errors } = await readAttachments(
+      files,
+      annotationComposer(session)?.takesImages?.() ?? true,
+    );
+    const { added, refused, reasons, saved } = addAnnotationAttachments(session, id, attachments);
+    // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
+    // file was read, a file too large for the draft's cap, a kind a comment does not keep.
+    const why: Record<AttachmentRefusal, StringKey> = {
+      limit: "annotation.fileLimit",
+      duplicate: "annotation.fileDuplicate",
+      gone: "annotation.fileGone",
+      size: ATTACHMENT_LABELS.tooLarge,
+      unsupported: ATTACHMENT_LABELS.unsupported,
+    };
+    const notes = [
+      ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
+      ...refused.map((name, index) =>
+        t(why[reasons[index] ?? "size"], { name, count: MAX_ANNOTATION_ATTACHMENTS }),
+      ),
+    ];
+    // Past what storage holds the files stay for this page only: said as they are added, not after a reload.
+    if (added && !saved) notes.push(t("annotation.fileNotSaved"));
+    return notes.length ? notes.join(" · ") : undefined;
+  } finally {
+    done();
+  }
 }

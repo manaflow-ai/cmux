@@ -2,7 +2,7 @@ import CmuxEgress
 import Foundation
 import Network
 import CmuxNextCompat
-import CmuxNextRemoteFetch
+@testable import CmuxNextRemoteFetch
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -93,5 +93,29 @@ struct AgentPaneSafeFetchRebindingTests {
         #expect((try? result.get()) == nil)
         #expect(listener.count == 0, "the fetch connected to the private listener after its check said public")
         #expect(dns.count == 1, "the fetch looked the name up again after its check")
+    }
+
+    @Test func pinnedTransportEncodeDropsCRLFAndMalformedHeaders() throws {
+        // Swift treats "\r\n" as one Character grapheme cluster, so String.contains("\r")
+        // and String.contains("\n") both return false for CRLF injection strings.
+        let request = RemoteFetchRequest(
+            address: .v4([93, 184, 216, 34]),
+            host: "example.com",
+            port: 443,
+            target: "/image.png",
+            headers: [
+                "Host": "example.com",
+                "Accept": "image/*",
+                "X-CRLF-Value": "ok\r\nX-Injected: evil",
+                "X-CR-Value": "ok\revil",
+                "X-LF-Value": "ok\nevil",
+                "X-Nul-Value": "ok\0evil",
+                "X-CRLF-Name\r\nInjected": "val",
+                "Bad:Name": "val",
+                "": "val",
+            ]
+        )
+        let encoded = try #require(String(data: PinnedTLSTransport.encode(request), encoding: .utf8))
+        #expect(encoded == "GET /image.png HTTP/1.1\r\nAccept: image/*\r\nHost: example.com\r\n\r\n")
     }
 }
