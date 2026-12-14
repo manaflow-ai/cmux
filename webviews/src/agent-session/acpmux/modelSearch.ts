@@ -190,14 +190,13 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const key = `${strict ? 1 : 0}\u0000${queryKey(query)}`;
     const kept = this.history.get(key);
     if (kept) {
-      this.history.delete(key);
-      this.history.set(key, kept);
+      this.rememberHistory(key, kept);
       return kept;
     }
     const cached = this.cachedResults.get(key);
     if (cached) {
       const result = { rows: rowsAt(this.rows, cached.rows), ranked: rowsAt(this.rows, cached.ranked) };
-      this.history.set(key, result);
+      this.rememberHistory(key, result);
       return result;
     }
     const start = performance.now();
@@ -230,12 +229,17 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       strength,
     );
     const result = { rows, ranked };
-    this.history.set(key, result);
+    this.rememberHistory(key, result);
     this.cachedResults.set(key, { rows: indicesOf(rows), ranked: indicesOf(ranked) });
     if (this.cachedResults.size > HISTORY) this.cachedResults.delete(this.cachedResults.keys().next().value!);
-    if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     recordFilter(performance.now() - start);
     return result;
+  }
+
+  private rememberHistory(key: string, result: Result<M, E>): void {
+    this.history.delete(key);
+    this.history.set(key, result);
+    if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
   }
 }
 

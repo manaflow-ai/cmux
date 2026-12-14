@@ -283,3 +283,24 @@ test("cached rankings invalidate when effort or Fast support changes", () => {
   );
   expect(swapped.find(query).map((row) => row.entry.name)).toEqual(["Router", "Local"]);
 });
+
+test("recreated indexes keep shared-cache history bounded", () => {
+  const catalog = [{ name: "OpenCode", models: [{ id: "needle", name: "Needle" }] }];
+  const queries = Array.from({ length: 40 }, (_, index) => parseQuery(`missing-${index}`, efforts));
+  const makeIndex = () =>
+    new ModelSearchIndex(
+      catalog,
+      (entry) => entry.models,
+      (entry) => entry.name,
+    );
+
+  const first = makeIndex();
+  for (const query of queries) first.find(query);
+
+  const recreated = makeIndex();
+  for (const query of queries) recreated.find(query);
+
+  const history = (recreated as unknown as { history: Map<string, unknown> }).history;
+  expect(history.size).toBeLessThanOrEqual(32);
+  expect(recreated.find(parseQuery("needle", efforts)).map((row) => row.model.id)).toEqual(["needle"]);
+});
