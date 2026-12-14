@@ -1776,3 +1776,57 @@ class NamespaceFailoverTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text()
         for name in switch.OVERFLOW_VARIABLES:
             self.assertIn(f"{name}=${{{{ vars.{name} }}}}", text)
+
+
+class NamespaceFailoverMainTests(unittest.TestCase):
+    """The whole pass: a Blacksmith stall moves Linux overflow onto the Namespace sizes whose probes started."""
+
+    OVERFLOW_ON_BLACKSMITH = {"VAR_CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+                              "VAR_CI_OVERFLOW_LINUX_L": "blacksmith-16vcpu-ubuntu-2404",
+                              "VAR_CI_OVERFLOW_LINUX_XL": "blacksmith-32vcpu-ubuntu-2404",
+                              "VAR_LINUX_RUNNER": "cmux-fleet-linux-x64", "VAR_CMUX_CI_XCODE_APP_PR": PIN}
+
+    @staticmethod
+    def blacksmith_down_namespace_up() -> list[dict]:
+        started = probe_job(6, runner_name="ns-1", status="in_progress")
+        return [{**(started if label.startswith("nscloud-") else probe_job(6)), "name": switch.probe_job_name(label)}
+                for label in switch.HEALTH_LABELS]
+
+    def test_a_stall_moves_linux_overflow_onto_the_namespace_sizes_that_started(self) -> None:
+        # 2026-12-14 21:00Z: every Blacksmith probe stalled, every Namespace probe had started at 20:55Z, and the
+        # switch wrote `changed: {}`: the Namespace sizes were never counted as started, so CI_OVERFLOW_LINUX
+        # stayed on blacksmith-4vcpu-ubuntu-2404 with about 200 jobs queued behind 3 running.
+        writer = FakeSwitch()
+        code, out, _ = run_main(self.OVERFLOW_ON_BLACKSMITH, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=stalled", out)
+        self.assertEqual(writer.writes[0][0], "CI_CLOUD_OVERFLOW_SAVED")
+        written = dict(writer.writes[1:])
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX"), "nscloud-ubuntu-24.04-amd64-4x16")
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX_L"), "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX_XL"), "nscloud-ubuntu-24.04-amd64-32x64")
+        self.assertNotIn("LINUX_RUNNER", written)
+
+    def test_a_record_with_no_linux_change_still_moves_linux_overflow(self) -> None:
+        # The live record of 2026-12-14 21:00Z: overflow off, nothing Linux changed. The next stalled pass moves
+        # the Blacksmith overflow variables onto Namespace and records them, so Blacksmith serving puts them back.
+        record = {"since": ago(30), "probe": ", ".join(switch.PROBE_LABELS), "changed": {}}
+        env = {**self.OVERFLOW_ON_BLACKSMITH, "VAR_CI_CLOUD_OVERFLOW_SAVED": json.dumps(record)}
+        writer = FakeSwitch()
+        code, _, _ = run_main(env, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertTrue(writer.writes)
+        self.assertEqual(writer.writes[0][0], "CI_CLOUD_OVERFLOW_SAVED")
+        saved = json.loads(str(writer.writes[0][1]))
+        self.assertEqual(saved["changed"]["CI_OVERFLOW_LINUX"],
+                         {"before": "blacksmith-4vcpu-ubuntu-2404", "after": "nscloud-ubuntu-24.04-amd64-4x16"})
+        self.assertEqual(dict(writer.writes[1:]).get("CI_OVERFLOW_LINUX"), "nscloud-ubuntu-24.04-amd64-4x16")
+
+    def test_overflow_left_off_stays_off(self) -> None:
+        # Unset, CI_OVERFLOW_LINUX readers run on the owned cmux-linux; a Blacksmith stall never turns overflow on.
+        env = {name: value for name, value in self.OVERFLOW_ON_BLACKSMITH.items()
+               if not name.startswith("VAR_CI_OVERFLOW")}
+        writer = FakeSwitch()
+        code, _, _ = run_main(env, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertFalse({name for name, _ in writer.writes} & set(switch.OVERFLOW_VARIABLES))
