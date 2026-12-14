@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Testing
@@ -177,9 +178,10 @@ import Testing
         #expect(R.shown(list) == ["w2", "w1", "w3", "w4", "m1", "m2"], "after the cancel the list shows \(R.shown(list))")
     }
 
-    /// A row patched in place (a title, a status: many a second) keeps the drag's look: the next slot is spliced from
-    /// the drag's base as the slot before the patch was, not laid out in full, and shows the row's new content. Both
-    /// slots are reached going down, so no turn back is weighed.
+    /// A row patched in place (a status, an activity mark: many a second) keeps the drag's look: the next slot is spliced
+    /// from the drag's base as the slot before the patch was, not laid out in full, and shows the row's new content.
+    /// Both slots are reached going down, so no turn back is weighed. The patch is a mark the row draws under every
+    /// setting (an error): the layout's content of a row holds no title, so a rename alone changes nothing a look keeps.
     @Test func aRowPatchedInPlaceKeepsTheDragsLook() throws {
         let drops = D.Drops()
         let (list, window) = R.list(drops, loose: ["w1", "w2", "w3", "w4"])
@@ -193,7 +195,7 @@ import Testing
 
         let key = SidebarRowKey.workspace(WorkspaceID("w2"))
         let old = list.displayed.row(for: key)?.content
-        try #require(list.model.patchWorkspaces([SidebarWorkspace(id: WorkspaceID("w2"), title: "renamed")]),
+        try #require(list.model.patchWorkspaces([SidebarWorkspace(id: WorkspaceID("w2"), title: "w2", activity: .error)]),
                      "fixture: the row was not patched in place")
         let patched = list.displayed.row(for: key)?.content
         try #require(patched != nil && patched != old, "fixture: the patch did not change what the row shows")
