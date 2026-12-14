@@ -11,6 +11,9 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from git_fixture_env import init_repo  # noqa: E402
+
 HELPER = "scripts/ci/nightly_build_state.py"
 
 # The worker and clock are simulated. The script still owns the lock, deadline, state and job outputs.
@@ -84,6 +87,14 @@ class SplitBuilderLease(unittest.TestCase):
                            RUNNER_TRACKING_ID="mine", GITHUB_RUN_ID="8", GITHUB_JOB="nightly-next-build",
                            CMUX_NIGHTLY_KEEP_STATE=job["env"]["CMUX_NIGHTLY_KEEP_STATE"], DECIDE_TRACK="nightly-next",
                            PUBLISH_TOOLING=str(tool / "scripts"), LIVE_UNTIL=str(1000 + release), GITHUB_ENV=tmp + "/env")
+                # The helper hashes the workflow and reads HEAD to prepare incremental state.
+                init_repo(root, env=env)
+                workflow = ".github/workflows/nightly.yml"
+                (root / workflow).parent.mkdir(parents=True)
+                (root / workflow).write_bytes(shipped(workflow))
+                subprocess.run(["git", "add", workflow], cwd=root, env=env, check=True, timeout=10)
+                subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                                "commit", "-qm", "fixture"], cwd=root, env=env, check=True, timeout=10)
                 result = subprocess.run(["bash", "-ec", step["run"]], cwd=root, env=env,
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -107,6 +118,34 @@ class SplitBuilderLease(unittest.TestCase):
                 self.assertEqual(env["CMUX_NIGHTLY_HOST_ROOT"], str(tree / "host"))
                 self.assertEqual(env["CMUX_NIGHTLY_HOST_BUILD_ROOT"], "1")
                 env["PATH"] = os.environ["PATH"]  # release with real Python in isolated mode
+                if acquired == "one-job-overlap":
+                    def invoke(*args):
+                        return subprocess.run(["python3", "-I", str(tool / HELPER), *args], cwd=root,
+                                              env=env, capture_output=True, text=True, timeout=10, check=True)
+
+                    # The symlink still points into a live tree until finish-host detaches Products.
+                    invoke("release-after-build")
+                    self.assertEqual(json.loads(owned.read_text()), owner)
+                    product = "Build/Products/Release/cmux.app/binary"
+                    source = tree / "host/DerivedData" / product
+                    source.parent.mkdir(parents=True)
+                    source.write_text("unsigned")
+                    method = "clone" if second == "warm" else "copy"
+                    if method == "clone":
+                        (tool / "scripts/ci/apfs_clone.py").write_text(
+                            "import shutil\ndef clone_directory(src, dst):\n"
+                            "    shutil.copytree(src, dst, symlinks=True)\n    return True\n")
+                    result = invoke("finish-host", env["CMUX_NIGHTLY_HOST_ROOT"])
+                    self.assertRegex(result.stdout, rf"method={method} cleanup_seconds=\d+\.\d{{3}} "
+                                     r"clone_attempt_seconds=\d+\.\d{3} fallback_copy_seconds=\d+\.\d{3}")
+                    if method == "clone":
+                        self.assertIn("fallback_copy_seconds=0.000", result.stdout)
+                    copy = root / "build-universal" / product
+                    self.assertEqual(copy.read_text(), "unsigned")
+                    copy.write_text("packaged")
+                    self.assertEqual(source.read_text(), "unsigned")
+                    invoke("release-after-build")
+                    self.assertEqual(owned.read_text(), "")
                 subprocess.run(["bash", "-ec", unlock["run"]], cwd=root, env=env,
                                capture_output=True, text=True, timeout=10, check=True)
                 self.assertEqual(owned.read_text(), "")
