@@ -531,6 +531,24 @@ class Sim:
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"invalid simulation duration for job {name}: {duration}")
         js.end = t + duration
+        # A job-level deadline starts when the job acquires a runner, not
+        # when it first queues. We model whole-job duration, not individual
+        # step timestamps, so an overrun cannot claim successful outputs or
+        # execute driven step scripts whose completion is unproven.
+        if "timeout-minutes" in job:
+            raw_timeout = expr.render(job["timeout-minutes"], ev)
+            try:
+                timeout = float(raw_timeout)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}") from error
+            if isinstance(raw_timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}")
+            if duration > timeout:
+                js.end = t + timeout
+                js.result = "failure"
+                js.outputs = {}
+                js.why = f"job exceeded timeout-minutes ({timeout:g}); modeled duration {duration:g}"
+                return True
         if "result" in over and "steps" not in over:
             js.result = over["result"]
             js.outputs = self._fill(run, over.get("outputs", {}))
