@@ -477,7 +477,7 @@ point_at() {
 server_apps() {
   local ids=() id app
   if [[ -n "${CMUX_WEB_DEV_APPS:-}" ]]; then
-    [[ "$CMUX_WEB_DEV_APPS" == none ]] || IFS=',' read -r -a ids <<<"$CMUX_WEB_DEV_APPS"
+    [[ "$CMUX_WEB_DEV_APPS" == none ]] || IFS=',' read -r -a ids < <(printf '%s\n' "$CMUX_WEB_DEV_APPS")
   elif [[ -n "${CMUX_AGENT_SESSION:-}" ]]; then
     [[ "$web_dev" != "$HOME/.config/cmux-next/web-dev.json" ]] || echo "web-overlay.sh: an agent session's server is followed by no installed app (set CMUX_WEB_DEV_APPS=<bundle id> to name one, or use \`cmux app try .\`)" >&2
   elif [[ -n "${CMUX_BUNDLE_ID:-}" ]]; then
