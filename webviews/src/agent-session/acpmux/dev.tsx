@@ -87,6 +87,14 @@ if (params.has("mock") && params.has("slowDaemon")) {
   fixture.cmuxAcpmuxMockSlowMethod = params.get("slowMethod") ?? "session/new";
   fixture.cmuxAcpmuxMockSlowMs = Number(params.get("slowMs") ?? 6_000);
 }
+// Capture-only loading cue hold. This is opt-in and only exists in the dev/mock entry, so normal
+// launches always swap to the live page immediately. `loadCueHold` is milliseconds.
+if (params.has("mock")) {
+  const hold = params.get("loadCueHold") ?? (import.meta.env.CMUX_CHAT_LOAD_CUE_HOLD_MS || "");
+  const holdMs = Number(hold);
+  if (Number.isFinite(holdMs) && holdMs > 0)
+    (globalThis as Record<string, unknown>).__cmuxAcpmuxTestLoadCueHold = holdMs;
+}
 if (devHost) installDevHost(devHost);
 // A page given a New Tab context (`__cmuxNewTabContext`, as the app injects one) opens as a New Tab
 // page with no chat, as the app's handshake names one (bench/session-scale-typing.bench.ts).
