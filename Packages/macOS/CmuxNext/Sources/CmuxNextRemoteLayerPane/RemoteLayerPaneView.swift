@@ -32,6 +32,8 @@ public final class RemoteLayerPaneView: NSView {
     private var remote: CALayer?
     /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
     private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
+    /// Sends the pane's new sizes to the helper at most once a refresh in a live resize of the window.
+    private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
     /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
@@ -48,7 +50,9 @@ public final class RemoteLayerPaneView: NSView {
         didSet { placePicture() }
     }
     private let status = RemoteLayerStatusView()
+    /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
+    private var seenGeometry: RemoteLayerMessage.Geometry?
     private var lastAppearance: RemoteLayerMessage.Appearance?
     private var lastActive: Bool?
     /// The window whose key look the pane follows (``KeyFamilyFollowing``).
@@ -196,6 +200,8 @@ public final class RemoteLayerPaneView: NSView {
     func hello() -> RemoteLayerMessage.Hello? {
         guard let geometry = currentGeometry() else { return nil }
         lastGeometry = geometry
+        seenGeometry = geometry
+        sizePacer.discard()
         let appearance = currentAppearance()
         lastAppearance = appearance
         let active = isActive
@@ -228,11 +234,18 @@ public final class RemoteLayerPaneView: NSView {
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
     func reportGeometry() {
-        guard let geometry = currentGeometry(), geometry != lastGeometry else { return }
-        let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
-        lastGeometry = geometry
+        guard let geometry = currentGeometry(), geometry != seenGeometry else { return }
+        seenGeometry = geometry
         // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
         frameNudge.windowCommits()
+        sizePacer.offer(geometry)
+    }
+
+    /// Sends `geometry` to the helper (now, or at a refresh of a live resize: ``RemoteLayerLiveSizePacer``).
+    private func sendGeometry(_ geometry: RemoteLayerMessage.Geometry) {
+        guard geometry != lastGeometry else { return }
+        let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
+        lastGeometry = geometry
         let root = root
         // The helper draws a new size in step by the vsync this frame of cmux's makes.
         let screen = window?.screen
@@ -259,6 +272,12 @@ public final class RemoteLayerPaneView: NSView {
         super.layout()
         reportGeometry()
         placePicture()
+    }
+
+    /// The person let go of the window's edge: the drag's last size goes now if the pacer still holds it.
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        sizePacer.flush()
     }
 
     public override func viewDidMoveToWindow() {
@@ -327,38 +346,6 @@ public final class RemoteLayerPaneView: NSView {
     public override func cursorUpdate(with event: NSEvent) {
         cursor.set()
     }
-
-    static func cursor(for message: RemoteLayerMessage.Cursor) -> NSCursor {
-        switch RemoteLayerCursorName(rawValue: message.name) ?? .arrow {
-        case .arrow: return .arrow
-        case .iBeam: return .iBeam
-        case .pointingHand: return .pointingHand
-        case .openHand: return .openHand
-        case .closedHand: return .closedHand
-        case .crosshair: return .crosshair
-        case .resizeLeftRight: return .resizeLeftRight
-        case .resizeUpDown: return .resizeUpDown
-        case .operationNotAllowed: return .operationNotAllowed
-        case .dragCopy: return .dragCopy
-        case .dragLink: return .dragLink
-        case .contextualMenu: return .contextualMenu
-        case .iBeamVertical: return .iBeamCursorForVerticalLayout
-        case .disappearingItem: return .disappearingItem
-        case .custom:
-            // A PNG of at most 256 x 256 points, checked before it is decoded (``RemoteLayerPNG``), else the arrow.
-            guard let png = message.png.flatMap({
-                      RemoteLayerPNG(base64: $0, maxBytes: Self.maxCursorBytes, maxWidth: Self.maxCursorPixels, maxHeight: Self.maxCursorPixels)
-                  }),
-                  let decoded = png.decode(), decoded.points.width <= Self.maxCursorPoints, decoded.points.height <= Self.maxCursorPoints
-            else { return .arrow }
-            return NSCursor(image: NSImage(cgImage: decoded.image, size: decoded.points), hotSpot: NSPoint(x: message.hotX, y: message.hotY))
-        }
-    }
-
-    /// A custom cursor's largest side: 256 points (PROTOCOL.md, "Limits"), in pixels at 2x at most, and its PNG's bytes.
-    static let maxCursorPoints: CGFloat = 256
-    static let maxCursorPixels = 512
-    static let maxCursorBytes = 2 * 1024 * 1024
 
     /// The pane's size in pixels on its window's screen: the most a snapshot picture of the helper's view can be.
     var pixelSize: (width: Int, height: Int) {

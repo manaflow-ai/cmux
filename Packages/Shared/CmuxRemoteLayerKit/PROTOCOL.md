@@ -199,6 +199,10 @@ fence never makes cmux's frame late:
   window's frames would wait for every helper pane in it, the slowest of them, and with eight panes the drag missed
   about twice the frames. Your picture then follows the pane's size by a frame, its top-left corner in place. A split
   moved and the window's other resizes keep fences.
+- In a live resize cmux also sends at most one `geometry` a display refresh: AppKit takes about two resize steps a
+  refresh, and the screen shows one picture a refresh. The first size of a refresh goes at once, a later one at the
+  next refresh (the newest only), and the last size of the drag when it ends. Your picture then follows the pane by up
+  to two frames.
 
 While cmux resizes the pane, the SDK puts the helper's window in AppKit's live resize: every view gets
 `viewWillStartLiveResize`, reads `inLiveResize` true, and gets `viewDidEndLiveResize` once the size has held still for
