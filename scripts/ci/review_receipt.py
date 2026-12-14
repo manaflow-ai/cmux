@@ -15,7 +15,10 @@ which then found cmux#22988. A receipt, for the exact head, is one of:
   "Review (subagent, correctness first): SHIP at 4b438e85a74f9c2d0e1f3a5b7c9d1e3f5a7b9c1d" (cmux#22762 merged at
   3a97b47e on a receipt naming 0b4c5bf3); a wait verdict by any 7-40 character prefix, since refusing more is safe.
 
-Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association count. The newest independent
+Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association count, and a bot that the
+receipt readers' own trust module (app_writer.py at the pinned TRUST_MODULE, verified by _trust_module) trusts in this
+repo; no module, or one that fails verification, people only. manaflow-ai/cmux is always people only. The
+newest independent
 verdict decides, not the newest SHIP: the newest verdict naming the head must be a SHIP, and no independent verdict
 on any head of the pull request (a receipt line, the marker or a change request) may be a newer BLOCK, so a later
 BLOCK beats an earlier SHIP wherever it sits. A first line that says it carries (CARRIED: the word in the reviewer
@@ -121,9 +124,185 @@ def _load_rate_limit():
     return module
 
 
-def trusted(item: dict) -> bool:
-    return bool(item) and ((item.get("author") or {}).get("__typename") == "User"
-                           and item.get("authorAssociation") in TRUSTED)
+# Where router-review's own receipt readers keep their trust module (app_writer.py), which the gate imports rather
+# than copies, so the two cannot drift: trusts_bots_in(repo) names the repos whose every receipt reader is the
+# operator's, and is_trusted_bot(author) the App bots that post receipts there. cmux-infra pins that shape
+# (tools/test_app_writer_gate_contract.py).
+#
+# The path is pinned in code, never read from the environment, and the module loads only when it passes
+# _trust_problem: it resolves inside TRUST_ROOT; it, everything it can import beside it (_beside) and every directory
+# from it up to TRUST_HOME are owned by this user (or root) and writable by no one else; and its two functions have the shape
+# the gate calls. Anything else, or no module: people only (cmux#82100 review F1: the gate used to run app_writer.py
+# from $CMUX_REVIEW_TRUST_DIR or the home directory with exec_module, so whoever could set that variable or write that
+# directory could make it trust a bot).
+TRUST_HOME = Path.home()
+TRUST_ROOT = TRUST_HOME / ".local/share/ws-sync"
+TRUST_MODULE = TRUST_ROOT / "deploy/tools/app_writer.py"
+# Repos whose gate reads people only, whatever the module says: this gate's own repo (app_writer.trusts_bots_in names
+# manaflow-ai/cmux as people-only too; a module that says otherwise is refused, not believed).
+PEOPLE_ONLY = frozenset({"manaflow-ai/cmux"})
+# The gate's calls: each function's first parameter by name; any further parameter must have a default.
+TRUST_CONTRACT = {"trusts_bots_in": "repo", "is_trusted_bot": "author"}
+_TRUST_MODULES: dict[str, tuple[object, str]] = {}
+
+
+def _write_problem(path: Path) -> str:
+    """Why someone other than this user could change PATH (its owner, or a group or other write bit), or ""."""
+    import os  # noqa: PLC0415
+
+    info = path.lstat()
+    if info.st_uid not in (os.getuid(), 0):
+        return f"{path} is owned by uid {info.st_uid}, not this user"
+    if info.st_mode & 0o022:
+        return f"{path} is writable by others (mode {info.st_mode & 0o777:o})"
+    return ""
+
+
+def _beside(real: Path) -> list[Path]:
+    """What the module at REAL can import from its own directory: every .py, .pyc and .so beside it, every directory
+    beside it, and everything importable inside each of those directories (cmux#82127 review F1)."""
+    found = []
+    for path in sorted(real.parent.iterdir()):
+        if path == real:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            found.append(path)
+            # Every directory: a regular package, __pycache__, or a namespace package (no __init__.py; #82188 F1).
+            found += sorted(p for p in path.rglob("*") if p.is_dir() or p.is_symlink()
+                            or p.suffix in (".py", ".pyc", ".so"))
+        elif path.suffix in (".py", ".pyc", ".so") or path.is_symlink():
+            found.append(path)
+    return found
+
+
+def _stdlib_path() -> list[str]:
+    """sys.path's standard-library entries only: no current directory, no PYTHONPATH, no site-packages."""
+    import sysconfig  # noqa: PLC0415
+
+    roots = {Path(sysconfig.get_paths()[key]).resolve() for key in ("stdlib", "platstdlib")}
+    kept = []
+    for entry in sys.path:
+        if not entry:
+            continue
+        path = Path(entry).resolve()
+        if "site-packages" in path.parts or "dist-packages" in path.parts:
+            continue
+        if any(path == root or path.is_relative_to(root) for root in roots) or (
+                path.suffix == ".zip" and path.parent.is_relative_to(Path(sys.base_prefix).resolve())):
+            kept.append(entry)
+    return kept
+
+
+def _trust_problem(module_path: Path) -> tuple[str, Path | None]:
+    """(why the module at MODULE_PATH must not load, or "", its resolved path)."""
+    try:
+        real = module_path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return f"no trust module at {module_path}", None
+    root, home = TRUST_ROOT.resolve(), TRUST_HOME.resolve()
+    if not real.is_relative_to(root) or not root.is_relative_to(home):
+        return f"{module_path} resolves to {real}, outside {root}", real
+    if not real.is_file():
+        return f"{real} is not a file", real
+    try:
+        chain = [real, *[p for p in real.parents if p.is_relative_to(home)]]
+        for path in chain + _beside(real):
+            if why := _write_problem(path):
+                return why, real
+    except OSError as error:
+        return f"cannot check {real}: {error}", real
+    return "", real
+
+
+def _contract_problem(module) -> str:
+    """Why MODULE's two functions are not the shape the gate calls, or ""."""
+    import inspect  # noqa: PLC0415
+
+    for name, first in TRUST_CONTRACT.items():
+        function = getattr(module, name, None)
+        if not callable(function):
+            return f"no {name}()"
+        try:
+            params = list(inspect.signature(function).parameters.values())
+        except (TypeError, ValueError):
+            return f"{name}() has no readable signature"
+        if not params or params[0].name != first or params[0].kind not in (
+                params[0].POSITIONAL_ONLY, params[0].POSITIONAL_OR_KEYWORD):
+            return f"{name}() does not take {first} first"
+        if any(p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in params[1:]):
+            return f"{name}() needs more than {first}"
+    for repo in PEOPLE_ONLY:
+        if module.trusts_bots_in(repo) is not False:
+            return f"trusts_bots_in({repo!r}) is not False: {repo} is people-only"
+    if module.is_trusted_bot({"__typename": "User", "login": "someone"}) is not False:
+        return "is_trusted_bot() of a person is not False"
+    return ""
+
+
+def _trust_module():
+    """The verified trust module (TRUST_MODULE, _trust_problem and _contract_problem), or None: a gate that cannot read
+    the bot rule, or reads one it cannot verify, trusts people only. Says on stderr, once, which module it loaded."""
+    key = str(TRUST_MODULE)
+    if key not in _TRUST_MODULES:
+        module, note = None, ""
+        why, real = _trust_problem(TRUST_MODULE)
+        if not why:
+            try:
+                import hashlib  # noqa: PLC0415
+
+                import types  # noqa: PLC0415
+
+                # One read: the bytes hashed are the bytes run (cmux#82127 review F2). Its imports resolve only from
+                # its own checked directory and the standard library, never PYTHONPATH, the current directory or
+                # site-packages (review F1); sys.path is put back after.
+                data = real.read_bytes()
+                digest = hashlib.sha256(data).hexdigest()[:12]
+                code = compile(data, str(real), "exec", dont_inherit=True)
+                module = types.ModuleType("_review_receipt_trust")
+                module.__file__ = str(real)
+                # While it runs: no bytecode written beside it, and it is in sys.modules as an import would put it
+                # (#82188 F2); both put back after.
+                saved, saved_bytecode = list(sys.path), sys.dont_write_bytecode
+                sys.path[:] = [str(real.parent), *_stdlib_path()]
+                sys.dont_write_bytecode = True
+                sys.modules[module.__name__] = module
+                try:
+                    exec(code, module.__dict__)  # noqa: S102  the verified module, from the bytes just hashed
+                finally:
+                    sys.path[:] = saved
+                    sys.dont_write_bytecode = saved_bytecode
+                    sys.modules.pop(module.__name__, None)
+                why = _contract_problem(module)
+                note = f"bot trust: loaded {real} sha256={digest}"
+            except Exception as error:  # noqa: BLE001  an unloadable module means no bot trust, never a crash or a pass
+                why = f"{real} failed to load: {type(error).__name__}: {error}"
+        if why:
+            module, note = None, f"bot trust: none, people only ({why})"
+        print(note, file=sys.stderr)
+        _TRUST_MODULES[key] = (module, note)
+    return _TRUST_MODULES[key][0]
+
+
+def _receipt_bot(author, repo: str | None) -> bool:
+    """Whether AUTHOR is a bot (__typename Bot) the trust module counts as a member's post in REPO: the rule
+    router-review's receipt readers apply (their review_receipt.trusted). Never without a repo, never in PEOPLE_ONLY,
+    and only on answers that are exactly True."""
+    if not repo or repo.lower() in PEOPLE_ONLY or (author or {}).get("__typename") != "Bot":
+        return False
+    module = _trust_module()
+    if module is None:
+        return False
+    try:
+        return module.trusts_bots_in(repo) is True and module.is_trusted_bot(author) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def trusted(item: dict, repo: str | None = None) -> bool:
+    """A member's post (a User with OWNER, MEMBER or COLLABORATOR association), or a trusted bot's in REPO
+    (_receipt_bot). Every check after this one is the same for both."""
+    return bool(item) and (((item.get("author") or {}).get("__typename") == "User"
+                            and item.get("authorAssociation") in TRUSTED) or _receipt_bot(item.get("author"), repo))
 
 
 def review_verdict(body: str) -> str | None:
@@ -152,7 +331,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # hold is the latest non-automatic decision. The body is not part of the returned detail.
     found = []
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         login = item["author"].get("login")
         body, at = item.get("body") or "", item.get("submittedAt") or ""
@@ -168,7 +347,7 @@ def review_state(pr: dict) -> tuple[str, str]:
         elif REVIEW_LINE.search(first) and review_verdict(body):
             found.append((at, review_verdict(body), first.strip()[:80], body, False))
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         body = (item.get("body") or "").strip()
         first = next((line for line in body.splitlines() if line.strip()), "")
@@ -187,7 +366,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # human hold. A retained automatic marker on a first-line Hold is excluded here and remains an active hold.
     auto_candidates = [
         ((item.get("createdAt") or ""), body) for item in (pr.get("comments") or {}).get("nodes") or []
-        if trusted(item)
+        if trusted(item, pr.get("repo"))
         and AUTO_SINCE.search(body := (item.get("body") or "").strip())
         and not HOLD_LINE.search(next((line for line in body.splitlines() if line.strip()), ""))
         and review_verdict(body) == "reviewed"
@@ -202,7 +381,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     if decisions:
         held_at, state, _, _, _ = max(decisions, key=lambda f: f[0])
         lifted = any(
-            trusted(item)
+            trusted(item, pr.get("repo"))
             and (item.get("createdAt") or "") > held_at
             and hold_lifted(next((line for line in (item.get("body") or "").splitlines() if line.strip()), ""))
             for item in (pr.get("comments") or {}).get("nodes") or []
@@ -246,7 +425,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, kind, f"{login}: {first.strip()[:60]}"))
 
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         at, login = item.get("submittedAt") or "", item["author"].get("login") or ""
         if (head is None or ((item.get("commit") or {}).get("oid") or "") == head) \
@@ -254,7 +433,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, "ship" if item["state"] == "APPROVED" else "block", f"{item['state'].lower()} by {login}"))
         body_verdict(item, at, login)
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if trusted(item):
+        if trusted(item, pr.get("repo")):
             body_verdict(item, item.get("createdAt") or "", item["author"].get("login") or "")
     return found
 
@@ -360,6 +539,7 @@ def main(argv: list[str] | None = None, run: Runner = _gh) -> int:
             pr = unwrap(json.loads(Path(args.pr_file).read_text()))
         else:
             pr = read_pr(args.repo, args.number, run)
+        pr = {**pr, "repo": args.repo}  # trusted() reads a bot's verdict by the repo (_receipt_bot)
         head = pr.get("headRefOid") or ""
         if head != args.sha:
             raise Refused(f"the head is {head or 'unknown'}, not {args.sha}; review and merge the current head")
