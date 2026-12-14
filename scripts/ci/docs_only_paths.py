@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_paths_cover_inputs as filters  # noqa: E402  (GitHub's paths glob, the one implementation)
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -261,7 +262,35 @@ CALL_GRANT_NOTES = {
 
 # The gh-call log every workflow loads (#67351, tests/test_ci_api_call_log_bootstrap.py):
 # --sync writes it as the workflow-level env, so a sync keeps it.
-API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job\'s own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux\'s ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+# The four-file list before fetch_hook.cjs (Node and Bun calls): a job that fetched it logs bash, Python and gh calls
+# only. --check accepts it until cmux's workflows all carry the five-file list.
+API_CALL_LOG_ENV_NO_JS = API_CALL_LOG_ENV.replace("isolated.py fetch_hook.cjs; do", "isolated.py; do")
+# The older form, which fetched at the job's own commit (GITHUB_SHA): a cmux commit no longer carries scripts/ci, so that
+# fetch 404s. --check accepts a fallback written with it until cmux's workflows all carry the branch, so neither repo
+# reddens the other in between; --sync writes the branch form.
+API_CALL_LOG_ENV_BY_COMMIT = API_CALL_LOG_ENV_NO_JS.replace(
+    "refs/heads/ci-infra/stable/scripts/ci/api_call_log", "$GITHUB_SHA/scripts/ci/api_call_log").replace(
+    "cmux's ci-infra/stable branch when", "the job's own commit when")
+
+
+DOCS_FALLBACK_SPLIT = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['docs-only-fallback/gate'] || "
+
+
+# The public CI overlay and the app workflow roll out independently. Keep the
+# two exact forms readable during that transition, but only generate the new one.
+def fallback_check_variants(rendered: str) -> tuple[str, ...]:
+    overlay = f"  ci-infra-overlay:\n    if: {gate_condition()}\n"
+    legacy = rendered.replace(overlay, "  ci-infra-overlay:\n", 1)
+    # Older app branches predate the per-job runner split key too.
+    return tuple(
+        form
+        for generation in (rendered, legacy)
+        for candidate in (generation, generation.replace("            scripts/ci/ci_process_tree.py\n", "", 1))
+        for routed in (candidate, candidate.replace(DOCS_FALLBACK_SPLIT, "", 1))
+        for form in (routed, routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_NO_JS),
+                     routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
+    )
 
 
 def render_fallback(root: Path) -> str:
@@ -273,6 +302,29 @@ def render_fallback(root: Path) -> str:
     order = [*DEFAULT_TYPES, *LABEL_ACTIONS, "ready_for_review", "edited", "closed"]
     types.sort(key=lambda t: order.index(t) if t in order else len(order))
     calls = json.dumps(configs, separators=(",", ":"), sort_keys=True)
+    # Keep --sync on the checkout's generation of the fallback. Once the
+    # reusable workflow is retired, never regenerate an overlay job.
+    if (root / ".github/workflows/ci-infra-overlay.yml").is_file():
+        producer = f"""  ci-infra-overlay:
+    if: {gate_condition()}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: docs-only-fallback
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
+
+"""
+        needs = "    needs: ci-infra-overlay\n"
+        action_path = ""
+        lay = """        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+"""
+    else:
+        producer = needs = ""
+        action_path = "            .github/actions/ci-infra-lay\n"
+        lay = "        uses: ./.github/actions/ci-infra-lay\n        with:\n"
     out = f"""# Written by scripts/ci/docs_only_paths.py --sync from its WORKFLOWS; edit that file, not this one.
 name: docs-only fallback
 
@@ -301,19 +353,12 @@ concurrency:
   cancel-in-progress: true
 
 {API_CALL_LOG_ENV}jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: docs-only-fallback
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
-
-  gate:
+{producer}  gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: {gate_condition()}
-    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || {DOCS_FALLBACK_SPLIT}vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -321,8 +366,7 @@ concurrency:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
-    needs: ci-infra-overlay
-    steps:
+{needs}    steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -339,13 +383,10 @@ concurrency:
             scripts/ci/check_reusable_workflow_permissions.py
             .gitmodules
             scripts/ci/github_refusal.py
-          sparse-checkout-cone-mode: false
+            scripts/ci/ci_process_tree.py
+{action_path}          sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+{lay}          path: scripts/ci
       - name: List the workflows that should have started and did not
         id: plan
         env:
@@ -420,7 +461,7 @@ def merge_files(head_sha: str, root: Path = Path(".")) -> list[str] | None:
     `paths:` saw; an all-docs list proves nothing and the caller reads the API as before.
     """
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
+        return run_bounded(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
                               timeout=60).stdout
     try:
         if git("rev-parse", "HEAD^2").strip() != head_sha:
@@ -495,7 +536,7 @@ def merge_commit_files(total: int) -> list[str] | None:
     for one label. ci.yml's fallback calls were 8,083 runner-min over 11-24 22Z..11-25 22Z. None when git cannot say,
     or lists fewer paths than the pull request's changed_files (TOTAL), which the caller treats as unread."""
     try:
-        done = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
+        done = run_bounded(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
                               capture_output=True, text=True, timeout=60, check=True)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -614,7 +655,8 @@ def main(argv: list[str] | None = None) -> int:
     drifted = []
     fallback = args.root / FALLBACK
     rendered = render_fallback(args.root)
-    if not fallback.is_file() or fallback.read_text() != rendered:
+    accepted = (rendered,) if args.sync else fallback_check_variants(rendered)
+    if not fallback.is_file() or fallback.read_text() not in accepted:
         if args.sync:
             fallback.write_text(rendered)
             print(f"rewrote {FALLBACK}")

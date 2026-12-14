@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Wait for API budget before the variant download action",
+  "plumbing": true
+}
