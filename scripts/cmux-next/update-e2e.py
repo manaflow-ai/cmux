@@ -98,7 +98,7 @@ parser.add_argument("--click", action="store_true", help="also prove the one-cli
 parser.add_argument("--idle", action="store_true", help="also prove automatic install after a quiet idle window")
 parser.add_argument("--keep", action="store_true", help="keep the scratch folder (debugging)")
 opts = parser.parse_args()
-if opts.exact_to_build and not re.fullmatch(r"[0-9]+", opts.exact_to_build):
+if opts.exact_to_build is not None and not re.fullmatch(r"[0-9]+", opts.exact_to_build):
     parser.error("--exact-to requires a numeric build")
 if opts.exact_to_build and opts.from_build and (
         not re.fullmatch(r"[0-9]+", opts.from_build) or int(opts.from_build) >= int(opts.exact_to_build)):
