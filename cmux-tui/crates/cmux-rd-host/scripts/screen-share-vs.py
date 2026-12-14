@@ -2151,6 +2151,24 @@ def cmd_apple(args):
     print(json.dumps(out), flush=True)
 
 
+APP_PROFILE_SETTING = "remote.screenSharingProfile"
+APP_PROFILE_DEFAULT = "balanced"  # RemoteSettings.screenSharingProfileDefault: the value when unset
+
+
+def app_profile_check(paths, wanted, written):
+    """Whether the app offers profile WANTED: its own settings.get of remote.screenSharingProfile
+    (the loaded value the viewer puts in its offer as a=cmux-rd-encode-profile), so a reused app
+    (a pair job's side copy, its profile in the copy's own cmux-next.json) proves it too. Unset
+    reads as the default. WRITTEN (the launch wrote the config file) stands only when the read fails."""
+    got = app_call(paths, "settings.get", {"path": APP_PROFILE_SETTING}, timeout=10)
+    if "error" in got:
+        return {"encode_profile_setting": {"null": f"settings.get: {str(got['error'])[:200]}"},
+                "encode_profile_applied": bool(written)}
+    value = got.get("value") if got.get("exists") else None
+    effective = value if isinstance(value, str) and value else APP_PROFILE_DEFAULT
+    return {"encode_profile_setting": effective, "encode_profile_applied": effective == wanted}
+
+
 def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger or Mac Screen log lines. Prints one JSON line."""
@@ -2163,7 +2181,9 @@ def cmd_app(args):
         alive = "error" not in app_call(paths, "system.ping", timeout=10)
         out = {"socket": paths[0], "reused": alive}
         if alive:
-            # An app that already runs keeps its own settings: the profile is whatever it has.
+            # An app that already runs keeps its own settings: nothing is written here, and
+            # app_profile_check below reads the profile it offers (a pair job writes it into
+            # the side copy's own config before it launches the copy).
             out["encode_profile_applied"] = False
         else:
             state = os.path.expanduser(args.state)
@@ -2205,6 +2225,8 @@ def cmd_app(args):
             if out["release"] and "error" in app_call(paths, APP_STATE_METHOD, {}, timeout=10):
                 out["error"] = (f"{app} is a Release build without {APP_STATE_METHOD} (before cmux#43923): "
                                 "--app-viewer cannot open or read its Mac Screen pane")
+        if not out.get("error") and args.encode_profile:
+            out.update(app_profile_check(paths, args.encode_profile, out.get("encode_profile_applied")))
     elif args.action == "locate":
         out = locate_marker(args.state, args.locate, args.wait)
     elif args.action == "ledger":
@@ -3964,7 +3986,8 @@ class Orchestrator:
                 **({"app": a.app_viewer, "tab": rec.get("tab"), "host_device": rec.get("host_device"),
                     "transport": row.get("transport"), "path": row.get("path"),
                     "encode_profile": a.encode_profile,
-                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied")}
+                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied"),
+                    "encode_profile_setting": (rec.get("launch") or {}).get("encode_profile_setting")}
                    if app_mode else {}))
             rec["presented_source"] = self.presented_source
             cmd = (f"{self.root}/bin/cmux-rd observe --pid {int(pid)} "
