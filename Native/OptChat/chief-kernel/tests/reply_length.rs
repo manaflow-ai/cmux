@@ -108,3 +108,26 @@ fn prose_beside_a_list_is_judged_on_its_own() {
         "{refusal}"
     );
 }
+
+// Dec 7-13 on Leo's Chief: 20 sends refused, 13 of them 46-54 words (1-9
+// over 45). Each refusal cost a cut and a resend that said nearly the same
+// thing. Prose up to a fifth over the limit now posts the first time; past
+// that the refusal stands.
+
+#[test]
+fn prose_a_little_over_the_limit_posts_the_first_time() {
+    let grace = REPLY_MAX_WORDS + REPLY_MAX_WORDS / 5;
+    for words in [REPLY_MAX_WORDS + 1, grace] {
+        assert_eq!(
+            length_check(&"word ".repeat(words), REPLY_MAX_WORDS, false),
+            None,
+            "{words} words post"
+        );
+    }
+    let refusal = length_check(&"word ".repeat(grace + 1), REPLY_MAX_WORDS, false)
+        .expect("past the band it is refused");
+    assert!(
+        refusal.contains(&format!("{} words", grace + 1)),
+        "{refusal}"
+    );
+}
