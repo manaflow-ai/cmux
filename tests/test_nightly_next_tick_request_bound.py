@@ -86,6 +86,10 @@ class RequestWalkBoundTests(unittest.TestCase):
         self.statuses.mkdir()
         gh.write_text(
             "#!/usr/bin/env bash\n"
+            'if [[ "${1:-} ${2:-}" == "api graphql" && -n "${GQ_DIR:-}" ]]; then\n'
+            '  n=0; [[ ! -f "$GQ_DIR/calls" ]] || read -r n < "$GQ_DIR/calls"\n'
+            '  n=$((n+1)); echo "$n" > "$GQ_DIR/calls"; cat "$GQ_DIR/$n.json"; exit $?\n'
+            'fi\n'
             'for a in "$@"; do case "$a" in */commits/*/statuses*) s="${a#*/commits/}"; cat "$STATUSES/${s%%/*}" 2>/dev/null || echo none;; esac; done\n'
             "exit 0\n"
         )
@@ -189,6 +193,48 @@ class RequestWalkBoundTests(unittest.TestCase):
         git = ["git", "-C", str(self.repo)]
         subprocess.run([*git, "remote", "add", "origin", str(remote)], check=True)
         subprocess.run([*git, "push", "-q", "origin", f"{self.shas[-1]}:refs/heads/nightly-next"], check=True)
+
+    def graphql_pages(self, *pages: list[str]) -> Path:
+        directory = self.tmp / "graphql"
+        directory.mkdir()
+        for i, shas in enumerate(pages, 1):
+            (directory / f"{i}.json").write_text(json.dumps({
+                "data": {"repository": {"object": {"history": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": f"page-{i}"},
+                    "nodes": [{"oid": sha, "status": {"contexts": []}} for sha in shas],
+                }}}}
+            }))
+        return directory
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_graphql_prefetch_stops_when_the_walk_is_covered(self) -> None:
+        self.promote_oldest()
+        self.behave("request")
+        directory = self.graphql_pages(self.shas[:-1], [self.shas[-1]])
+        result, _ = self.run_step(GQ_DIR=str(directory))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((directory / "calls").read_text().strip(), "1")
+        self.assertIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_graphql_prefetch_continues_for_missing_walk_candidates(self) -> None:
+        self.promote_oldest()
+        self.behave("request")
+        directory = self.graphql_pages([self.shas[0], self.shas[-1]], self.shas[1:-1], [])
+        result, _ = self.run_step(GQ_DIR=str(directory))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((directory / "calls").read_text().strip(), "2")
+        self.assertIn(f"requested nightly-next promotion of {self.shas[0][:12]}", result.stdout)
+
+    def test_already_promoted_walk_reads_no_graphql(self) -> None:
+        self.promote_oldest()
+        subprocess.run(["git", "-C", str(self.repo), "push", "-q", "origin",
+                        "HEAD:refs/heads/nightly-next"], check=True)
+        directory = self.graphql_pages(self.shas)
+        result, _ = self.run_step(GQ_DIR=str(directory))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((directory / "calls").exists())
+        self.assertIn("nothing to request", result.stdout)
 
     def test_an_already_published_other_commit_does_not_cover_this_candidate(self) -> None:
         self.promote_oldest()
