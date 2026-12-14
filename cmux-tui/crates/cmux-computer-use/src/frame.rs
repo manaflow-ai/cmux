@@ -100,7 +100,7 @@ pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
 }
 
 /// Borrow native-size pixels; allocate only when resizing is required.
-fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
+pub(crate) fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let (w, h) = (frame.width.max(1), frame.height.max(1));
     let long = w.max(h);
     if long <= max_edge {
