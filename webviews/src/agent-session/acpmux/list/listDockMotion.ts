@@ -88,7 +88,7 @@ export function watchDockMotion(
     return () => (mark.isConnected ? (last = mark.getBoundingClientRect().top) : last);
   };
   /// The field whose growth plays, and the height it lands on.
-  let growth: { field: HTMLElement; to: number } | undefined;
+  let growth: { field: HTMLElement; detail: FieldGrowthDetail } | undefined;
   /// The rows' move with the field.
   let rise: Animation | undefined;
   /// The rise the reader's wheel holds, and its timer and listener.
@@ -137,7 +137,11 @@ export function watchDockMotion(
   }
   /// The reader's wheel up while the rows rise with the field: the rise stops where it is drawn.
   const wheeled = (event: WheelEvent) => {
-    if (!list || event.deltaY >= 0 || event.ctrlKey) return;
+    if (!list || !event.deltaY || event.ctrlKey) return;
+    if (event.deltaY > 0) {
+      if (!rise && deferred) takeRoom();
+      return;
+    }
     if (held) return quietSoon();
     // A rise whose room waits for the field (`deferred`) is held as drawn: taking the room now would
     // redraw the rows' move in the wheel's frame. Its room goes under it once the field lands, the view
@@ -159,7 +163,7 @@ export function watchDockMotion(
   const toGrow = () => {
     if (!growth) return 0;
     if (growth.field.isConnected && growth.field.getAnimations().length > 0)
-      return growth.to - growth.field.getBoundingClientRect().height;
+      return growth.detail.to - growth.field.getBoundingClientRect().height;
     const left = !growth.field.isConnected;
     growth = undefined;
     // A rise the reader holds outlives the field's growth: it stays where it is drawn until they are
@@ -220,11 +224,8 @@ export function watchDockMotion(
       // room here rendered the transcript twice in the field's last frame (6 of 6 keys under load,
       // composer-shift-enter-load.test.ts). It waits for the idle lane, as the rise's finish does
       // (chat-render-pipeline.md R11: work the frame does not show), or for whatever measures first.
-      if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
-        const move = rise;
-        pageLanes().idle(roomKey, () => {
-          if (rise === move && deferred) takeRoom();
-        });
+      if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.detail.to) < 0.5) {
+        settleOnIdle(deferred);
         return;
       }
     }
@@ -232,7 +233,7 @@ export function watchDockMotion(
     // played no motion): the rows move with it in the same frame, as the field did, not on a glide.
     const snapped =
       deferred && growth && !own && !growthMoving() && growth.field.isConnected
-        ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
+        ? Math.abs(growth.detail.to - growth.field.getBoundingClientRect().height)
         : 0;
     takeRoom(snapped);
     if (!rows || growth || !fieldOnly) return measure(toGrow());
@@ -247,6 +248,12 @@ export function watchDockMotion(
   /// room puts them, and the room is taken once, as the field lands (`takeRoom`). `from`: the field's
   /// height as the growth started, so a retarget knows the whole rise.
   let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
+  function settleOnIdle(pending: NonNullable<typeof deferred>) {
+    if (deferred !== pending) return;
+    pageLanes().idle(roomKey, () => {
+      if (deferred === pending && (!growth || growth.detail === pending.detail)) takeRoom();
+    });
+  }
   /// The rise's keyframes from `start` px to `end` px on the growth's curve.
   const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
     (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
@@ -271,9 +278,7 @@ export function watchDockMotion(
       // The landed rows draw where the room puts them, so taking it shows nothing new: it waits for the
       // idle lane (chat-render-pipeline.md R11, work the frame does not show), out of the field's last
       // frame. Anything that measures first (a key, a resize, the wheel) takes it then.
-      pageLanes().idle(roomKey, () => {
-        if (rise === move && deferred) takeRoom();
-      });
+      settleOnIdle(deferred);
     });
     return move;
   };
@@ -354,6 +359,29 @@ export function watchDockMotion(
   const growthFrames = deferFieldGrowth(({ target, detail }) => {
     const rows = thread();
     if (!rows || growth?.field !== target) return;
+    const start = deferred?.from ?? detail.from;
+    const whole = detail.to - start;
+    if (
+      list &&
+      !list.follows() &&
+      !rise &&
+      !list.floor?.() &&
+      detail.animation.playState === "running" &&
+      view.scrollHeight - view.clientHeight - view.scrollTop > Math.abs(whole) + 1
+    ) {
+      const pending = { detail, from: start };
+      deferred = pending;
+      const watch = (animation: Animation) => {
+        const settle = () => {
+          if (deferred !== pending || growth?.detail !== detail) return;
+          if (detail.animation !== animation && detail.animation.playState === "running") watch(detail.animation);
+          else settleOnIdle(pending);
+        };
+        animation.finished.then(settle, settle);
+      };
+      watch(detail.animation);
+      return;
+    }
     // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
     release(false);
     const top = drawnAt(rows);
@@ -364,8 +392,6 @@ export function watchDockMotion(
     // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
     // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
     // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
-    const start = deferred?.from ?? detail.from;
-    const whole = detail.to - start;
     // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
     if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
       const drawn = rise ? before - (rise.cancel(), top()) : 0;
@@ -381,9 +407,8 @@ export function watchDockMotion(
     const from = top();
     if (held) takeRoom();
     else deferred = undefined;
-    const span = detail.to - start;
     const now = target.getBoundingClientRect().height;
-    const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / span));
+    const done = Math.abs(whole) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / whole));
     rise?.cancel();
     rise = undefined;
     measure(toGrow());
@@ -400,7 +425,7 @@ export function watchDockMotion(
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
     growths++;
-    growth = { field: target, to: detail.to };
+    growth = { field: target, detail };
     growthFrames.schedule({ target, detail });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);

@@ -491,7 +491,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           to,
           easing,
           duration,
-          animation,
+          get animation() {
+            return motion.animation;
+          },
           ...(progress ? { progress } : {}),
           ...(outside ? { outside: { claim: () => (claimed = true) } } : {}),
         };
