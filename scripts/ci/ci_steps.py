@@ -66,7 +66,7 @@ glob (`dir/**`, `**`) or a change to the pipeline itself is left to the post-mer
 step at the merged tip (cmux-next-pr-pipeline-linux-batch.yml) and bisects a new red there. A step with
 `pr_scope = false` keeps its whole route on a pull request. An unknown diff still routes every step.
 
-`nightly` names the nightly.yml steps (`nightly.yml:<job>:<step>`) a step runs the same check as: a red there stops
+`nightly` names the nightly steps (`nightly.yml:<job>:<step>`, or a reusable nightly-*.yml it calls) a step runs the same check as: a red there stops
 the nightly's publish or reds its run, found hours after the merge (Leo, 2026-11-27: "shouldn't a build check fail
 beforehand fast like fast-fail is useful ci all stuff"). Such a step keeps its whole route under `--pr-scope`, and
 pr_router.py starts it on a landing head of the affected tier (nightly_gate_steps), so the landing fails, not the
@@ -146,6 +146,7 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -170,6 +171,7 @@ CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
@@ -239,8 +241,9 @@ class Step:
     # declares every step's inputs, so one result key covers it). `ci/run` never routes, shards or runs such a step;
     # its workflow computes its key (scripts/ci/result_key.py) from the inputs declared here.
     workflow: str = ""
-    # The machine size the step asks the scheduler for (RFD 0217 part 4). Empty: the job's default machine. Not in
-    # the key: a bigger machine gives the same result.
+    # The machine size the step asks the scheduler for (RFD 0217 part 4; sizes come from the autocloud step-sizing
+    # path, 2026-11-29). Empty: the job's default machine. Not in the result key (result_key.UNKEYED_FIELDS): a bigger
+    # machine gives the same result, so filling this column in reuses every stored green.
     size: str = ""
     # Shadow keys only (the module's "Shadow keys"); neither changes the real key or any skip.
     key: str = "tree"  # "diff": also key the step on the change plus `key_inputs`
@@ -254,6 +257,7 @@ class Step:
 TIERS = ("pr", "push", "manual")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
+# result_key.UNKEYED_FIELDS lists the same fields but pr_scope and remote (tests/test_ci_result_key.py).
 UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "workflow", "size", "key", "key_inputs",
                   "reads_diff", "contended_retry")
 
@@ -266,8 +270,9 @@ class Table:
     tools: dict[str, str] = field(default_factory=dict)
 
 
+@lru_cache(maxsize=4096)
 def glob_pattern(glob: str) -> re.Pattern[str]:
-    """A path glob: ** crosses '/', * and ? do not."""
+    """A path glob: ** crosses '/', * and ? do not. Cache only the pure pattern compilation."""
     out: list[str] = []
     i = 0
     while i < len(glob):
@@ -321,7 +326,7 @@ BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".ca
 def _tree_key(root: Path, name: str) -> str | None:
     """A digest of the tree's contents as the builders read them, or None without git."""
     def git(*args: str) -> bytes:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
+        return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
     try:
         digest = hashlib.sha256(f"{name}\0".encode())
@@ -469,9 +474,9 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `reuse` is true or false")
         if not isinstance(step.pr_scope, bool):
             raise TableError(f"step {name}: `pr_scope` is true or false")
-        if not all(isinstance(n, str) and re.fullmatch(r"nightly\.yml:[^:]+:.+", n) for n in step.nightly) or (
+        if not all(isinstance(n, str) and re.fullmatch(r"nightly(-[a-z0-9-]+)?\.yml:[^:]+:.+", n) for n in step.nightly) or (
                 step.nightly and not step.blocks):
-            raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
+            raise TableError(f"step {name}: `nightly` lists a blocking step's nightly*.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
         if step.tier == "manual" and (step.nightly or step.land_gate):
@@ -657,7 +662,7 @@ def reusable(step: Step) -> bool:
 def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
     """(path, mode, object id) of every tracked path of the checkout's HEAD; None when git cannot say."""
     try:
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], cwd=root, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], cwd=root, capture_output=True,
                              timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -673,7 +678,7 @@ def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
 
 def head_tree(root: Path) -> str | None:
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=root, capture_output=True, text=True,
+        return run_bounded(["git", "rev-parse", "HEAD^{tree}"], cwd=root, capture_output=True, text=True,
                               timeout=30, check=True).stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -728,6 +733,21 @@ def job_blocks(root: Path, env: Mapping[str, str], jobs: Iterable[str]) -> dict[
     return {j: h for j in sorted(set(jobs)) if (h := job_block_hash(text, j))}
 
 
+def _result_key():
+    """scripts/ci/result_key.py, beside this file: the one key encoding. Loaded on first use, by path (`python3 -I`
+    puts no script folder on sys.path); every sparse checkout that holds this file holds it too
+    (tests/test_ci_step_table.py)."""
+    import importlib.util
+
+    if "result_key" in sys.modules:
+        return sys.modules["result_key"]
+    spec = importlib.util.spec_from_file_location("result_key", Path(__file__).resolve().parent / "result_key.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.modules["result_key"] = module
+    return module
+
+
 def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
     """The pipeline's own files every key holds (their blob ids; pr-pipeline.yml by its job block with BLOCKS)."""
     oids = {path: oid for path, _mode, oid in files}
@@ -741,6 +761,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
              env: dict[str, str], blocks: Mapping[str, str] | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
+    result_key = _result_key()
     pipeline = pipeline_files(files, step.job, blocks)
     if step.inputs:
         pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
@@ -760,12 +781,12 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         "files": matched,
         "changed": changed,
     }
-    return hash_doc(doc)
+    return result_key.digest(doc)
 
 
 def hash_doc(doc: dict) -> str:
-    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
-    return hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest()
+    """The one key encoding (scripts/ci/result_key.py digest) for the shadow keys too."""
+    return _result_key().digest(doc)
 
 
 def diff_base_states(root: Path, base: str, paths: list[str]) -> dict[str, str] | None:
@@ -773,7 +794,7 @@ def diff_base_states(root: Path, base: str, paths: list[str]) -> dict[str, str] 
     if not paths:
         return {}
     try:
-        out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", *paths], cwd=root,
+        out = run_bounded(["git", "ls-tree", "-z", "--full-tree", base, "--", *paths], cwd=root,
                              capture_output=True, timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1399,7 +1420,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
         elif ready:
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
             local = [s for s in steps if not s.remote]
-            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
+            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, usable_cpus()))
             # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
             # that finished and which one was running.
             red = threading.Event()
