@@ -20,6 +20,13 @@ import Testing
         #expect(Owner.driving(lease) == nil)
     }
 
+    @Test func aNativeInputRefusalLeavesTheTabAlone() {
+        let refused = BrowserNativeInputs.unavailable("no_window")
+        #expect(AppBrowserPage.deliveredSession(refused, session: "a") == nil)
+        #expect(AppBrowserPage.deliveredSession(BrowserNativeInputs.delivered, session: nil) == nil)
+        #expect(AppBrowserPage.deliveredSession(BrowserNativeInputs.delivered, session: "a") == "a")
+    }
+
     @Test func labelsAreDisplayOnly() throws {
         let owner = try #require(Owner(source: "repl", session: "a", label: "  Build\n\u{202e} worker  "))
         let other = try #require(Owner(source: "repl", session: "b", label: "Build worker"))
@@ -46,6 +53,8 @@ import Testing
         }
         await second.value
         #expect(AgentBrowserGroups.Lane().destination(for: owner, live: [id]) == nil)
+        #expect(lane.eligible(pinned: false, current: nil, newTab: true, owner: owner))
+        #expect(!lane.eligible(pinned: false, current: id, newTab: true, owner: owner))
         #expect(lane.eligible(pinned: false, current: id, newTab: true, owner: other))
         #expect(!lane.eligible(pinned: false, current: id, newTab: false, owner: other))
         #expect(!lane.eligible(pinned: false, current: "personal", newTab: true, owner: other))

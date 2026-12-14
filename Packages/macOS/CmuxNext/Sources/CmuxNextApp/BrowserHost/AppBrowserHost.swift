@@ -76,6 +76,12 @@ final class AppBrowserHost {
             guard let services, let provider, let tab = services.locateTab(surface: child),
                   let parent = services.locateTab(surface: opener) else { return }
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
+            // A popup can arrive while the opener's first group write is in flight.
+            // Inherit an active session only, never a historical agent mark.
+            if let owner = AgentBrowserGroups.Owner.driving(provider.leases[parent.id]),
+               services.daemon.store.tab(id: parent.id) === parent {
+                services.agentBrowserGroups.offer(tab, to: owner, services: services, newTab: true)
+            }
         }
         leaseObservation = provider.observeLeases { [cursorLeases, weak services, weak provider] targetID, lease in
             // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).

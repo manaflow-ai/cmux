@@ -20,8 +20,8 @@ final class AgentBrowserGroups {
             let text = label.flatMap { $0.isEmpty ? nil : $0 } ?? session
             let line = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
             var clean = ""
-            for scalar in line.unicodeScalars where clean.utf8.count + scalar.utf8.count <= 128 {
-                guard clean.unicodeScalars.count < 48 else { break }
+            for scalar in line.unicodeScalars {
+                guard clean.unicodeScalars.count < 48, clean.utf8.count + scalar.utf8.count <= 128 else { break }
                 if scalar.properties.generalCategory != .control && scalar.properties.generalCategory != .format {
                     clean.unicodeScalars.append(scalar)
                 }
@@ -106,6 +106,7 @@ final class AgentBrowserGroups {
         guard tab.kind == .browser, !handled.contains(tab), let pane = daemon.store.pane(holding: tab),
               !services.cache.browserTabs.isIncognitoPane(pane), daemon.supports(DaemonCapability.tabGroups.rawValue),
               let connection = daemon.connection else { return }
+        let originalGroup = tab.tabGroup
         let lane = lanes.object(forKey: pane) ?? Lane()
         lanes.setObject(lane, forKey: pane)
         lane.enqueue { [weak services, weak pane, weak tab] in
@@ -113,7 +114,8 @@ final class AgentBrowserGroups {
                   daemon.store.pane(holding: tab) === pane, !self.handled.contains(tab),
                   !services.cache.browserTabs.isIncognitoPane(pane) else { return }
             self.handled.add(tab)
-            guard lane.eligible(pinned: tab.pinned, current: tab.tabGroup, newTab: newTab, owner: owner) else { return }
+            guard tab.tabGroup == originalGroup,
+                  lane.eligible(pinned: tab.pinned, current: tab.tabGroup, newTab: newTab, owner: owner) else { return }
             let writes = TabGroupWrites(pane: pane, daemon: daemon)
             let live = Set(pane.tabGroups.map(\.id))
             do {
