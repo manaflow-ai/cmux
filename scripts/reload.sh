@@ -2209,6 +2209,19 @@ if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
   done
   echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
 fi
+# Extra xcodebuild options for this one build, space-separated words that each start with '-' (no values that
+# need a space): debug_link.sh's arms A/B options such as -onlyUsePackageVersionsFromResolvedFile through it.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_FLAGS:-}" ]]; then
+  read -ra _reload_extra_flags < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_FLAGS")
+  for _flag in "${_reload_extra_flags[@]}"; do
+    if [[ "$_flag" != -* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_FLAGS: '$_flag' does not start with '-'" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_flag")
+  done
+  echo "==> extra xcodebuild options: $CMUX_RELOAD_XCODEBUILD_FLAGS"
+fi
 XCODEBUILD_ARGS+=(build)
 
 # The last build's app stays in place: Xcode updates it incrementally. Removing it before every

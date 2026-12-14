@@ -17,7 +17,6 @@
       "Embed verified SSH daemon manifest",
       "Fetch the Chromium engine",
       "Fetch the resolved cmux-tui tree companions",
-      "Finish building in-tree acpmux for the compilation cache",
       "Finish fetching the Chromium engine",
       "Guard nightly-next publication",
       "Hold the whole Mac before any credential",
@@ -29,7 +28,6 @@
       "Report the embedded Chromium engine",
       "Select the build to publish",
       "Send this job's gh calls as the release App, github.token as the fallback",
-      "Start building in-tree acpmux for the compilation cache",
       "Strip unsigned nightly app before transfer",
       "Take the nightly-next publish lease",
       "Verify SSH daemon assets survived artifact transfer",
@@ -2686,9 +2684,6 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Cache the iPhone host for unchanged inputs": {
-          "plumbing": true
-        },
         "Claim the whole Mac for signing (before the publication tooling)": {
           "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
         },
@@ -2730,19 +2725,11 @@
           "plumbing": true,
           "note": "restores the signer's pinned Node toolchain; setup-node still installs on a cache miss"
         },
-        "Start building in-tree acpmux for the compilation cache": {
-          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
-          "note": "split into a start and a finish step around the other build steps (#56668)"
-        },
-        "Finish building in-tree acpmux for the compilation cache": {
-          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
-          "note": "split into a start and a finish step around the other build steps (#56668)"
+        "Prepare in-tree acpmux for the standalone build": {
+          "nightly_only": "The standalone publisher uses the locally resolved companion directly. Actions starts and joins the in-tree build separately."
         },
         "Hand the Mac to a newer nightly-next push after the feed": {
           "nightly_only": "releases the signing Mac to a newer nightly-next push once the feed is written (scripts/ci/nightly-steps/newer-push-waiting.sh); pull requests run no nightly-next"
-        },
-        "Shadow: compare the fresh unsigned manifest with the golden Release compile": {
-          "nightly_only": "shadow-compares the nightly's unsigned manifest with the golden Release compile; continue-on-error, gates nothing, and pull requests publish no nightly"
         },
         "Fail when this build's publication was refused": {
           "nightly_only": "turns nightly-next-one red when the final gate or the R2 feed write refused a build it should publish (run 45607031207 showed green with nothing published)"
@@ -2834,7 +2821,11 @@
         },
         "Take the prebuilt app": {
           "plumbing": true,
-          "note": "nightly_prebuild.py take: waits, bounded, for the compile-only guest's app or compiles here; tests/test_nightly_prebuild.py"
+          "note": "nightly_prebuild.py take: waits for the verified app on Actions; tests/test_nightly_prebuild.py"
+        },
+        "Stop when no prebuilt app arrived (the signer does not compile)": {
+          "plumbing": true,
+          "note": "Actions requires the verified builder output. Only the standalone publisher builds from source in this job."
         },
         "Install the prebuilt app": {
           "plumbing": true
@@ -2849,10 +2840,6 @@
         "Compute Xcode compilation cache key": {
           "plumbing": true
         },
-        "Restore Xcode compilation cache": {
-          "plumbing": true,
-          "note": "local action: restores or saves a cache with actions/cache, WarpBuilds/cache or R2 and reports a receipt; no product check. Re-review this entry if the action gains a check"
-        },
         "Install compilation dependencies": {
           "plumbing": true
         },
@@ -2865,13 +2852,6 @@
         },
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
-        },
-        "Select the GitHub App pool for cmux-tui tree reads": {
-          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
-        },
-        "Prefetch the cmux-tui client while the tree publishes": {
-          "plumbing": true,
-          "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
         },
         "Prepare the OptChat Chief cache key": {
           "plumbing": true,
@@ -2913,20 +2893,9 @@
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
         },
-        "Shadow: capture the fresh unsigned Release manifest": {
-          "nightly_only": "shadow-captures the nightly's unsigned Release manifest for the golden compare; continue-on-error, gates nothing, and pull requests publish no nightly"
-        },
         "Bundle the OptChat Chief and the iPhone host": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
           "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"
-        },
-        "Read whether the OptChat Chief was rebuilt": {
-          "plumbing": true,
-          "note": "reads the build script's reused/built result so only a rebuilt Chief entry is saved; scripts/cmux-next/tests/optchat-chief-input-cache.test.sh checks the result"
-        },
-        "Save the OptChat Chief cache": {
-          "plumbing": true,
-          "note": "publishes a rebuilt Chief artifact as a new generation of the exact source and environment key"
         },
         "Mark the kept Release DerivedData built (dedicated nightly-next builder)": {
           "plumbing": true
