@@ -17,6 +17,7 @@ import { resumedRun } from "./resumeState";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
 import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../conversation/prefixFlatMap";
 import type { SilentTurn } from "../conversation/silentTurns";
+import { noteGroupLine, noteRowCopy } from "../rowSources";
 
 /// One running thing in the tray: a subagent (nested ones moved in under their parent), a
 /// background command, or a chat the agent started.
@@ -276,6 +277,7 @@ function startedLine(
     ...(allEnded && { startedAllEnded: true as const }),
     ...(group.inBackground !== undefined && { inBackground: group.inBackground }),
   };
+  noteGroupLine(row);
   cache.set(id, { key, row });
   return [row];
 }
@@ -319,6 +321,7 @@ function doneLine(
     subagents: [{ ...agent, endedAt }],
     ...(inBackground !== undefined && { inBackground }),
   };
+  noteGroupLine(row);
   cache.set(id, { key, row });
   return row;
 }
@@ -378,6 +381,7 @@ function workflowCard(row: AcpmuxRow, node: Subagent, cache: DoneLineCache, made
     subagents: [node],
     ...(row.inBackground !== undefined && { inBackground: row.inBackground }),
   };
+  noteGroupLine(card);
   cache.set(id, { key, row: card });
   return card;
 }
@@ -419,13 +423,18 @@ function reportLine(
   ].join("\u0000");
   made.add(id);
   const kept = cache.get(id);
-  if (kept?.key === key && kept.row.background === row.background) return kept.row;
+  // The bypass (liveCallLine.ts `turnOf`) reads the line as this pass's row, a kept line too.
+  if (kept?.key === key && kept.row.background === row.background) {
+    noteRowCopy(kept.row, row);
+    return kept.row;
+  }
   const line: AcpmuxRow = {
     ...row,
     version: versionOf(key),
     subagentReport: agent,
     ...(first && { subagentReportFirst: true as const }),
   };
+  noteRowCopy(line, row);
   cache.set(id, { key, row: line });
   return line;
 }
