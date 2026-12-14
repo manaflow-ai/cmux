@@ -4581,6 +4581,8 @@ def command_run(args) -> int:
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
               "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
     # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
     prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
@@ -4638,6 +4640,7 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
+                    side_mutation_started = True
                     side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
@@ -4646,9 +4649,11 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
@@ -4658,6 +4663,7 @@ def command_run(args) -> int:
             except ValueError:
                 idle_ttl_s = 7200
             owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
@@ -4697,8 +4703,9 @@ def command_run(args) -> int:
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)
