@@ -233,8 +233,10 @@ nonisolated struct CloudDictationTranscriberTests {
 
         let recorded = await requests.all()
         #expect(recorded.count == 2)
-        #expect(String(decoding: recorded.first?.httpBody ?? Data(), as: UTF8.self).contains("gpt-4o-mini-transcribe"))
-        #expect(String(decoding: recorded.last?.httpBody ?? Data(), as: UTF8.self).contains("whisper-1"))
+        let firstBody = String(decoding: recorded.first?.httpBody ?? Data(), as: UTF8.self)
+        let secondBody = String(decoding: recorded.last?.httpBody ?? Data(), as: UTF8.self)
+        #expect(firstBody.contains("gpt-4o-mini-transcribe"))
+        #expect(secondBody.contains("whisper-1"))
 
         let geminiTranscriber = CloudDictationTranscriber(
             credential: CloudDictationCredential(provider: .gemini, apiKey: "AIzaSyGeminiTest1234567890"),
@@ -470,7 +472,7 @@ nonisolated struct CloudDictationTranscriberTests {
             started = true
             if cancelled { throw CancellationError() }
             try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                     if cancelled {
                         continuation.resume(throwing: CancellationError())
                     } else {
