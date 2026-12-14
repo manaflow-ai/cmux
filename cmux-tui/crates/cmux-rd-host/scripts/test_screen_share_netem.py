@@ -2,8 +2,12 @@
 """Pure CLI-shape checks for the screen-sharing netem probe."""
 import importlib.util
 import io
+import json
 import os
 import pathlib
+import subprocess
+import sys
+import tempfile
 import types
 import unittest
 import unittest.mock
@@ -291,6 +295,48 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
             )
             self.assertEqual(run.returncode, 7, run.stderr)
             self.assertEqual(run.stdout, f"two\nlines|a b|{os.path.realpath(tmp)}")
+
+
+
+class ScreenShareNetemSummaryTests(unittest.TestCase):
+    def summary_rows(self, records):
+        script = PATH.with_name("screen-share-netem-summary.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "attempts.jsonl"
+            log.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            output = subprocess.check_output([sys.executable, str(script), str(log)], text=True)
+        return [[cell.strip() for cell in line.strip("|").split("|")]
+                for line in output.splitlines()[2:]]
+
+    def test_summary_keeps_failed_rows_without_bandwidth(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "drop-10s", "ok": False, "error": "refused"},
+            {"attempt": 2, "row": "drop-10s", "ok": False, "connect_ms": 50},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(rows[0][1:4], ["drop-10s", "1/2", "0/2"])
+        self.assertEqual(rows[0][-1], "-")
+
+    def test_summary_keeps_successful_rows_with_missing_or_zero_bandwidth(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "baseline", "ok": True, "connect_ms": 20},
+            {"attempt": 2, "row": "switch", "ok": True, "connect_ms": 30, "mbit_per_s": 0},
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline", "1/1", "1/1"], ["switch", "1/1", "1/1"],
+        ])
+        self.assertEqual([row[-1] for row in rows], ["-", "0.00"])
+
+    def test_summary_ignores_timing_footer(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "baseline", "ok": True, "connect_ms": 20, "mbit_per_s": 1.25},
+            {"stages": [{"total": 20}]},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1:4], ["baseline", "1/1", "1/1"])
+        self.assertEqual(rows[0][-1], "1.25")
 
 
 if __name__ == "__main__":
