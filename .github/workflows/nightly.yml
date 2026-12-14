@@ -4014,14 +4014,14 @@ jobs:
       # Why: 2026-12-14-recover-nightly-next-off-signer.md
       - *set-up-node
       - name: Pack create-dmg for the signer
-        if: &recover-found steps.find.outputs.found == 'true'
+        if: &found steps.find.outputs.found == 'true'
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
-      - name: Upload create-dmg for the signer
-        if: *recover-found
+      - name: Upload create-dmg
+        if: *found
         uses: *a-upload
         with:
-          name: &recovery-kit recovery-node-kit
-          path: &recovery-kit-dir ${{ runner.temp }}/live-code-variant
+          name: &rkit recovery-node-kit
+          path: &rkdir ${{ runner.temp }}/live-code-variant
           retention-days: 1  # retention-class: handoff
   recover-nightly-next-notarization:
     environment: ${{ needs.decide.outputs.environment }}
@@ -4082,8 +4082,8 @@ jobs:
       - name: Download create-dmg
         uses: *a-download
         with:
-          name: *recovery-kit
-          path: *recovery-kit-dir
+          name: *rkit
+          path: *rkdir
       - name: Continue the newest accepted pending notarization
         id: continue
         env:
