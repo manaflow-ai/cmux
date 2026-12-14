@@ -22,7 +22,9 @@ enum ChatJumpTop {
     }
 
     /// The route a test runs its chat on (nil: the build's own). The default is `pages`, so a test
-    /// of a chosen route says which, for its own task only: tests beside it keep theirs.
+    /// of a chosen route says which, for its own task only: tests beside it keep theirs. A chat
+    /// screen takes its route once when it opens (`ChatTranscriptList.jumpRoute`), so one made
+    /// inside the test's task keeps it in the callbacks UIKit makes outside any task.
     @TaskLocal static var routeInThisTest: Route?
 
     static var route: Route {
