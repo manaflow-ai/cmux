@@ -443,6 +443,7 @@ impl Brain {
                 }),
                 _ => None,
             };
+            self.unpublish_rights();
             self.turn_ask = true;
             self.last_turn_ask = true;
             self.interrupt.set_gate(true);
