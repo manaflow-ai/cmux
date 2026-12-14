@@ -177,21 +177,15 @@ fn read(source: &Source) -> Option<Ledger> {
     let bytes = match source {
         Source::File(path) => std::fs::read(path).ok()?,
         Source::Script(path) => {
-            let mut cmd = std::process::Command::new(python());
-            cmd.arg("-I").arg(path).arg("--json");
-            cmd.stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null());
-            #[cfg(unix)]
-            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-            let deadline = tokio::time::Instant::now() + READ_TIMEOUT;
-            let done = crate::bounded_child::wait(
-                cmd.spawn().ok()?,
-                None,
-                Some(deadline),
-                "fleet_reservations.py --json",
-            )
-            .ok()?;
+            // The child leads its own process group and is ended with it at the bound.
+            let done = cmux_process::Command::new(python())
+                .arg("-I")
+                .arg(path)
+                .arg("--json")
+                .stdin(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null())
+                .output_within(READ_TIMEOUT)
+                .ok()?;
             // A named host that is reserved exits 1; with none named the answer is the list.
             done.stdout
         }
