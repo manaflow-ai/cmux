@@ -396,6 +396,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (!r) return fail(404, "not_found", "no such chat");
       const { manifest, ...opts } = (await req.json().catch(() => ({}))) as ToCloudRequest;
       if (r.place === "cloud") return fail(409, "in_cloud", "the chat already runs in Cloud");
+      if (opts.policy && opts.policy !== "here" && opts.policy !== "auto" && opts.policy !== "cloud") return fail(400, "bad_request", "policy is here, auto or cloud");
       const bad = checkManifest(manifest);
       if (bad) return fail(400, "bad_manifest", bad);
       if (manifest.agentSessionId !== r.agent_session_id || manifest.agent !== r.agent) return fail(400, "bad_manifest", "the copy is of another chat");
@@ -409,10 +410,20 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
             save(r);
             return json({ chat: toChat(r), thread: null } satisfies ToCloudResponse);
           }
-          // Asking for Cloud by hand on a chat set to run here means: keep it there.
-          if (r.policy === "here") r.policy = "cloud";
-          const thread = await activate(r, manifest, opts, rc.principal);
-          return json({ chat: toChat(r), thread } satisfies ToCloudResponse);
+          // Choose the policy before activation so every notification and the bridge's first read agree.
+          const previousPolicy = r.policy;
+          if (opts.policy) r.policy = opts.policy;
+          else if (r.policy === "here") r.policy = "cloud"; // Asking for Cloud by hand: keep it in Cloud.
+          try {
+            const thread = await activate(r, manifest, opts, rc.principal);
+            return json({ chat: toChat(r), thread } satisfies ToCloudResponse);
+          } catch (e) {
+            if (r.policy !== previousPolicy) {
+              r.policy = previousPolicy;
+              save(r);
+            }
+            throw e;
+          }
         });
       } catch (e) {
         const code = (e as { code?: string }).code;

@@ -264,7 +264,7 @@ export class Extras {
           title: chat.title,
           home: this.deps.home,
           hostId: this.deps.hostId,
-        }, policy);
+        });
       }
       const moved = await toCloud(this.deps, localId, policy ? { policy } : undefined);
       this.registry.put({ ...moved.entry, session: s.id });

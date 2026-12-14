@@ -70,6 +70,8 @@ export type MoveToCloudOpts = {
   step?: MoveStep;
   /** false: only store a copy Cloud can take over from if this computer goes away (a checkpoint). */
   activate?: boolean;
+  /** Policy to apply only when Cloud activation succeeds. */
+  policy?: MovePolicy;
   size?: MachineSize;
   machineId?: string;
   model?: string;
@@ -194,6 +196,7 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     const body: ToCloudRequest = {
       manifest,
       activate: o.activate,
+      policy: o.policy,
       size: o.size,
       machineId: o.machineId,
       model: o.model,

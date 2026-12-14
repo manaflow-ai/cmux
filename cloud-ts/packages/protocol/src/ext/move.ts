@@ -87,6 +87,8 @@ export type ToCloudRequest = {
   manifest: MoveManifest;
   /** false: only store the copy (a checkpoint Cloud can take over from). Default true. */
   activate?: boolean;
+  /** Policy to apply with a successful activation; omitted leaves the current policy unchanged. */
+  policy?: MovePolicy;
   size?: MachineSize;
   machineId?: string;
   model?: string;
