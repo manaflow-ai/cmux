@@ -330,7 +330,7 @@ fn a_remote_devices_change_set_leaves_out_an_incognito_workspace() {
 /// `known` or not: each add changes the personal state).
 #[test]
 fn a_burst_of_adds_costs_a_following_phone_the_added_rows_not_the_whole_replies() {
-    let base = sized("CMUX_PERSONAL_BURST_BASE", 60);
+    let base = sized("CMUX_PERSONAL_BURST_BASE", 1204);
     let creates = sized("CMUX_PERSONAL_BURST_CREATES", 100);
     let mux = test_mux();
     let app = app(&mux);
@@ -413,6 +413,9 @@ fn a_burst_of_adds_costs_a_following_phone_the_added_rows_not_the_whole_replies(
     let (held, fresh) = phone.held_and_fresh(&mux);
     assert_eq!(held, fresh, "the rows held are not the Mac's after the burst");
     mux.shutdown();
+    panic!(
+        "MEASUREMENT ONLY: every assertion passed; failing so the runner prints the lines above"
+    );
 }
 
 #[test]
