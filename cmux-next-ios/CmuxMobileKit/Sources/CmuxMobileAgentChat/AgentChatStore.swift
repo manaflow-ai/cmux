@@ -344,6 +344,10 @@ public final class AgentChatStore {
     public private(set) var subagents: [AgentSubagent] = []
     /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
+    /// What the source's failing read of this chat says, nil while none fails
+    /// (``AgentSessionEvent/loadFailed(_:)``): the source takes it back when a read catches up, so
+    /// the top toast never goes on saying "Couldn't connect" over a chat that is current.
+    public internal(set) var loadFailure: String?
     /// What a message says when it comes back to the composer because the link to `macName` was
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
@@ -1458,6 +1462,8 @@ public final class AgentChatStore {
             startLabels[turnId] = nil
             queue.removeAll { promptIDs.contains($0.id) }
             seenPromptIDs.subtract(promptIDs)
+        case .loadFailed(let said):
+            if loadFailure != said { loadFailure = said }
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false

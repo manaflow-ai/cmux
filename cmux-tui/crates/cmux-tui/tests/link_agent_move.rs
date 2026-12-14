@@ -1691,7 +1691,7 @@ mod agent_move {
 }
 
 /// Every file under `dir`, recursively; none when it does not exist.
-fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(next) = todo.pop() {
