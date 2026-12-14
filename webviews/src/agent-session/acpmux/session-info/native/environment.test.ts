@@ -82,9 +82,34 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
-test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
+// Leo, 2026-12-13: "and you should remove this from the composer!!!", then "we can just toss the thing in session
+// info": the composer's machine chip is gone, so by default the machine row is where a started chat's machine changes.
+test("by default the machine row's click opens the machine menu, the one place the chat's machine changes", async () => {
+  let ran = 0;
+  const actions = new NativeInfoActions();
+  const machine = environmentSection(
+    {
+      summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" },
+      machineName: "Studio Mac",
+      machineMenu: [{ id: "moveTo:studio", label: "Studio", run: () => (ran += 1) }],
+    },
+    actions,
+    translate,
+  )?.rows.find((row) => row.id === "machine");
+  expect(machine?.title).toBe("Studio Mac");
+  expect(machine?.trailing).toBe(translate("place.thisMac"));
+  expect(machine?.menu?.map((item) => item.label)).toEqual(["Studio"]);
+  expect(machine?.menuLabel).toBe(translate("place.label"));
+  expect(actions.run(machine!.menu![0]!.action)).toBe(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(ran).toBe(1);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: with moves off the row says where the chat runs and moves nothing.
+test("with moves off the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
   const all = rows({
+    machineMoves: false,
     cloud: cloud({ blocked: { why: "no-plan" } }),
     machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
   });
@@ -105,6 +130,8 @@ test("the machine row names the machine and says This Mac or Cloud at its end", 
 });
 
 test("a move under way still shows its line with Cancel while the row offers no move", () => {
-  const moving = rows({ cloud: cloud({ move: MOVES.moving }) }).find((row) => row.id === "place-move");
+  const moving = rows({ machineMoves: false, cloud: cloud({ move: MOVES.moving }) }).find(
+    (row) => row.id === "place-move",
+  );
   expect(moving?.buttons?.map((button) => button.label)).toEqual([translate("place.move.cancel")]);
 });

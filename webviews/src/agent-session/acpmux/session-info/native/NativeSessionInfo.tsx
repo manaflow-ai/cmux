@@ -392,7 +392,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
-    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+    // The row's click opens this menu (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
     if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
     const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
     const offloads = offloadsOf(header.moves);

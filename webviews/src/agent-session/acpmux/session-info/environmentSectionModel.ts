@@ -30,10 +30,12 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
   cloud: "composer.cloud",
 };
 
-/// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
-/// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
-/// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
-export const SESSION_INFO_MACHINE_MOVES: boolean = false;
+/// Whether Session Info's machine row offers moving the chat: a click opens the machine menu (MachineRowMenu.tsx on the
+/// web panel, `machineMenuEntries` on the native one): Local, AutoCloud and Cloud, and each device by name. It is the
+/// one place a started chat's machine is changed: the composer's machine chip is gone (Leo, 2026-12-13: "and you should
+/// remove this from the composer!!!", then "we can just toss the thing in session info"). Moving a chat to another Mac
+/// and back builds on this row's menu. A move under way shows its line, Cancel and Retry under the row.
+export const SESSION_INFO_MACHINE_MOVES: boolean = true;
 
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only
