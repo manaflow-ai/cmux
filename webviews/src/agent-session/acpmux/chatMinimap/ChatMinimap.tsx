@@ -75,6 +75,12 @@ function ChatMinimapOn(props: Props) {
   const sizing = useChatSizing();
   const column = chatColumnOf(useChatDisplay(), sizing.scale);
   const width = minimapWidth(transcriptColumn(props.width, column, props.endReserve).insetEnd);
+  if (!width || !props.scrolls || track < MIN_TRACK) return null;
+  return <VisibleChatMinimap props={props} track={track} width={width} />;
+}
+
+/// Only the visible map owns the row projection and its retained history.
+function VisibleChatMinimap({ props, track, width }: { props: Props; track: number; width: number }) {
   // The rows reach the map through a ref: a token renders nothing in it.
   const source = useRef<Source>({ rows: props.rows, layout: props.layout });
   source.current = { rows: props.rows, layout: props.layout };
@@ -84,7 +90,6 @@ function ChatMinimapOn(props: Props) {
   const found = useRef<{ rows: readonly AcpmuxRow[]; index: number } | undefined>(undefined);
   const streaming = streamingRow(rows, found.current, props.change);
   found.current = { rows, index: streaming };
-  if (!width || !props.scrolls || track < MIN_TRACK) return null;
   return (
     <Minimap
       source={source}
