@@ -32,7 +32,7 @@ fn ios_verify_runs_off_macos_and_in_release_builds() {
     assert!(launcher.fresh_fallback);
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) -> String {
+fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -52,7 +52,7 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 /// scripts/ci/ios-verify.sh) runs it from a fetched worktree of origin's feat-cmux-next.
 #[test]
 fn a_checkout_older_than_the_script_runs_it_from_a_fresh_worktree() {
-    let tmp = std::env::temp_dir().join(format!("cmux-dev-fresh-{}", std::process::id()));
+    let tmp = env::temp_dir().join(format!("cmux-dev-fresh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let origin = tmp.join("origin.git");

@@ -152,6 +152,9 @@ on:
       live_failing:
         description: The agent tools probe's checks that fail on the candidate and already failed on the live image (warnings, not blocking), one Markdown line each; empty when none
         value: ${{ jobs.bake.outputs.live_failing }}
+      smoke_failure:
+        description: Bounded details from a failed image smoke, including failed checks and the run artifact link; empty when the smoke passed or did not run
+        value: ${{ jobs.bake.outputs.smoke_failure }}
 
 permissions:
   contents: read
@@ -163,14 +166,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # prod-copy only, before any job names the production environment (a job that names a missing
   # environment creates it, unprotected): it must exist and allow feat-cmux-next only.
+  # Every job holds the same-repository gate (tests/test_ci_fork_runner_routing.py): cloud-vm-image-canary.yml calls
+  # this on pull_request_target, and a fork's run must start none of it. Push and dispatch callers pass it unchanged.
   prod-gate:
-    if: inputs.mode == 'prod-copy'
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'prod-copy' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -192,7 +197,7 @@ jobs:
   bake:
     needs: prod-gate
     # Every mode but prod-copy skips prod-gate and runs as before; prod-copy runs only after it passed.
-    if: ${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.roll && 'cmux-need-secret-deploy' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The cmux-next dev Freestyle account only (D-A7): never the shared classic account.
     # prod-copy alone bakes on the production account, in its own environment.
@@ -206,10 +211,13 @@ jobs:
       candidate: ${{ steps.roll_candidate.outputs.candidate }}
       revision: ${{ steps.roll_candidate.outputs.revision }}
       live_failing: ${{ steps.live_failing.outputs.lines }}
+      smoke_failure: ${{ steps.smoke_failure.outputs.details }}
       relock: ${{ steps.relock.outputs.relock }}
       relock_kernel: ${{ steps.relock.outputs.relock_kernel }}
       relock_sha: ${{ steps.relock.outputs.relock_sha }}
       relock_count: ${{ steps.relock.outputs.relock_count }}
+      relock_base_packages: ${{ steps.relock.outputs.relock_base_packages }}
+      relock_runtimes: ${{ steps.relock.outputs.relock_runtimes }}
     defaults:
       run:
         working-directory: web
@@ -275,11 +283,15 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
+          # The canary runs from main's copy (GitHub reads pull_request_target from the default branch), so
+          # github.sha is main's tip; the trusted base is the PR's base commit on feat-cmux-next. Empty: github.sha.
+          ref: ${{ inputs.canary_head_sha != '' && github.event.pull_request.base.sha || '' }}
 
-      # The pre-merge canary only. The checkout above is the trusted base (pull_request_target runs the base's
-      # workflow at the base's commit). From the PR it takes data and guest payload, never runner code: the input
+      # The pre-merge canary only. The checkout above is the trusted base (the PR's base commit on feat-cmux-next,
+      # never the PR's head). From the PR it takes data and guest payload, never runner code: the input
       # lock (read by the base's lock.ts and lock test) and the files bake.ts writes into the builder VM, which
       # holds no key. Only regular files: a symlink would make the runner read its own files into the guest.
       # The local commit lets layers.ts (git ls-tree HEAD) key the layers on the PR's payload.
@@ -324,7 +336,7 @@ jobs:
             -m "image canary: PR #$PR payload at $HEAD_SHA"
           {
             echo "### Image canary: PR #$PR at \`$HEAD_SHA\`"
-            echo "Runner code is the base's (\`$GITHUB_SHA\`); the PR's payload files that differ from it:"
+            echo "Runner code is the base's (\`$(git rev-parse HEAD~1)\`); the PR's payload files that differ from it:"
             echo '```'
             git diff --stat HEAD~1 HEAD || true
             echo '```'
@@ -332,10 +344,8 @@ jobs:
           git diff --stat HEAD~1 HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -346,7 +356,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
       - name: Is this runner's own Bun package cache warm
@@ -365,7 +375,7 @@ jobs:
       # web/'s install was 3.4 of the run's 14 min with a cold package cache (run 41857345925). The cache holds
       # package tarballs only, no secret; this job runs on feat-cmux-next only, so only that branch writes it.
       - name: Cache Bun package cache
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -374,7 +384,7 @@ jobs:
             bun-vm-image-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache Bun package cache (restore only off base branches)
-        if: ${{ (!(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) && steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ (!(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) && steps.bun-warm.outputs.warm != 'true' }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -494,6 +504,40 @@ jobs:
             [ "$inventory_status" -eq 0 ] || { echo "::error title=Image inventory::the SBOM or file manifest failed (inventory.out)"; exit 1; }
           fi
           exit "$smoke_status"
+
+      # Keep the concrete smoke report attached to the reusable workflow result when the gate fails. The report is
+      # uploaded below, but a roll's report job otherwise sees only the generic job failure and cannot tell what broke.
+      - name: Summarize smoke failure
+        if: always() && inputs.mode == 'bake'
+        id: smoke_failure
+        env:
+          REPORT: ${{ github.workspace }}/cmux-vm-image-out/smoke-${{ env.TAG }}.json
+          ARTIFACT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: |
+          set -euo pipefail
+          details=""
+          if [ -s "$REPORT" ]; then
+            error="$(jq -r '.error // empty' "$REPORT")"
+            failed="$(jq -r '[.checks // {} | to_entries[] | select(.value.ok != true) | "- \(.key): \(.value.detail // "failed")"] | .[]' "$REPORT" | head -c 5000 || true)"
+            if [ -n "$error" ]; then details="Error: $error"; fi
+            if [ -n "$failed" ]; then
+              [ -z "$details" ] || details+=$'\n'
+              details+=$'Failed checks:\n'
+              details+="$failed"
+            fi
+          fi
+          if [ -z "$details" ] && [ "$SMOKE_OUTCOME" != success ]; then
+            details="Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact."
+          fi
+          if [ -n "$details" ]; then
+            details+=$'\nReport artifact: '
+            details+="$ARTIFACT_URL"
+            { echo "details<<SMOKE_FAILURE_EOF"; printf '%s\n' "$details" | head -c 6000; echo "SMOKE_FAILURE_EOF"; } >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$details"
+          else
+            echo "details=" >> "$GITHUB_OUTPUT"
+          fi
 
       # The large image's own smoke (large-smoke.ts), after the image's: clones boot at the large size with no
       # resize. A failure is a warning and leaves the large image out of the candidate; the run's cleanup then
@@ -847,7 +891,7 @@ jobs:
   # cmux-vm-production holds the App key (feat-cmux-next only); the PR still needs its review and checks to merge.
   relock-pr:
     needs: bake
-    if: ${{ !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     environment: cmux-vm-production
     timeout-minutes: 10
@@ -874,10 +918,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -900,13 +942,15 @@ jobs:
           RELOCK_KERNEL: ${{ needs.bake.outputs.relock_kernel }}
           RELOCK_SHA: ${{ needs.bake.outputs.relock_sha }}
           RELOCK_COUNT: ${{ needs.bake.outputs.relock_count }}
+          RELOCK_BASE_PACKAGES: ${{ needs.bake.outputs.relock_base_packages }}
+          RELOCK_RUNTIMES: ${{ needs.bake.outputs.relock_runtimes }}
           RELOCK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash images/cmux-vm/relock-pr.sh
 
   # Time to first build on new machines of the dev channel's image, which has no dev tree:
   # clone, toolchains and a cold build of this run's commit (first-build.ts --mode before), while the bake runs.
   first-build-before:
-    if: inputs.mode == 'bake' && inputs.dev_tree
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'bake' && inputs.dev_tree }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
@@ -946,14 +990,13 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -964,7 +1007,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1000,7 +1043,7 @@ jobs:
 
   # The before/after table in the run summary (first-build.ts --report; no Freestyle access).
   first-build-report:
-    if: ${{ !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
     needs: [bake, first-build-before]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
@@ -1036,10 +1079,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -1050,7 +1091,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Download the measurements
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

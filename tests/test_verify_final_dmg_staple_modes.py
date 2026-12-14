@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT / "scripts/ci/_vendor"))
 import yaml  # noqa: E402
 
 STEP = "Verify final DMG artifact"
+# The verify step starts the verify beside the matrix upload; this later step joins it and reports its verdict.
+JOIN_STEP = "Finish verifying the final DMG"
 APP = "cmux NIGHTLY.app"
 PREFIX = "cmux-nightly-next-macos"
 
@@ -58,12 +60,12 @@ def put(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
-def step() -> dict:
+def step(name: str = STEP) -> dict:
     wf = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     for s in wf["jobs"]["nightly-next-one"]["steps"]:
-        if isinstance(s, dict) and s.get("name") == STEP:
+        if isinstance(s, dict) and s.get("name") == name:
             return s
-    raise AssertionError(f"nightly-next-one has no step {STEP!r}")
+    raise AssertionError(f"nightly-next-one has no step {name!r}")
 
 
 def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int, str]:
@@ -71,7 +73,8 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
     with tempfile.TemporaryDirectory() as d:
         ws, bin_ = Path(d) / "ws", Path(d) / "bin"
         for rel in ("scripts/ci/nightly-steps/one-job.sh", "scripts/ci/nightly-steps/verify-final-dmg.sh",
-                    "scripts/ci/nightly-steps/final-dmg-mount.sh", "scripts/ci/verify-dmg-artifact.sh"):
+                    "scripts/ci/nightly-steps/final-dmg-mount.sh", "scripts/ci/verify-dmg-artifact.sh",
+                    "scripts/ci/background_build.py"):  # the verify runs under it
             if (ROOT / rel).is_file():
                 put(ws / rel, (ROOT / rel).read_text())
         for lib in (ROOT / "scripts/ci/lib").glob("*.sh"):
@@ -98,7 +101,11 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
             env["CMUX_STAPLE_APP_IN_DMG"] = staple_mode
         env.update({k: str(v) for k, v in env_over.items()})
         p = subprocess.run(["bash", "-e", "-c", s["run"]], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
-        return p.returncode, p.stdout + p.stderr
+        if p.returncode != 0:
+            return p.returncode, p.stdout + p.stderr
+        j = subprocess.run(["bash", "-e", "-c", step(JOIN_STEP)["run"]], cwd=ws, env=env, capture_output=True,
+                           text=True, timeout=120)
+        return j.returncode, p.stdout + p.stderr + j.stdout + j.stderr
 
 
 class VerifyFinalDmgStapleModes(unittest.TestCase):
