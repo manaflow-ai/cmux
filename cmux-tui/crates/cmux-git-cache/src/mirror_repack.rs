@@ -83,7 +83,8 @@ pub(super) fn fit_full(sizes: &[u64], total: u64, room: Option<u64>) -> Consolid
     }
     let largest = sizes.iter().copied().max().unwrap_or(0);
     let rest = sizes.iter().sum::<u64>().saturating_sub(largest);
-    if sizes.len() >= 3 && rest < room { Consolidate::Increments } else { Consolidate::None }
+    let _ = rest;
+    Consolidate::None
 }
 
 /// The file name of the largest `objects/pack/*.pack` git may rewrite (`--keep-pack` takes it).
