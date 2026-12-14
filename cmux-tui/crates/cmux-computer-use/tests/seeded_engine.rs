@@ -276,3 +276,122 @@ fn seeded_engine_interrupted_batch_replay() {
         );
     }
 }
+
+/// Reopen the engine against the same action journal. Neither a completed
+/// receipt nor an interrupted receipt is permission to dispatch again.
+#[test]
+fn seeded_engine_restart_receipts() {
+    use std::path::PathBuf;
+
+    struct StateDir(PathBuf);
+    impl Drop for StateDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    for seed in seeds() {
+        let path = std::env::temp_dir().join(format!("cmux-cu-sim-{}-{seed}", std::process::id()));
+        std::fs::create_dir(&path).expect("create isolated simulation state");
+        let state = StateDir(path);
+        let desktop = Arc::new(FakeDesktop::standard());
+        let start = || {
+            let mut parts = EngineParts::new(desktop.clone());
+            instant_time(&mut parts);
+            parts.config.live_preview = false;
+            parts.state_dir = Some(state.0.clone());
+            Engine::new(parts)
+        };
+        let finished = context("a", "finished");
+        let interrupted = context("a", "interrupted");
+        let payload = format!("seed-{seed}");
+        let args = text_args("1", &payload);
+        {
+            let engine = start();
+            let out = engine.call(&finished, "type_text", &args);
+            assert!(!out.is_error, "seed={seed}: {}", out.body);
+            // Crash checkpoint: a start receipt exists, the worker never
+            // records a result. Delivery is unknown to the new worker.
+            engine.sessions().begin("a", "interrupted");
+        }
+        let engine = start();
+        let replay = engine.call(&finished, "type_text", &args);
+        assert!(!replay.is_error, "seed={seed}: {}", replay.body);
+        let uncertain = engine.call(&interrupted, "type_text", &args);
+        assert_eq!(uncertain.code.as_deref(), Some("maybe_done"), "seed={seed}: {}", uncertain.body);
+        assert_eq!(desktop.events(), vec![expected_type("1", &payload)], "seed={seed}");
+        let fresh = engine.call(&context("a", "fresh"), "type_text", &args);
+        assert!(!fresh.is_error, "seed={seed}: {}", fresh.body);
+        assert_eq!(
+            desktop.events(),
+            vec![expected_type("1", &payload), expected_type("1", &payload)],
+            "seed={seed}"
+        );
+    }
+}
+
+fn form(generation: u64) -> cmux_computer_use::desktop::Element {
+    use cmux_computer_use::desktop::{Element, Rect};
+
+    Element {
+        id: format!("window-{generation}"),
+        role: "window".into(),
+        name: "Fixture".into(),
+        identity: Some(1),
+        frame: Some(Rect { x: 100.0, y: 100.0, width: 800.0, height: 600.0 }),
+        children: vec![Element {
+            id: format!("button-{generation}"),
+            role: "button".into(),
+            name: "Save".into(),
+            identity: Some(generation),
+            frame: Some(Rect { x: 150.0, y: 200.0, width: 80.0, height: 22.0 }),
+            actions: vec!["press".into()],
+            ..Element::default()
+        }],
+        ..Element::default()
+    }
+}
+
+/// The OS may recycle a visually identical row or button between a look and
+/// its use. Inject the replacement before the use-time walk, even though the
+/// visible name, role and geometry have not changed.
+#[test]
+fn seeded_engine_stale_element_on_next_walk() {
+    for seed in seeds() {
+        let desktop = Arc::new(FakeDesktop::standard());
+        let generation = 2 + Generator(seed).next();
+        *desktop.tree.lock().unwrap() = Some(form(generation));
+        let mut parts = EngineParts::new(desktop.clone());
+        instant_time(&mut parts);
+        parts.config.live_preview = false;
+        let engine = Engine::new(parts);
+        let look = engine.call(&context("a", "look"), "get_ui_tree", &json!({"window_id": "1"}));
+        assert!(!look.is_error, "seed={seed}: {}", look.body);
+        let id = look.body["tree"]
+            .as_str()
+            .and_then(|tree| tree.lines().find(|line| line.contains("button \"Save\"")))
+            .and_then(|line| line.trim().strip_prefix('['))
+            .and_then(|line| line.split(']').next())
+            .expect("fixture Save button in the outline");
+        let next_walk = *desktop.walks.lock().unwrap() + 1;
+        desktop.trees_from_walk.lock().unwrap().push((next_walk, form(generation + 1)));
+        let args = json!({"window_id": "1", "element_id": id, "observe": false});
+        let out = engine.call(&context("a", "stale"), "click", &args);
+        assert_eq!(
+            out.code.as_deref(),
+            Some("stale_element"),
+            "seed={seed} next_walk={next_walk}: {}",
+            out.body
+        );
+        assert!(desktop.events().is_empty(), "seed={seed}: {:?}", desktop.events());
+        // A freshly addressed replacement is still actionable.
+        let args = json!({
+            "window_id": "1",
+            "element_id": format!("button-{}", generation + 1),
+            "observe": false
+        });
+        let fresh = engine.call(&context("a", "fresh"), "click", &args);
+        assert!(!fresh.is_error, "seed={seed}: {}", fresh.body);
+        assert_eq!(desktop.events().len(), 1, "seed={seed}");
+    }
+}
