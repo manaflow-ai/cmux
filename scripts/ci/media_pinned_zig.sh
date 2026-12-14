@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the Zig that builds DIR's cmux-tui client set: the version its Ghostty
-# source pins, installed by DIR's own install-zig-ci.sh under a per-runner
-# cache (never over the Mac's zig). media_build_app.sh exports it as CMUX_ZIG,
+# source pins, installed by DIR's own install-zig-ci.sh under MEDIA_ZIG_CACHE
+# (media_build_app.sh keys it by the tour slot; never over the Mac's zig). media_build_app.sh exports it as CMUX_ZIG,
 # the zig ghostty-vt-sys's build.rs tries first.
 #
 #   media_pinned_zig.sh DIR
@@ -17,7 +17,8 @@ installer="$dir/scripts/install-zig-ci.sh"
 [ -x "$installer" ] || { echo "no $installer" >&2; exit 1; }
 source=ghostty
 git -C "$dir" rev-parse --verify -q HEAD:ghostty-next >/dev/null && source=ghostty-next
-cache="${MEDIA_ZIG_CACHE:-$HOME/Library/Caches/cmux-ci-media/zig/${RUNNER_NAME:-local}}"
+# Never keyed by RUNNER_NAME: a scheduler runner's name is new every job.
+cache="${MEDIA_ZIG_CACHE:-$HOME/Library/Caches/cmux-ci-media/zig/local}"
 mkdir -p "$cache/tarballs"
 env_file="$(mktemp)"
 trap 'rm -f "$env_file"' EXIT

@@ -496,8 +496,36 @@ def same_at_base(path: str, head_out: str, base_root: Path | None, timeout: int)
     return True, f"its {len(head)} failing test(s) fail at the merge parent too: {sorted(head)}"
 
 
+UNITTEST_SUMMARY = re.compile(
+    r"^Ran (\d+) tests? in [^\n]+\n\s*\n(?:OK|FAILED)(?: \(([^\n]*)\))?\s*$", re.M
+)
+
+
+def reported_counts(out: str) -> tuple[int | None, int | None]:
+    """One complete unittest summary's reported count and skips; never guess from other runners."""
+    matches = list(UNITTEST_SUMMARY.finditer(out))
+    if len(matches) != 1 or len(RAN.findall(out)) != 1:
+        return None, None
+    match = matches[0]
+    skips = re.search(r"(?:^|, )skipped=(\d+)(?:,|$)", match[2] or "")
+    return int(match[1]), int(skips[1]) if skips else 0
+
+
+def observed_commit(root: Path, ref: str) -> str | None:
+    """An observation of the checkout ref, not an immutable worktree attestation."""
+    try:
+        p = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", ref + "^{commit}"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = p.stdout.strip()
+    return sha if p.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
 def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, base: str | None = None,
         stable: Path | str | None = None) -> int:
+    checkout_start = observed_commit(root, "HEAD")
+    comparison_base = observed_commit(root, base) if base else None
     failed, base_reds = [], []
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
@@ -526,6 +554,14 @@ def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, 
     finally:
         if base_root is not None:
             remove_base_worktree(root, base_root)
+    checkout_end = observed_commit(root, "HEAD")
+    for path, ok, out in results:
+        count, skips = reported_counts(out)
+        receipt = {"schema": 1, "path": path, "checkout_at_start": checkout_start,
+                   "checkout_at_end": checkout_end, "comparison_base": comparison_base,
+                   "verdict": "file_passed" if ok else "base_red" if path in base_reds else "failed",
+                   "reported_tests": count, "reported_skips": skips}
+        print("changed-test-file-receipt: " + json.dumps(receipt, separators=(",", ":")))
     print(f"{len(paths) - len(failed) - len(base_reds)} of {len(paths)} changed test files passed"
           + (f"; red at the merge parent too: {base_reds}" if base_reds else "")
           + (f"; failed: {failed}" if failed else ""))
