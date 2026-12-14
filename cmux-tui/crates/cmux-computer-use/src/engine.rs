@@ -228,6 +228,13 @@ fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolOutput> {
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
 }
 
+/// A required string that may deliberately be empty (for example, clearing a field).
+fn required_string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required and must be a string"))
+}
+
 fn need_f64(args: &Value, key: &str) -> Result<f64, ToolOutput> {
     args_f64(args, key)
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
@@ -742,10 +749,8 @@ impl Engine {
             "move_pointer" => self.move_pointer(&config, ctx, args),
             "type_text" => {
                 let window = self.window(need(args, "window_id")?)?;
-                let text = args
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ToolOutput::error("invalid_arguments", "text is required"))?;
+                let text = required_string_arg(args, "text")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
                 let guarded = self.guard(ctx, "type_text", &window, args, None)?;
@@ -836,12 +841,13 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "set_value" => {
+                let value = required_string_arg(args, "value")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, false)?;
                 need(args, "element_id")?;
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
-                let value = args.get("value").and_then(Value::as_str).unwrap_or_default();
                 let out = self
                     .desktop
                     .set_value(&window.id, &element, value)

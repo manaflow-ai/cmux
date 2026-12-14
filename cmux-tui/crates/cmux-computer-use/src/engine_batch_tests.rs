@@ -165,6 +165,53 @@ fn every_step_reports_its_own_outcome_and_changes() {
     assert_eq!(d.events().len(), 3);
 }
 
+/// A malformed value must never be interpreted as an instruction to clear
+/// a field, and an invalid later text step must prevent earlier mutations.
+#[test]
+fn malformed_text_arguments_refuse_before_acting() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    for args in [
+        json!({"window_id": "1", "element_id": "t"}),
+        json!({"window_id": "1", "element_id": "t", "value": null}),
+        json!({"window_id": "1", "element_id": "t", "value": 42}),
+        json!({"window_id": "1", "element_id": "t", "value": false}),
+    ] {
+        let out = e.call(&ctx(), "set_value", &args);
+        assert_eq!(out.code.as_deref(), Some("invalid_arguments"), "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+
+    for bad in [
+        json!({"action": "set_value", "element_id": "t"}),
+        json!({"action": "set_value", "element_id": "t", "value": null}),
+        json!({"action": "set_value", "target": {"role": "text_area"}, "value": 42}),
+        json!({"action": "type_text", "element_id": "t"}),
+        json!({"action": "type_text", "element_id": "t", "text": false}),
+    ] {
+        let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
+        assert_eq!(out.body["completed"], 0, "{}", out.body);
+        assert_eq!(step(&out, 0)["status"], "not_run", "{}", out.body);
+        assert_eq!(step(&out, 1)["code"], "invalid_arguments", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
+/// Empty is a valid, explicit value: clearing a field is still supported.
+#[test]
+fn an_explicit_empty_value_can_clear_a_field() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(&e, json!([{"action": "set_value", "element_id": "t", "value": ""}]));
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    let events = d.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(
+        matches!(events.first(), Some(Event::SetValue { element, value, .. }) if element == "t" && value.is_empty()),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn require_confirmed_lets_a_confirmed_step_through() {
     let d = desktop_with(doc(false, "", "Save"));
