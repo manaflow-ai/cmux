@@ -35,9 +35,12 @@ class LeaseDrop(unittest.TestCase):
 
         def stream(cmd, tag, env=None, timeout=None):
             return 1, done_line(1, "artifacts/none")
+        runner_patch = (mock.patch.object(ios_verify, "run_bounded", run)
+                        if hasattr(ios_verify, "run_bounded")
+                        else mock.patch.object(ios_verify.subprocess, "run", run))
         with tempfile.NamedTemporaryFile() as live, \
                 mock.patch.object(ios_verify, "IOS_LIVE", Path(live.name)), \
-                mock.patch.object(ios_verify.subprocess, "run", run), \
+                runner_patch, \
                 mock.patch.object(ios_verify, "stream", stream):
             return ios_verify.slot_step(dict(STEP), HEAD, 7)
 
