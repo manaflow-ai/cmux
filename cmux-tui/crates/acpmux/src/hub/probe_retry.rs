@@ -197,15 +197,6 @@ impl ProbeState {
         }
     }
 
-    /// ProbeStarted: a probe of `harness`'s `kind` begins. A fresh one (every entry point but a
-    /// retry's own timer) resets the episode: no count, no pending retry, so it gets the full
-    /// budget, and any older retry still waiting is stale. Either way the harness reads as
-    /// Checking (unless a sign-in refusal confirmed it) until this run ends. Whether the view
-    /// changed.
-    pub(crate) fn started(&mut self, harness: &str, kind: ProbeKind, origin: ProbeOrigin) -> bool {
-        self.started_with_generation(harness, kind, origin).0
-    }
-
     /// Starts a probe and returns its generation so its result can be fenced against a newer
     /// overlapping fresh probe of the same harness and kind.
     pub(crate) fn started_with_generation(
@@ -348,15 +339,6 @@ impl ProbeState {
         let checking = self.checking(harness);
         let reason = if checking { None } else { self.errors.get(harness).cloned() };
         (reason, self.confirmed.contains(harness), checking)
-    }
-
-    /// The picker's reasons: the base's, but a harness whose retry is pending.
-    pub(crate) fn shown_errors(&self) -> HashMap<String, String> {
-        self.errors
-            .iter()
-            .filter(|(h, _)| !self.checking(h))
-            .map(|(h, e)| (h.clone(), e.clone()))
-            .collect()
     }
 
     /// The transient failures with no retry pending: a read probes them again after
@@ -622,41 +604,10 @@ impl Hub {
         self.probe_state().reprobe_soon()
     }
 
-    /// Every harness's reason as the picker shows it (`probeError`): none while a retry is pending.
-    pub(crate) fn probe_errors(&self) -> HashMap<String, String> {
-        self.probe_state().shown_errors()
-    }
-
     /// Records `error` as `harness`'s probe reason without an announcement (tests seed state).
     #[doc(hidden)]
     pub fn seed_probe_error(&self, harness: &str, error: &str) {
         self.probe_state().record(harness, error);
-    }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Test only: `kind`'s pending retry of `harness` runs (as its timer would) and fails.
-    pub(crate) async fn retry_failed_after(
-        self: &Arc<Self>,
-        harness: &str,
-        reason: String,
-        kind: ProbeKind,
-        delays: [Duration; 2],
-    ) {
-        self.probe_state().fire_pending(harness, kind);
-        let generation = self.probe_state().episode(harness, kind).generation;
-        self.probe_failed_after(harness, reason, kind, generation, delays).await;
-    }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Whether `harness`'s `probeError` is a confirmed chat-start refusal (`probeErrorConfirmed`).
-    pub(crate) fn probe_error_confirmed(&self, harness: &str) -> bool {
-        self.probe_view(harness).1
-    }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Whether `harness` is between a failed probe and its retry (`probeChecking`).
-    pub(crate) fn probe_checking(&self, harness: &str) -> bool {
-        self.probe_view(harness).2
     }
 }
 
@@ -800,7 +751,10 @@ mod tests {
         let mut state = ProbeState::default();
         while !matches!(fail(&mut state), AfterFailure::Stands { .. }) {}
         assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
-        assert!(state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh), "announced");
+        assert!(
+            state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0,
+            "announced"
+        );
         assert_eq!(state.view("codex"), (None, false, true), "Checking until its result");
         assert_eq!(state.attempts("codex", ProbeKind::Acp), 0);
         let token = match state.failed("codex", ProbeKind::Acp, "timed out") {
@@ -809,7 +763,9 @@ mod tests {
         };
         assert!(!state.ended("codex", ProbeKind::Acp), "its retry keeps it Checking");
         assert!(state.fire("codex", ProbeKind::Acp, token));
-        assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)));
+        assert!(
+            !state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0
+        );
         assert_eq!(state.attempts("codex", ProbeKind::Acp), 1, "its own retry keeps the episode");
         assert!(matches!(
             state.failed("codex", ProbeKind::Acp, "timed out"),
@@ -818,7 +774,7 @@ mod tests {
         state.ended("codex", ProbeKind::Acp);
         // The last retry runs, fails, and exhausts: Checking until that run ends.
         state.fire_pending("codex", ProbeKind::Acp);
-        state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
+        assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
         assert!(
             matches!(
                 state.failed("codex", ProbeKind::Acp, "timed out"),
@@ -829,7 +785,7 @@ mod tests {
         assert!(!state.ended("codex", ProbeKind::Acp));
         // A confirmed refusal stays Unavailable through a fresh probe.
         state.refused("codex", "Authentication required");
-        assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh));
+        assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
         assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
     }
 
@@ -861,12 +817,16 @@ mod tests {
         state.failed("codex", ProbeKind::Acp, "timed out");
         state.fire_pending("codex", ProbeKind::Acp);
         let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
-        state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+        assert!(
+            !state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0
+        );
         retry(&mut state);
         state.ended("codex", ProbeKind::Acp);
         let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
         assert!(state.fire("codex", ProbeKind::Acp, token));
-        state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+        assert!(
+            !state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0
+        );
         assert_eq!(
             state.failed("codex", ProbeKind::Acp, "timed out"),
             AfterFailure::Stands { changed: false }
