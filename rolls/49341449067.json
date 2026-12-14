@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49341449067",
+  "recorded_at": "2026-12-14T17:09:20Z",
+  "reason": "cmux-tui e2c501e51085 changes the image's cmux-tui (pinned b789d8798259)",
+  "dry_run": false,
+  "cmux_tui": "e2c501e5108515170f3792365aaa310c2a8e12c0",
+  "fixes": [
+    {
+      "sha": "29f92df3c53b62b55095993685589f4df78c4842",
+      "mergedAt": "2026-12-14T15:58:35Z",
+      "subject": "fix(computer-use): reset missing socket grace on daemon response (#83422)"
+    },
+    {
+      "sha": "c2106cc97e52a93516cff300b2a709174414299b",
+      "mergedAt": "2026-12-14T15:58:17Z",
+      "subject": "computer use: preserve independent screenshot axis transforms (#83298)"
+    },
+    {
+      "sha": "929037c88caee589211974b3ffc865ccb831b479",
+      "mergedAt": "2026-12-14T15:54:49Z",
+      "subject": "cli: complete help topics and interleaved output flags (#83275)"
+    },
+    {
+      "sha": "441b6fb331ee3e6635d54897deed0a46c5b36f67",
+      "mergedAt": "2026-12-14T15:53:56Z",
+      "subject": "perf(computer-use): decode only matching macOS window entries (#83317)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T17:09:20Z",
+    "snapshot_id": "sh-b02da2512e3243158481b25ad0c79066",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49341449067): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c9e54afdf8dfd50faefae3df23690985866dcaf1",
+    "image": "cloud-native-auto-e2c501e5-49341449067-1",
+    "revision": "ci-49341449067-1",
+    "at": "2026-12-14T17:09:20Z"
+  },
+  "rolled_back": false
+}
