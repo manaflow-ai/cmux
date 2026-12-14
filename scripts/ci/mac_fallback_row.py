@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
 """The verdict of one Mac fallback row of swift-linux-packages.yml: passed, failed or no-runner.
 
-Usage: mac_fallback_row.py RC LOG. Detector: tests/test_mac_fallback_row.py.
+Usage: mac_fallback_row.py RC LOG. A nonzero row whose log is only ci-client's queue lines ("still queued
+after N min", no step output, no final "step ID STATE on WORKER" line), or the job's own "not run:" line, ran
+nothing: no runner took it, so it has no Mac verdict. Anything else nonzero is a Mac failure.
+Detector: tests/test_mac_fallback_row.py.
 """
 from __future__ import annotations
 
+import re
 import sys
+
+ENDED = re.compile(r"^cmux-ci: step [0-9a-f]+ [a-z_]+ on ")
 
 
 def verdict(rc: int, log: str) -> str:
-    return "passed" if rc == 0 else "failed"
+    if rc == 0:
+        return "passed"
+    lines = [line for line in log.splitlines() if line.strip()]
+    if lines and lines[0].startswith("not run:"):
+        return "no-runner"
+    queued = any("still queued after" in line for line in lines)
+    ran = any(not line.startswith("cmux-ci:") or ENDED.match(line) for line in lines)
+    return "no-runner" if queued and not ran else "failed"
 
 
 def main(argv: list[str]) -> int:
