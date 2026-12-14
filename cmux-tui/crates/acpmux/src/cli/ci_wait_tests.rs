@@ -369,6 +369,66 @@ async fn a_daemon_refusal_falls_back_to_the_direct_read() {
     assert!(reader.counts.requests >= 3);
 }
 
+/// A daemon refusal with no caller token (no `GH_TOKEN`, no `GITHUB_TOKEN`): the read goes as
+/// `gh api`, so the `gh` on PATH (a quota shim) routes and counts it. It never takes the login
+/// out of `gh` (`gh auth token`) to call GitHub behind it. Before: `gh auth token`, then a raw
+/// HTTP read nothing tallied.
+#[cfg(unix)]
+#[tokio::test]
+async fn with_no_caller_token_the_direct_read_goes_through_gh_never_its_raw_token() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies.clone()).await;
+    let (daemon, _served) =
+        fake_daemon(bodies, Some("GitHub answered HTTP 404 for repos/o/r/pulls/7"));
+    let bin = tempfile::tempdir().unwrap();
+    let calls = bin.path().join("calls");
+    let body = bin.path().join("body.json");
+    std::fs::write(&body, open_pull().to_string()).unwrap();
+    let gh = bin.path().join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in auth) echo fake-token ;; api) cat '{}' ;; esac\n",
+            calls.display(),
+            body.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let saved: Vec<(&str, Option<String>)> =
+        ["PATH", "GH_TOKEN", "GITHUB_TOKEN"].iter().map(|k| (*k, std::env::var(k).ok())).collect();
+    // SAFETY: test-only; no other test reads these variables (they set the reader's token).
+    unsafe {
+        std::env::set_var(
+            "PATH",
+            format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()),
+        );
+        std::env::remove_var("GH_TOKEN");
+        std::env::remove_var("GITHUB_TOKEN");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
+    let read = reader.get("/repos/o/r/pulls/7").await;
+    // SAFETY: as above.
+    unsafe {
+        for (k, v) in &saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+    let calls = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(!calls.contains("auth"), "the login's token was taken out of gh: {calls:?}");
+    assert!(log.lock().unwrap().is_empty(), "a raw-token read went to GitHub: {:?}", log.lock().unwrap());
+    assert_eq!(reader.counts.requests, 0);
+    assert!(calls.contains("api repos/o/r/pulls/7"), "{calls:?}");
+    let Ok(Read::Body { body, changed }) = read else { panic!("no body through gh") };
+    assert_eq!(body, open_pull());
+    assert!(changed);
+}
+
 /// A spent machine budget backs off; it never sends the read to the person's token instead.
 #[test]
 fn a_spent_daemon_budget_backs_off_instead_of_reading_directly() {
