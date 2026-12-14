@@ -41,6 +41,36 @@ import Testing
         #expect(hub.otherDevices.map(\.id) == [phone.id])
     }
 
+    /// screen-share-vs run 49225727267: a running app missed a Mac that signed in after it, for good. The hub
+    /// sends `devices.changed` once; a read it asked for that fails is read again until one lands.
+    @Test func aFailedPushReadIsReadAgain() async throws {
+        let me = self.me, phone = self.phone
+        let listed = Locked([(me, "Studio")])
+        let failing = Locked(false)
+        let stub = StubHub { request in
+            if request.url.path == "/v1/auth/stack" { return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#) }
+            if failing.value { return (503, #"{"error":{"code":"unavailable","message":"down"}}"#) }
+            return (200, devicesJSON(listed.value))
+        }
+        let hub = makeHub(stub)
+        hub.listRetryDelay = .milliseconds(20)
+        await hub.refreshDevices()
+        #expect(hub.devicesListed && !hub.devicesListStale)
+        listed.set([(me, "Studio"), (phone, "Phone")])
+        failing.set(true)
+        await hub.handle(.push(.devicesChanged))
+        #expect(hub.devicesListStale, "the push's read failed: the list on hand is the old one")
+        #expect(hub.otherDevices.isEmpty)
+        failing.set(false)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while hub.otherDevices.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(hub.otherDevices.map(\.id) == [phone.id], "no second push came: the retry read the new list")
+        #expect(!hub.devicesListStale)
+        hub.stop()
+    }
+
     @Test func aPermissionsPushRefetchesThatHost() async {
         let stub = StubHub.routes(["GET /v1/permissions": (200, #"{"permissions":[{"viewerId":"v1","scope":"full"}]}"#)])
         let hub = makeHub(stub)
