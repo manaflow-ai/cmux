@@ -1232,6 +1232,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         // The Mac refused a pick made before the chat opened here (its start's): the first reader says why.
         if let refused = hub?.takeRefusedPicks(sessionID) { continuation.yield(.clientError(refused)) }
+        // A read that is failing now: this reader shows it until it is taken back.
+        if let loadFailure { continuation.yield(.loadFailed(loadFailure)) }
         return (start, stream)
     }
 
@@ -2405,6 +2407,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         gapTask = nil
         saveKept()
+        // The link's own line ("Connecting to {Mac}…") speaks now, not the read the drop ended.
+        say(loadFailure: nil)
         emit(.status(.disconnected))
         shownLinkChanged()
         // A chat with history catches up again when the link comes back (a new chat stays new).
@@ -2433,6 +2437,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var generation = 0
     /// Attaches failed in a row since the last one that caught up.
     private var failures = 0
+    /// What the chat's failing read says (``AgentSessionEvent/loadFailed(_:)``), nil while none is
+    /// failing: said at the first failure of a run, taken back when a read catches up or the link
+    /// drops. A reader that opens meanwhile is told it (``reader(holdingFirst:)``).
+    private var loadFailure: String?
+
+    private func say(loadFailure said: String?) {
+        guard loadFailure != said else { return }
+        loadFailure = said
+        emit(.loadFailed(said))
+    }
     /// The next attach after a failed one (`scheduleRetry`).
     private var retryTask: Task<Void, Never>?
     /// The attach running (`linkUp`), cancelled when the link drops.
@@ -2794,6 +2808,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         failures = 0
         attached = true
+        say(loadFailure: nil)
         resumePending()
         // Its history is here: a later load of it reads "Loading chat…", not "Starting…".
         hub?.forgetStartedHere(sessionID)
@@ -2945,7 +2960,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
-            if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }
+            if failures == 0 { say(loadFailure: Self.message(failure, macName: summary.macName)) }
             // A first attach's page is the newest records, with a gap before them until the
             // older pages are in: nothing of it is applied. A reattach's is the oldest after
             // `lastSeq`: what was read has no gap and is applied.
@@ -3660,7 +3675,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         default: break
         }
         switch event {
-        case .clientError, .promptNotSent, .historyLoading:
+        case .clientError, .promptNotSent, .historyLoading, .loadFailed:
             // Not history: a later reader learns the load state from `events()` itself.
             break
         default:
