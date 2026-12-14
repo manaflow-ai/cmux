@@ -113,10 +113,7 @@ async function readAnnotationFiles(
   // The composer's send waits for this read: a send in between would go without the files.
   const done = beginAnnotationRead(session);
   try {
-    const { attachments, errors } = await readAttachments(
-      files,
-      annotationComposer(session)?.takesImages?.() ?? true,
-    );
+    const { attachments, errors } = await readAttachments(files, annotationComposer(session)?.takesImages?.() ?? true);
     const { added, refused, reasons, saved } = addAnnotationAttachments(session, id, attachments);
     // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
     // file was read, a file too large for the draft's cap, a kind a comment does not keep.
@@ -129,9 +126,7 @@ async function readAnnotationFiles(
     };
     const notes = [
       ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
-      ...refused.map((name, index) =>
-        t(why[reasons[index] ?? "size"], { name, count: MAX_ANNOTATION_ATTACHMENTS }),
-      ),
+      ...refused.map((name, index) => t(why[reasons[index] ?? "size"], { name, count: MAX_ANNOTATION_ATTACHMENTS })),
     ];
     // Past what storage holds the files stay for this page only: said as they are added, not after a reload.
     if (added && !saved) notes.push(t("annotation.fileNotSaved"));
