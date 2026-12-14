@@ -67,6 +67,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Build the resolver and renderer

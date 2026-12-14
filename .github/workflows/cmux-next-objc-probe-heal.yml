@@ -55,6 +55,11 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Run the selector check
         id: check
         run: |
@@ -90,6 +95,12 @@ jobs:
             scripts/cmux-next
             /.gitmodules
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       # Only the keys the table lacks, into a file: the push step records them on the newest feat-cmux-next tip
       # (--merge-answers), so a tip that moved during the job still gets exactly these rows and nothing else.
