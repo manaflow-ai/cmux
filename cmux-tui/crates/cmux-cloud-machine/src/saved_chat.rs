@@ -127,7 +127,7 @@ mod tests {
             .to_string()
     }
 
-    fn page(seqs: std::ops::RangeInclusive<u64>, last_seq: u64, has_more: bool) -> Page {
+    fn page(seqs: impl Iterator<Item = u64>, last_seq: u64, has_more: bool) -> Page {
         Page { generation: 7, last_seq, lines: seqs.map(record).collect(), has_more }
     }
 
@@ -178,8 +178,8 @@ mod tests {
     fn a_saved_chat_skips_what_is_not_a_record_and_stops_its_reads() {
         assert_eq!(done(&Reads { missing: true, ..Reads::default() }), Value::Null);
         let empty = Reads {
-            head: Some(page(1..=0, 0, false)),
-            pages: vec![page(1..=0, 0, false)],
+            head: Some(page(1..1, 0, false)),
+            pages: vec![page(1..1, 0, false)],
             ..Reads::default()
         };
         assert_eq!(done(&empty), Value::Null);

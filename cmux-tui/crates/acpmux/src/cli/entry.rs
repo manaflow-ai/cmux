@@ -256,11 +256,29 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(code) = collate_shim_call(&args) {
         exit_as_command(code);
     }
+    // `--version` / `-V` needs neither clap's 100+ subcommand grammar tree nor a Tokio runtime.
+    if is_bare_version_call(&args) {
+        println!("{} {}", invocation.display_name, crate::hub::version_line());
+        return Ok(());
+    }
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
+}
+
+/// True when the caller asked only for the root version (`acpmux --version` or `-V`),
+/// which can print directly without constructing clap's full subcommand grammar.
+fn is_bare_version_call(args: &[OsString]) -> bool {
+    matches!(args, [flag] if flag == "--version" || flag == "-V")
+}
+
+/// True when `argv` asks for help (`-h` / `--help` before `--`, or `help` as the command word),
+/// so `parse` attaches help examples in a single grammar build instead of building `Cli::command()` twice.
+fn wants_help(argv: &[OsString], at: usize) -> bool {
+    argv.iter().skip(1).take_while(|a| *a != "--").any(|a| *a == "-h" || *a == "--help")
+        || argv.get(at).is_some_and(|a| a == "help")
 }
 
 /// Ends this process with the exit of the command it ran for an agent's shell.
@@ -445,8 +463,14 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     // examples onto every command (`help_examples::attach`) was most of what an `acpmux ls`,
     // `send` or `register` spent before its first syscall, and on a host at load 10x its cores
     // each millisecond of CPU waits its turn (the duress bench's cpu leg: `start` 750 ms of a
-    // 1,099 ms `ls` p99). Help, a refusal or a recovery reparses with the examples attached.
-    let mut grammar = Cli::command().name(name).bin_name(name);
+    // 1,099 ms `ls` p99). When the caller explicitly asked for help, attach examples once up
+    // front instead of building the grammar twice; refusals/recoveries still reparse with them.
+    let help_requested = wants_help(&argv, at);
+    let mut grammar = if help_requested {
+        build_grammar(name == "cmux agent")
+    } else {
+        Cli::command().name(name).bin_name(name)
+    };
     let json_out = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
     let matches = match grammar.try_get_matches_from_mut(argv.clone()) {
         Ok(matches) => matches,
@@ -459,8 +483,12 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
             crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
-            grammar = build_grammar(name == "cmux agent");
-            let e = grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e);
+            let e = if help_requested {
+                e
+            } else {
+                grammar = build_grammar(name == "cmux agent");
+                grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e)
+            };
             let refusal = crate::cli::unknown_flag::explain(&e, &grammar, &argv, at, name)
                 .or_else(|| crate::cli::unknown_command::explain(&e, &grammar, &argv, at, name));
             if let Some(refusal) = refusal {

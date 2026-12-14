@@ -112,7 +112,7 @@ machine (its connection-snapshot event), not the machine link socket of `cmux li
 const PAGE_BYTES: u64 = 1 << 20;
 /// acpmux's `TRANSFER_LEASE`: a move nobody reads for that long is aborted
 /// by its source.
-const SOURCE_LEASE_SECONDS: u64 = 300;
+const SOURCE_LEASE_SECONDS: u32 = 300;
 
 struct Args {
     from: PathBuf,
@@ -172,9 +172,11 @@ const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
 struct Failed {
     code: String,
     error: String,
-    transfer_id: Option<String>,
+    /// Boxed, as `retry_after_seconds` is 32-bit: `Failed` is every call's error, kept under
+    /// clippy's large-error size.
+    transfer_id: Option<Box<str>>,
     /// When a rerun may find the chat free (the source's lease).
-    retry_after_seconds: Option<u64>,
+    retry_after_seconds: Option<u32>,
     /// The daemon the failure is about, when it is one side's.
     side: Option<&'static str>,
     /// The move step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
@@ -251,7 +253,7 @@ impl Failed {
     }
 
     fn with_transfer(mut self, transfer_id: &str) -> Self {
-        self.transfer_id = Some(transfer_id.to_owned());
+        self.transfer_id = Some(transfer_id.into());
         self
     }
 
@@ -1767,7 +1769,7 @@ fn source_tab(args: &Args, record: &Record) -> Value {
 /// The chat is frozen in a move this command did not record.
 fn frozen(error: &str, transfer_id: Option<&str>) -> Failed {
     let mut failed = Failed::new("move_unresolved", error);
-    failed.transfer_id = transfer_id.map(str::to_owned);
+    failed.transfer_id = transfer_id.map(Into::into);
     failed.retry_after_seconds = Some(SOURCE_LEASE_SECONDS);
     failed
 }

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { mcpCall } from "./mcpCalls";
 import { renderCall, renderId, renderPages } from "./renderCall";
+import { noteKeptPrefix } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -94,5 +96,126 @@ describe("renderCall", () => {
       }),
     );
     expect(call).toBeUndefined();
+  });
+
+  test("recognizes Antigravity lazy call_mcp_tool cmux_exec path-backed renders and in-place updates", () => {
+    const firstTool = tool({
+      id: "ag-1",
+      title: "MCP Tool cmux_exec",
+      inputSummary: JSON.stringify({
+        ServerName: "cmux",
+        ToolName: "cmux_exec",
+        Arguments: { script: 'return await cmux.render({ path: "/tmp/demo.html", title: "Demo v1" });' },
+      }),
+      output: JSON.stringify({
+        calls: 1,
+        call_log: [
+          {
+            name: "render",
+            ok: true,
+            shown: { path: "/tmp/demo.html", title: "Demo v1", renderId: "r11223344a0" },
+          },
+        ],
+        logs: [],
+        result: { rendered: true, id: "r11223344a0", path: "/tmp/demo.html" },
+      }),
+    });
+    expect(mcpCall(firstTool)).toEqual({
+      server: "cmux",
+      tool: "cmux_exec",
+      args: { script: 'return await cmux.render({ path: "/tmp/demo.html", title: "Demo v1" });' },
+      description: undefined,
+    });
+    expect(renderCall(firstTool)).toEqual({
+      html: "",
+      path: "/tmp/demo.html",
+      title: "Demo v1",
+      id: "r11223344a0",
+    });
+
+    const secondTool = tool({
+      id: "ag-2",
+      title: "MCP Tool cmux_exec",
+      inputSummary: JSON.stringify({
+        ServerName: "cmux",
+        ToolName: "cmux_exec",
+        Arguments: {
+          script: 'return await cmux.render({ path: "/tmp/demo-v2.html", id: "r11223344a0", title: "Demo v2" });',
+        },
+      }),
+      output: JSON.stringify({
+        calls: 1,
+        call_log: [
+          {
+            name: "render",
+            ok: true,
+            shown: { path: "/tmp/demo-v2.html", title: "Demo v2", id: "r11223344a0" },
+          },
+        ],
+        logs: [],
+        result: { rendered: true, id: "r11223344a0", updated: true, path: "/tmp/demo-v2.html" },
+      }),
+    });
+    const rows: AcpmuxRow[] = [
+      {
+        id: "r1",
+        version: 1,
+        at: 0,
+        kind: "activity",
+        items: [
+          { kind: "tool", text: "MCP Tool cmux_exec", tool: firstTool },
+          { kind: "tool", text: "MCP Tool cmux_exec", tool: secondTool },
+        ],
+      },
+    ];
+    const pages = renderPages(rows);
+    expect(pages.get("ag-1")).toBe(pages.get("ag-2"));
+    expect(pages.get("ag-1")?.calls.map((c) => c.path)).toEqual(["/tmp/demo.html", "/tmp/demo-v2.html"]);
+  });
+});
+
+describe("renderPages identity", () => {
+  const activity = (id: string, ...tools: Tool[]): AcpmuxRow => ({
+    id,
+    version: 1,
+    at: 0,
+    kind: "activity",
+    items: tools.map((tool) => ({ kind: "tool", text: "", tool })),
+  });
+  const reply = (text: string): AcpmuxRow => ({ id: "reply", version: 1, at: 1, kind: "assistant", text });
+
+  test("alternating chats reuse their own render maps on unrelated tail updates", () => {
+    const a = [activity("a", tool({ id: "a-call", inputSummary: JSON.stringify({ html: "<p>A</p>" }) })), reply("one")];
+    const b = [activity("b", tool({ id: "b-call", inputSummary: JSON.stringify({ html: "<p>B</p>" }) })), reply("one")];
+    const aPages = renderPages(a);
+    const bPages = renderPages(b);
+    const nextA = [a[0]!, reply("two")];
+    const nextB = [b[0]!, reply("two")];
+    noteKeptPrefix(nextA, a, 1, true);
+    noteKeptPrefix(nextB, b, 1, true);
+    expect(renderPages(nextA)).toBe(aPages);
+    expect(renderPages(nextB)).toBe(bPages);
+    expect(renderPages(nextA)).toBe(aPages);
+    expect(aPages.get("b-call")).toBeUndefined();
+    expect(bPages.get("a-call")).toBeUndefined();
+  });
+
+  test("an unrelated tool update inside a render row retains the map, while a render update replaces it", () => {
+    const rendered = tool({ id: "rendered", inputSummary: JSON.stringify({ html: "<p>First</p>" }) });
+    const pending = tool({ id: "other", title: "Read file", status: "in_progress" });
+    const first = [activity("row", rendered, pending)];
+    const firstPages = renderPages(first);
+    const unrelated = [activity("row", rendered, { ...pending, status: "completed" })];
+    expect(renderPages(unrelated)).toBe(firstPages);
+
+    const updated = tool({
+      id: "updated",
+      inputSummary: JSON.stringify({ html: "<p>Second</p>", id: renderId("<p>First</p>") }),
+    });
+    const next = renderPages([activity("row", rendered, updated)]);
+    expect(next).not.toBe(firstPages);
+    expect(next.get("updated")).toBe(next.get("rendered"));
+    expect(next.get("rendered")?.calls.map((call) => call.html)).toEqual(["<p>First</p>", "<p>Second</p>"]);
+    expect(firstPages.get("rendered")?.calls.map((call) => call.html)).toEqual(["<p>First</p>"]);
   });
 });
