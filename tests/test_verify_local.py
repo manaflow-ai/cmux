@@ -171,6 +171,71 @@ class PreflightTests(unittest.TestCase):
                              ["xcstrings", "localization"])
             self.assertEqual(result["recipe"]["argv"][-2:], ["--jobs", "2"])
 
+    def test_parallel_failure_is_flushed_before_other_checks_finish(self):
+        with repo_fixture() as repo:
+            failure_visible = threading.Event()
+            peer_observed_failure = []
+
+            class DiagnosticStream(io.StringIO):
+                def flush(self):
+                    if "Rerun from this checkout:" in self.getvalue():
+                        failure_visible.set()
+                    super().flush()
+
+            def fake_execute(_repo, item, _timeout):
+                # The first recipe stays active until the second recipe's
+                # failure and rerun command are available to the caller.
+                failed = item[0] == "localization"
+                if not failed:
+                    peer_observed_failure.append(failure_visible.wait(timeout=2))
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "failed" if failed else "passed", "executed": True,
+                         "exit_code": int(failed), "output_sha256": "fixture",
+                         "tests": None, "cancelled": False, "elapsed_seconds": 0.01},
+                        "fixture failure" if failed else "")
+
+            output = DiagnosticStream()
+            with patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(peer_observed_failure, [True],
+                             "a completed failure must be flushed while its peer is still running")
+            self.assertLess(output.getvalue().index("FAILED localization"),
+                            output.getvalue().index("PASSED xcstrings"))
+            self.assertEqual([item["id"] for item in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    def test_parallel_interrupt_after_a_report_does_not_repeat_it(self):
+        with repo_fixture() as repo:
+            original = verify.as_completed
+
+            def interrupt_after_one(futures):
+                yield next(original(futures))
+                raise KeyboardInterrupt
+
+            def fake_execute(_repo, item, _timeout):
+                if item[0] == "xcstrings":
+                    verify._CANCEL_REQUESTED.wait(timeout=5)
+                    status = "interrupted"
+                else:
+                    status = "failed"
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": status, "executed": True, "exit_code": 1,
+                         "output_sha256": "fixture", "tests": None,
+                         "cancelled": status == "interrupted", "elapsed_seconds": 0.01},
+                        "fixture failure" if status == "failed" else "")
+
+            output = io.StringIO()
+            with patch.object(verify, "as_completed", interrupt_after_one), \
+                    patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(output.getvalue().count("FAILED localization"), 1)
+            self.assertEqual(output.getvalue().count("INTERRUPTED xcstrings"), 1)
+            self.assertEqual([item["status"] for item in result["evidence"]["executions"]],
+                             ["interrupted", "failed"])
+            self.assertEqual(result["outcome"]["status"], "interrupted")
+            self.assertFalse(verify._CANCEL_REQUESTED.is_set())
+
     def test_parallel_interrupt_settles_all_child_checks(self):
         with repo_fixture() as repo:
             for name, marker in (("lint-xcstrings.py", "xcstrings.ready"),

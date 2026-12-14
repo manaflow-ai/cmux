@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run CMUX's fast CI static checks locally, before a native build or push."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
@@ -417,6 +417,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
             if item[0] == "swift-syntax":
                 rerun += ["--swift"] + [str(p.relative_to(repo.resolve())) for p in paths]
             print(f"Rerun from this checkout: {shlex.join(rerun)}", file=stream)
+        stream.flush()
 
     # CI can overlap independent static recipes on one runner. Keep the local
     # default serial so callers retain the historical output and Ctrl-C
@@ -442,11 +443,23 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 print(f"RUN {item[0]}: {item[2]}", file=stream, flush=True)
             pool = None
             submitted = []
+            reported = set()
+            completed = {}
             try:
                 pool = ThreadPoolExecutor(max_workers=min(jobs, len(items)))
                 for item in items:
                     submitted.append((item, pool.submit(run_item, item)))
-                results = [future.result() for _, future in submitted]
+                # Deliver completed verdicts immediately, even while an earlier
+                # recipe is still running. Keep receipt order independent of
+                # completion order so machine consumers see a stable recipe.
+                by_future = {future: item for item, future in submitted}
+                for future in as_completed(by_future):
+                    item = by_future[future]
+                    execution, output = future.result()
+                    completed[item[0]] = (execution, output)
+                    report(item, execution, output)
+                    reported.add(item[0])
+                results = [completed[item[0]] for item in items]
             except KeyboardInterrupt:
                 _CANCEL_REQUESTED.set()
                 stop_active_processes()
@@ -482,7 +495,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 _CANCEL_REQUESTED.clear()
             for item, (execution, output) in zip(items, results):
                 executions.append(execution)
-                report(item, execution, output)
+                if item[0] not in reported:
+                    report(item, execution, output)
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
     if affected_selection is not None:
