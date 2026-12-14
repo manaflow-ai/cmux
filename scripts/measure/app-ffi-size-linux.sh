@@ -10,16 +10,36 @@ out="$(mktemp -d "${TMPDIR:-/tmp}/app-ffi-size-linux.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
 opts=("$@")
 ((${#opts[@]})) || opts=(3 z)
+# Use the same header-derived export list as the actual macOS release link.
+# Linux may omit platform-only ABIs; report those explicitly and compare
+# only the same set of linked exports between optimization levels.
+export LC_ALL=C
+bash "$root/scripts/cmux-next/build-app-ffi.sh" --list-exports | sed 's/^_//' | sort -u > "$out/declared"
+[[ -s "$out/declared" ]] || { echo "error: empty app FFI export contract" >&2; exit 1; }
 cd "$root/cmux-tui/crates/cmux-app-ffi"
 for opt in "${opts[@]}"; do
   start=$SECONDS
   CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$out/target-$opt" \
     cargo build --lib --locked --release >&2
   lib="$out/target-$opt/release/libcmux_app_ffi.a"
-  nm -g --defined-only "$lib" 2>/dev/null | awk '$2 == "T" && $3 ~ /^cmux_/ {print $3}' | sort -u > "$out/$opt.exports"
+  nm -g --defined-only --format=posix "$lib" | awk '$2 == "T" || $2 == "W" {print $1}' | sort -u > "$out/$opt.defined"
+  comm -12 "$out/declared" "$out/$opt.defined" > "$out/$opt.exports"
+  comm -23 "$out/declared" "$out/$opt.defined" > "$out/$opt.missing"
+  [[ -s "$out/$opt.exports" ]] || { echo "error: no declared FFI exports defined on Linux" >&2; exit 1; }
+  if [[ -s "$out/$opt.missing" ]]; then
+    printf 'warning: declared FFI exports absent from Linux build (%s):\n' "$opt" >&2
+    cat "$out/$opt.missing" >&2
+  fi
+  if [[ -f "$out/reference.exports" ]]; then
+    diff -u "$out/reference.exports" "$out/$opt.exports" >&2 || { echo "error: FFI export set changed between modes" >&2; exit 1; }
+  else
+    cp "$out/$opt.exports" "$out/reference.exports"
+  fi
   { echo "{ global:"; sed 's/$/;/' "$out/$opt.exports"; echo "local: *; };"; } > "$out/$opt.map"
   cc -shared -Wl,--gc-sections -Wl,--version-script="$out/$opt.map" \
     -Wl,--whole-archive "$lib" -Wl,--no-whole-archive -lpthread -ldl -lm -o "$out/$opt.so"
+  nm -D --defined-only --format=posix "$out/$opt.so" | awk '{print $1}' | sort -u > "$out/$opt.linked"
+  diff -u "$out/$opt.exports" "$out/$opt.linked" >&2 || { echo "error: linked FFI export set differs from contract" >&2; exit 1; }
   strip "$out/$opt.so"
   text="$(size -A "$out/$opt.so" | awk '$1 == ".text" {print $2}')"
   file="$(stat -c %s "$out/$opt.so")"

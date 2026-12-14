@@ -371,7 +371,7 @@ import {
   callIds,
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
-import { SubagentTray } from "./subagents/SubagentTray";
+import { SubagentTray } from "./lazyScreens";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
@@ -932,7 +932,7 @@ import {
 import { keepLeftoverChips, takeLeftoverChips } from "./composer/leftoverChips";
 import { stashTab } from "./composer/draftStash";
 import { postTyping, newChatDraft, postNewChatDraft, keptAttachments } from "./pane/draftHost";
-import { postScrollAnchor, fetchScrollAnchor } from "./pane/scrollAnchorHost";
+import { postScrollAnchor, fetchScrollAnchor, withRecord } from "./pane/scrollAnchorHost";
 import {
   beginCloudSendWith,
   sendHeldForPlanWith,
@@ -11685,6 +11685,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                             Promise.resolve(false)
                                                                         : undefined
                                                                     }
+                                                                    openAround={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.openAround(seq) ??
+                                                                            Promise.resolve(false)
+                                                                        : undefined
+                                                                    }
                                                                     loadPromptIndex={
                                                                       !childRows
                                                                         ? () =>
@@ -11838,13 +11845,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     onFollowingAnchor={
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     expanded={folds}
                                                                     showMinimap={minimapVisible}

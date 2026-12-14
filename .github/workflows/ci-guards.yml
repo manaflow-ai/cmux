@@ -276,6 +276,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 
+      - name: Warm DEV slots keep their simulated warm-hit rate (lease log replayed on a virtual clock)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -I scripts/cmux-next/tests/test_warm_slot_sim.py
+
       - name: The page-live probe's popup step shows the popup's own tab, by id
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tab_popup_shown.py
@@ -804,6 +808,7 @@ jobs:
           python3 tests/test_ci_mac_grants.py
           python3 tests/test_mac_live_delivery.py
           python3 tests/test_nightly_next_signer_pick.py
+          python3 tests/test_nightly_live_code_signer.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py
@@ -1057,7 +1062,7 @@ jobs:
       - name: Validate Python test execution registry
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
+          CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || '' }}
         run: |
           set -euo pipefail
           args=()
@@ -1529,7 +1534,9 @@ jobs:
 
       - name: Validate the Linux-capable Swift package list
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_swift_linux_packages.py
+        run: |
+          python3 tests/test_swift_linux_packages.py
+          python3 tests/test_swift_linux_listed_fleet_public_route.py
 
       - name: Validate the Linux Swift target ratchet (count only goes up)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2433,8 +2440,7 @@ jobs:
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_infra_lay_checkout_sparse.py
-          python3 tests/test_ci_infra_overlay_fetch_environment.py
-          python3 tests/test_ci_infra_overlay_one_artifact.py
+          python3 tests/test_ci_infra_overlay_retired.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
           python3 tests/test_ci_local_action_on_disk.py
@@ -2464,6 +2470,7 @@ jobs:
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
           python3 tests/test_ci_tip_compile_forced_base.py
+          python3 tests/test_ci_tui_clippy_cold_resave.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
@@ -2526,6 +2533,7 @@ jobs:
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
@@ -2538,14 +2546,11 @@ jobs:
           python3 tests/test_ci_changed_tests_lay_copied_tests.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
-          python3 tests/test_ci_infra_overlay_one_artifact.py || status=1
-          python3 tests/test_ci_infra_overlay_skips_idle_runs.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
           python3 tests/test_ci_overlay_not_cleaned.py || status=1
           python3 tests/test_ci_windows_check_nasm.py || status=1
-          python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
@@ -2555,7 +2560,6 @@ jobs:
           python3 tests/test_github_refs_wasm_cache.py || status=1
           python3 tests/test_head_tier_git_reads.py || status=1
           python3 tests/test_macos_cross_parity_route.py || status=1
-          python3 tests/test_merge_workflow_overlay_if.py || status=1
           python3 tests/test_nightly_direct_lan_seed_order.py || status=1
           python3 tests/test_nightly_failure_report_app_token.py || status=1
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py || status=1
