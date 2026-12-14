@@ -133,6 +133,22 @@ fn a_save_shows_as_a_newer_file() {
     assert!(!saved(Some(100.0), None));
 }
 
+#[test]
+fn save_readback_requires_the_same_document_and_preserved_edit_evidence() {
+    let path = "/tmp/document.txt";
+    let later = Some(101.5);
+    assert!(saved_document(path, Some(path), 100.0, later, Some(true), Some(false)));
+    assert!(saved_document(path, Some(path), 100.0, later, None, None));
+    assert!(!saved_document(path, Some("/tmp/other.txt"), 100.0, later, Some(true), Some(false)));
+    assert!(!saved_document(path, None, 100.0, later, Some(true), Some(false)));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(true), None));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(false), None));
+    assert!(!saved_document(path, Some(path), 100.0, later, None, Some(true)));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(true), Some(true)));
+    assert!(!saved_document(path, Some(path), 100.0, Some(100.0), Some(true), Some(false)));
+    assert!(!saved_document(path, Some(path), 100.0, None, Some(true), Some(false)));
+}
+
 /// Batch 2: Finder ⌘⇧N and Notes New Note: one new row selected, by
 /// name (review of e840a32: not by element identity).
 #[test]
