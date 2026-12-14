@@ -371,6 +371,9 @@ impl ListDriver {
     }
 
     pub fn close(&mut self, sid: &str) -> Result<(), DriverError> {
+        if !self.slots.contains_key(sid) {
+            return Err(DriverError::Invalid(InvalidCode::Sid));
+        }
         self.slots.remove(sid);
         self.heads.remove(sid);
         if let Some(old) = self.members.remove(sid) {
@@ -422,6 +425,9 @@ impl ListDriver {
         sid: &str,
         keys: impl IntoIterator<Item = ListKey>,
     ) -> Result<(), DriverError> {
+        if !self.slots.contains_key(sid) {
+            return Err(DriverError::Invalid(InvalidCode::Sid));
+        }
         let keys: Vec<_> = keys.into_iter().take(MAX_WANTED_KEYS + 1).collect();
         if keys.len() > MAX_WANTED_KEYS {
             return Err(DriverError::Limit("list.wants"));
@@ -437,6 +443,9 @@ impl ListDriver {
         sid: &str,
         keys: impl IntoIterator<Item = ListKey>,
     ) -> Result<(), DriverError> {
+        if !self.slots.contains_key(sid) {
+            return Err(DriverError::Invalid(InvalidCode::Sid));
+        }
         let keys: Vec<_> = keys.into_iter().take(MAX_WANTED_KEYS + 1).collect();
         if keys.len() > MAX_WANTED_KEYS {
             return Err(DriverError::Limit("list.wants"));
