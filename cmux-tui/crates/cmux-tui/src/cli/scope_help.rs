@@ -520,6 +520,7 @@ mod help_topic_parity_tests {
             (&["tab", "current", "rename"][..], "tab rename"),
             (&["machine", "list"][..], "machine ls"),
             (&["machine", "reconnect"][..], "machine reconnect app-action"),
+            (&["chat", "channel", "create"][..], "chat channel create app-action"),
         ] {
             let prefix = std::iter::once("help").chain(words.iter().copied())
                 .map(str::to_owned).collect::<Vec<_>>();
