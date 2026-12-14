@@ -426,6 +426,8 @@ extension LiveCoordinator {
                 await channel.close(code: "eof", reason: "link replaced")
                 return
             }
+            // SCRATCH (diagnosis only, never landed): hold the chats' bind as a slow first step of it would.
+            if let held = LiveCoordinator.chatsBindDelayForTest { try? await Task.sleep(for: held) }
             await session.acpmux.bind(channel, until: { await passed.value })
             if session.acpmux.isReady { feedStore.syncState = .live }
         } catch {
@@ -2110,3 +2112,8 @@ extension LiveCoordinator {
     }
 }
 #endif
+
+extension LiveCoordinator {
+    /// SCRATCH (diagnosis only).
+    static var chatsBindDelayForTest: Duration?
+}
