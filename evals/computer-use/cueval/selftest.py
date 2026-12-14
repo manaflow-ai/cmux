@@ -425,6 +425,49 @@ def main(out_dir: str | None = None) -> int:
     expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
            f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 
+    # Rebuilding calls must keep measurements with their original arm and
+    # use the attempt selected by the scored result, not the initial API error.
+    reparsed = os.path.join(out, "reparse-identity")
+    logs = os.path.join(reparsed, "logs", "run1")
+    os.makedirs(logs)
+
+    def write_log(arm, trial, attempt, tool):
+        name = f"form-{arm}-t{trial}{f'-a{attempt}' if attempt else ''}.jsonl"
+        event = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                 "server": arm, "tool": tool, "arguments": {},
+                 "result": {"content": [{"type": "text", "text": "ok"}]}, "status": "completed"}}
+        with open(os.path.join(logs, name), "w") as f:
+            f.write(json.dumps({"type": "thread.started"}) + "\n")
+            f.write(json.dumps(event) + "\n")
+
+    write_log("cmux-cu", 0, 0, "click")
+    write_log("cmux-cu", 0, 1, "screenshot")
+    write_log("cua-driver-0.38.0", 0, 0, "screenshot")
+    write_log("cmux-cu", 1, 0, "click")  # an unscored, interrupted trial
+    write_log("cmux-cu", 2, 0, "click")  # scored retry's log is missing
+    receipts = [
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 0, "api_attempt": 1},
+        {"run_id": "run1", "arm": "cua-driver-0.38.0", "task": "form", "trial": 0},
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 2, "api_attempt": 1},
+    ]
+    with open(os.path.join(reparsed, "results.jsonl"), "w") as f:
+        for r in receipts:
+            f.write(json.dumps(r) + "\n")
+    with open(os.path.join(reparsed, "calls.jsonl"), "w") as f:
+        for arm, width in (("cmux-cu", 800), ("cua-driver-0.38.0", 1600)):
+            f.write(json.dumps(runner.call_row("run1", arm, "form", 0, 0,
+                               {"name": arm + ".screenshot", "args": {},
+                                "images": [{"w": width, "h": 600}]})) + "\n")
+    with open(runner.reparse(reparsed)) as f:
+        rebuilt = [json.loads(line) for line in f]
+    expect(len(rebuilt) == 2 and all(r["trial"] == 0 and r["tool"] == "screenshot" for r in rebuilt),
+           "reparse selects the scored retry and excludes unscored or missing attempts")
+    expect({r["arm"]: r["images"][0]["w"] for r in rebuilt if r["images"]}
+           == {"cmux-cu": 800, "cua-driver-0.38.0": 1600},
+           "reparse preserves each arm's own recorded image dimensions")
+    with open(runner.reparse(reparsed)) as f:
+        expect([json.loads(line) for line in f] == rebuilt, "reparse is idempotent for scored attempts")
+
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]
     try:
