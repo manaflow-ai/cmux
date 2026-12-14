@@ -95,11 +95,11 @@ fn base_of_fork_title(title: &str) -> &str {
         return rest;
     }
     if let Some(open) = title.rfind(" (fork ")
-        && let Some(n) = title[open + 7..].strip_suffix(')')
+        && let Some(n) = title.get(open + 7..).and_then(|rest| rest.strip_suffix(')'))
         && !n.is_empty()
         && n.bytes().all(|b| b.is_ascii_digit())
     {
-        return &title[..open];
+        return title.get(..open).unwrap_or(title);
     }
     title
 }
@@ -126,7 +126,7 @@ pub(super) fn shown_name(m: &SessionMeta) -> Option<String> {
             bare.strip_prefix(agent).is_some_and(|rest| {
                 rest.is_empty()
                     || (rest.starts_with('-')
-                        && rest[1..].split('-').all(|part| {
+                        && rest.strip_prefix('-').unwrap_or_default().split('-').all(|part| {
                             part == "fork"
                                 || (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
                         }))
@@ -367,9 +367,9 @@ fn continues_section(line: &str) -> bool {
 fn opening_tag(text: &str) -> Option<&str> {
     let inner = text.strip_prefix('<')?;
     let end = inner.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))?;
-    let name = &inner[..end];
+    let name = inner.get(..end)?;
     let first = name.chars().next()?;
-    let after = &inner[end..];
+    let after = inner.get(end..)?;
     (first.is_ascii_alphabetic()
         && (after.starts_with('>') || after.starts_with(' '))
         && after.contains('>'))
