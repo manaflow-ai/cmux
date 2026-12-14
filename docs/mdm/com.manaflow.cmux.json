@@ -4952,6 +4952,12 @@
       "title" : "Extension Chat Widgets",
       "type" : "boolean"
     },
+    "experiments.chiefDock" : {
+      "default" : false,
+      "description" : "Show the Chief Dock, including card actions on hover, keyboard focus, and open menus.",
+      "title" : "Chief Dock",
+      "type" : "boolean"
+    },
     "experiments.cloudDiskBar" : {
       "default" : false,
       "description" : "Cloud machine cards show disk use as a bar split into system, project and caches.",

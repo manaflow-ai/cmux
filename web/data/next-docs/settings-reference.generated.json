@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 897,
+  "count": 898,
   "sections": [
     {
       "id": "general",
@@ -8999,6 +8999,14 @@
           "key": "experiments.chatWidgets",
           "title": "Extension Chat Widgets",
           "help": "Installed extensions can show a card under a finished tool call in agent chat.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
+          "key": "experiments.chiefDock",
+          "title": "Chief Dock",
+          "help": "Show the Chief Dock, including card actions on hover, keyboard focus, and open menus.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"

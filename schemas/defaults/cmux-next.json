@@ -780,6 +780,7 @@
     "setting.experiments.chatInstantUnderLoad": false,
     "setting.experiments.chatWidgets": false,
     "setting.experiments.chat_render_pipeline": false,
+    "setting.experiments.chiefDock": false,
     "setting.experiments.cloudDiskBar": false,
     "setting.experiments.cloudToggle": false,
     "setting.experiments.compactionThresholdInsight": false,
