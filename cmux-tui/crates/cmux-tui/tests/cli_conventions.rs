@@ -512,6 +512,19 @@ fn completion_lists_every_scope() {
             "`cmux {scope} <Tab>` lacks `{verb}`: {verbs}"
         );
     }
+    for (args, expected) in [
+        (&["__complete", "--", "workspace", "--json", "li"][..], "list"),
+        (&["__complete", "--", "--json", "workspace", "li"][..], "list"),
+        (&["__complete", "--", "help", "work"][..], "workspace"),
+        (&["__complete", "--", "help", "star"][..], "start"),
+    ] {
+        let out = cli.run(args);
+        assert!(
+            out.status.success() && text(&out.stdout).lines().any(|line| line == expected),
+            "cmux {args:?}: expected {expected}, got {}",
+            text(&out.stdout)
+        );
+    }
     for shell in ["zsh", "bash", "fish"] {
         let out = cli.run(&["completion", shell]);
         assert!(out.status.success(), "cmux completion {shell}: {}", text(&out.stderr));

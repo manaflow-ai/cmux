@@ -59,6 +59,9 @@ const GLOBAL_VALUED: &[&str] =
 /// Words the root help names outside its scope rows.
 const EXTRA_SCOPES: &[&str] = &["attach", "completion", "help", "logout", "whoami"];
 
+/// Offline help topics that are not command scopes (see the root help footer).
+const HELP_TOPICS: &[&str] = &["start", "shorthands", "keys"];
+
 /// Set on the process that reads a help for a Tab: it prints a help or exits.
 const HELP_READER_ENV: &str = "CMUX_COMPLETE_HELP";
 
@@ -157,16 +160,27 @@ pub(super) fn candidates(
     let words = joined.as_slice();
     let Some((partial, before)) = words.split_last() else { return Vec::new() };
     // Global options before the scope, and their values, are not command words.
+    // The resource grammar also accepts output switches between scope and verb.
+    // Do not consume a command-specific value or inspect forwarded argv after --.
     let mut command: Vec<&str> = Vec::new();
     let mut value_next = false;
     for word in before {
         if value_next {
             value_next = false;
+        } else if word == "--" {
+            return Vec::new();
         } else if command.is_empty() && word.starts_with('-') {
             value_next = GLOBAL_VALUED.contains(&word.as_str()) && !word.contains('=');
+        } else if matches!(command.as_slice(), [scope] if super::is_public_scope(scope))
+            && matches!(word.as_str(), "--json" | "--jsonl" | "--quiet")
+        {
+            continue;
         } else {
             command.push(word);
         }
+    }
+    if value_next {
+        return Vec::new();
     }
     let mut found: Vec<String> = match command.as_slice() {
         [] if partial.starts_with('-') => help(&[]).map(|text| options(&text)).unwrap_or_default(),
@@ -176,6 +190,11 @@ pub(super) fn candidates(
             scopes
         }
         ["completion"] => ["zsh", "bash", "fish"].map(str::to_owned).to_vec(),
+        ["help"] => {
+            let mut topics = help(&[]).map(|text| rows(&text)).unwrap_or_default();
+            topics.extend(HELP_TOPICS.iter().map(|word| (*word).to_owned()));
+            topics
+        }
         // Only a help the root help lists is read, and only a verb that help lists: a Tab
         // never runs words it has not seen in a help.
         [scope, ..]
