@@ -221,6 +221,7 @@ whether it fails on a number.
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
 | `ChiefBenchPressureUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief pressure UI bench, `scripts/chief-bench.py`) |
