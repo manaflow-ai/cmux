@@ -293,13 +293,25 @@ class Person(Base):
         self.state["typing_cadence"] = self.cadence.snapshot()
         super().save()
 
+    def _ack_snapshot(self):
+        try:
+            with open(self.args.state + ".snapshot") as f:
+                token = f.read()
+        except FileNotFoundError:
+            return False
+        if token and self.state.get("snapshot_token") != token:
+            self.state["snapshot_token"] = token
+            return True
+        return False
+
     def tick(self):
         late = self.cadence.tick(time.monotonic_ns(), os.path.exists(self.args.state + ".armed"))
         ch = self.SCRIPT[self.pos % len(self.SCRIPT)]
         self.pos += 1
         self.text.insert("end", ch)
         self.state["typed"] += ch
-        if not self._readback() or late or self.pos % 10 == 0:
+        snapshot = self._ack_snapshot()
+        if not self._readback() or late or snapshot or self.pos % 10 == 0:
             self.save()
         self.root.after(self.args.type_interval_ms, self.tick)
 
