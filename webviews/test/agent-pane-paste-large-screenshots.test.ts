@@ -246,6 +246,18 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
     const before = (await loading.boundingBox())!;
     const composer = page.locator(".acpmux-composer-box");
     const composerHeight = (await composer.boundingBox())!.height;
+    const dump = () =>
+      composer.evaluate((box) =>
+        [...box.querySelectorAll("*")]
+          .filter((el) => el.getBoundingClientRect().height > 0 && el.children.length < 30)
+          .slice(0, 60)
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 50)} h=${r.height} w=${r.width} y=${r.top}`;
+          })
+          .join("\n"),
+      );
+    console.log(`DIAG loading:\n${await dump()}`);
     expect(await page.locator(FAILED).count()).toBe(0);
     expect(await page.locator(`${INLINE} .acpmux-attachment-retry`).count()).toBe(0);
     // The host takes it from now on: the next ask (its backoff, 0.5-2 s) attaches it, untouched.
@@ -258,6 +270,7 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
     const after = (await ready.boundingBox())!;
     expect(after.width).toBeCloseTo(before.width);
     expect(after.height).toBeCloseTo(before.height);
+    console.log(`DIAG ready:\n${await dump()}`);
     expect((await composer.boundingBox())!.height).toBeCloseTo(composerHeight);
     await page.close();
   });
