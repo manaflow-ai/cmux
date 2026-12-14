@@ -202,7 +202,12 @@ async function draw(snapshot: Snapshot, fork = false) {
 function chip() {
   const button = host.querySelector<HTMLElement>('[data-menu="Model"]');
   return {
-    mark: button?.querySelector(".agent-mark")?.getAttribute("data-agent") ?? undefined,
+    // The model's provider: the harness's own mark, drawn first when another provider makes the model, is apart.
+    mark:
+      [...(button?.querySelectorAll(".agent-mark") ?? [])]
+        .find((mark) => !mark.closest(".acpmux-model-harness"))
+        ?.getAttribute("data-agent") ?? undefined,
+    harness: button?.querySelector(".acpmux-model-harness")?.getAttribute("data-chip-harness") ?? undefined,
     name: (button?.querySelector(".acpmux-model-name")?.textContent ?? "").trim(),
     effort: (button?.querySelector(".acpmux-model-detail")?.textContent ?? "").trim(),
   };
@@ -221,6 +226,25 @@ test("a live session's chip draws the logo of the model it names, on every harne
     const drawn = chip();
     if (drawn.mark !== combo.row.provider || !drawn.effort.includes(combo.level))
       wrong.push(`${label(combo)}: ${drawn.mark} "${drawn.name}" "${drawn.effort}"`);
+  }
+  expect(wrong).toEqual([]);
+}, 900_000);
+
+// The person, 2026-12-13, on an OpenCode chat whose chip drew only Claude's logo: "this should show the model
+// harness. if im using opencode it should show the opencode logo and then model picker please". The chip
+// draws the harness that runs the chat first, then the model's own provider (Lawrence's rule above stands):
+// one logo when they are the same brand (Claude Code on Opus, Codex on GPT), both when they are not.
+test("a live session's chip draws its harness's logo before the model's when another provider makes the model", async () => {
+  const { agentBrand } = await import("../src/agent-session/shared/agentBrand");
+  const wrong: string[] = [];
+  for (const combo of COMBOS) {
+    await draw({ ...base(), summary: summary(combo.harness.id, combo.row.id, combo.effort) } as unknown as Snapshot);
+    const drawn = chip();
+    // The harness's brand as its catalog row names it: Codex draws OpenAI's, the router profile Claude's.
+    const brand = agentBrand(combo.harness.id) ?? combo.harness.id;
+    const expected = brand === combo.row.provider ? undefined : brand;
+    if (drawn.harness !== expected || drawn.mark !== combo.row.provider)
+      wrong.push(`${label(combo)}: harness ${drawn.harness} provider ${drawn.mark}`);
   }
   expect(wrong).toEqual([]);
 }, 900_000);

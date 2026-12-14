@@ -1161,3 +1161,56 @@ async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
     assert_eq!(efforts["grok-4.7"], ["low", "high"]);
     assert!(!efforts.contains_key("grok-build-0.1"));
 }
+
+/// OpenCode 1.19 lists every model in one `model` option and names a model's reasoning levels
+/// (option `effort`, category `thought_level`) only once that model is selected: its default
+/// (`opencode/big-pickle`) has none, so a probe that read only `session/new` left every OpenCode
+/// model with no levels in the picker. The probe selects each listed model on its own session
+/// and keeps the levels the agent answers with (shape captured from `opencode acp` 1.19.6).
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opencode_probe_learns_each_models_levels_by_selecting_it() {
+    let script = r#"
+import json, sys
+models = {"opencode/big-pickle": None, "openrouter/anthropic/claude-opus-5.5": ["low", "medium", "high", "xhigh", "max", "default"], "openrouter/openai/gpt-5.5": ["none", "low", "medium", "high", "xhigh", "default"]}
+current = "opencode/big-pickle"
+def options():
+    out = [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current, "options": [{"value": m, "name": m} for m in models]}]
+    if models[current]:
+        out.append({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": models[current][0], "options": [{"value": l, "name": l} for l in models[current]]})
+    out.append({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "build", "options": [{"value": "build", "name": "build"}, {"value": "plan", "name": "plan"}]})
+    return out
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": [], "agentInfo": {"name": "OpenCode", "version": "1.19.6"}}
+    elif m == "session/new":
+        result = {"sessionId": "ses_1", "configOptions": options()}
+    elif m == "session/set_config_option" and msg["params"]["configId"] == "model":
+        current = msg["params"]["value"]
+        result = {"configOptions": options()}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+"#;
+    let mut cfg: Config = serde_json::from_value(json!({"harnesses": {"acme": {
+        "argv": ["python3", "-c", script], "family": "opencode",
+    }}}))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let profile = hub.config.read().await.harnesses["acme"].clone();
+    hub.probe_one("acme", &profile).await.unwrap();
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(
+        efforts.get("openrouter/anthropic/claude-opus-5.5").map(Vec::as_slice),
+        Some(&["low", "medium", "high", "xhigh", "max", "default"].map(str::to_owned)[..])
+    );
+    assert_eq!(
+        efforts.get("openrouter/openai/gpt-5.5").map(Vec::as_slice),
+        Some(&["none", "low", "medium", "high", "xhigh", "default"].map(str::to_owned)[..])
+    );
+    assert!(efforts.get("opencode/big-pickle").is_none_or(Vec::is_empty), "{efforts:?}");
+}
