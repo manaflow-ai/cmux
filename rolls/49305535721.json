@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49305535721",
+  "recorded_at": "2026-12-14T14:29:24Z",
+  "reason": "cmux-tui 74ff823e53a8 changes the image's cmux-tui (pinned 77287eccf178)",
+  "dry_run": false,
+  "cmux_tui": "74ff823e53a8942d24fe6d2ff2254ef686e145cc",
+  "fixes": [
+    {
+      "sha": "74ff823e53a8942d24fe6d2ff2254ef686e145cc",
+      "mergedAt": "2026-12-14T13:49:15Z",
+      "subject": "Exercise the Pi CLI behind its ACP adapter in the Bun health fixture (#83221)"
+    },
+    {
+      "sha": "456a3254591308b6474dfb3f2d442db6089a19f7",
+      "mergedAt": "2026-12-14T13:45:12Z",
+      "subject": "docs: align public CLI lifecycle contract with detached owners (#83273)"
+    },
+    {
+      "sha": "885ce503557e7141f9e1337f2de5459098177dca",
+      "mergedAt": "2026-12-14T13:42:57Z",
+      "subject": "docs: explain detached TUI session ownership and daemon commands (#83270)"
+    },
+    {
+      "sha": "d33c0cf7facbf21ade2e0d328bbffbf14adfe604",
+      "mergedAt": "2026-12-14T13:39:57Z",
+      "subject": "acpmux: ignore OAuth token refreshes in ACP model re-probe fingerprint (#82896)"
+    },
+    {
+      "sha": "e41725d28f7ca31b919c4ed239f3de118f1cb451",
+      "mergedAt": "2026-12-14T13:39:45Z",
+      "subject": "acpmux census: the Codex yield-floor relay and its release's host are the harness's, so idle Codex chats auto-pause (#83200)"
+    },
+    {
+      "sha": "644b01c2cee0bfc1cd78d4cc3c9c22e3820ffcd3",
+      "mergedAt": "2026-12-14T13:30:45Z",
+      "subject": "Sidebar: keep extension sections visible when their title is hidden (#80644)"
+    },
+    {
+      "sha": "df932b5f8fbcf2a35c54bef32221584b685f19a4",
+      "mergedAt": "2026-12-14T13:28:34Z",
+      "subject": "cmux-tui: perf profile and ui_goto read JSON with .get(), not indexing (panic ratchet) (#81786)"
+    },
+    {
+      "sha": "d3af6d4c0c10def94f97cdd25f1891accbf87f0d",
+      "mergedAt": "2026-12-14T05:27:59-08:00",
+      "subject": "acpmux: load a chat stop set before taking its retry mark (#77236)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T14:29:24Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
