@@ -221,6 +221,14 @@ class OwnedIdleTests(unittest.TestCase):
         self.assertEqual(counts[self.LABEL], {"online": 5, "busy": 2, "idle": 3})
         self.assertEqual(counts["glaeda-linux-arm64"], {"online": 0, "busy": 0, "idle": 0})
 
+    def test_a_sized_owned_label_is_counted_only_once_a_runner_carries_it(self) -> None:
+        sized = "cmux-linux-16vcpu"
+        counts = janitor.owned_linux_idle([self.runner(busy=False)])
+        self.assertNotIn(sized, counts)
+        roster = [self.runner(busy=False, labels=("self-hosted", sized)), self.runner(busy=True, labels=(sized,)),
+                  self.runner(busy=False, status="offline", labels=(sized,))]
+        self.assertEqual(janitor.owned_linux_idle(roster)[sized], {"online": 2, "busy": 1, "idle": 1})
+
     def test_attaches_counts_to_the_label_pool_entry(self) -> None:
         snapshot = {"pools": {self.LABEL: {"queued": 19, "running": 309, "oldest_queued_minutes": 12}}}
         runners = [self.runner(busy=False) for _ in range(4)] + [self.runner(busy=True)]

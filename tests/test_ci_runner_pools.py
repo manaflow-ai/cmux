@@ -1053,6 +1053,31 @@ class ProofByKind(unittest.TestCase):
         guessed, _ = runner_pools.reconcile(current, runner_pools.load_pools(), dead_now=(), served_now=(), now=now)
         self.assertEqual(guessed["linux"], self.FREESTYLE)
 
+    def test_a_sized_owned_label_no_runner_carries_is_never_chosen(self) -> None:
+        # 2026-12-14 21:01:01Z: blacksmith-16vcpu-ubuntu-2404 and the owned GCP label were marked dead, and linux_16
+        # moved onto cmux-linux-16vcpu, a declared label that no runner of the organization or the repository carried.
+        now = dt.datetime(2026, 12, 14, 21, 1, tzinfo=dt.timezone.utc)
+        sized = "cmux-linux-16vcpu"
+        pools = copy.deepcopy(self.POOLS)
+        pools["linux_16"]["members"] = [self.GCP, "blacksmith-16vcpu-ubuntu-2404", sized, "blacksmith-8vcpu-ubuntu-2404"]
+        dead = {self.GCP: "2026-12-14T21:01:01Z", "blacksmith-16vcpu-ubuntu-2404": "2026-12-14T21:01:01Z"}
+        current = {"linux_16": "blacksmith-16vcpu-ubuntu-2404", runner_pools.DEAD_KEY: dead}
+        with mock.patch.object(runner_pools, "load_pools", lambda *a, **k: copy.deepcopy(pools)):
+            snapshot = self.snapshot(now, starts={})
+            # The roster read listed the owned labels and no runner carries the sized one: it is passed over.
+            snapshot["owned_runners"] = {"read_at": runner_pools.iso(now), "labels": {
+                self.GCP: {"online": 0, "busy": 0, "idle": 0}}}
+            value, lines = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
+            # One runner online on it: the label is a member again.
+            snapshot["owned_runners"]["labels"][sized] = {"online": 1, "busy": 0, "idle": 1}
+            value, _ = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], sized)
+            # No roster read (a refused or failed one): nothing is refused on a guess, as for every owned label.
+            del snapshot["owned_runners"]
+            value, _ = self.step(current, now, snapshot)
+            self.assertEqual(value["linux_16"], sized)
+
     def test_a_persistent_label_with_no_runner_online_is_refused(self) -> None:
         # The dead-label test: a persistent label the roster shows with 0 runners online takes no pool.
         now = dt.datetime(2026, 11, 26, 14, 0, tzinfo=dt.timezone.utc)
