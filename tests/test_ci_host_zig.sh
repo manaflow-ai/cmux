@@ -27,25 +27,25 @@ case "$(uname -m)" in
   x86_64) platform_arch=x86_64 ;;
   *) fail "unsupported test architecture $(uname -m)" ;;
 esac
-platform="$store/$platform_os/$platform_arch"
+platform="$store/$version/$platform_os-$platform_arch"
 
 export CMUX_HOST_ZIG_DIR="$store" GITHUB_OUTPUT="$TMP/output"
 out="$(PATH="/usr/bin:/bin" bash "$SCRIPT" find "$version")"
 grep -q "found=false" "$TMP/output" || fail "find unexpectedly reused an empty store: $out"
-grep -q "$platform_os/$platform_arch" <<<"$out" || fail "find did not report the platform: $out"
+grep -q "host-zig: no zig $version on this host" <<<"$out" || fail "find did not report the miss: $out"
 
 PATH="$fake_bin:/usr/bin:/bin" bash "$SCRIPT" keep "$version" >/dev/null
-[ -x "$platform/$version/zig" ] || fail "keep did not write the platform-specific store entry"
+[ -x "$platform/zig" ] || fail "keep did not write the platform-specific store entry"
 
 : > "$TMP/output"
 out="$(PATH="/usr/bin:/bin" bash "$SCRIPT" find "$version")"
 grep -q "found=true" "$TMP/output" || fail "find did not reuse the stored Zig: $out"
-grep -q "$platform/$version/zig" <<<"$out" || fail "find reused the wrong path: $out"
+grep -q "$platform/zig" <<<"$out" || fail "find reused the wrong path: $out"
 
 legacy="$store/$version/zig"
 mkdir -p "$(dirname "$legacy")"
-cp "$platform/$version/zig" "$legacy"
-rm -rf "$platform/$version"
+cp "$platform/zig" "$legacy"
+rm -rf "$platform"
 : > "$TMP/output"
 out="$(PATH="/usr/bin:/bin" bash "$SCRIPT" find "$version")"
 grep -q "found=false" "$TMP/output" || fail "find reused the unscoped legacy entry: $out"
