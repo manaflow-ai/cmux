@@ -934,6 +934,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       return undefined;
     }
   };
+  // A refresh can replace just the attachments while images load. Compare their contents in
+  // order, as mergeQueue does, so a fresh copy of an unchanged row still comes back.
+  const sameRestorablePrompt = (now: QueuedEntry, entry: QueuedEntry) =>
+    !now.previewOnly &&
+    now.prompt === entry.prompt &&
+    (now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
+    (now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -946,13 +953,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
-      if (
-        !now ||
-        theirs(now) ||
-        now.previewOnly ||
-        now.prompt !== entry.prompt ||
-        saveGeneration.current.get(entry.id) !== began
-      )
+      if (!now || theirs(now) || !sameRestorablePrompt(now, entry) || saveGeneration.current.get(entry.id) !== began)
         return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(list.current, entry.id));
@@ -1023,8 +1024,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               return Boolean(
                 now &&
                 !theirs(now) &&
-                !now.previewOnly &&
-                now.prompt === entry.prompt &&
+                sameRestorablePrompt(now, entry) &&
                 !leavingNow.current.has(entry.id) &&
                 saveGeneration.current.get(entry.id) === began.get(entry.id),
               );
