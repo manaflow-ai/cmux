@@ -227,4 +227,54 @@ struct NewTerminalStartInheritanceTests {
         #expect(services.agentTabs.terminalFolder(of: tab1.id) == nil)
         #expect(NewTerminalStart.inherited(besides: tab1, in: pane1, services: services) == nil)
     }
+
+    /// cmux#82720: Cmd-D or Cmd-Shift-D on a New Tab page opens a New Tab page that names the source page's project.
+    /// The new page takes the source page's folder, never the window's trail: a workspace holding only New Tab pages
+    /// holds no work, so the trail reached another workspace's terminal and the split named that project instead.
+    @Test func aPageSplitFromANewTabPageStartsInThatPagesFolderNotAnotherWorkspaces() throws {
+        let services = Self.services()
+        let project = try Self.tempDir("split-source-project")
+        let elsewhere = try Self.tempDir("other-workspace")
+        defer {
+            try? FileManager.default.removeItem(atPath: project)
+            try? FileManager.default.removeItem(atPath: elsewhere)
+        }
+        let projectPage = Self.conversationTab(surface: 1)
+        let homePage = Self.conversationTab(surface: 2)
+        let otherTerminal = TabSnapshot(surface: 3, kind: .pty, title: "zsh", cwd: elsewhere)
+        let terminal = TabSnapshot(surface: 4, kind: .pty, title: "zsh", cwd: project)
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "page-project", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [projectPage])])]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "page-home", screens: [ScreenSnapshot(id: 2, layout: .leaf(2), panes: [PaneSnapshot(id: 2, tabs: [homePage])])]),
+            WorkspaceSnapshot(id: 3, key: nil, name: "other-work", screens: [ScreenSnapshot(id: 3, layout: .leaf(3), panes: [PaneSnapshot(id: 3, tabs: [otherTerminal])])]),
+            WorkspaceSnapshot(id: 4, key: nil, name: "terminal", screens: [ScreenSnapshot(id: 4, layout: .leaf(4), panes: [PaneSnapshot(id: 4, tabs: [terminal])])]),
+        ]))
+        let projectTab = try #require(services.daemon.store.tab(surface: 1))
+        let homeTab = try #require(services.daemon.store.tab(surface: 2))
+        let otherTab = try #require(services.daemon.store.tab(surface: 3))
+        let terminalTab = try #require(services.daemon.store.tab(surface: 4))
+        // The person last worked in another workspace's terminal: the window's trail names its folder.
+        if let activeWindow = services.windows.active?.state.id {
+            services.workContext.record(WorkContextTrail.Entry(tab: otherTab.id, workspace: services.daemon.store.workspaces[2].id, window: activeWindow, kind: .terminal))
+        }
+        let handler = NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in })
+        var inProject = AgentPaneNewTab(kind: .agent)
+        inProject.cwd = project
+        var folderless = AgentPaneNewTab(kind: .agent)
+        folderless.cwd = NSHomeDirectory()
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(projectTab.id)] = (inProject, handler)
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(homeTab.id)] = (folderless, handler)
+        services.agentTabs.track(projectTab.id, in: services.daemon.store, machine: services.daemon.machineID)
+        services.agentTabs.track(homeTab.id, in: services.daemon.store, machine: services.daemon.machineID)
+
+        // The page in a project: the split's page names that project.
+        #expect(NewTabPageMachine(services, selected: projectTab).cwd == project)
+        // A page with no folder of its own (it shows the person's default project): the split's page has none
+        // either, so it shows the same default, never the other workspace's folder.
+        let split = NewTabPageMachine(services, selected: homeTab).cwd
+        #expect(split != elsewhere, "a split of a folderless New Tab page took another workspace's folder")
+        #expect(split == NSHomeDirectory(), "a split of a folderless New Tab page names no folder of its own (got \(split ?? "nil"))")
+        // A terminal's split page keeps the terminal's folder.
+        #expect(NewTabPageMachine(services, selected: terminalTab).cwd == project)
+    }
 }
