@@ -17,7 +17,11 @@ cat > "$fake_bin/zig" <<'EOF'
 EOF
 chmod +x "$fake_bin/zig"
 
-platform_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$(uname -s)" in
+  Darwin) platform_os=macos ;;
+  Linux) platform_os=linux ;;
+  *) fail "unsupported test OS $(uname -s)" ;;
+esac
 case "$(uname -m)" in
   arm64|aarch64) platform_arch=aarch64 ;;
   x86_64) platform_arch=x86_64 ;;
