@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxRemoteLayerKit
 
 /// cmux as another cmux's helper (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md): started with

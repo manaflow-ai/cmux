@@ -58,10 +58,14 @@ struct RemoteLayerPaneSessionTests {
         /// What a refused start throws (``refuseStarts()``).
         private let refusal = Mutex<(any Error)?>(nil)
 
+        /// The app each start reports its code is (nil: a bare executable).
+        let app: String?
+
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, app: String? = nil) {
             self.pid = pid
             self.preview = preview
+            self.app = app
         }
 
         /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
@@ -78,7 +82,7 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: app)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

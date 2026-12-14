@@ -70,6 +70,9 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     /// A new build of a helper built on this Mac that the person has not looked at: it runs in Preview, where none of
     /// the person's input reaches it, until they choose Use This Build (PROTOCOL.md, "Which helpers cmux shows").
     public var preview: RemoteLayerHelperSigner?
+    /// The app the helper's code is (``RemoteLayerHelperLook/app(containing:)``): the tab shows its icon. Nil for a
+    /// bare executable.
+    public var app: String? = nil
 }
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
@@ -193,7 +196,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
                     throw error
                 }
             }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path))
         } catch let refused as Failure {
             Darwin.close(pair[0])
             throw refused
@@ -236,19 +239,20 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
         let fd = try Self.connect(socket: path)
         // And only a helper the person added: the code of the process that listens, by the kernel's audit token for it.
+        // That code is also the app the tab shows the icon of, never a name the helper gives itself.
+        let code = Self.listenerCode(fd)
+        let signed = try? code.get().signer.path
         var preview: RemoteLayerHelperSigner?
-        if let approvals {
+        // cmux's own code, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``), needs no adding.
+        if let approvals, !(signed.map(ownCode.contains) ?? false) {
             do {
-                let code = Self.listenerCode(fd)
-                // cmux's own code, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``), needs no adding.
-                if case .success(let read) = code, ownCode.contains(read.signer.path) { return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: nil) }
                 preview = try Self.admit(code, approvals: approvals)
             } catch {
                 Darwin.close(fd)
                 throw error
             }
         }
-        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview)
+        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)))
     }
 
     /// The code of the process listening on connected socket `fd`, by the kernel's audit token for it.

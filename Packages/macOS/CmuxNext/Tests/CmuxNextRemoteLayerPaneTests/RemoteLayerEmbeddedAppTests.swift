@@ -40,6 +40,8 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         let handle = try await own.start(.attach(socket: path))
         Darwin.close(handle.fd)
         #expect(handle.preview == nil)
+        // Its tab's icon is the app of the code that listens, read as the card reads it.
+        #expect(handle.app == RemoteLayerHelperLook.app(containing: me))
     }
 
     /// Launched, a cmux starts as a whole second cmux beside this one (its launch drops the helper's socket variable),

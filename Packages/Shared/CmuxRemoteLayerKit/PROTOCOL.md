@@ -262,6 +262,11 @@ The helpers the person added, and reading and driving panes:
 
 A pane's route (`launch:PATH` or `attach:SOCKET`) is saved with the tab, so the pane comes back after cmux restarts.
 
+A pane's tab shows its helper's app icon when the helper is an app: the app named by `path` (an `.app`, or the
+executable in its `Contents/MacOS`), or, for a helper reached by `socket`, the app whose code is listening there, as
+cmux reads it to check the helper is one the person added. A bare executable shows no icon; neither does a tool kept
+in another folder of an app, which is not that app.
+
 No relay from another machine may call `remoteLayer.open`: opening a pane starts a program on this Mac, and the relay policy refuses to allow it (`RemoteRelayPolicy`).
 
 ## Input and acknowledgements

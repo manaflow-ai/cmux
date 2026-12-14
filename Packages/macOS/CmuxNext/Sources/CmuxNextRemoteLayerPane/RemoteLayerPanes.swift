@@ -27,9 +27,9 @@ public final class RemoteLayerPanes {
     nonisolated let ownCode: Set<String>
     /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``).
     public let embedded = RemoteLayerEmbeddedApp()
-    /// Each tab's helper icon, read off the main thread once its helper is known (one image per tab: the strip
-    /// compares icons by identity).
-    private(set) var icons: [String: TabImage] = [:]
+    /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
+    /// the strip compares icons by identity).
+    private(set) var icons: [String: (app: String, image: TabImage)] = [:]
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: Set<String> = []) {
         self.approvals = approvals
@@ -61,15 +61,23 @@ public final class RemoteLayerPanes {
     }
 
     /// The icon of tab `key`'s helper: the app's own; nil for a bare executable or before it is read.
-    public func icon(for key: String) -> TabImage? { icons[key] }
+    public func icon(for key: String) -> TabImage? { icons[key]?.image }
 
+    /// Before its helper runs, a tab that starts an app shows that app's icon.
     private func readIcon(_ key: String, source: RemoteLayerHelperSource?) {
-        guard case .launch(let path, _)? = source, path.hasSuffix(".app") else { return }
-        // task-owner: one read of the app's icon per tab; a tab closed meanwhile drops it.
+        guard case .launch(let path, _)? = source, let app = RemoteLayerHelperLook.app(containing: path) else { return }
+        readIcon(key, app: app)
+    }
+
+    /// Tab `key` shows `app`'s icon: the app the person named, or the one whose code runs the helper (a helper reached
+    /// by its socket is known only once it is reached). An icon already read for `app` stays.
+    func readIcon(_ key: String, app: String) {
+        guard icons[key]?.app != app else { return }
+        // task-owner: one read of an app's icon per tab; a tab closed or moved to another app meanwhile drops it.
         Task { [weak self] in
-            let image = await RemoteLayerHelperLook.read(path: path).tabImage
-            guard let self, let image, sessions[key] != nil || pending[key] != nil else { return }
-            icons[key] = TabImage(image)
+            let image = await RemoteLayerHelperLook.read(path: app).tabImage
+            guard let self, let image, sessions[key] != nil || pending[key] != nil, icons[key]?.app != app else { return }
+            icons[key] = (app, TabImage(image))
             onTabChange?(key)
         }
     }
@@ -87,6 +95,7 @@ public final class RemoteLayerPanes {
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
                                              launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode))
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
+        session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }
             blocked(block, session: session)

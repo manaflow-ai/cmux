@@ -18,6 +18,16 @@ public nonisolated struct RemoteLayerHelperLook: Sendable, Equatable {
         return RemoteLayerHelperLook(name: named ?? (file.isEmpty ? path : file), iconPNG: bundle == nil ? nil : icon(path: path))
     }
 
+    /// The app `path` is: an app bundle itself, or the executable in one's `Contents/MacOS` (a running app's code
+    /// reads as either); nil for any other file, such as a tool inside an app's other folders, which is not that app.
+    public nonisolated static func app(containing path: String) -> String? {
+        if path.hasSuffix(".app") { return path }
+        let parts = (path as NSString).pathComponents
+        guard parts.count > 4, parts[parts.count - 2] == "MacOS", parts[parts.count - 3] == "Contents",
+              parts[parts.count - 4].hasSuffix(".app") else { return nil }
+        return NSString.path(withComponents: Array(parts.dropLast(3)))
+    }
+
     /// `path`'s icon as ``iconPNG`` holds it (reads its files: off the main thread, but for a DEBUG scene).
     static func icon(path: String) -> Data? { png(NSWorkspace.shared.icon(forFile: path)) }
 

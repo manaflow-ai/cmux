@@ -49,6 +49,8 @@ public final class RemoteLayerPaneSession {
     public let view: RemoteLayerPaneView
     /// The tab's title changed (the helper named itself or set a title).
     public var onTitle: ((String) -> Void)?
+    /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
+    public var onApp: ((String) -> Void)?
     /// A start was refused (``Phase/blocked``), or the person asked to add the helper it showed: the app asks them.
     public var onBlocked: ((RemoteLayerHelperBlock) -> Void)?
     /// The build shown in Preview: a new build of a helper built on this Mac that the person has not chosen to use.
@@ -65,8 +67,7 @@ public final class RemoteLayerPaneSession {
     private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
     private var generation = 0
-    private(set) var sentSeq: UInt64 = 0
-    private(set) var ackedSeq: UInt64 = 0
+    private(set) var sentSeq: UInt64 = 0, ackedSeq: UInt64 = 0
     private let clock: any Clock<Duration>
     private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
@@ -146,6 +147,7 @@ public final class RemoteLayerPaneSession {
         }
         pid = handle.pid
         setPreview(handle.preview)
+        if let app = handle.app { onApp?(app) }
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
             guard let self, self.generation == generation else { return }
@@ -209,8 +211,7 @@ public final class RemoteLayerPaneSession {
         ending = nil
         pid = 0
         helloSent = false
-        sentSeq = 0
-        ackedSeq = 0
+        (sentSeq, ackedSeq) = (0, 0)
         contextID = 0
         view.show(contextID: 0)
         setPreview(nil)
