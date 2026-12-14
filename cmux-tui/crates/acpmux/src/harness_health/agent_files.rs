@@ -180,6 +180,7 @@ pub(super) fn file_auth(
         "deepseek" => &["dsh"],
         "prime" => &["prime-agent"],
         "hermes" => &["hermes"],
+        "openclaw" => &["openclaw"],
         _ => return None,
     };
     // Windows names them `gemini.exe`, `opencode.cmd` (an npm shim).
@@ -280,6 +281,26 @@ pub(super) fn file_auth(
                         signed_in(format!("{} signs in its active provider", file.display()))
                     })
                 })
+            })
+        }
+        // OpenClaw's ACP command only bridges to its local Gateway, which `openclaw onboard` sets
+        // up and writes `openclaw.json` for. A fresh install has no such file and its `openclaw
+        // acp` exits at once (the refusal goes only to its log): setup owed, not a broken install.
+        // With the file present, the probe decides.
+        "openclaw" => {
+            let config =
+                env.get("OPENCLAW_CONFIG_PATH").filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+            let file = config.unwrap_or_else(|| {
+                dir("OPENCLAW_STATE_DIR", home.join(".openclaw")).join("openclaw.json")
+            });
+            (!file.exists()).then(|| {
+                (
+                    Auth::SignedOut,
+                    Some(format!(
+                        "OpenClaw is not set up yet: no {}; `openclaw onboard` sets it up",
+                        file.display()
+                    )),
+                )
             })
         }
         _ => set(&["META_API_KEY"]),

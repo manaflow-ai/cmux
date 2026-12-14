@@ -671,33 +671,57 @@ fn live_models_cache_version_and_version_change_detection() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A fresh OpenClaw install answers every ACP start with `ACP bridge failed: connect ECONNREFUSED
-/// 127.0.0.1:18789`: its ACP command only bridges to a local Gateway, and nothing starts one until
-/// `openclaw onboard` runs (install sweep, 2026-12-13). That refusal is setup the person still owes,
-/// not a broken install or a network drop: the row reads signed out and offers its onboarding.
+/// A fresh OpenClaw install cannot start a chat: `openclaw acp` only bridges to a local Gateway,
+/// which nothing starts until `openclaw onboard` runs, so it exits at once and logs `ACP bridge
+/// failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is setup the
+/// person still owes, not a broken install or a network drop: the row reads signed out and offers
+/// the onboarding.
 #[test]
 fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
-    let subject = |family: &str, error: &str| Subject {
+    let root = std::env::temp_dir().join(format!("cmux-openclaw-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["openclaw", "opencode"] {
+        let program = bin.join(name);
+        std::fs::write(&program, "#!/bin/sh\necho 2026.12.10\n").unwrap();
+        let mut perms = std::fs::metadata(&program).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&program, perms).unwrap();
+    }
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".openclaw/logs")).unwrap();
+    let subject = |family: &str, error: Option<&str>| Subject {
         copilot_cli: false,
         codex_cli: false,
         id: family.into(),
-        program: format!("/nonexistent/{family}"),
+        program: bin.join(family).display().to_string(),
         family: family.into(),
         check: vec![],
-        env: BTreeMap::new(),
+        env: BTreeMap::from([("HOME".to_owned(), home.display().to_string())]),
         login: None,
         unresolved: vec![],
-        probe_error: Some(error.into()),
+        probe_error: error.map(str::to_owned),
     };
-    let home = std::path::Path::new("/nonexistent-home");
     let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
-    let row = super::local(subject("openclaw", refused), home);
+    // Fresh install: no openclaw.json yet. Signed out, whatever the probe said.
+    for error in [None, Some("the harness exited before it answered initialize")] {
+        let row = super::local(subject("openclaw", error), &home);
+        assert_eq!(row.auth, Auth::SignedOut, "{error:?}");
+        assert_eq!(row.login.as_deref(), Some("openclaw onboard"));
+        assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
+    }
+    // Onboarded, but its Gateway is not running (`onboard --skip-daemon`): the bridge's refusal.
+    std::fs::write(home.join(".openclaw/openclaw.json"), "{}").unwrap();
+    let row = super::local(subject("openclaw", Some(refused)), &home);
     assert_eq!(row.auth, Auth::SignedOut);
-    assert_eq!(row.login.as_deref(), Some("openclaw onboard"));
     assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
-    // Another harness's refused connection is still a network failure, never a sign-in.
-    assert_ne!(super::local(subject("opencode", refused), home).auth, Auth::SignedOut);
-    // Nor is OpenClaw's own model provider refusing a turn: only the bridge to its Gateway is setup.
+    // Onboarded with no error: nothing says it is signed out.
+    assert_ne!(super::local(subject("openclaw", None), &home).auth, Auth::SignedOut);
+    // OpenClaw's own model provider refusing a turn is a provider failure, never setup.
     let provider = "API Error: Connection refused (ECONNREFUSED)";
-    assert_ne!(super::local(subject("openclaw", provider), home).auth, Auth::SignedOut);
+    assert_ne!(super::local(subject("openclaw", Some(provider)), &home).auth, Auth::SignedOut);
+    // Another harness's refused connection is a network failure, never a sign-in.
+    assert_ne!(super::local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
+    let _ = std::fs::remove_dir_all(&root);
 }
