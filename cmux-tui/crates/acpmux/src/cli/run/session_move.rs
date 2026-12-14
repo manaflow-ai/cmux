@@ -488,9 +488,9 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             (client, source, PathBuf::from(&about.home), Some(forward))
         }
     };
-    let ids = if args.all_idle { idle_chats(&src).await? } else { args.sessions.clone() };
+    let ids = if args.all_idle { idle_chats(&src).await? } else { target_ask::own(&args.sessions) };
     if ids.is_empty() {
-        bail!("no chat to move: name one or more, or pass --all-idle");
+        bail!("no chat to move: name one or more, run inside a chat, or pass --all-idle");
     }
     let mut holders = Vec::with_capacity(ids.len());
     for key in &ids {
