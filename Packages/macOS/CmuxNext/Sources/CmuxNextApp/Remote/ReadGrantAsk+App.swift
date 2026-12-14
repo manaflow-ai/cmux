@@ -6,11 +6,10 @@ extension AcpmuxPersonLine: ReadGrantAskLine {}
 
 extension ReadGrantAskModel {
     static func app(_ services: AppServices) -> ReadGrantAskModel {
-        let person = PersonInputCheck(sources: services.personInput.sources)
-        return .withPanel(.acpmux(open: { [weak services] in
-            guard let environment = services.flatMap(QuitAgents.environment),
-                  case .success(let line) = await AcpmuxPersonLine.connectEnrolling(environment) else { return nil }
-            return line
-        }, authenticate: { await LocalDeviceOwnerAuthenticator().authenticate(reason: $0) }), isPersonEvent: { person.isPerson($0) })
+        .withPanel(.acpmux(open: { [weak services] in
+            guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
+            return try? await AcpmuxPersonLine.connectEnrolling(environment).get()
+        }, authenticate: { await LocalDeviceOwnerAuthenticator().authenticate(reason: $0) }),
+        isPersonEvent: { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) })
     }
 }
