@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49331266210",
+  "recorded_at": "2026-12-14T16:16:57Z",
+  "reason": "cmux-tui e511010c8fe1 changes the image's cmux-tui (pinned 710883d168dc)",
+  "dry_run": false,
+  "cmux_tui": "e511010c8fe1d9301c0f849b6c90631713b22383",
+  "fixes": [
+    {
+      "sha": "0e0e02a246e2692bc2c6cb90c0da0b09df634b17",
+      "mergedAt": "2026-12-14T15:28:51Z",
+      "subject": "Isolate the CLI public layout export test oracle (#83415)"
+    },
+    {
+      "sha": "2125c26c8d03f2e3a5016820d3c32819df17e6a1",
+      "mergedAt": "2026-12-14T15:23:49Z",
+      "subject": "Report timeout-inclusive input latency with explicit sample coverage (#83413)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T16:16:57Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49331266210#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
