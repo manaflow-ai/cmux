@@ -22,9 +22,12 @@ filename, before an expensive build or a misleading zero-test run.
 
 ## Automatic selection
 
-The plain command compares against local `upstream/HEAD`, then `origin/HEAD`.
-It includes committed branch changes, dirty edits and nonignored new files, and
-prints the chosen base. It does not fetch: these refs may be stale. Use
+The plain command considers local `upstream/HEAD`, `origin/HEAD`,
+`upstream/feat-cmux-next` and `origin/feat-cmux-next`. It chooses the usable ref
+with the fewest commits from that ref to HEAD (ties keep the listed order) and
+requires a shared merge base. It includes committed branch changes, dirty edits
+and nonignored new files, and prints the chosen base. It does not fetch: these
+refs may be stale. Use
 `--affected BASE` and `--swift-changed BASE` when a stack or another comparison
 needs an explicit base. Without a usable base, it runs all static checks and
 parses local Swift edits against HEAD.
@@ -39,8 +42,8 @@ without automatic parsing. Receipts record automatic selection and its base.
 
 ```sh
 python3 scripts/verify-local.py --affected
-python3 scripts/verify-local.py --affected origin/main --list
-python3 scripts/verify-local.py --affected origin/main --receipt -
+python3 scripts/verify-local.py --affected origin/feat-cmux-next --list
+python3 scripts/verify-local.py --affected origin/feat-cmux-next --receipt -
 ```
 
 `--affected` selects from local edits, including new and deleted files. Supply a
@@ -49,9 +52,9 @@ base ref to include committed branch changes since its merge-base with HEAD.
 `--affected` with `--swift-changed` to also parse changed Swift files, or use
 `--only` instead when you want to choose checks yourself.
 
-Selection covers the sixteen checks below. Each checker declares its file inputs
-in `CHECK_INPUTS` in `scripts/verify-local.py`; update those declarations when a
-checker gains dependencies. Unknown paths select all sixteen checks. Known prose
+Selection covers the static recipe in `scripts/verify-local.py` (`CHECKS`). Each
+checker declares its file inputs in `CHECK_INPUTS`; update those declarations when
+a checker gains dependencies. Unknown paths select the full recipe. Known prose
 changes omit unrelated checks, while feature-flag expiry policy always runs
 because its result depends on today's date. This does not select native tests
 or the separate CI workflow guards.
@@ -76,7 +79,7 @@ For a Swift edit, let Git select the files to parse before a native build:
 # Default static checks plus staged, unstaged and nonignored untracked Swift:
 python3 scripts/verify-local.py --swift-changed
 # Also include committed branch changes since the merge-base with a local ref:
-python3 scripts/verify-local.py --swift-changed origin/main
+python3 scripts/verify-local.py --swift-changed origin/feat-cmux-next
 # Just parsing during the edit loop:
 python3 scripts/verify-local.py --only swift-syntax --swift-changed
 ```
@@ -110,7 +113,7 @@ on PATH and runs `-frontend -parse -swift-version 5 -D DEBUG -enable-bare-slash-
 It does not resolve imports, expand macros, typecheck, compile, execute tests, or
 validate every conditional-compilation configuration. Use the intended toolchain;
 parsing with a newer compiler does not prove compatibility with an older one.
-The default Linux CI recipe remains the sixteen portable checks below.
+The default Linux CI recipe runs the static checks below without Swift parsing.
 
 Receipts record the parser version, exact argv, selected-file hashes before and
 after, selection origin/resolved base, and a separate `parsing` result. Missing
@@ -134,23 +137,22 @@ it does not assert that the entire CI checkout equals the PR head.
 | `xcstrings` | Localization catalog structure |
 | `localization` | macOS localization parity |
 | `localization-defaults` | Swift `defaultValue` literals consume the same format arguments as their catalog `en` value |
-| `project-tests` | Five project normalizer unit tests at the demonstrated revision; counts are read from each execution |
+| `project-tests` | Project normalizer unit tests; counts are read from each execution |
 | `project` | Xcode project version pin and normalization |
-| `test-wiring-sync` | Test-wiring synchronization tool regression suite |
-| `wire-app-sources` | App-source wiring tool regression suite |
-| `ui-lab` | ui-lab harness directive regression suite |
-| `ui-fuzzer` | UI fuzzer engine regression suite |
 | `launch-policy` | Generated Claude launch policy is current |
 | `test-wiring` | Every Swift test file belongs to the Xcode test target |
 | `package-groups` | Workspace Swift package grouping |
 | `feature-flags` | Flag names, ownership, expiry, defaults, single evaluation and retired keys |
+| `backend-migrations` | Local migration PR-flow guard; CI runs its own enforcement |
 
 Each failure prints a bounded diagnostic tail and an exact `--only` rerun command.
-The default runs all sixteen checks so one pass reveals independent failures.
+`--all` runs the full static recipe; the plain local invocation selects affected
+checks when it has a usable base. Use `--all --list` for the live inventory.
 `--only` runs the named subset and says which checks actually ran; it does not
 infer affected tests from a diff. `--repo` targets another checkout. Each check
-has a 60-second deadline, adjustable with `--timeout`; Ctrl-C stops the active
-process group and marks the remaining checks skipped.
+has a 60-second deadline, adjustable with `--timeout`. `--jobs N` runs independent
+checks concurrently (default 1); Ctrl-C stops active check processes and marks
+the remaining checks skipped.
 
 Exit 0 means the selected checks passed or only an empty Swift selection was
 skipped; inspect the receipt's status to distinguish them. Failure, missing tools,
