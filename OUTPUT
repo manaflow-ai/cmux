@@ -1,0 +1,3 @@
+ci-step local-cmux26-29954766-1-61b5da6d74cd: scripts/ci/cmux-next-ios-sim.sh test ui=AgentJumpDuringMomentumUITests video slim at 45f529733869885dbbbca29d48123c58b4880c9e: exit 0
+error: the following command failed with exit code 0 but produced no further output
+ci-step local-cmux26-29954766-1-61b5da6d74cd exited 0
