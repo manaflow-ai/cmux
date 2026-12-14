@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileSupport
 import SwiftUI
 import Testing
@@ -203,12 +204,27 @@ import UIKit
                 + "older \(chat.store.hasEarlierHistory), loading \(chat.store.isLoadingEarlier), on disk \(chat.store.turnsOnDisk), "
                 + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top)), "
                 + "waiting \(chat.controller.turnsWaitingAbove), turns \(chat.store.turns.count), rows \(chat.layout.items.count)"
-            #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
+            #expect(top < 130, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
             let note = try #require(chat.olderNote, "nothing says older messages exist: \(state)")
             #expect(note.text == "Older messages load when m is reachable")
             #expect(chat.scroll.contentOffset.y >= -chat.scroll.adjustedContentInset.top - 0.5, "the list rests above its top: \(state)")
             #expect(!chat.controller.edgeSpinners.isShowing(.top), "no spinner turns with no link")
             #expect(chat.controller.edgeSpinners.noteFrame == note.frame)
+            // The screen's top toast ("Connecting to m…", Retry) hangs 8 pt under the list's top rest
+            // and is 36 pt tall: the line rests under it, not behind it (a pair, 2026-12-14).
+            let toast = CGRect(x: 0, y: 8, width: chat.scroll.bounds.width, height: 36)
+            #expect(!note.frame.intersects(toast) && note.frame.minY >= toast.maxY + 4, "the line \(note.frame) lies under the top toast \(toast)")
+            // The toast coming and going moves no row: its room is kept while the line shows.
+            if let row = chat.readersRow, let was = chat.onScreen(row) {
+                chat.store.clientError = "Couldn't reach m. Your message is still in the composer."
+                await chat.frames(12)
+                #expect(chat.store.pageNotice != nil)
+                #expect(abs((chat.onScreen(row) ?? .infinity) - was) < 0.5, "the reader's row moved when the toast came")
+                chat.store.clientError = nil
+                await chat.frames(12)
+                #expect(abs((chat.onScreen(row) ?? .infinity) - was) < 0.5, "the reader's row moved when the toast left")
+                #expect(chat.olderNote?.frame == note.frame, "the line moved with the toast")
+            }
             #expect(note.frame.minY >= 0 && note.frame.maxY <= top, "the line \(note.frame) is over the rows (the first at \(top))")
         } else if linkReturns {
             // The link was down while the reader went up, and is back.

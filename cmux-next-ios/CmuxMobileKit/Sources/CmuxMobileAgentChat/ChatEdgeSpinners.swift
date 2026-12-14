@@ -56,10 +56,19 @@ final class ChatEdgeSpinners {
     private let top = State()
     private let bottom = State()
 
-    /// Space over the top edge's line and under it: the session line's own (`ChatNativeLayout`),
-    /// whose place over the first row it takes.
-    static let noteAbove: CGFloat = 8
+    /// Space under the top edge's line: the session line's own (`ChatNativeLayout`).
     static let noteBelow: CGFloat = 20
+    /// Space between the screen's top toast and the line.
+    static let noteUnderToast: CGFloat = 8
+    /// Space over the line: the room the screen's top toast takes at the list's top rest
+    /// (`BannerHost`: 8 pt, the pill at 36 pt or its text's height at a larger type size, 8 pt
+    /// which is ``noteUnderToast``). The line shows only with no link, which is when the toast
+    /// reads "Connecting to {Mac}…": at the top rest the toast lay exactly over the line (a pair,
+    /// 2026-12-14). Kept whether or not the toast is up (it waits out the link's grace, and can be
+    /// dismissed), so the toast coming or going moves no row.
+    static var noteAbove: CGFloat {
+        8 + max(36, UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 36)).rounded(.up) + noteUnderToast
+    }
     /// Space left and right of the line.
     static let noteMargin: CGFloat = 24
     /// The top edge's line while older turns are on a Mac that cannot be reached
