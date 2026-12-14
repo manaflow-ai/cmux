@@ -23,6 +23,7 @@ fn a_parent_with_nothing_running_adds_no_note() {
 
 #[test]
 fn the_note_replaces_an_earlier_one_and_a_delivered_context_is_not_sent_again() {
+    // struct-literal-ok: this fixture spells out every context field to exercise replacement.
     let part = |t: &str| ContextPart {
         id: SOURCE.into(),
         source: SOURCE.into(),
