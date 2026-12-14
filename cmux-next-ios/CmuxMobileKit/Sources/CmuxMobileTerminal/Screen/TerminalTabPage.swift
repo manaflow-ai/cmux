@@ -356,6 +356,8 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // keyboard of the tab New Tab slid in, and that tab's own page, not yet taking input
         // mid-slide, took down the keyboard its composer raised as it reached the window (I24:
         // the keyboard rose and fell during the slide).
+        home.inPass = true
+        defer { home.inPass = false }
         home.takesInput = isInteractive
         TerminalTabHost.expose(controller.view, isInteractive, inPass: true)
     }
@@ -370,6 +372,9 @@ final class TerminalPageHome: UIViewController {
     private(set) weak var host: TerminalTabHost?
     /// Whether the page took input on its last update (nil before its first).
     var takesInput: Bool?
+    /// SwiftUI is updating the page (`updateUIViewController` is running): no first responder
+    /// changes while this is set.
+    fileprivate(set) var inPass = false
 
     init(host: TerminalTabHost) {
         self.host = host

@@ -129,14 +129,14 @@ import UIKit
         let heard = rig.screen.surface.onFocusChange
         rig.screen.surface.onFocusChange = { focused in
             if !focused {
-                letGoInThePass = Thread.callStackSymbols.contains { $0.contains("updateUIViewController") }
+                letGoInThePass = (rig.screen.parent as? TerminalPageHome)?.inPass
             }
             heard?(focused)
         }
 
         rig.openDrawer()
         try await TerminalPredictionInputTests.waitUntil(3) { !rig.screen.surface.isFirstResponder && !rig.screen.view.isUserInteractionEnabled }
-        #expect(letGoInThePass == false, "the terminal's keyboard was let go inside SwiftUI's update of the page (nil: never let go)")
+        #expect(letGoInThePass == false, "the terminal's keyboard was let go inside SwiftUI's update of the page (nil: never let go, or the page has no home)")
         #expect(!rig.screen.surface.isFirstResponder, "the drawer opened and the terminal kept the keyboard")
         #expect(!rig.screen.view.isUserInteractionEnabled, "the page under the drawer still takes taps")
         #expect(rig.screen.view.accessibilityElementsHidden)
