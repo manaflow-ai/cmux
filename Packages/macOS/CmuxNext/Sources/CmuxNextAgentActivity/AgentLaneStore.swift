@@ -34,6 +34,7 @@ public final class AgentLaneStore {
                 stepNoticePending = false
                 stepNotice.cancel()
             }
+            endedSessions.subtract(newValue.keys)
             withMutation(keyPath: \.lanes) { storage = newValue }
             waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
             if waitingSessions != waiting { waitingSessions = waiting }
@@ -90,6 +91,7 @@ public final class AgentLaneStore {
         if lane?.state == .working { working.insert(session) } else { working.remove(session) }
         if working.contains(session) != wasWorking { workingSessions = working }
         if lane?.unread == true { unread.insert(session) } else { unread.remove(session) }
+        if lane != nil { endedSessions.remove(session) } else if before != nil, live { endedSessions.insert(session) }
         // Only this session's cell can change: the others' lanes are as they were.
         syncCell(session)
         // Rescan only when this session's Chief tags change, not on every step of its output.
@@ -230,6 +232,16 @@ public final class AgentLaneStore {
     /// watch gap the sidebar keeps these sessions' rows and leaves the ones it had hidden (gone sessions) hidden
     /// (`keepsWorkspace`; Leo 2026-11-05: "randomly there's these workspaces that appear and disappear").
     public private(set) var beforeGap: Set<String>?
+
+    /// The sessions whose lane this store saw end, one at a time, while the watch was live (``set(_:_:)`` with no
+    /// lane: a `session_changed` that purged or closed it), until one has a lane again. Only these hide a workspace
+    /// (`keepsWorkspace`): a session merely missing from a whole page (a reconnect's or a resync's page while acpmux
+    /// reloads its chats, a chat that started during a gap) is not known to be gone, so its row stays. Changes only with the session's cell (``sessionIsLive(_:)``),
+    /// which is what readers observe.
+    @ObservationIgnored private var endedSessions: Set<String> = []
+
+    /// Whether this store saw `session`'s lane end while the watch was live, and it has none since.
+    public func sawEnd(of session: String) -> Bool { endedSessions.contains(session) }
 
     /// Changes only when ownership changes; ordinary lane output does not remap every row.
     public private(set) var chiefParticipants: [String: String] = [:]
