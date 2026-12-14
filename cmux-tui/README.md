@@ -45,9 +45,15 @@ cargo run -p cmux-tui -- attach --session agents --terminal <terminal-id>
 cargo run -p cmux-tui -- machine-agent --session agents
 ```
 
-The default session is `main`. Default sockets live at `$TMPDIR/cmux-tui-<uid>/<session>.sock`; use `--socket <path>` for an explicit path. Detach from an attached TUI with prefix `d`, which is `Ctrl-b d` by default.
+The default session is `main`. A normal interactive run starts or reuses a
+detached owner, so detaching the TUI with prefix `d` (`Ctrl-b d` by default)
+keeps the session alive. See [session and socket selection](docs/getting-started.md#sessions-and-sockets)
+for the default path and `--socket <path>`.
 
-`daemon start` is the canonical durable headless session command. The older
+`daemon start` runs a headless owner in the foreground. `daemon ensure`
+starts or reuses a detached owner without attaching a TUI. The source binary
+`cmux-tui` also accepts `server` for this lifecycle (as in the examples above);
+use `daemon` with packaged `cmux`, where `server` manages machines. The older
 `--headless` spelling remains a compatibility alias.
 
 `attach --terminal <id>` attaches one PTY terminal by its stable ID from `cmux terminal list`. It uses the full host terminal without the sidebar, status bar, pane border, or other tabs.
@@ -75,8 +81,8 @@ Use `daemon stop` for a listener owned by `daemon start`; it also stops the
 local owner and its workspaces. Start the owning process with `daemon start`
 and explicit remote-listener flags.
 The old top-level remote commands and `remote-stop` remain compatibility
-aliases for one release cycle. Detached local startup is deferred until cmux
-has an explicit supervisor and readiness contract.
+aliases for one release cycle. Set `server.detached_owner` to `false` to use
+an in-process interactive owner; see [configuration](docs/configuration.md).
 
 Cloud links can share one user-space WireGuard peer through `cmux wg hub`.
 The hub reads an owner-only WireGuard config, exposes an owner-only Unix SOCKS5
