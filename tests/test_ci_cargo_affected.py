@@ -209,6 +209,53 @@ class CargoAffectedTest(unittest.TestCase):
         self.assert_crates(["cmux-tui/crates/lonely/src/lib.rs", "cmux-tui/crates/testkit/src/lib.rs"],
                            ["lonely", "testkit", "top"])
 
+    def add_shared_source_package(self, name: str, source: str) -> dict:
+        shared = package(name, f"crates/{name}", targets=[("lib", source)])
+        self.meta["packages"].append(shared)
+        self.meta["workspace_members"].append(shared["id"])
+        return shared
+
+    def test_shared_target_directory_selects_all_owners_and_dependents(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        # A dependent reachable only through the second owner.
+        lonely = next(p for p in self.meta["packages"] if p["name"] == "lonely")
+        lonely["dependencies"].append({
+            "name": "shared", "kind": None, "path": f"{HOST_WS}/crates/shared", "source": None,
+        })
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared"])
+            self.assertEqual(result.crates, ["base", "lonely", "mid", "shared", "top"])
+            self.meta["packages"].reverse()
+
+    def test_nested_target_directory_wins_over_shared_parent(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        self.add_shared_source_package("nested", "../base/src/bin/main.rs")
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/bin/main.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["nested"])
+            self.assertEqual(result.crates, ["nested"])
+            self.meta["packages"].reverse()
+
+    def test_shared_protocol_owner_escalates_in_either_order(self) -> None:
+        self.add_shared_source_package("shared-protocol", "../base/src/shared.rs")
+        for _ in range(2):
+            self.assert_workspace("cmux-tui/crates/base/src/lib.rs")
+            self.meta["packages"].reverse()
+
+    def test_reference_inside_either_shared_owner_is_retained(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        (self.root / "cmux-tui/crates/testkit/src/more.rs").write_text(
+            'const SOURCE: &str = include_str!("../../base/src/lib.rs");\n')
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared", "testkit"])
+            self.assertEqual(result.crates, ["base", "mid", "shared", "testkit", "top"])
+            self.meta["packages"].reverse()
+
     def test_cargo_args(self) -> None:
         self.assertEqual(self.plan("cmux-tui/crates/testkit/src/lib.rs").cargo_args(),
                          ["-p", "testkit", "-p", "top"])
