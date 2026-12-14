@@ -293,8 +293,18 @@ pub fn openclaw_gateway_not_started(family: &str, message: &str) -> bool {
 pub fn says_api_key(message: &str) -> bool {
     let m = message.to_lowercase();
     let key = ["api key", "api_key", "apikey", "x-api-key"].iter().any(|k| m.contains(k));
-    let login =
-        ["/login", "auth login", "please log in", "run login"].iter().any(|k| m.contains(k));
+    // Kiro ("run `kiro-cli login` first") and Cursor ("run 'agent login' first") name their own
+    // login beside a key variable: a login fixes it.
+    let login = [
+        "/login",
+        "auth login",
+        "please log in",
+        "run login",
+        "login` first",
+        "login' first",
+    ]
+    .iter()
+    .any(|k| m.contains(k));
     key && !login
 }
 
