@@ -8,7 +8,7 @@ impl Hub {
     /// prompt that never waits (`exclusive`, `PromptOptions::no_queue`) is refused `retry.busy`
     /// while a continuation may still answer for the chat's cut turn (under the lock its fire
     /// takes) or Claude Code runs a turn of its own: the last check before its turn is set.
-    pub(super) fn start_turn(
+    pub(crate) fn start_turn(
         &self,
         session: &Session,
         after: Option<&str>,
@@ -29,7 +29,7 @@ impl Hub {
             .as_ref()
             .is_some_and(|roots| roots.contains(split_attempt(&turn.prompt_id).0))
         {
-            return Err(super::turns::stopped_before_prompt());
+            return Err(super::super::turns::stopped_before_prompt());
         }
         Self::compaction_started(session, &turn);
         let continuation = is_pending(pending.as_ref());
@@ -71,7 +71,7 @@ impl Hub {
             session.awaiting_reply.store(waited, std::sync::atomic::Ordering::SeqCst);
             *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = Some(turn);
             if waited {
-                super::cpu_pressure::wake();
+                super::super::cpu_pressure::wake();
             }
         })
     }
@@ -212,7 +212,8 @@ impl Hub {
         }
         let (root, cut_turn) = (cut.prompt_id, cut.turn_id);
         let skipped = |why: &str| json!({"promptId": root, "attempt": attempt, "turnId": cut_turn, "skipped": why});
-        let reason = super::turn_errors::resume_cause(cut.error, cut.error).unwrap_or("transport");
+        let reason =
+            super::super::turn_errors::resume_cause(cut.error, cut.error).unwrap_or("transport");
         // What the account's rate limit held queued behind it; it decides below (`rate_hold.rs`).
         let rate = reason == "rate_limit" && Self::rate_held(session);
         let skip = |why: &str| {
