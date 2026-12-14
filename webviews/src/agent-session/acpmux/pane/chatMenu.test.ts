@@ -158,6 +158,7 @@ describe("one chat menu for every agent", () => {
   test("the native menu gets Hand off to… hidden, so /continue's openMenu still finds its agents", () => {
     const calls: string[] = [];
     const scope = globalThis as { window?: unknown };
+    const hadWindow = "window" in scope;
     const savedWindow = scope.window;
     const record = (method: string) => (params: Record<string, unknown>) => {
       calls.push(`${method}:${String(params.harness)}`);
@@ -178,7 +179,8 @@ describe("one chat menu for every agent", () => {
       binding?.invoke("continue/codex");
       expect(calls).toEqual(["chat.switchModel:codex"]);
     } finally {
-      scope.window = savedWindow;
+      if (hadWindow) scope.window = savedWindow;
+      else delete scope.window;
     }
   });
 
