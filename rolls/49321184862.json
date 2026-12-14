@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49321184862",
+  "recorded_at": "2026-12-14T15:31:09Z",
+  "reason": "cmux-tui 7e5fcfd24eea changes the image's cmux-tui (pinned e2129de8eca6)",
+  "dry_run": false,
+  "cmux_tui": "7e5fcfd24eea493a8887f248a899f3c9a5b2eecf",
+  "fixes": [
+    {
+      "sha": "7e5fcfd24eea493a8887f248a899f3c9a5b2eecf",
+      "mergedAt": "2026-12-14T15:05:26Z",
+      "subject": "cli: share resource verb help topics between help spellings (#83388)"
+    },
+    {
+      "sha": "52b464d6e0aa2b808d490fb35e5abe8e24c66973",
+      "mergedAt": "2026-12-14T15:04:46Z",
+      "subject": "computer use: include coordinate mapping in observation dedup (#83380)"
+    },
+    {
+      "sha": "eb684eb1b65b15e3d428eb22c95e4b47c30fc6a9",
+      "mergedAt": "2026-12-14T14:59:11Z",
+      "subject": "relay: a slot lives near its daemon, whoever reached it first (#83374)"
+    },
+    {
+      "sha": "846fbeba2cf4d90490c9d2a266fabc0e60d30677",
+      "mergedAt": "2026-12-14T14:53:21Z",
+      "subject": "cmux-app-host: regenerate schema/merged/ops/cloud.json after #69014's cloud catalog change (#83378)"
+    },
+    {
+      "sha": "9fc5a6afa8bda22682e1270420f769628406129c",
+      "mergedAt": "2026-12-14T14:51:45Z",
+      "subject": "Trace paired workflow cancellation with journal and peer readback (#83373)"
+    },
+    {
+      "sha": "75f0a533d9a13fd900036a37ad9955824d92f4d6",
+      "mergedAt": "2026-12-14T14:46:15Z",
+      "subject": "Test semantic menu command targeting and document interaction contracts (#83293)"
+    },
+    {
+      "sha": "c359a64c99937d68558d17af9f8c9cf040f55fd0",
+      "mergedAt": "2026-12-14T14:40:41Z",
+      "subject": "CLI: suggest public command scopes shown in root help (#83367)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T15:31:09Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49321184862#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
