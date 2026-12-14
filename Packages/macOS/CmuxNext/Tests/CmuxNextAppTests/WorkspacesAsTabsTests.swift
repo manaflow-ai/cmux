@@ -7,13 +7,11 @@ import CmuxNextSettings
 import Foundation
 import Testing
 
-/// "Workspaces as tabs" (Leo, relayed 2026-10-21; `sidebar.workspacesAsTabs`, a Debug tunable,
-/// off): "a Claude-desktop-style compact list (one line per workspace, title + status/PR badge +
-/// needs-you icon; no second line). ⌘⇧[ and ⌘⇧] move to the previous/next workspace in sidebar
-/// order, wrapping, across groups, like switching tabs." Off, nothing changes: Cmd-Shift-[ / ]
-/// cycle the focused pane's tabs (Lawrence 2026-10-15), and Home keeps its keys either way.
+/// Workspaces as Tabs gives each workspace one row. Cmd-Shift-[ and ] step through
+/// workspaces by default and cycle the focused pane's tabs when the setting is off.
+/// Home keeps its own shortcuts in both modes.
 @MainActor @Suite struct WorkspacesAsTabsTests {
-    /// The app's catalog and default bindings with the tunable `on` or off (`includesWorkspaceTabKeys`).
+    /// The app's catalog and default bindings in both modes (`includesWorkspaceTabKeys`).
     static func registry(on: Bool) -> ActionRegistry {
         let registry = ActionRegistry.standard()
         for id: ActionID in ["nextSurface", "prevSurface", "nextSidebarTab", "prevSidebarTab"] {
