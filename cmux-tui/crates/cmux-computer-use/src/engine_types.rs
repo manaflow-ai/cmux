@@ -96,3 +96,7 @@ impl ToolOutput {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "engine_types_tests.rs"]
+mod tests;
