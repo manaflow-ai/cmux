@@ -192,6 +192,28 @@ fn names_fix(line: &str) -> bool {
 }
 
 #[test]
+fn unknown_help_topics_suggest_visible_scope_names() {
+    let cli = Cli::new();
+    for (typo, expected) in [
+        ("comptuer-use", "computer-use"),
+        ("customzie", "customize"),
+        ("workfow", "workflow"),
+        ("wrkspace", "workspace"),
+    ] {
+        let out = cli.run(&["--json", "help", typo]);
+        let stderr = last_line(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{typo}: {stderr}");
+        assert!(out.stdout.is_empty(), "{typo}: help unexpectedly ran");
+        let value: Value = serde_json::from_str(&stderr).unwrap();
+        assert_eq!(value["code"], "usage.invalid", "{typo}: {stderr}");
+        assert!(
+            value["message"].as_str().is_some_and(|message| message.contains(&format!("`{expected}`"))),
+            "{typo}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn every_scope_answers_help_on_stdout() {
     let cli = Cli::new();
     let mut failures = Vec::new();

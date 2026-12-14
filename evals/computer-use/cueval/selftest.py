@@ -163,6 +163,54 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
+    # Codex and Claude results must count the same payload and outcome fields.
+    # A header is sufficient for image dimensions; the fixture never displays it.
+    import base64
+    import struct
+    from . import metrics
+    header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 800, 600)
+    image_data = base64.b64encode(header).decode()
+    uncertain = '{"outcome":"uncertain","state":{"waited_ms":0,"unchanged":true}}\nNo change.'
+    image = {"type": "image", "mimeType": "image/png", "data": image_data}
+    sample = [
+        {"type": "thread.started"},
+        {"type": "item.started", "item": {"id": "c1", "type": "mcp_tool_call"}},
+        {"type": "item.completed", "item": {"id": "c1", "type": "mcp_tool_call",
+          "server": "cmux", "tool": "cu_click", "arguments": {"window_id": "1"},
+          "result": {"content": [{"type": "text", "text": uncertain}, image]}}},
+        {"type": "item.completed", "item": {"id": "c2", "type": "mcp_tool_call",
+          "server": "cmux", "tool": "cu_batch", "arguments": {},
+          "result": {"content": [{"type": "text", "text":
+            '{"results":[{"outcome":"confirmed"},{"outcome":"no_effect"}]}'}]}}},
+        {"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 50, "output_tokens": 40}},
+    ]
+    tr = parse_codex_stream([json.dumps(e) for e in sample], [0.0, 1.0, 1.25, 2.0, 3.0])
+    click, batch = tr.tool_calls
+    totals = metrics.trial_summary(tr.tool_calls, tr.turn_usage)
+    expect(click["outcome"] == "uncertain" and not click["no_effect"] and batch["no_effect"],
+           "explicit outcomes override unchanged prose, including mixed batches")
+    expect(click["latency_s"] == 0.25 and batch.get("latency_s") is None,
+           "Codex latency requires matching start and completion timestamps")
+    expect(click["result_bytes"] == len(uncertain.encode()) and click["images"][0]["w"] == 800
+           and click["images"][0]["h"] == 600 and click["images"][0]["media"] == "image/png"
+           and totals["image_b64_bytes"] == len(image_data), "Codex payload metrics")
+    expect(tr.input_tokens == 300 and tr.output_tokens == 40 and totals["fresh_input_tokens"] == 250
+           and totals["cache_read_tokens"] == 50 and tr.meta["turn_count_kind"] == "steps_or_messages_proxy",
+           "Codex usage separates cache reads without double-counting and labels proxy turns")
+    expect(not metrics.no_effect("click", 'No change', {"outcome": "confirmed"})
+           and metrics.no_effect("click", 'No change', {})
+           and not metrics.no_effect("list_windows", 'No change', {}),
+           "legacy text heuristic only when outcome is missing and tool acts")
+    claude_sample = [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1",
+          "name": "mcp__cmux__cu_click", "input": {}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1",
+          "content": [{"type": "text", "text": uncertain}]}]}},
+    ]
+    tr = parse_claude_stream([json.dumps(e) for e in claude_sample])
+    expect(tr.tool_calls[0]["outcome"] == "uncertain" and not tr.tool_calls[0]["no_effect"],
+           "Claude also trusts the explicit outcome")
+
     # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
     from . import platform_env as penv
     from . import tasks as tasksmod
