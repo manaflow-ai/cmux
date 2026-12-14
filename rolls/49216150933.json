@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49216150933",
+  "recorded_at": "2026-12-14T05:20:05Z",
+  "reason": "cmux-tui 02167e93be92 changes the image's cmux-tui (pinned 9bf362f4390c)",
+  "dry_run": false,
+  "cmux_tui": "02167e93be92c9bedcd49bdc38bc090aa49253e5",
+  "fixes": [
+    {
+      "sha": "02167e93be92c9bedcd49bdc38bc090aa49253e5",
+      "mergedAt": "2026-12-14T04:39:12Z",
+      "subject": "cmux-rd 0.2.12: release the pause-quiet hub socket Cloud guests lack (#82836)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T05:20:05Z",
+    "snapshot_id": "sh-be636bff3ba6472095cb8a9fd4ec10a9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49216150933): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a21404317ae17ab82ec8c2a87fa28c45fd900a44",
+    "image": "cloud-native-auto-02167e93-49216150933-1",
+    "revision": "ci-49216150933-1",
+    "at": "2026-12-14T05:20:05Z"
+  },
+  "rolled_back": false
+}
