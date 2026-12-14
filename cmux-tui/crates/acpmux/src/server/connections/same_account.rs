@@ -72,6 +72,10 @@ fn absorb(kept: &mut Connection, other: Connection) {
 }
 
 /// `list` (already in the person's order) with one row per account.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "the map stores indices at out.len() and out is only appended, never shortened"
+)]
 pub(super) fn merge(list: Vec<Connection>) -> Vec<Connection> {
     let mut out: Vec<Connection> = Vec::with_capacity(list.len());
     let mut at: HashMap<(String, String), usize> = HashMap::new();
@@ -125,6 +129,10 @@ fn title(plan: &str) -> String {
 }
 
 /// Names account rows for their provider, telling two accounts of one provider apart.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "row indices come from rows.enumerate and plan indices come from plans.enumerate"
+)]
 fn name(rows: &mut [Connection]) {
     let mut by_provider: HashMap<&'static str, Vec<usize>> = HashMap::new();
     for (index, row) in rows.iter().enumerate() {
