@@ -50,7 +50,11 @@ pub struct JournalStats {
 pub(crate) type SpaceListener = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct State {
-    pub(crate) pending: Vec<u8>,
+    /// The records appended since the writer last took them, each encoded by its appender
+    /// before the lock: the lock covers a record's LSN and checksum, never its payload's copy.
+    pub(crate) pending: Vec<Vec<u8>>,
+    /// The encoded bytes of `pending`.
+    pub(crate) pending_bytes: usize,
     pub(crate) pending_last: Lsn,
     pub(crate) pending_records: u64,
     pub(crate) pending_ack: bool,
@@ -298,6 +302,7 @@ impl Journal {
             config,
             state: Mutex::new(State {
                 pending: Vec::new(),
+                pending_bytes: 0,
                 pending_last: 0,
                 pending_records: 0,
                 pending_ack: false,
@@ -383,8 +388,12 @@ impl Journal {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(AppendError::TooLarge);
         }
-        // The payload's checksum is computed before the lock; the lock covers the LSN and copy.
+        // The payload's checksum and copy are made before the lock; the lock covers the LSN and
+        // the header's checksum. Copied under it, the shared lock of 15 chats streaming into one
+        // store held each append 4.4 us against 1.3 us in stores of their own, and capped the
+        // store at about 0.54 of their rate (`acpmux` `stress::ingest`).
         let crc = format::payload_crc(payload);
+        let mut record = format::unsealed_record(kind, class, payload);
         let exp_t = std::time::Instant::now();
         let mut state = self.shared.lock();
         exp_add(0, exp_t);
@@ -409,7 +418,9 @@ impl Journal {
         let lsn = state.stats.next_lsn;
         state.stats.next_lsn = lsn.saturating_add(1);
         let was_empty = state.pending.is_empty();
-        format::encode_record(&mut state.pending, lsn, kind, class, payload, &crc);
+        format::seal_record(&mut record, lsn, &crc);
+        state.pending_bytes = state.pending_bytes.saturating_add(record.len());
+        state.pending.push(record);
         state.pending_last = lsn;
         state.pending_records = state.pending_records.saturating_add(1);
         state.pending_ack |= class == Class::Ack;
