@@ -8,6 +8,9 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 import Foundation
 import Observation
 import OSLog
@@ -25,6 +28,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "live")
 @MainActor
 @Observable
 public final class LiveCoordinator {
+    static let defaultHeldPromptWindow: Duration = .seconds(10)
     public internal(set) var banner: ConnectionBannerState?
     public private(set) var registeredTeamID: String?
     public private(set) var presenceConnected = false
@@ -1543,7 +1547,7 @@ final class PendingAgentSource: AgentSessionSource {
     /// `AcpmuxSessionSource.heldPromptWindow`, so a send while the chat loads rides out a blip
     /// the way a send on a loaded chat does (Leo, 2026-11-14: "i also want all our connectivity
     /// stuff to shut the fuck up and load faster").
-    var holdWindow: Duration = AcpmuxSessionSource.defaultHeldPromptWindow {
+    var holdWindow: Duration = LiveCoordinator.defaultHeldPromptWindow {
         didSet {
             #if canImport(CmuxMobileLinkFFI)
             outbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(holdWindow))
