@@ -1,6 +1,6 @@
 {
   "name": "chat-picture-rail",
-  "why": "A change to the app's own pictures of a chat page (a reload's cover, a relaunch's last frame, a released page drawn again, a web-bundle swap's still). A chat with two turns, so the scroll rail is drawn, then a pane reload: the cover is the app's picture of the chat up over the live page, so shots right after the reload show whether the picture carries a second, offset scroll rail next to the live one.",
+  "why": "A change to the app's own pictures of a chat page (a released page drawn again, a reload's cover, a relaunch's last frame, a web-bundle swap's still). Leo saw a picture of a chat taken at an earlier turn drawn over the live chat, so two scroll rails of different lengths showed side by side. One chat is shown at 4 turns, switched away from and back (the app keeps a picture), grown to 10 turns so it scrolls, then switched away and back and reloaded: shots right after each show whether the picture carries a second, stale scroll rail next to the live one.",
   "paths": [
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageStillOmissions.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/WebViewSwap.swift",
@@ -14,28 +14,311 @@
   "steps": [
     {
       "chat": {
-        "prompt": "Read the launch path and say where the first frame comes from. The chat should come back as it was.",
-        "expect": "first frame",
+        "prompt": "Other chat. Reply with anything.",
+        "expect": "Other chat",
         "harness": "claude",
-        "show": true
+        "show": true,
+        "save": "b"
       },
-      "name": "A chat with a turn, shown"
+      "name": "A second chat to switch to"
     },
     {
       "chat": {
-        "prompt": "Now list every place the pane can go blank between the saved picture and the live transcript.",
-        "expect": "live transcript",
+        "prompt": "Turn 1. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "expect": "Turn 1.",
         "harness": "claude",
-        "show": true
+        "show": true,
+        "save": "a"
       },
-      "name": "A second turn, so the scroll rail has two prompts"
+      "name": "The chat under test, shown"
     },
     {
-      "wait": 4.0,
-      "name": "Quiet, so the rail settles"
+      "type": {
+        "text": "Turn 2. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 2 in the composer"
     },
     {
-      "shot": "chat-live"
+      "key": "return",
+      "name": "Send turn 2"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 2."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 2 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 3. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 3 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 3"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 3."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 3 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 4. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 4 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 4"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 4."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 4 answered"
+    },
+    {
+      "wait": 2.0,
+      "name": "Quiet, so the rail settles at 4 turns"
+    },
+    {
+      "shot": "chat-4-turns"
+    },
+    {
+      "cmux": [
+        "agents",
+        "workspace",
+        "select",
+        "${saved:b}"
+      ],
+      "name": "Switch away: the app keeps a picture of the chat at 4 turns"
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "cmux": [
+        "agents",
+        "workspace",
+        "select",
+        "${saved:a}"
+      ],
+      "name": "Switch back"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 4."
+        },
+        "timeout": 20
+      },
+      "name": "The chat is back"
+    },
+    {
+      "type": {
+        "text": "Turn 5. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 5 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 5"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 5."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 5 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 6. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 6 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 6"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 6."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 6 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 7. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 7 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 7"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 7."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 7 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 8. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 8 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 8"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 8."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 8 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 9. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 9 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 9"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 9."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 9 answered"
+    },
+    {
+      "type": {
+        "text": "Turn 10. The upload goes out in chunks, and a failed chunk is sent again before the next one starts; after three tries it gives up and shows the error to the person, with the file name and the chunk that failed.",
+        "element": {
+          "role": "AXTextArea"
+        }
+      },
+      "name": "Write turn 10 in the composer"
+    },
+    {
+      "key": "return",
+      "name": "Send turn 10"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXStaticText",
+          "labelContains": "echo: Turn 10."
+        },
+        "timeout": 30
+      },
+      "name": "Turn 10 answered"
+    },
+    {
+      "wait": 2.0,
+      "name": "Quiet: the chat has grown to 10 turns and scrolls"
+    },
+    {
+      "shot": "chat-10-turns"
+    },
+    {
+      "cmux": [
+        "agents",
+        "workspace",
+        "select",
+        "${saved:b}"
+      ],
+      "name": "Switch away again"
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "cmux": [
+        "agents",
+        "workspace",
+        "select",
+        "${saved:a}"
+      ],
+      "name": "Switch back: a picture of the chat draws before the live page"
+    },
+    {
+      "shot": "switch-back"
+    },
+    {
+      "wait": 0.3
+    },
+    {
+      "shot": "switch-back-later"
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "shot": "switch-back-settled"
     },
     {
       "action": "agentPaneReload",
