@@ -102,7 +102,7 @@ public struct AgentChatPreview: View {
 
     private var rows: some View {
         let rows = model.tail(of: store, turns: turns)
-        return PreviewRows(rows: rows, context: model.context(store))
+        return PreviewRows(rows: rows, context: model.context(store), store: ObjectIdentifier(store))
             .padding(.bottom, ChatTranscriptBuilder.trailingGap(after: rows.last))
     }
 }
@@ -114,13 +114,14 @@ public struct AgentChatPreview: View {
 private struct PreviewRows: View {
     let rows: [ChatRow]
     let context: ChatRowContext
+    let store: ObjectIdentifier
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         PreviewColumn(rows: rows, category: UIContentSizeCategory(textSize), wrapCode: CmuxMobilePreferences.wrapCode()) {
             ForEach(rows) { row in
                 ChatRowView(row: row, context: context)
-                    .modifier(PreviewRowProbe(id: row.id))
+                    .modifier(PreviewRowProbe(id: row.id, store: store))
             }
         }
     }
@@ -192,15 +193,26 @@ struct ChatTextSize: ViewModifier {
 
 /// Tests: each preview row's frame in window space (`AgentCardOpenGeometryTests` compares it with
 /// the live transcript's row at the same page size). Nothing is attached while no probe is set.
+/// A probe hears only the rows of its own store's previews: one probe for every preview heard the
+/// cards other suites drew meanwhile, whose rows share its ids (u-t1, worked-u-t1), and
+/// `AgentCardPictureMatchesLiveTests` read their frames as its own, 346 pt off (every full kit run of
+/// 2026-12-14, cmux#83676, #83679, #83674).
 struct PreviewRowProbe: ViewModifier {
     let id: String
+    /// The store whose preview the row is in.
+    let store: ObjectIdentifier
     #if DEBUG
-    @MainActor static var report: (@MainActor (String, CGRect) -> Void)?
+    @MainActor private static var reports: [ObjectIdentifier: @MainActor (String, CGRect) -> Void] = [:]
+
+    /// Sets (or, with nil, clears) the probe of `store`'s previews.
+    @MainActor static func report(_ store: AgentChatStore, _ report: (@MainActor (String, CGRect) -> Void)?) {
+        reports[ObjectIdentifier(store)] = report
+    }
     #endif
 
     func body(content: Content) -> some View {
         #if DEBUG
-        if let report = Self.report {
+        if let report = Self.reports[store] {
             content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(id, $0) }
         } else {
             content
