@@ -104,7 +104,7 @@ permissions: {}
 # of their own and never cancel: their jobs' own groups serialize them (resume per head, requeue, verify per PR).
 concurrency:
   group: cmux-ios-verify-auto-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -125,7 +125,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -288,7 +288,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -643,7 +643,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-catch-up
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token

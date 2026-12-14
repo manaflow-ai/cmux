@@ -76,40 +76,37 @@ const TURNS = Number(flag("--turns") ?? 600);
 const ONLY = (flag("--only") ?? "long,recorded,mock").split(",");
 const STRICT = argv.includes("--strict");
 const PROFILE = process.env.PROFILE === "1";
-/// `ALLOC=1` (with PROFILE=1) samples the heap allocations of every burst: bytes per record by allocating function.
+/// `ALLOC=1` (with PROFILE=1) samples each burst's heap allocations: bytes per record by allocating function.
 const ALLOC = process.env.ALLOC === "1";
-/// `BENCH_CHROME_ARGS` (space-separated) passes on to Chromium: `--js-flags=--trace-gc` (with `DEBUG=pw:browser`)
-/// prints each page's collections, which says whether the god page collects more often or each collection costs more.
+/// `BENCH_CHROME_ARGS` (space-separated) goes to Chromium: `--js-flags=--trace-gc` (with `DEBUG=pw:browser`)
+/// prints each page's GCs, showing whether the god page collects more often or each collection costs more.
 const CHROME_ARGS = process.env.BENCH_CHROME_ARGS?.split(" ").filter(Boolean);
-/// `PROBE=1` counts, per burst record, geometry reads, forced layouts and row renders (BurstResult `probe`), with a
-/// DevTools trace on: its time is not a clean measurement, its counts are.
+/// `PROBE=1` counts per burst record geometry reads, forced layouts and row renders (BurstResult `probe`). A DevTools
+/// trace is on: its time is not clean, its counts are.
 const PROBE = process.env.PROBE === "1";
-/// `CLOCK=cpu` times each burst in main-thread CPU time (`threadTicks`), not wall time: a busy shared runner
-/// stretches wall time by whatever else it runs (p95 swung 40% between runs), CPU time much less.
+/// `CLOCK=cpu` times bursts in main-thread CPU time (`threadTicks`), not wall time: a busy shared runner
+/// stretches wall time (p95 swung 40% between runs), CPU time much less.
 const CPU_CLOCK = process.env.CLOCK === "cpu";
 /// `PAIRED=1` (with `--only long`) plays the god session and the long log live at once, each in its own page, each
-/// burst of one right after the same burst of the other (`pairedLiveRound`), and prints both runs' rows: the god
-/// ones with `god` in their names, as FIXTURE=god does. No open phase. bench/god-ratio-ab.sh runs it this way.
+/// burst of one right after the same burst of the other (`pairedLiveRound`), printing both rows (god ones named `god`,
+/// as FIXTURE=god does). No open phase. bench/god-ratio-ab.sh uses it.
 const PAIRED = process.env.PAIRED === "1";
-/// `RENDERS=1` counts, per burst record, the components React committed again (perf.ts `renders`, counted by
-/// `useCountedRender` and `acpmuxPerf.render`): the pane, its header and composer, each transcript row and its content.
-/// It emits `transcript_replay.long.<kind>.renders_per_record` (every component) and `.row_renders_per_record` (the
-/// transcript's `row:` frames) and prints each kind's components. An appended record that touches one row commits one
-/// row and nothing else. Counting turns the pane's perf measurement on, so a RENDERS run's ms rows are not clean ones.
+/// `RENDERS=1` counts per burst record the components React committed again (perf.ts `renders`, from
+/// `useCountedRender` and `acpmuxPerf.render`). Emits `transcript_replay.long.<kind>.renders_per_record` (all) and
+/// `.row_renders_per_record` (`row:` frames) and prints each kind's components. An appended record touching one row
+/// should commit one row only. Counting turns on the pane's perf measurement, so ms rows are not clean.
 const RENDERS = process.env.RENDERS === "1";
 /// `INVALIDATIONS=1` prints, per burst, what restyled the page and the rows React drew (`invalidations`).
 const INVALIDATIONS = process.env.INVALIDATIONS === "1";
-/// `SPLIT=1` prints, per burst, the ms per record of each main-thread phase (script, style, layout, forced
-/// layout, paint, layerize, GC, other) and the components React drew per record (`split`).
+/// `SPLIT=1` prints per burst the ms per record of each main-thread phase (script, style, layout, forced
+/// layout, paint, layerize, GC, other) and components drawn per record (`split`).
 const SPLIT = process.env.SPLIT === "1";
-/// `HEAP_SNAPSHOT=FILE` writes a heap snapshot (DevTools' .heapsnapshot) of the burst log's page once its replay
-/// has settled, right after the heap row is read: what holds the heap that row reports.
+/// `HEAP_SNAPSHOT=FILE` writes a .heapsnapshot of the burst log's page after its replay settles, right after
+/// the heap row is read: what holds that heap.
 const HEAP_SNAPSHOT = process.env.HEAP_SNAPSHOT;
-/// The long log's checkpoint turns (`--checkpoints 11,110,1105`: about 50, 500 and 5,000 rows), else
-/// its default fifths.
+/// Long log's checkpoint turns (`--checkpoints 11,110,1105`: about 50, 500, 5,000 rows); default is its fifths.
 const CHECKPOINTS = flag("--checkpoints")?.split(",").map(Number);
-/// Tokens and output updates each checkpoint streams (`--tokens 80 --updates 30` by default): more of
-/// each measures a checkpoint with less noise.
+/// Tokens and output updates per checkpoint (`--tokens 80 --updates 30` default): more means less noise.
 const TOKENS = flag("--tokens") === undefined ? undefined : Number(flag("--tokens"));
 const UPDATES = flag("--updates") === undefined ? undefined : Number(flag("--updates"));
 const LOG_FILES = argv.flatMap((arg, index) => (argv[index - 1] === "--log" ? [arg] : []));
@@ -117,8 +114,8 @@ const FIXTURE = benchFixture();
 const perfRow = scaledPerfRow(printRow, FIXTURE);
 /// The log whose bursts make the per-update rows: the long log, or at god scale the god session.
 const BURST_LOG = FIXTURE === "god" ? "god" : "long";
-/// `GOD_TURNS=N` sizes the god session (bench/godFixture.ts, 7,000 turns by default), for the length curve
-/// (bench/god-length-curve.sh: the same per-update and heap rows at 1k, 10k and 100k turns, which must stay flat).
+/// `GOD_TURNS=N` sizes the god session (bench/godFixture.ts, default 7,000), for the length curve
+/// (bench/god-length-curve.sh: per-update and heap rows at 1k, 10k, 100k turns must stay flat).
 const GOD_TURNS = process.env.GOD_TURNS === undefined ? undefined : Number(process.env.GOD_TURNS);
 if (GOD_TURNS !== undefined && (!Number.isInteger(GOD_TURNS) || GOD_TURNS < 10)) {
   console.error("transcript-replay: GOD_TURNS is a whole number of turns, 10 or more");
@@ -127,10 +124,10 @@ if (GOD_TURNS !== undefined && (!Number.isInteger(GOD_TURNS) || GOD_TURNS < 10))
 /// `TAIL=1` opens the live page at the last checkpoint (`tailStart`) and plays only its records live.
 const TAIL = process.env.TAIL === "1";
 const godOf = () => godLog("god", GOD_TURNS === undefined ? {} : { turns: GOD_TURNS });
-/// With PAIRED=1 the small page plays the god session's own mix at the long log's length (600 turns, each rare kind
-/// at the god rate: subagent chains, image Reads, the four MB outputs), named `long`, so the god / small ratio
-/// compares length alone and not also the kinds only the god session has (those kinds alone cost the god page about
-/// 6 MB of extra optimized code, a fixed offset). `SMALL=long` plays the plain long log instead, as before.
+/// With PAIRED=1 the small page plays the god session's mix at the long log's length (600 turns, each rare kind at
+/// the god rate: subagent chains, image Reads, four MB outputs), named `long`, so the god / small ratio isolates
+/// length, not the god-only kinds (which alone cost the god page ~6 MB of optimized code, a fixed offset).
+/// `SMALL=long` plays the plain long log.
 const SMALL_MIX = process.env.SMALL !== "long";
 const mixSmall = (): ReplayLog => {
   const god = 7000;
@@ -147,10 +144,10 @@ if (!Number.isInteger(TURNS) || TURNS < 8 || ONLY.some((name) => !["long", "reco
   console.error("usage: bun bench/transcript-replay.bench.ts [--turns 600] [--only long,recorded,mock] [--strict]");
   process.exit(2);
 }
-/// How much more one update may cost at the largest checkpoint than at the smallest (the same work
-/// at 5,000 rows as at 50, within run-to-run noise).
+/// Allowed per-update cost growth from the smallest to the largest checkpoint (5,000 rows vs 50: same work
+/// within noise).
 const GROWTH_FACTOR = 1.5;
-/// Records a frame takes outside a burst: a daemon's catch-up arrives about this fast.
+/// Records per frame outside a burst: about how fast a daemon's catch-up arrives.
 const BATCH = 25;
 /// The budgets, one rule each (header).
 const BUDGET = {
@@ -160,18 +157,18 @@ const BUDGET = {
   slope: 0.1,
   heapMb: 64,
   idleMsPerS: 1,
-  /// Pane redraws per record for a record whose one changed row the running turn's closed fold hides.
+  /// Pane redraws per record whose one changed row is hidden by the running turn's closed fold.
   hiddenPaneRenders: 0.1,
   /// Transcript renders per streamed token, as counted: each render counts twice (VirtualTranscript's
-  /// `useCountedRender` at commit and `acpmuxPerf.render` in the body), so 2.4 is 1.2 real renders a
-  /// token. A token is one render; more is a second pass a layout read or a listener queued.
+  /// `useCountedRender` and `acpmuxPerf.render`), so 2.4 is 1.2 real renders. More than one per token is a
+  /// second pass from a layout read or queued listener.
   tokenTranscriptRenders: 2.4,
 } as const;
 const webviews = path.resolve(import.meta.dir, "..");
 
 // ---------- the stand-in acpmux ----------
 type Play = { log: ReplayLog; served: number; status: string; socket?: { send(data: string): void } };
-/// A stand-in acpmux and the log it serves (`play`, which `openPage` sets): one per page that plays at once.
+/// A stand-in acpmux and the log it serves (`play`, set by `openPage`): one per page playing at once.
 type Daemon = { port: number; play?: Play };
 const summary = (p: Play) => ({
   ...p.log.summary,
@@ -183,10 +180,9 @@ const summary = (p: Play) => ({
   turnCount: p.log.events.filter((event) => event.kind === "user_message").length,
   updatedAt: p.log.events.at(-1)?.at ?? Date.now(),
 });
-/// `OPEN=whole` hands the page the whole log at attach, as this bench did before god-chat-snapshot-tail: a full
-/// replay acpmux never does. By default the stand-in pages as acpmux does (hub/paging.rs via `newestPage`):
-/// attach the newest page under the pane's `limit`/`maxBytes`, older pages by `beforeSeq`, the prompt index
-/// whole, so the pane's open costs what is on screen, not the chat's length.
+/// `OPEN=whole` hands the page the whole log at attach, as before god-chat-snapshot-tail: a replay acpmux never
+/// does. By default the stand-in pages like acpmux (hub/paging.rs via `newestPage`): newest page under the pane's
+/// `limit`/`maxBytes`, older pages by `beforeSeq`, prompt index whole, so open costs what is on screen.
 const OPEN_WHOLE = process.env.OPEN === "whole";
 function answer(p: Play, method: string, params: Record<string, any> = {}): unknown {
   const served = () => p.log.events.slice(0, p.served);
@@ -303,7 +299,7 @@ export const paint = (page: Page, frames: number) =>
   page.evaluate(async (count) => {
     for (let frame = 0; frame < count; frame++) await window.cmuxPaintFrame();
   }, frames);
-/// Resolves once the transcript's offset and height have held, with nothing animating, for 12 painted frames.
+/// Resolves once transcript offset and height hold, nothing animating, for 12 painted frames.
 export const rest = (page: Page) =>
   page.evaluate(async () => {
     const scroller = () => document.querySelector<HTMLElement>(".acpmux-scroll");
@@ -327,7 +323,7 @@ const clockTo = (page: Page, at: number) =>
   page.evaluate((at) => (window as unknown as { __replayAt: (at: number) => void }).__replayAt(at), at);
 
 type Sample = { id: string; y: number; height: number };
-/// Samples the rows in view each painted frame, from the first frame that shows one.
+/// Samples the rows in view each painted frame, from the first frame showing one.
 function sampleRows() {
   const w = window as unknown as { __rowFrames: Sample[][]; __stopRows?: () => void; __firstRowAt?: number };
   w.__rowFrames = [];
@@ -350,7 +346,7 @@ function sampleRows() {
   });
 }
 
-/// How far any row in view at the first painted frame moved until the last (pure); a row gone counts `viewHeight`.
+/// How far any row in view at the first frame moved by the last (pure); a gone row counts `viewHeight`.
 export function movedPx(frames: Sample[][], viewHeight: number): { px: number; row: string } {
   const first = frames[0] ?? [];
   let px = 0;
@@ -368,9 +364,8 @@ async function metric(cdp: CDPSession, name: string): Promise<number> {
   const { metrics } = (await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] };
   return metrics.find((each) => each.name === name)?.value ?? 0;
 }
-/// INVALIDATIONS=1: what made the page restyle and lay out again while `run` played a burst, from a DevTools
-/// trace with invalidation tracking: per record, style recalcs and the elements they touched, and the most
-/// common invalidation reasons by element (`reason node`), and which rows React drew.
+/// INVALIDATIONS=1: from a DevTools trace with invalidation tracking while `run` plays a burst: per record, style
+/// recalcs and elements touched, the most common invalidation reasons by element (`reason node`), and rows React drew.
 async function invalidations(cdp: CDPSession, run: () => Promise<void>, page: Page, records: number): Promise<string> {
   const events: { name: string; args?: { data?: Record<string, unknown>; elementCount?: number } }[] = [];
   const onData = (data: { value: object[] }) => events.push(...(data.value as typeof events));
@@ -398,8 +393,8 @@ async function invalidations(cdp: CDPSession, run: () => Promise<void>, page: Pa
     }
     if (!event.name.endsWith("InvalidationTracking")) continue;
     const data = event.args?.data ?? {};
-    // A subtree invalidation names the classes and attributes its invalidation set matched: which one
-    // flipped on the node, so the whole thread restyled.
+    // A subtree invalidation names the classes and attributes its set matched: which one flipped on the node
+    // and restyled the whole thread.
     type InvalidationSet = { classes?: string[]; attributes?: string[]; ids?: string[]; subtree?: boolean };
     const sets = [
       ...((data.invalidationList as InvalidationSet[] | undefined) ?? []).flatMap((set) => [
@@ -447,9 +442,9 @@ async function invalidations(cdp: CDPSession, run: () => Promise<void>, page: Pa
   return `style recalcs ${per(recalcs)}/rec, ${per(styled)} elements/rec; renders ${rows}${top}`;
 }
 
-/// SPLIT=1: where a burst's main-thread time went, from a DevTools timeline trace: per record, the ms of
-/// each renderer main-thread phase (script, style, layout, pre-paint, paint, layerize, GC), and the rest of
-/// its tasks' time as `other`. Phases nest in tasks, so each is summed only outside another phase.
+/// SPLIT=1: from a DevTools timeline trace, per record the ms of each renderer main-thread phase (script, style,
+/// layout, pre-paint, paint, layerize, GC), the rest of its tasks' time as `other`. Phases nest, so each is summed
+/// only outside another phase.
 async function split(cdp: CDPSession, run: () => Promise<void>, page: Page, records: number): Promise<string> {
   type Ev = { name: string; ph: string; ts: number; dur?: number; tid: number; pid: number };
   const events: Ev[] = [];
@@ -488,7 +483,7 @@ async function split(cdp: CDPSession, run: () => Promise<void>, page: Page, reco
     MajorGC: "gc",
     ScavengeTask: "gc",
   };
-  // The main thread: the one with the most RunTask time in the renderer that ran CrRendererMain.
+  // The main thread: the renderer thread (running CrRendererMain) with the most RunTask time.
   const tasks = events.filter((e) => e.ph === "X" && e.name === "RunTask");
   const byThread = new Map<string, number>();
   for (const t of tasks) byThread.set(`${t.pid}:${t.tid}`, (byThread.get(`${t.pid}:${t.tid}`) ?? 0) + (t.dur ?? 0));
@@ -498,8 +493,8 @@ async function split(cdp: CDPSession, run: () => Promise<void>, page: Page, reco
     .sort((a, b) => a.ts - b.ts || (b.dur ?? 0) - (a.dur ?? 0));
   const sums = new Map<string, number>();
   let taskUs = 0;
-  // Outermost-phase accounting: a phase event inside another phase's span counts to the outer one, except
-  // style/layout forced from script, which count to themselves and come off script.
+  // Outermost-phase accounting: a phase inside another's span counts to the outer one, except style/layout
+  // forced from script, which count to themselves and come off script.
   const stack: { end: number; kind: string }[] = [];
   for (const e of on) {
     const end = e.ts + (e.dur ?? 0);
@@ -555,7 +550,7 @@ async function writeHeapSnapshot(cdp: CDPSession, file: string): Promise<void> {
   }
 }
 
-/// The browser, the stand-in daemons (one per page that plays at once: PAIRED=1 plays two) and a log's page URL on one.
+/// The browser, the stand-in daemons (one per concurrent page: PAIRED=1 plays two) and a log's page URL.
 type Ctx = { browser: Browser; daemons: Daemon[]; url: (log: ReplayLog, daemon: Daemon) => string };
 type Shift = { at: number; value: number; input: boolean; sources: string[] };
 
@@ -572,7 +567,7 @@ async function openPage(ctx: Ctx, daemon: Daemon, log: ReplayLog, served: number
   return { page, cdp, play };
 }
 
-/// The elements that shifted most, by the layout-shift value they took part in, summed (pure).
+/// The elements that shifted most, by summed layout-shift value (pure).
 export function shiftSources(shifts: readonly Shift[], top = 3): string[] {
   const sum = new Map<string, number>();
   for (const shift of shifts)
@@ -588,7 +583,7 @@ export function shiftSources(shifts: readonly Shift[], top = 3): string[] {
 }
 
 type Open = { log: string; cls: number; moved: number; movedRow: string; shiftNotes: string[] };
-/// The open phase: the whole log handed over on attach; the rows in view from first paint to rest.
+/// The open phase: the whole log handed over on attach; rows in view from first paint to rest.
 async function openRound(ctx: Ctx, log: ReplayLog): Promise<Open> {
   const last = log.events.at(-1)?.at ?? Date.now();
   const status =
@@ -639,20 +634,20 @@ type BurstResult = {
   rows: number;
   msPerRecord: number;
   selfMs?: Map<string, number>;
-  /// Each function's total time per record, its callees' included (PROFILE=1): which caller the native self time
-  /// (`getBoundingClientRect`, `getAnimations`) belongs to.
+  /// Total time per function per record, callees included (PROFILE=1): which caller owns the native self time
+  /// (`getBoundingClientRect`, `getAnimations`).
   totalMs?: Map<string, number>;
-  /// Each React effect's time per record, its callees' included (PROFILE=1, `effectTimes`): which effect a commit's
-  /// effect time belongs to.
+  /// Time per record of each React effect, callees included (PROFILE=1, `effectTimes`): which effect owns a
+  /// commit's effect time.
   effectMs?: Map<string, number>;
-  /// KB allocated per record by each function (ALLOC=1, `allocKb`): the garbage a record makes, which the GC rows pay for.
+  /// KB allocated per record by each function (ALLOC=1, `allocKb`): the garbage a record makes, which GC rows pay for.
   allocKb?: Map<string, number>;
-  /// What the page held when the burst ended: its elements, the transcript rows mounted and the animations running.
+  /// What the page held at burst end: elements, transcript rows mounted, animations running.
   dom?: { elements: number; mounted: number; animations: number };
-  /// PROBE=1: what one record cost besides time (foldFrameReport.ts): geometry reads from script, the
-  /// layouts script forced, transcript rows React drew again, and the most layout objects and restyled
-  /// elements one pass touched. Work per update that follows the rows in view shows here.
-  /// RENDERS=1: committed renders per record by component (`row:<id>` counts as `row`), and their sum (events apart).
+  /// PROBE=1 (foldFrameReport.ts): non-time cost per record: geometry reads from script, script-forced layouts,
+  /// transcript rows re-drawn, and the most layout objects and restyled elements in one pass. Shows work that follows
+  /// the rows in view.
+  /// RENDERS=1: committed renders per record by component (`row:<id>` counts as `row`) and their sum (events apart).
   renders?: { total: number; byComponent: Record<string, number> };
   probe?: {
     reads: number;
@@ -661,18 +656,18 @@ type BurstResult = {
     contentRenders: number;
     layoutObjects: number;
     styled: number;
-    /// The trace's main-thread ms per record by phase: where the time no script profile names goes.
+    /// Trace main-thread ms per record by phase: where time no script profile names goes.
     phases: { script: number; style: number; layout: number; paint: number };
   };
 };
-/// Names of perf.ts `renders` that count something other than one more component commit: the transcript's anchor
-/// passes, scroll flushes and layout flags, a row's mount (`mount:`), RowFrame's commit (`frame:`), which is the
-/// same render `row:` already counted, and the pane's notes on records whose row is hidden (`record:`, `pane:`). They print, but stay out of a record's render total.
+/// Names in perf.ts `renders` that are not component commits: transcript anchor passes, scroll flushes, layout
+/// flags, `mount:`, `frame:` (same render `row:` counted), and `record:`/`pane:` notes on hidden rows. They print but
+/// stay out of the render total.
 const RENDER_EVENTS = /^(transcript:|layout\.|frame:|mount:|pane:|record:)/;
-/// Names whose part after the first `:` is one row's id: each folds into its kind (`row:a`, `row:b` count as `row`).
+/// Names whose part after the first `:` is a row id: they fold into their kind (`row:a`, `row:b` count as `row`).
 const PER_ROW = new Set(["row", "content", "notice", "frame", "mount"]);
-/// A burst's render counts (perf.ts `renders`) per record, by component (pure): `total` sums components' commits,
-/// events (`RENDER_EVENTS`) apart; `byComponent` lists both, most first.
+/// A burst's renders per record by component (pure): `total` sums component commits, events (`RENDER_EVENTS`)
+/// apart; `byComponent` lists both, most first.
 export function rendersPerRecord(
   counts: Record<string, number>,
   records: number,
@@ -691,9 +686,9 @@ export function rendersPerRecord(
   );
   return { total: per(total), byComponent };
 }
-/// One row per record kind of `bursts` (RENDERS=1), means over its bursts (pure): pane and transcript renders per
-/// record, the share of records whose one changed row the running turn's closed fold hides (`record:row-hidden`), and
-/// the pane renders per record those hidden ones still cost (`pane:row-hidden`), which should be 0.
+/// One row per record kind of `bursts` (RENDERS=1), means over bursts (pure): pane and transcript renders per
+/// record, the share of records whose changed row the running turn's closed fold hides (`record:row-hidden`), and
+/// those records' pane renders (`pane:row-hidden`), which should be 0.
 export function kindRenderTable(
   bursts: readonly Pick<BurstResult, "kind" | "renders">[],
 ): { kind: string; pane: number; transcript: number; hiddenShare: number; hiddenPane: number }[] {
@@ -710,8 +705,8 @@ export function kindRenderTable(
     hiddenPane: mean(all, "pane:row-hidden"),
   }));
 }
-/// The page's size as a burst leaves it: a per-update cost that grows with the transcript while these stay flat is
-/// script work over every row; one that grows with them is the page's own (style, layout).
+/// Page size after a burst: per-update cost growing while these stay flat is script work over every row; growing
+/// with them is the page's own (style, layout).
 const domSize = (page: Page) =>
   page.evaluate(() => ({
     elements: document.getElementsByTagName("*").length,
@@ -728,10 +723,9 @@ type CpuProfile = {
   samples: number[];
   timeDeltas: number[];
 };
-/// Self time per function (ms) in a profile, each divided by `records` (pure).
-/// With `lines` (PROFILE_LINES=1), each function's self time is split over the lines it was sampled
-/// on (the profile's `positionTicks`), keyed `fn file:line@sampled-line`: where in a long function
-/// (a layout effect) the time went.
+/// Self time per function (ms) per record (pure).
+/// With `lines` (PROFILE_LINES=1), self time splits over sampled lines (`positionTicks`), keyed
+/// `fn file:line@sampled-line`: where in a long function the time went.
 export function selfTimes(profile: CpuProfile, records: number, lines = false): Map<string, number> {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]));
   const self = new Map<string, number>();
@@ -753,8 +747,8 @@ export function selfTimes(profile: CpuProfile, records: number, lines = false): 
   }
   return self;
 }
-/// Total time per function (ms) in a profile, its callees' included, each divided by `records` (pure): a sample counts
-/// once for every distinct function on its stack.
+/// Total time per function (ms) per record, callees included (pure): a sample counts once per distinct function
+/// on its stack.
 export function totalTimes(profile: CpuProfile, records: number): Map<string, number> {
   const parent = new Map<number, number>();
   for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
@@ -785,9 +779,9 @@ export function totalTimes(profile: CpuProfile, records: number): Map<string, nu
   });
   return total;
 }
-/// Time per record (ms) of each React effect, its callees' included (pure): a sample under React's effect runner
-/// (`commitHookEffectListMount`, `commitHookEffectListUnmount`) counts for the function right below the runner on its
-/// stack, the effect's own body, keyed `fn file:line` as `selfTimes` keys it (an anonymous effect by its line).
+/// Time per record (ms) of each React effect, callees included (pure): a sample under React's effect runner
+/// (`commitHookEffectListMount`, `commitHookEffectListUnmount`) counts for the function just below it, the effect
+/// body, keyed `fn file:line` like `selfTimes`.
 const EFFECT_RUNNERS = new Set(["commitHookEffectListMount", "commitHookEffectListUnmount"]);
 export function effectTimes(profile: CpuProfile, records: number): Map<string, number> {
   const parent = new Map<number, number>();
@@ -808,7 +802,7 @@ export function effectTimes(profile: CpuProfile, records: number): Map<string, n
   });
   return effects;
 }
-/// A heap sampling profile (`HeapProfiler.stopSampling`): a call tree whose nodes carry the bytes allocated by that frame.
+/// A heap sampling profile (`HeapProfiler.stopSampling`): a call tree with bytes allocated per frame.
 type HeapProfile = {
   head: HeapNode;
 };
@@ -817,7 +811,7 @@ type HeapNode = {
   selfSize: number;
   children: HeapNode[];
 };
-/// KB allocated per record by each function, by the frame that allocated (pure), keyed as `selfTimes` keys it.
+/// KB allocated per record by each allocating frame's function (pure), keyed like `selfTimes`.
 export function allocKb(profile: HeapProfile, records: number): Map<string, number> {
   const out = new Map<string, number>();
   const visit = (node: HeapNode) => {
@@ -830,7 +824,7 @@ export function allocKb(profile: HeapProfile, records: number): Map<string, numb
   visit(profile.head);
   return out;
 }
-/// The functions whose self time per record grew most from `first` to `last` (pure).
+/// Functions whose self time per record grew most from `first` to `last` (pure).
 export function grew(first: Map<string, number>, last: Map<string, number>, top = 12): [string, number, number][] {
   return [...last.entries()]
     .map(([key, ms]) => [key, first.get(key) ?? 0, ms] as [string, number, number])
@@ -848,18 +842,17 @@ type Live = {
   seconds: number;
   shiftNotes: string[];
 };
-/// A live replay in its own page, played a step at a time (`startLive`): `next` plays the records up to the next
-/// measured burst and names it, `measure` plays and times that burst, `finish` settles the page and reads the rest.
-/// `liveRound` plays one log that way from start to end; PAIRED=1 plays two side by side, each burst of one right
-/// after the same burst of the other (`pairedLiveRound`).
+/// A live replay in its own page, stepped (`startLive`): `next` plays to the next measured burst and names it,
+/// `measure` plays and times it, `finish` settles the page and reads the rest. `liveRound` plays one log through;
+/// PAIRED=1 plays two, burst by burst (`pairedLiveRound`).
 type LiveReplay = {
   next(): Promise<Burst | undefined>;
   measure(burst: Burst): Promise<void>;
   finish(measureIdle: boolean): Promise<Live>;
   close(): Promise<void>;
 };
-/// TAIL=1: the index of the first record of the log's last checkpoint, the latest burst from which on every burst
-/// kind the log has plays (pure; exported for the test).
+/// TAIL=1: index of the first record of the log's last checkpoint, the latest burst from which every burst kind
+/// plays (pure; exported for the test).
 export function tailStart(log: Pick<ReplayLog, "events" | "bursts">): number {
   const kinds = new Set(log.bursts.map((burst) => burst.kind));
   const seen = new Set<string>();
@@ -867,7 +860,7 @@ export function tailStart(log: Pick<ReplayLog, "events" | "bursts">): number {
   while (from > 0 && seen.size < kinds.size) seen.add(log.bursts[--from]!.kind);
   const seq = log.bursts[from]?.fromSeq;
   if (seq === undefined) return 0;
-  // From the record after the last one not in a burst before it: the checkpoint turn's prompt plays live too.
+  // Start after the last record not in a burst: the checkpoint turn's prompt plays live too.
   let at = log.events.findIndex((event) => event.seq === seq);
   while (at > 0 && log.events[at - 1]!.kind !== "turn_result") at--;
   return Math.max(0, at);
@@ -875,8 +868,8 @@ export function tailStart(log: Pick<ReplayLog, "events" | "bursts">): number {
 
 /// The live phase: an empty session, then every record as a live event at the page's top speed.
 async function startLive(ctx: Ctx, daemon: Daemon, log: ReplayLog): Promise<LiveReplay> {
-  // TAIL=1: open the chat at its last checkpoint, as a pane opens a long chat (the newest page, older pages on
-  // scroll), and play live only that checkpoint's records, instead of the whole transcript from an empty pane.
+  // TAIL=1: open at the last checkpoint, as a pane opens a long chat (newest page, older on scroll), and play
+  // only that checkpoint's records live.
   const tailFrom = TAIL ? tailStart(log) : 0;
   const first = (tailFrom ? log.events[tailFrom - 1]?.at : log.events[0]?.at) ?? Date.now();
   const { page, cdp, play } = await openPage(
@@ -899,8 +892,8 @@ async function startLive(ctx: Ctx, daemon: Daemon, log: ReplayLog): Promise<Live
     throw error;
   }
   const heapBefore = await heapMb(cdp);
-  // CLOCK=cpu: the per-update rows count the renderer main thread's CPU time in its tasks, not their wall
-  // time, which also counts the time a task waits on a busy shared runner.
+  // CLOCK=cpu: per-update rows count the renderer main thread's CPU time, not wall time, which includes waiting
+  // on a busy shared runner.
   const clock = CPU_CLOCK ? ((await cpuSession(page, true)) ?? cdp) : cdp;
   const since = await page.evaluate(() => performance.now());
   const bursts: BurstResult[] = [];
@@ -992,7 +985,7 @@ async function startLive(ctx: Ctx, daemon: Daemon, log: ReplayLog): Promise<Live
       }
       const taskMs = ((await metric(clock, "TaskDuration")) - taskBefore) * 1000;
       const profiled = PROFILE ? ((await cdp.send("Profiler.stop")) as { profile: CpuProfile }).profile : undefined;
-      // RAWDIR=dir keeps each burst's raw profile, to read past the summary's top functions.
+      // RAWDIR=dir keeps each burst's raw profile, for functions beyond the summary's top.
       if (profiled && process.env.RAWDIR)
         fs.writeFileSync(
           `${process.env.RAWDIR}/${burst.kind}-${Date.now()}.cpuprofile`,
@@ -1027,10 +1020,10 @@ async function startLive(ctx: Ctx, daemon: Daemon, log: ReplayLog): Promise<Live
       await rest(page);
       let idleMsPerS = 0;
       if (measureIdle) {
-        // Two seconds more first: a chat's own settling (fold timers, deferred measurement) is not idle work.
+        // Wait two more seconds: a chat's own settling (fold timers, deferred measurement) is not idle work.
         await page.waitForTimeout(2000);
-        // CPU time, not TaskDuration (wall time, which grows while a task waits on a busy host), from a session of
-        // its own so the per-token rows' session keeps its wall-clock domain.
+        // CPU time, not wall-time TaskDuration (grows while a task waits on a busy host), from its own session so the
+        // per-token rows keep their wall-clock domain.
         const idleCdp = await cpuSession(page, true);
         const idleBefore = await metric(idleCdp!, "ThreadTime");
         await page.waitForTimeout(3000);
@@ -1073,10 +1066,9 @@ async function liveRound(ctx: Ctx, log: ReplayLog, measureIdle: boolean): Promis
     await live.close();
   }
 }
-/// PAIRED=1: the god log and the long log live at once, each in its own page (its own renderer) on its own daemon,
-/// each burst of one measured right after the same burst of the other (which goes first turns each burst), so a
-/// minute the shared runner runs slow slows both alike: their ratio pairs work measured seconds apart, not the
-/// minutes between two runs (a round's god / small ratio swung 1.1x to 1.7x on the same code run after run).
+/// PAIRED=1: god and long logs live at once, each in its own page and daemon, each burst of one measured right
+/// after the same burst of the other (which goes first alternates), so a slow minute on the shared runner slows both
+/// alike: the ratio pairs work seconds apart, not minutes (god / small ratio swung 1.1x to 1.7x on the same code).
 async function pairedLiveRound(ctx: Ctx, god: ReplayLog, small: ReplayLog): Promise<[Live, Live]> {
   const a = await startLive(ctx, ctx.daemons[0]!, god);
   try {
@@ -1107,10 +1099,10 @@ async function pairedLiveRound(ctx: Ctx, god: ReplayLog, small: ReplayLog): Prom
   }
 }
 
-/// PAIRED=1 with PROFILE=1 (PROFILE_TOP=N lists N functions a kind, 20 by default): per burst kind, the functions that cost god more per record than small, from the same
-/// checkpoints played seconds apart (pure). Self and total time per record are summed over the kind's checkpoints, so
-/// a function whose cost grows with the rows a chat holds leads the list; the self line also gives each page's sum, and
-/// the effect lines name the React effect (`effectTimes`) a commit's extra time went to.
+/// PAIRED=1 with PROFILE=1 (PROFILE_TOP=N functions a kind, default 20): per burst kind, the functions costing
+/// god more per record than small, from checkpoints played seconds apart (pure). Self and total time are summed
+/// over the kind's checkpoints, so functions whose cost grows with rows lead; the self line gives each page's sum,
+/// effect lines name the React effect (`effectTimes`) owning a commit's extra time.
 export function pairedProfile(god: Live, small: Live, top = Number(process.env.PROFILE_TOP) || 20): string[] {
   const lines: string[] = [];
   const r3 = (ms: number) => Math.round(ms * 1000) / 1000;
@@ -1144,7 +1136,6 @@ export function pairedProfile(god: Live, small: Live, top = Number(process.env.P
   return lines;
 }
 
-/// Each burst kind as a budget line names one of its records.
 const BURST_NAMES: Record<BurstKind, string> = {
   token: "reply token",
   thought: "thought token",
@@ -1260,10 +1251,9 @@ export function judge(opens: Open[], lives: Live[], burstLog = "long"): { rows: 
           },
           `one ${BURST_NAMES[kind]} commits this many transcript rows again`,
         );
-        // A record whose one changed row the running turn's closed fold hides draws nothing anyone
-        // sees in its row: the pane must not redraw for it (drawnRows.ts, `pane:row-hidden`). A quiet
-        // call's start or end moves only the live line, which hears it without the pane
-        // (liveCallLine.ts); a shell's or an edit's still redraws it.
+        // A record whose only changed row is hidden by the running turn's closed fold draws nothing
+        // visible: the pane must not redraw (drawnRows.ts, `pane:row-hidden`). A quiet call's start or
+        // end moves only the live line (liveCallLine.ts); a shell or edit still redraws.
         const hiddenPane = counted.map((b) => b.renders!.byComponent["pane:row-hidden"] ?? 0);
         row(
           {
@@ -1303,9 +1293,9 @@ export function judge(opens: Open[], lives: Live[], burstLog = "long"): { rows: 
         `each ${BURST_NAMES[kind]} costs ${growth} ms more per 1000 rows already in the ` +
           `transcript (${points.map((p) => `${Math.round(p.x * 1000)} rows: ${p.y} ms`).join(", ")}): O(rows) work per update`,
       );
-      // The largest checkpoint against the smallest (`--checkpoints 11,110,1105`: 5,000 rows against
-      // 50): within GROWTH_FACTOR, or each update's work grows with the transcript. A bench check
-      // (a BUDGET MISS, which --strict fails on), not a perf row.
+      // Largest checkpoint vs smallest (`--checkpoints 11,110,1105`: 5,000 rows vs 50) must stay
+      // within GROWTH_FACTOR, or per-update work grows with the transcript. A bench check (BUDGET MISS,
+      // fails under --strict), not a perf row.
       const [smallest, largest] = [points[0]!, points.at(-1)!];
       const factor = Math.round((largest.y / Math.max(smallest.y, 0.001)) * 100) / 100;
       if (points.length > 1 && factor > GROWTH_FACTOR)
@@ -1370,7 +1360,7 @@ if (import.meta.main) {
     if (FIXTURE === "small" && ONLY.includes("mock")) logs.push(...mockLogs(now));
     for (const file of LOG_FILES) logs.push(parseLog(path.basename(file), fs.readFileSync(file, "utf8")));
     for (const log of logs) checkSeq(log);
-    // Two stand-in daemons: PAIRED=1 plays two pages at once, each on its own.
+    // Two stand-in daemons: PAIRED=1 plays two pages at once.
     const daemons: Daemon[] = [0, 1].map(() => {
       const daemon: Daemon = { port: 0 };
       const server = Bun.serve({
@@ -1399,12 +1389,12 @@ if (import.meta.main) {
       releases.push(() => server.stop(true));
       return daemon;
     });
-    // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
-    // PROFILE_BUILD keeps the build it made, so it makes its own.
+    // Under bench/web-ui-suite.ts, reuse the suite's one pane build (bench/support/sharedBuilds.ts).
+    // PROFILE_BUILD keeps its build, so it makes its own.
     const variant = Boolean(PROFILE || process.env.PROFILE_BUILD);
     const shared = sharedPaneDir({ variant });
     const out = shared ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "transcript-replay-bench-"));
-    // PROFILE_BUILD=DIR keeps the pane's build there: a profile's `file:line` read against it names an anonymous function.
+    // PROFILE_BUILD=DIR keeps the build there, so a profile's `file:line` can name an anonymous function.
     if (!shared)
       releases.push(() =>
         process.env.PROFILE_BUILD
@@ -1475,7 +1465,7 @@ if (import.meta.main) {
       try {
         const open = await openRound(ctx, log);
         opens.push(open);
-        // A seeded chat of a prompt and its reply streams in too few records to say anything live; the open covers it.
+        // A seeded prompt-and-reply chat streams too few records to measure live; the open covers it.
         const live =
           log.name.startsWith("mock:") && log.events.length < 8
             ? undefined
@@ -1516,7 +1506,7 @@ if (import.meta.main) {
                     .join(" ")
                 : ""),
           );
-        // PROFILE_JSON=FILE writes every profiled burst's self and total times, for comparing two runs.
+        // PROFILE_JSON=FILE writes each profiled burst's self and total times, for comparing runs.
         if (process.env.PROFILE_JSON && live)
           fs.writeFileSync(
             process.env.PROFILE_JSON,
@@ -1539,14 +1529,14 @@ if (import.meta.main) {
           console.log(`  ${kind}: self ms per record that grew from ${first.rows} rows to ${last.rows} rows`);
           for (const [fn, before, after] of grew(first.selfMs!, last.selfMs!))
             console.log(`    ${before.toFixed(3)} -> ${after.toFixed(3)}  ${fn}`);
-          // And where a record's time goes at the smallest and the largest checkpoint, growing or
-          // not: the smallest is the cost every chat pays, however short.
+          // Where a record's time goes at the smallest and largest checkpoint: the smallest is the cost
+          // every chat pays.
           for (const at of [first, last]) {
             console.log(`  ${kind}: most self ms per record at ${at.rows} rows`);
             for (const [fn, ms] of [...at.selfMs!.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15))
               console.log(`    ${ms.toFixed(3)}  ${fn}`);
           }
-          // A cost that does not grow still counts against the frame: which callers hold it at the largest checkpoint.
+          // A non-growing cost still counts against the frame: the callers holding it at the largest checkpoint.
           console.log(`  ${kind}: most total ms per record at ${last.rows} rows`);
           for (const [fn, ms] of [...last.totalMs!.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40))
             console.log(`    ${ms.toFixed(3)}  ${fn}`);

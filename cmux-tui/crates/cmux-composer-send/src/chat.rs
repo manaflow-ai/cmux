@@ -358,8 +358,7 @@ impl Entry {
     }
 
     fn may_be_on_mac(&self) -> bool {
-        self.written_once
-            || matches!(self.state, State::Writing | State::Written)
+        self.written_once || matches!(self.state, State::Writing | State::Written)
     }
 
     fn done(self, outcome: PromptOutcome) -> PromptDone {
@@ -515,7 +514,11 @@ impl PromptOutbox {
     /// (the Mac may have it: acpmux runs a `promptId` once), waiting from `now`, never posted to
     /// the mailbox again. `None` when it is not here or was not in the mailbox.
     pub fn mailbox_settled(&mut self, id: &str, applied: bool, now: Instant) -> Option<PromptDone> {
-        if self.entries.iter().any(|entry| entry.id == id && entry.state == State::CancellingMailbox) {
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && entry.state == State::CancellingMailbox)
+        {
             let index = self.entries.iter().position(|e| e.id == id)?;
             let entry = self.entries.remove(index)?;
             return Some(entry.done(PromptOutcome::MaybeSent));
@@ -931,7 +934,8 @@ impl PromptOutbox {
     /// The mailbox tracker was cancelled locally. The server item may still arrive at the Mac,
     /// so this is necessarily an uncertain outcome rather than a confirmed cancellation.
     pub fn mailbox_cancelled(&mut self, id: &str) -> Option<PromptDone> {
-        let index = self.entries.iter().position(|e| e.id == id && e.state == State::CancellingMailbox)?;
+        let index =
+            self.entries.iter().position(|e| e.id == id && e.state == State::CancellingMailbox)?;
         let entry = self.entries.remove(index)?;
         Some(entry.done(PromptOutcome::MaybeSent))
     }

@@ -31,7 +31,7 @@ import Testing
     ]
 
     @Test func theListDropsInternalVariantsAndPutsTheDefaultFirst() {
-        let rows = HomeChiefBackendList.parse(Self.listed)
+        let rows = HomeChiefBackendList.parse(Self.listed, particleOpen: true)
         #expect(rows.map(\.id) == ["claude", "antigravity", "codex", "gemini", "github-copilot", "mine", "opencode", "openrouter"])
         #expect(rows.map(\.name) == ["Claude Code", "Antigravity", "Codex", "Gemini CLI", "GitHub Copilot", "My Agent", "OpenCode", "OpenRouter"])
         #expect(rows.first { $0.id == "mine" }?.unavailable == "not installed")
@@ -46,7 +46,7 @@ import Testing
         let fixture = try Self.sharedFixture()
         let answer = try #require(fixture["answer"])
         let expected = try #require(fixture["chiefBackends"]?.arrayValue).compactMap(\.stringValue)
-        let rows = HomeChiefBackendList.parse(answer)
+        let rows = HomeChiefBackendList.parse(answer, particleOpen: true)
         #expect(rows.map(\.id) == expected)
         #expect(rows.first { $0.id == "particle" }?.name == "Particle-1")
         let menu = HomeChiefBackendList.options(rows, harness: nil)
@@ -54,8 +54,23 @@ import Testing
         #expect(menu.selected == "claude")
     }
 
+    /// Particle's release gate closed: the person's Particle endpoint (`particle`, Particle-1) leaves the menu, as it
+    /// leaves the model picker and Settings > Models (cmux issue https://github.com/manaflow-ai/cmux/issues/82812);
+    /// webviews `particleGate.test.ts` checks the same fixture against `parseBackends`.
+    @Test func particleLeavesTheMenuWhileItsReleaseGateIsClosed() throws {
+        let fixture = try Self.sharedFixture()
+        let answer = try #require(fixture["answer"])
+        let expected = try #require(fixture["chiefBackends"]?.arrayValue).compactMap(\.stringValue)
+        let rows = HomeChiefBackendList.parse(answer, particleOpen: false)
+        #expect(rows.map(\.id) == expected.filter { $0 != "particle" })
+        // A row acpmux marks Particle's (an endpoint at Particle's API under another name) leaves too.
+        let marked: JSONValue = ["harnesses": ["work": ["family": "opencode", "particle": true], "codex": ["family": "codex"]]]
+        #expect(HomeChiefBackendList.parse(marked, particleOpen: false).map(\.id) == ["codex"])
+        #expect(HomeChiefBackendList.parse(marked, particleOpen: true).map(\.id) == ["codex", "work"])
+    }
+
     @Test func theChosenHarnessStaysEvenWhenNotListed() {
-        let list = HomeChiefBackendList.parse(Self.listed)
+        let list = HomeChiefBackendList.parse(Self.listed, particleOpen: true)
         let opencode = HomeChiefBackendList.options(list, harness: "opencode")
         #expect(opencode.selected == "opencode")
         let gone = HomeChiefBackendList.options(list, harness: "pi")
@@ -65,7 +80,7 @@ import Testing
     }
 
     @Test func unavailableRowsGoUnlessChosenOrNothingElseIsLeft() {
-        let list = HomeChiefBackendList.parse(Self.listed)
+        let list = HomeChiefBackendList.parse(Self.listed, particleOpen: true)
         let all = list.filter { $0.unavailable == nil }.map(\.id)
         #expect(HomeChiefBackendList.options(list, harness: "default").rows.map(\.id) == all)
         #expect(HomeChiefBackendList.options(list, harness: "mine").rows.map(\.id).contains("mine"))
