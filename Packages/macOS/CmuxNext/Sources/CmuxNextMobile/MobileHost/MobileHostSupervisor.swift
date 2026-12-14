@@ -77,7 +77,7 @@ public actor MobileHostSupervisor {
     /// The last `needs_you` line (the Feed's open requests) and the account (Stack user) whose feed
     /// it came from: sent on every change, and to each new hostd of that same account only. A hostd
     /// of another account (a sign-in as B after A) gets none of A's requests.
-    private var needsYou: (user: String, line: Data)?
+    var needsYou: (user: String, line: Data)?
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
     /// on every change and to each new hostd (``setAppearance(_:)``).
     var appearanceLine: Data?
@@ -95,7 +95,7 @@ public actor MobileHostSupervisor {
     /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
     var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
-    private var processUser: String?
+    var processUser: String?
     let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
@@ -307,29 +307,6 @@ public actor MobileHostSupervisor {
         let line = MobileHostLaunch.phoneCredentialsLine(credentials)
         phoneCredentialsLine = line
         process?.send(line)
-    }
-
-    /// The app Feed's open requests (#33818) of `user`'s feed: kept for each new hostd of that
-    /// account and sent to the running one now when it serves that account. hostd serves them to
-    /// phones and pushes each one once. Another account's set replaces the kept one outright.
-    public func setNeedsYou(_ requests: [MobileHostNeedsYouRequest], user: String) {
-        let line = MobileHostLaunch.needsYouLine(requests)
-        guard needsYou?.user != user || needsYou?.line != line else { return }
-        needsYou = (user, line)
-        if processUser == user { process?.send(line) }
-    }
-
-    /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now
-    /// gets it. Nothing goes to the running hostd: an empty set would close each request on that
-    /// account's phones, while the account change itself ends that hostd.
-    public func clearNeedsYou() {
-        needsYou = nil
-    }
-
-    /// The `needs_you` line a hostd started now for `user` gets: only that account's own.
-    func needsYouForHostd(user: String) -> Data? {
-        guard let needsYou, needsYou.user == user else { return nil }
-        return needsYou.line
     }
 
     /// Shows a phase without running hostd (for example, not signed in).
