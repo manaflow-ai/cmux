@@ -202,15 +202,26 @@ mod doctor_checks {
     #[test]
     fn the_fixed_path_copy_passes_and_a_differing_marker_fails() {
         let body = healthy_status();
-        for marker in [Marker::Matches, Marker::Unread] {
-            let check = helper(&body, &|exe| {
-                assert_eq!(exe, STAGED_EXE);
-                marker
-            });
-            assert!(check.ok, "{check:?}");
+        let verified = helper(&body, &|exe| {
+            assert_eq!(exe, STAGED_EXE);
+            Marker::Matches
+        });
+        assert!(verified.ok && verified.detail.contains("verified copy"), "{verified:?}");
+        let path_only = helper(&body, &|_| Marker::Unread);
+        assert!(
+            path_only.ok && path_only.detail.contains("digest not checked"),
+            "{path_only:?}"
+        );
+        for (marker, detail) in [
+            (Marker::Missing, "missing"),
+            (Marker::Differs, "does not match"),
+            (Marker::Unreadable, "could not read"),
+        ] {
+            let check = helper(&body, &|_| marker);
+            assert!(!check.ok && check.detail.contains(detail), "{check:?}");
+            assert!(check.detail.contains(".verified"));
+            assert!(check.fix.is_some());
         }
-        let check = helper(&body, &|_| Marker::Differs);
-        assert!(!check.ok && check.detail.contains(".verified"), "{check:?}");
         let checks =
             evaluate_with(None, &ready(), &Reply::Ok(body), &one_display(), &|_| Marker::Differs);
         assert_eq!(failing(&checks), ["helper"]);
@@ -282,14 +293,22 @@ mod doctor_checks {
         }
         let exe = app.join("Contents/MacOS/cmux-screen-sharing");
         let exe = exe.to_str().unwrap();
-        assert_eq!(read_marker(exe), Marker::Differs, "no marker yet");
+        assert_eq!(read_marker(exe), Marker::Missing, "no marker yet");
         let parts = cmux_signed_bundle::digest_parts("cmux-screen-sharing");
         let digest = cmux_signed_bundle::digest_of(&app, &parts).unwrap();
         std::fs::write(folder.join(".verified"), format!("{digest}\n")).unwrap();
         assert_eq!(read_marker(exe), Marker::Matches);
         std::fs::write(app.join("Contents/MacOS/cmux-screen-sharing"), "other").unwrap();
         assert_eq!(read_marker(exe), Marker::Differs);
-        assert_eq!(read_marker("/usr/bin/cmux-screen-sharing"), Marker::Unread);
+
+        // A removed bundle component makes the local digest unreadable.
+        // It is a failure, never equivalent to a deliberately skipped read.
+        std::fs::remove_file(app.join("Contents/_CodeSignature/CodeResources")).unwrap();
+        assert_eq!(read_marker(exe), Marker::Unreadable);
+        std::fs::remove_file(folder.join(".verified")).unwrap();
+        std::fs::create_dir(folder.join(".verified")).unwrap();
+        assert_eq!(read_marker(exe), Marker::Unreadable);
+        assert_eq!(read_marker("/usr/bin/cmux-screen-sharing"), Marker::Unreadable);
     }
 
     #[test]

@@ -31,12 +31,16 @@ const RESTAGE_FIX: &str = "Turn Computer Use off and on again in Settings > Comp
 /// What the staged copy's `.verified` marker says about the bundle beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Marker {
-    /// Not read: another machine's worker, or the doctor does not look at disk.
+    /// Deliberately not checked: another machine's worker, or a pure evaluation.
     Unread,
     /// The marker holds the copy's own content digest.
     Matches,
-    /// The marker is missing or holds another digest.
+    /// The marker is absent.
+    Missing,
+    /// The marker holds another digest.
     Differs,
+    /// The local bundle or marker could not be read.
+    Unreadable,
 }
 
 /// What the daemon's endpoint said, or why it could not be asked.
@@ -340,14 +344,26 @@ pub(super) fn helper(body: &Value, marker: &dyn Fn(&str) -> Marker) -> Check {
         .split_once(STAGED_SEGMENT)
         .map(|(_, rest)| rest.split('/').next().unwrap_or("").to_owned());
     match (staged, marker(exe)) {
-        (Some(bundle), Marker::Matches | Marker::Unread) if !bundle.is_empty() => {
+        (Some(bundle), Marker::Matches) if !bundle.is_empty() => {
             pass("helper", format!("{exe} (staged, verified copy for {bundle})"))
         }
-        (Some(bundle), _) if !bundle.is_empty() => fail(
+        (Some(bundle), Marker::Unread) if !bundle.is_empty() => pass(
             "helper",
-            format!(
-                "{exe} does not match the digest in its folder's {MARKER} marker (a copy for {bundle} left half replaced)"
-            ),
+            format!("{exe} (staged path for {bundle}; digest not checked)"),
+        ),
+        (Some(bundle), Marker::Missing) if !bundle.is_empty() => fail(
+            "helper",
+            format!("{exe} is missing its folder's {MARKER} marker for {bundle}"),
+            RESTAGE_FIX,
+        ),
+        (Some(bundle), Marker::Differs) if !bundle.is_empty() => fail(
+            "helper",
+            format!("{exe} does not match its folder's {MARKER} digest for {bundle}"),
+            RESTAGE_FIX,
+        ),
+        (Some(bundle), Marker::Unreadable) if !bundle.is_empty() => fail(
+            "helper",
+            format!("could not read {exe} or its {MARKER} verification data for {bundle}"),
             RESTAGE_FIX,
         ),
         _ if exe.contains(LEGACY_SEGMENT) => fail(
@@ -384,15 +400,19 @@ pub(super) fn read_marker(exe: &str) -> Marker {
         app.extension().is_some_and(|e| e == "app")
             && path.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "MacOS")
     }) else {
-        return Marker::Unread;
+        return Marker::Unreadable;
     };
-    let Some(folder) = app.parent() else { return Marker::Unread };
-    let Ok(want) = std::fs::read_to_string(folder.join(MARKER)) else { return Marker::Differs };
+    let Some(folder) = app.parent() else { return Marker::Unreadable };
+    let want = match std::fs::read_to_string(folder.join(MARKER)) {
+        Ok(want) => want,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Marker::Missing,
+        Err(_) => return Marker::Unreadable,
+    };
     let parts = cmux_signed_bundle::digest_parts(MAC_HELPER_EXE);
     match cmux_signed_bundle::digest_of(app, &parts) {
         Ok(digest) if digest == want.trim() => Marker::Matches,
         Ok(_) => Marker::Differs,
-        Err(_) => Marker::Unread,
+        Err(_) => Marker::Unreadable,
     }
 }
 
