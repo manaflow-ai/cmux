@@ -293,11 +293,14 @@ struct OmnibarChromeParityTests {
         bar.layoutSubtreeIfNeeded()
         #expect(icon.frame == frame)
 
+        // A search row keeps its magnifier: only a globe takes a site icon.
         state = reduce(state, [.key(.down)]).0
-        #expect(OmnibarPresentation(state).chip == .input(symbol: "globe"))
+        #expect(OmnibarPresentation(state).chip == .input(symbol: PageInfoIndicator.searchSymbol))
+        bar.chip.indicator = PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, isTriggerable: false)
         bar.highlightRow(state.popup.highlighted)
         #expect(icon.image !== favicon)
         #expect(icon.contentTintColor != nil)
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
         state = reduce(state, [
             .rowHover(row: 0, pointer: CGPoint(x: 10, y: 10)),
             .rowHover(row: 0, pointer: CGPoint(x: 20, y: 10)),
