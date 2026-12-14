@@ -642,7 +642,7 @@ jobs:
       scan_failed: ${{ steps.decide.outputs.scan_failed }}
     steps:
       - &hold-the-whole-mac
-        name: Hold the whole Mac before any credential
+        name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -696,7 +696,7 @@ jobs:
         with:
           script: return await require('./.github/scripts/nightly/promote-decide.cjs')({require, github, context, core, getOctokit, process})
       - &claim-root-checkout-mac
-        name: Claim the whole Mac for the release App key
+        name: Claim the signing slot for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
       - name: Mint release App token
         id: app-token
@@ -3208,7 +3208,7 @@ jobs:
           sparse-checkout: |
             scripts
             .github/workflows
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
       - name: Refuse stray processes before the manual signing reservation
         if: needs.decide.outputs.manual_source_admission == 'true'
@@ -4022,7 +4022,7 @@ jobs:
       - *checkout-default
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
       - &nightly-step-dup-8
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
       # Why: 2026-11-26-recover-nightly-next-notarization-1.md
       - &gh-app-token-read
@@ -5885,7 +5885,7 @@ jobs:
             scripts/ci/signing-keychain.sh
           sparse-checkout-cone-mode: false
       - &claim-publication-mac
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
       - *gh-app-token-read
       - *gh-app-install-tooling
@@ -6461,7 +6461,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
-      - name: Claim the whole Mac for signing (before the publication tooling)
+      - name: Claim the signing slot (before the publication tooling)
         shell: bash
         run: |
           if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
@@ -7749,7 +7749,7 @@ jobs:
       - *github-token-for-git
       - *next-deltas-build-ref
       - *nd-tooling
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - *nd-xcode
       - *nd-sdk
