@@ -89,6 +89,35 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
           `${process.env.CMUX_SEND_STREAM_DUMP}-${query || "default"}-${scenario}.json`,
           JSON.stringify(samples),
         );
+      if (process.env.CMUX_SEGDUMP) {
+        const lines: string[] = [];
+        for (let i = 1; i < samples.length; i++)
+          if (samples[i]!.phase === "segment" && Math.abs(samples[i]!.top - samples[i - 1]!.top) > 8)
+            for (let j = i - 3; j <= i + 2; j++) {
+              const x = samples[j]!;
+              lines.push(
+                [
+                  j,
+                  x.phase,
+                  "top",
+                  x.top.toFixed(1),
+                  "sc",
+                  x.scrollTop.toFixed(1),
+                  "fromEnd",
+                  x.fromEnd.toFixed(1),
+                  "lag",
+                  x.lag.toFixed(1),
+                  "len",
+                  x.length,
+                  "gap",
+                  x.liveGap,
+                  "t",
+                  Math.round(x.t),
+                ].join(" "),
+              );
+            }
+        console.log("SEGDUMP\n" + lines.slice(0, 80).join("\n"));
+      }
       return analyze(samples, pacing.frameMs, pacing.dropped, MAX_TRAIL_PX, LINE_PX);
     } finally {
       await frames.close();
