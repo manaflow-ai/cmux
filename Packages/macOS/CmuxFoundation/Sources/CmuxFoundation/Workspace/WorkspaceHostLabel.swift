@@ -133,9 +133,10 @@ public struct WorkspaceHostLabel: Hashable, Sendable {
             if title[adjacent] == ":" { return true }
             // Inspect the whole component, not just the first character:
             // "build:" is title punctuation even though it ends in a hex digit.
-            let component = beforeMatch
-                ? String(title[...adjacent].reversed().prefix(16).prefix(while: isHostCharacter).reversed())
-                : String(title[adjacent...].prefix(16).prefix(while: isHostCharacter))
+            let token = beforeMatch
+                ? String(title[...adjacent].reversed().prefix(while: isHostCharacter).reversed())
+                : String(title[adjacent...].prefix(while: isHostCharacter))
+            let component = token.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             if !component.isEmpty && component.count <= 4 && component.allSatisfy(\.isHexDigit) {
                 return true
             }
