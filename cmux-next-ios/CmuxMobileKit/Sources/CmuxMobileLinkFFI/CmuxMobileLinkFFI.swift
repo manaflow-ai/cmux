@@ -2218,6 +2218,11 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      */
     func openAcpmuxSplit(argsJson: String, secondOnMain: Bool) async throws  -> AcpmuxSplitHandle
     
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+    func repairNotes()  -> RepairNotes?
+    
 }
 /**
  * A connected link to one Mac.
@@ -2778,6 +2783,17 @@ open func openAcpmuxSplit(argsJson: String, secondOnMain: Bool)async throws  -> 
             liftFunc: FfiConverterTypeAcpmuxSplitHandle_lift,
             errorHandler: FfiConverterTypeCmuxMobileError_lift
         )
+}
+    
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+open func repairNotes() -> RepairNotes?  {
+    return try!  FfiConverterOptionTypeRepairNotes.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_repair_notes(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
     
 
@@ -11022,6 +11038,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_acpmux_split() != 6069) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_repair_notes() != 17885) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11101,6 +11120,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_overdue() != 50555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_repairnotes_next() != 33909) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {

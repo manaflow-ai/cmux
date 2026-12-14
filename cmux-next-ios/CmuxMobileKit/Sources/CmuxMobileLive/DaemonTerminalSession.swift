@@ -2089,7 +2089,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                         position = await client.receivedPosition
                         continue
                     case .linkSilent:
-                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and the link's own ping too; the link is checked, the channel stays")
+                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and a second channel's too; the link is checked, the channel stays")
                         self.onLinkSuspect?()
                         continue
                     }

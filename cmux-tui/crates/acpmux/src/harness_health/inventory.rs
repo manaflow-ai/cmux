@@ -88,7 +88,7 @@ pub(super) fn cli_family(row: &HarnessHealth) -> Option<&'static str> {
         (Channel::Npm | Channel::Bun | Channel::Native, Some(package)) => match package {
             "@anthropic-ai/claude-code" => Some("claude"),
             "@openai/codex" => Some("codex"),
-            "opencode-ai" => Some("opencode"),
+            "opencode-ai" | "@opencode/cli" => Some("opencode"),
             "@earendil-works/pi-coding-agent" => Some("pi"),
             "@google/gemini-cli" => Some("gemini"),
             "@sourcegraph/amp" => Some("amp"),
