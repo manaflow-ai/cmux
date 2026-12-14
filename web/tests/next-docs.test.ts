@@ -54,6 +54,22 @@ describe("cmux-next docs", () => {
     expect(palette.find((entry) => entry.id === "commandPalette")?.shortcut).toBe("⇧⌘P");
   });
 
+  test("the NEXT shortcut guide shows a keybindings array with real action IDs", () => {
+    const markdown = buildLocalGuide()["keyboard-shortcuts.md"];
+    const example = markdown.match(/```json\n([\s\S]*?)\n```/)?.[1];
+    expect(example).toBeDefined();
+    const entries = JSON.parse(example!);
+    expect(Array.isArray(entries)).toBe(true);
+    expect(entries.length).toBeGreaterThan(0);
+    const actionIds = new Set<string>(surfaces.actions.map((action: { id: string }) => action.id));
+    for (const entry of entries) {
+      expect(typeof entry.key).toBe("string");
+      expect(actionIds.has(entry.command)).toBe(true);
+    }
+    expect(markdown).toContain("keybindings.json");
+    expect(markdown).toContain("cmux keybinding resolve");
+  });
+
   test("every link between cmux-next pages names a real page", () => {
     const broken = nextDocPages.flatMap((page) => (page.links ?? []).filter((slug) => !nextDocPage(slug)).map((slug) => `${page.slug} -> ${slug}`));
     expect(broken).toEqual([]);
@@ -255,6 +271,14 @@ describe("cmux-next docs", () => {
 
   // The cmux CLI embeds docs/cmux-next/guide/pages.json (`cmux docs guide`), so agents read the
   // pages with no network. The files are generated; this fails when they are stale.
+  test("the settings guide distinguishes live values from offline schema discovery", () => {
+    const guide = buildLocalGuide()["settings.md"];
+    expect(guide).toContain("`cmux settings list` to read effective values and defaults");
+    expect(guide).toContain("`cmux settings list --keys`");
+    expect(guide).toContain("`cmux settings schema`");
+    expect(guide).not.toContain("`cmux settings get` print it");
+  });
+
   test("the local guide in docs/cmux-next/guide is fresh against the pages", () => {
     const expected = buildLocalGuide();
     const dir = join(repo, "docs/cmux-next/guide");

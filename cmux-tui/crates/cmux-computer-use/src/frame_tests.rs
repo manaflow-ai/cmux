@@ -219,6 +219,35 @@ fn observation_dedup_requires_identical_coordinate_mapping() {
 }
 
 #[test]
+fn metadata_observations_preserve_redacted_digest_and_mapping() {
+    let raw = frame(40, 30, 2.0);
+    let rects = [Rect { x: 101.0, y: 51.0, width: 2.0, height: 2.0 }];
+    for max_edge in [20, 100] {
+        let full = process_observation(raw.clone(), &rects, max_edge, None, true).unwrap();
+        let before = png_encodes();
+        let metadata =
+            process_observation_metadata(raw.clone(), &rects, max_edge, None).unwrap();
+        assert_eq!(metadata.geometry, full.geometry);
+        assert_eq!(metadata.digest, full.digest);
+        assert_eq!(metadata.redacted, full.redacted);
+        assert!(!metadata.unchanged && metadata.png_base64.is_none());
+        let same = process_observation_metadata(
+            raw.clone(),
+            &rects,
+            max_edge,
+            Some((metadata.geometry, metadata.digest)),
+        )
+        .unwrap();
+        assert!(same.unchanged && same.png_base64.is_none());
+        assert_eq!(png_encodes(), before);
+    }
+    assert!(process_observation_metadata(frame(0, 30, 1.0), &[], 100, None).is_err());
+    let mut malformed = raw;
+    malformed.rgba.clear();
+    assert!(process_observation_metadata(malformed, &[], 100, None).is_err());
+}
+
+#[test]
 fn rounded_resize_preserves_both_axes_at_negative_origins() {
     // 103x77 at 1.25x -> 37x28. The axes have different resize ratios.
     let mut raw = frame(103, 77, 1.25);
