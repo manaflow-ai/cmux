@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "build": "4929401968501",
+  "notes": "notes/4929401968501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 83253,
+      "title": "request-nightly-next test: the marker backfill cases read the marker alone",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83167,
+      "title": "acpmux: the fork working-set e2e writes its files readable, as a project keeps them",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69014,
+      "title": "cloud: declare owner.timed_out (retryable) on cloud machine ops",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69014/hv-8e1409df51ff-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83108,
+      "title": "fast-gates: a dispatch with no fleet compile verdict posts stopped, not the PR's red",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83230,
+      "title": "perf(webviews): reuse noted live transcript predecessors across views",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83133,
+      "title": "fix(acpmux): clear remaining clippy errors",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82711,
+      "title": "test(sidebar): the held-drag patch fixture changes what the row content carries",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81461,
+      "title": "perf(cmux-tui): narrow task, launch and identify dependencies",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83248,
+      "title": "CI copy: nightly-sign-shadow.sh at ci-stable (signs through /v1/codesign, prints the manifest line)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83192,
+      "title": "CI: preserve Swift local warm seeds across ISO weeks and skip unused restores",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83229,
+      "title": "app-ffi-release: build on a push to cmux-deadline, an FFI input",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83236,
+      "title": "Report parallel preflight failures as soon as checks complete",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83241,
+      "title": "nightly-sim: exercise job execution deadlines and recovery",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83243,
+      "title": "nightly-sim: discard incomplete artifact receipts on workflow cancellation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83240,
+      "title": "docs: clarify web lint coverage and evidence",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83238,
+      "title": "docs: correct tagged NEXT backend and socket verification",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83215,
+      "title": "Dev-build inspector: keep legacy PR attribution independent of caller environment",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83225,
+      "title": "cmux NEXT script tests: follow the workflows they test (tree-publish-v2, tree-key-v2, version-surfaces, generated-ownership, base-autofix-land)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80654,
+      "title": "acpmux: retry cold archive recovery under steady disk pressure",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80654/hv-065281cf3f17-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83227,
+      "title": "nightly-sim: honor job-level cancel-in-progress before runner admission",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82944,
+      "title": "acpmux: a pipe host or broker forward whose binary was replaced hands over to the new build",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83196,
+      "title": "nightly: generate-nightly-deltas selects no Xcode and downloads by hand-off (RFD 0217)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82935,
+      "title": "perf(webviews): optimize hot paths and add repeatable benches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82935/hv-85d1046de0ff-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83163,
+      "title": "fix(acpmux): keep a wanted peer on the fast reconnect cap through a 150 s drop",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83046,
+      "title": "acpmux: calls lane punches, bulk shares its direct connection",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83066,
+      "title": "perf(markdown): scan nested quote prefixes without repeated allocations",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83056,
+      "title": "fix(cmux-remote): release loss-burst test tasks after every transfer",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83045,
+      "title": "Keep render cards visible in chat replays (ask-5ebca1a6e3)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83045/hv-8f0b33e42f18-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83220,
+      "title": "docs: route agents to feature, hot-loop and verification instructions",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83217,
+      "title": "docs: align contributor setup and verification with NEXT",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83012,
+      "title": "webviews tests: agent-pane-sr-only reads kit Row, the pane's live .ui-sr-only user",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
