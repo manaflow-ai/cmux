@@ -10,8 +10,8 @@
 // area is hovered over, there's that whatever some amount of good fading that makes it all feel like
 // one motion".
 //
-// In real Chromium on the gallery frames, at 360 and 760px, for a queued prompt (ComposerQueue) and
-// for a failed and a stopped subagent's end line (SubagentDoneLine, Retry and Resume):
+// In real Chromium on the gallery frames, at 360 and 760px (a chat's queued prompts draw in the
+// transcript as its own bubbles since #82219 and #82619, with no hover-only controls over words), for a failed and a stopped subagent's end line (SubagentDoneLine, Retry and Resume):
 // - at rest, the words' box runs under the hidden controls (no room is kept for them): its end lies
 //   past the controls' start, where a kept column or margin would end it before them;
 // - under the pointer, the controls show, the words' box does not move or change width (no reflow),
@@ -40,14 +40,6 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
     flows?: boolean;
   };
   const CASES: Case[] = [
-    {
-      name: "queued prompt",
-      entry: "agent-pane.queue-system-notes",
-      variant: "band",
-      row: ".acpmux-queued[data-reveal-host]",
-      text: ".acpmux-queued-clamp",
-      controls: ".acpmux-queued-actions",
-    },
     {
       name: "failed subagent line (Retry)",
       entry: "agent-pane.subagent-row-reveal",
