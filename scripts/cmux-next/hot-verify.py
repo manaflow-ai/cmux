@@ -4657,14 +4657,20 @@ def command_run(args) -> int:
                 idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
             except ValueError:
                 idle_ttl_s = 7200
-            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
+            try:
+                owner_pid = int(os.environ.get("CMUX_SIDE_TRY_OWNER_PID", ""))
+            except ValueError:
+                owner_pid = None
+            if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
+                owner_pid = None
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
                           try_label=label, try_layers=layers,
                           started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
-                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
+                          # A reused copy belongs to this invocation, even when it has no owner.
+                          owner_pid=owner_pid)
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
