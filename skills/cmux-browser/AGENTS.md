@@ -7,7 +7,7 @@ Read `SKILL.md` before using the cmux browser CLI.
 - Discover an existing browser tab with `cmux --json tab list` (tabs whose
   `content_kind` is `browser`); do not focus a workspace to find it.
 - Pass the `tab_…` id to every page command (`cmux browser tab_… snapshot`).
-  Use `page` (the focused tab) only when the user means the tab they see.
+  Use `page` only for the caller's own workspace, as documented in `SKILL.md`.
 - Per-tab `wait`, `screenshot`, `cookies` and `storage` are CLI verbs
   (`references/commands.md`). Saved state, downloads and the undoable cookie
   clear (never delete a backup) are in the browser REPL

@@ -97,7 +97,7 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
 }
 
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
-const BATCHABLE: &[&str] =
+pub(crate) const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {
@@ -514,12 +514,15 @@ impl Engine {
                 }
                 Some(changes)
             });
-            // A stalled app shows nothing new because it does nothing: one
-            // AX round-trip after the settle says it still answers.
-            let responsive = settled_ms
-                .and_then(|_| args_str(&args, "window_id"))
-                .and_then(|id| self.desktop.responsive(id));
-            self.attach_outcome(&mut out, settled_ms, signals, outside, responsive);
+            // A stalled app may show no changes. Probe its responsiveness
+            // only if the read-back and other evidence leave that question open.
+            self.attach_outcome(
+                &mut out,
+                settled_ms,
+                signals,
+                outside,
+                args_str(&args, "window_id"),
+            );
             // A retry returns the result with its outcome (not the state).
             if let Some(call_id) = acting_id {
                 self.sessions.remember(&ctx.session, call_id, retry_record(&out));
@@ -1253,6 +1256,7 @@ impl Engine {
                 width: window.frame.width as u32,
                 height: window.frame.height as u32,
                 points_per_pixel: 1.0,
+                points_per_pixel_y: 1.0,
                 origin: Point { x: window.frame.x, y: window.frame.y },
             })
     }
@@ -1276,7 +1280,8 @@ impl Engine {
                 ),
             ));
         };
-        let (w, h) = (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel);
+        let (w, h) =
+            (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel_y);
         if (w - window.frame.width).abs() > 2.0 || (h - window.frame.height).abs() > 2.0 {
             return Err(ToolOutput::error(
                 "window_resized",
@@ -1585,7 +1590,7 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                self.wait_change(watch, signals_then.unwrap_or(0), s.floor);
+                self.wait_change(watch, signals_before.unwrap_or(0), s.floor);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
@@ -1705,7 +1710,7 @@ impl Engine {
         settled_ms: Option<u64>,
         signals: Option<crate::desktop::Signals>,
         outside: Option<Vec<String>>,
-        responsive: Option<bool>,
+        window_id: Option<&str>,
     ) {
         let shows = out
             .body
@@ -1795,9 +1800,11 @@ impl Engine {
             signals,
             outside,
             already,
-            responsive,
+            responsive: None,
         };
-        let verdict = crate::outcome::decide(&facts);
+        let verdict = crate::outcome::decide_with_responsiveness(&facts, || {
+            settled_ms.and(window_id).and_then(|id| self.desktop.responsive(id))
+        });
         crate::outcome::attach(&mut out.body, &facts, &verdict, no_visible_change_note);
     }
 
@@ -1968,9 +1975,10 @@ impl Engine {
                 }
             }
         }
-        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).map(|(_, d)| *d);
-        let encoded = frame::process(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-            .map_err(|e| ToolOutput::error("failed", e))?;
+        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
+        let encoded =
+            frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
+                .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {
