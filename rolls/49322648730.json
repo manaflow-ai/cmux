@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49322648730",
+  "recorded_at": "2026-12-14T15:47:06Z",
+  "reason": "cmux-tui 0323d664f35a changes the image's cmux-tui (pinned e2129de8eca6)",
+  "dry_run": false,
+  "cmux_tui": "0323d664f35abb410f815290bcea4422184bf3bd",
+  "fixes": [
+    {
+      "sha": "75f0a533d9a13fd900036a37ad9955824d92f4d6",
+      "mergedAt": "2026-12-14T14:46:15Z",
+      "subject": "Test semantic menu command targeting and document interaction contracts (#83293)"
+    },
+    {
+      "sha": "c359a64c99937d68558d17af9f8c9cf040f55fd0",
+      "mergedAt": "2026-12-14T14:40:41Z",
+      "subject": "CLI: suggest public command scopes shown in root help (#83367)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T15:47:06Z",
+    "snapshot_id": "sh-50a3ee3632454ee1a95413378181e9bb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49322648730): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "021e52ee21c63972250f89f9f2ea9fb7cb4d2a2a",
+    "image": "cloud-native-auto-0323d664-49322648730-1",
+    "revision": "ci-49322648730-1",
+    "at": "2026-12-14T15:47:06Z"
+  },
+  "rolled_back": false
+}
