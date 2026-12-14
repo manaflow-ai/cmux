@@ -812,6 +812,7 @@ export class SearchIndex<T> {
     const mask = this.masks[index]!;
     const startMask = this.startMasks[index]!;
     const fieldCount = fields.length;
+    let allTyped = true;
     for (let w = 0; w < words.length; w += 1) {
       const word = words[w]!;
       const wordMask = word.mask;
@@ -857,7 +858,6 @@ export class SearchIndex<T> {
     const words = query.words;
     const fieldCount = fields.length;
     let total = 0;
-    let allTyped = true;
     for (let w = 0; w < words.length; w += 1) {
       const word = words[w]!;
       const wordMask = word.mask;
