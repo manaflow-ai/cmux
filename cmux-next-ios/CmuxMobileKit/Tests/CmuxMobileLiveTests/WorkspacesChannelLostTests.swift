@@ -1546,6 +1546,18 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// list that stops goes on on a new channel through the rebind, and at no step is a part shown as
     /// the whole list (live with nothing saying it is still coming).
     @Test(.timeLimit(.minutes(3))) func aColdLoadCutBySilentDropGoesWholeAndNeverShowsAPartAsTheList() async throws {
+        try await coldLoadCut(chatsHeld: nil)
+    }
+
+    /// SCRATCH (diagnosis only): the same, with the chats' bind held at connect.
+    @Test(.timeLimit(.minutes(4)), arguments: [150, 400, 800, 1500, 2500, 4000, 7000])
+    func coldLoadCutWithTheChatsBindHeld(ms: Int) async throws {
+        try await coldLoadCut(chatsHeld: .milliseconds(ms))
+    }
+
+    private func coldLoadCut(chatsHeld: Duration?) async throws {
+        LiveCoordinator.chatsBindDelayForTest = chatsHeld
+        defer { LiveCoordinator.chatsBindDelayForTest = nil }
         WorkspaceSync.notePages(true, macID: "m1")
         defer { WorkspaceSync.forgetPages(macID: "m1") }
         let pages = 60
@@ -1565,8 +1577,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         /// and "did not arrive" over the partial rows).
         func checkHonest(_ when: String) {
             guard rows() > 0, rows() < pages else { return }
-            #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows with nothing said \(when)")
-            #expect(rig.store.macListPartial.contains("m1"), "\(rows()) of \(pages) rows not said to be a part \(when)")
+            let s = rig.session
+            let state = "held \(String(describing: chatsHeld)) phase \(rig.phase) firstRows \(s.showsFirstRows) tree \(s.workspaces.tree?.workspaces.count ?? -1) sessionTree \(s.tree?.workspaces.count ?? -1) resume \(s.workspaces.listResume?.count ?? -1) daemon \(s.workspaces.daemon != nil) lost \(s.workspacesLost) rebind \(s.workspacesRebind != nil) opens \(rig.dialer.daemonOpens) asked \(rig.dialer.pagesAfter)"
+            #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows with nothing said \(when) [\(state)]")
+            #expect(rig.store.macListPartial.contains("m1"), "\(rows()) of \(pages) rows not said to be a part \(when) [\(state)]")
             #expect(!rig.offersRetry, "a partial list said not to have arrived \(when)")
         }
         // The setup's answers and a few pages: the first rows show.
