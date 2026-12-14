@@ -5733,8 +5733,7 @@ jobs:
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
     steps:
       - *clean-owned-workdir
-      - &forget-kept-sparse-mode
-        name: Forget the kept clone's sparse-checkout mode
+      - name: Forget the kept clone's sparse-checkout mode
         if: runner.environment == 'self-hosted'
         shell: bash
         run: |
@@ -5746,8 +5745,7 @@ jobs:
           rm -f "$ws/.git/config.worktree" "$ws/.git/info/sparse-checkout"
 
       - *github-token-for-git
-      - &legacy-route-shared-3
-        name: Checkout build ref
+      - name: Checkout build ref
         uses: *a-checkout
         timeout-minutes: 20
         with:
