@@ -340,11 +340,17 @@ impl Cf {
         string_of(self.0)
     }
 
+    /// Whether the value is an array, including an empty array.
+    pub fn is_array(&self) -> bool {
+        // SAFETY: CFArrayGetTypeID takes no arguments.
+        self.type_id() == unsafe { CFArrayGetTypeID() }
+    }
+
     /// The items of a CFArray, retained.
     pub fn items(&self) -> Vec<Cf> {
         // SAFETY: checked to be a CFArray before indexing.
         unsafe {
-            if self.type_id() != CFArrayGetTypeID() {
+            if !self.is_array() {
                 return Vec::new();
             }
             let n = CFArrayGetCount(self.0);
