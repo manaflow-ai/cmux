@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "build": "4918282713901",
+  "notes": "notes/4918282713901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 82654,
+      "title": "dev-builds: APFS clone-dedup CEF & bundles, cold compression, and TTL/LRU auto-cleanup",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82593,
+      "title": "acpmux: a shutdown waits for a detach's end, not a guess at its length",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82583,
+      "title": "ui-preview worker: bound rolldown's threads to the unit's task cap",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78469,
+      "title": "cmux NEXT: a tab drag that ends where it started plays no animation",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78469/cap-145a160d-tour-new-tab.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79734,
+      "title": "cmux-tui artifacts: a branch dispatch builds darwin only, under a variant key (RFD 0275)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82542,
+      "title": "cmux-next actions: the + button menu counts for the tabs it creates (surface parity red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82542/hv-31c264530a8c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 82628,
+      "title": "ci: affected-jobs map lists ci-infra-lay among the inputs of the jobs that run it (cmux-tui-spec changes base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82632,
+      "title": "tests: the Mac live delivery test gives the job's rc_dry input, which #82147 added to its if",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82552,
+      "title": "look flow: chat-snapshot, the snapshot copy shot before and after for chatSnapshot changes",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82575,
+      "title": "Use cmux-gh for PR and run waits",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82537,
+      "title": "iOS kit test: the stress-path guard matches ChatBenchLaunch's hook again after the revert (base red: StressCodexMacTests, from #82498)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68070,
+      "title": "Add team access to shared chats (port of #54122, share-team rules in Rust)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68070/hv-22b8ffcc9307-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
