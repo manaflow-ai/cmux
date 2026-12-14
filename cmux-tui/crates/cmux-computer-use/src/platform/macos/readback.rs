@@ -370,11 +370,33 @@ pub(super) fn secure_count(el: &Ax) -> Option<f64> {
     el.try_selected_range().ok()?.map(|r| (r.location + r.length) as f64)
 }
 
+/// A present array of AX elements. Missing, wrongly typed or malformed
+/// arrays are not evidence of an empty selection.
+fn selection_rows(value: &super::sys::Cf) -> Option<Vec<Ax>> {
+    if !value.is_array() {
+        return None;
+    }
+    value.items().into_iter().map(Ax::from_cf).collect()
+}
+
+/// The row flag and the list must agree. A transient inconsistency is
+/// unknown, not evidence that the action changed the selection.
+fn exclusive_selection<T>(
+    selected: Option<bool>,
+    rows: Option<&[T]>,
+    is_target: impl Fn(&T) -> bool,
+) -> Option<bool> {
+    let selected = selected?;
+    let rows = rows?;
+    let contains_target = rows.iter().any(is_target);
+    (selected == contains_target).then_some(selected && rows.len() == 1)
+}
+
 /// The only selected row of its list, read strictly.
-fn only_selected(row: &Ax, list: &Ax) -> Option<bool> {
-    let selected = row.try_bool("AXSelected").ok()? == Some(true);
-    let all = list.try_elements("AXSelectedRows").ok()?;
-    Some(selected && all.len() == 1 && all[0].same(row))
+pub(super) fn only_selected(row: &Ax, list: &Ax) -> Option<bool> {
+    let selected = row.try_bool("AXSelected").ok()?;
+    let all = list.attr("AXSelectedRows").ok()?.and_then(|value| selection_rows(&value));
+    exclusive_selection(selected, all.as_deref(), |candidate| candidate.same(row))
 }
 
 // --------------------------------------------------------- pure decisions
