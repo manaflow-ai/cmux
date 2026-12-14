@@ -989,13 +989,15 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True):
-        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
+    def release_viewer(self, opened, window=True, hub_row=None, pane=None, focused=None, focus_shows=True):
+        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields.
+        FOCUSED collects tab.focus calls; with FOCUS_SHOWS one gives the pane its window (99)."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
                "session_scope": "full", "hub_session": "s1", "transport": "rd_wg", "path": "direct",
                "window_on_primary_display": True,
                "decode_present_ms": {"count": 120, "p50": 11.5, "p95": 16.5, "max": 22.0}}
+        row.update(pane or {})
         if not window:
             del row["window_id"]
 
@@ -1010,10 +1012,18 @@ class AppViewerRun(unittest.TestCase):
                 if method == "action.run" and params.get("action") == "macScreen.open":
                     opened.append(params)
                     return {"status": "done"}
+                if method == "action.run" and params.get("action") == "tab.focus":
+                    if focused is not None:
+                        focused.append(params)
+                    if focus_shows:
+                        row["window_id"] = 99
+                    return {"status": "done"}
                 if method == "mac_screen.state":
+                    if hub_row and "error" in hub_row:
+                        return hub_row  # the call itself failed
                     hub = {"running": True, "registered": True, "this_device": "V", "devices": [
                         {"id": "H", "name": "cmux20", "online": True, "shared": True, "this": False}]}
-                    return {"tabs": [row] if opened else [], "hub": hub}
+                    return {"tabs": [row] if opened else [], "hub": hub if hub_row is None else hub_row}
             return dev(cmd)
         return answer
 
@@ -1031,11 +1041,45 @@ class AppViewerRun(unittest.TestCase):
             finally:
                 vs.time.sleep = orig
         self.assertEqual(ms, [40.0, 50.0, 60.0])
-        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli",
+        # focus: a "cli" open without it leaves the tab unselected and its pane in no window.
+        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli", "focus": True,
                                    "args": {"device": "H", "scope": "full", "autoconnect": True}}])
         self.assertFalse(any("debug.device_hub" in c and '"end"' in c for c in o.viewer.calls))
+        self.assertFalse(any('"tab.focus"' in c for c in o.viewer.calls))  # shown: no second select
         self.assertEqual((o.presented_source["pid"], o.presented_source["window"]), (4242, 99))
         self.assertEqual(o.app_timings["decode_present_ms"]["p50"], 11.5)
+
+    def run_release(self, viewer, *extra):
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, *extra)
+            o.viewer = FakeMac("viewer-mac", viewer)
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return o, o.run_presented()
+            finally:
+                vs.time.sleep = orig
+
+    def test_a_pane_with_frames_but_no_window_has_its_tab_selected(self):
+        # The run: has_frame true, phase connected, window_id null: the tab was never shown.
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused))
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual(focused, [{"action": "tab.focus", "origin": "cli", "focus": True,
+                                    "target": {"kind": "tab", "id": "t1"}}])
+        self.assertEqual(o.presented_source["window"], 99)
+
+    def test_a_pane_that_stays_off_screen_says_window_id_null(self):
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused,
+                                                     focus_shows=False), "--timeout", "1")
+        self.assertIsNone(ms)
+        self.assertEqual(len(focused), 1)  # selected once, not on every poll
+        why = o.presented_source["null"]
+        self.assertIn("pane has no on-screen window (window_id null)", why)
+        self.assertNotIn("showed no frame", why)
 
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:
@@ -1051,6 +1095,54 @@ class AppViewerRun(unittest.TestCase):
                 vs.time.sleep = orig
         self.assertIn("no window_id", o.presented_source["null"])
 
+    def release_hub_failure(self, hub_row):
+        """The presented leg's null reason for a Release viewer whose hub row stays HUB_ROW."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools)
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=hub_row))
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertIsNone(o.run_presented())
+            finally:
+                vs.time.sleep = orig
+        self.assertEqual(opened, [])  # no pane opened without a registered hub
+        return o.presented_source["null"]
+
+    def test_a_release_viewer_whose_hub_failed_to_start_names_the_startup_error(self):
+        # A signed-in side copy whose device identity failed: the old message blamed the account
+        # and asked for CMUX_AUTH_CREDENTIALS_FILE, which a Release copy does not read.
+        why = self.release_hub_failure({
+            "configured": True, "running": False, "restoring": False,
+            "startup_error": "device_identity_keychain_-34018", "devices": [{"id": "X", "name": "n"}]})
+        self.assertIn("device hub did not start", why)
+        self.assertIn('startup_error="device_identity_keychain_-34018"', why)
+        self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+        self.assertNotIn("devices", why)  # readiness fields only
+
+    def test_a_release_viewer_hub_states_each_name_their_step(self):
+        cases = (
+            ({"configured": False, "running": False}, "no hub address"),
+            ({"configured": True, "running": False, "restoring": True}, "still restoring"),
+            ({"configured": True, "running": False, "restoring": False}, "never started"),
+            ({"configured": True, "running": True, "registered": False, "status": "connecting"},
+             "never registered"),
+            ({"error": {"code": "unauthorized", "message": "m"}}, "hub state call failed"),
+        )
+        for row, want in cases:
+            with self.subTest(want=want):
+                why = self.release_hub_failure(row)
+                self.assertIn(want, why)
+                self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+
+    def test_a_dev_viewer_not_signed_in_still_points_at_the_credentials_file(self):
+        self.assertIn("CMUX_AUTH_CREDENTIALS_FILE",
+                      vs.hub_not_ready({"signed_in": False}, release=False))
+
     def test_host_app_approves_and_names_the_device(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, "--app-host-app", "/Applications/cmux DEV host.app")
@@ -1058,6 +1150,72 @@ class AppViewerRun(unittest.TestCase):
             self.run_leg(o, opened)
         self.assertTrue(any('"always_full"' in c for c in o.host.calls))
         self.assertFalse(any(c.startswith("scutil") for c in o.host.calls))
+
+    def release_host(self, hub):
+        """A NIGHTLY host app (--app-host-app): no debug.*; its mac_screen.state hub row is HUB."""
+        def answer(cmd):
+            argv = shlex.split(cmd)
+            if argv[4].startswith("debug."):
+                return {"error": {"code": "method_not_found", "message": argv[4]}}
+            return {"tabs": [], "hub": hub}
+        return answer
+
+    def release_pair_leg(self, host_hub, viewer_hub=None, pane=None):
+        """The presented leg between a Release viewer and a Release host app; returns (orchestrator,
+        opened connects, the stdout it logged)."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, "--app-host-app", "/Applications/cmux NIGHTLY.app", "--timeout", "1")
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=viewer_hub, pane=pane))
+            o.host = FakeMac("host-mac", self.release_host(host_hub))
+            o.rig = lambda req, timeout=30: {"ok": True}
+            out = io.StringIO()
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(out):
+                    o.run_presented()
+            finally:
+                vs.time.sleep = orig
+        return o, opened, out.getvalue()
+
+    def test_a_host_app_that_does_not_share_fails_before_the_connect_naming_why(self):
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "registered": True, "running": True,
+                                              "sharing": False, "sharing_state": "needs_grant"})
+        self.assertEqual(opened, [])  # no pane opened to a Mac that does not share
+        why = o.presented_source["null"]
+        self.assertIn("does not share its screen", why)
+        self.assertIn("needs_grant", why)
+
+    def test_a_viewer_whose_hub_does_not_list_the_host_waits_then_names_it(self):
+        viewer = {"running": True, "registered": True, "this_device": "V", "devices": [
+            {"id": "X", "name": "other", "online": True, "shared": True}]}
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "sharing": True}, viewer_hub=viewer)
+        self.assertEqual(opened, [])
+        self.assertIn("does not list the host device H", o.presented_source["null"])
+
+    def test_a_pane_without_a_frame_logs_where_its_connect_stopped(self):
+        o, opened, out = self.release_pair_leg(
+            {"this_device": "H", "sharing": True},
+            pane={"phase": "connecting", "has_frame": False, "state": "waiting_for_frame",
+                  "connect_stage": "offer_sent", "session_scope": "view", "decode_present_ms": None})
+        self.assertEqual(len(opened), 1)
+        rec = [json.loads(l) for l in out.splitlines() if l.startswith("{") and '"presented"' in l][-1]
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["host_sharing"], {"sharing": True})
+        self.assertEqual(rec["pane"]["state"], "waiting_for_frame")
+        self.assertEqual(rec["pane"]["connect_stage"], "offer_sent")
+        self.assertIn("showed no frame", rec["error"])
+        self.assertNotIn("pass --app-host-app", rec["error"])  # it was passed
+        self.assertNotIn("decode_present_ms", rec["pane"])
+
+    def test_share_blocker_reads_each_side(self):
+        listed = {"devices": [{"id": "H", "online": True, "shared": True}]}
+        self.assertIsNone(vs.share_blocker({"sharing": True}, listed, "H"))
+        self.assertIsNone(vs.share_blocker({}, listed, "H"))  # an older host row without `sharing`
+        self.assertIn("offline", vs.share_blocker({}, {"devices": [{"id": "H", "shared": True}]}, "H"))
+        self.assertIn("not shared", vs.share_blocker({}, {"devices": [{"id": "H", "online": True}]}, "H"))
+        self.assertIn("does not list", vs.share_blocker({}, {}, "H"))
 
     def test_an_incomplete_observe_leaves_total_at_decode(self):
         with tempfile.TemporaryDirectory() as tools:

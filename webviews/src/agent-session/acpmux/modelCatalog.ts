@@ -1,3 +1,4 @@
+import { isDefaultChoice } from "./defaultChoice";
 import { catalogModel, harnessRefusal, normalizeCatalog } from "./harnessCatalog";
 import type { AcpmuxSnapshot } from "./model";
 
@@ -20,15 +21,23 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
   if (!Array.isArray(entries)) return catalog;
   const byHarness = new Map<string, Catalog[number]["models"]>();
   const refused = new Map<string, string>();
+  // Harnesses acpmux is retrying a failed probe of (`probeChecking`): checking, not unavailable.
+  const checking = new Set<string>();
+  // Harnesses whose chat start was refused (`probeErrorConfirmed`): unavailable until acpmux clears it.
+  const confirmed = new Set<string>();
   const topModels = new Map<string, string[]>();
   for (const entry of entries as {
     harness?: unknown;
     models?: unknown;
     topModels?: unknown;
     probeError?: unknown;
+    probeChecking?: unknown;
+    probeErrorConfirmed?: unknown;
     peer?: unknown;
   }[]) {
     if (entry?.peer != null && entry.peer !== "") continue;
+    if (typeof entry?.harness === "string" && entry.probeChecking === true) checking.add(entry.harness);
+    if (typeof entry?.harness === "string" && entry.probeErrorConfirmed === true) confirmed.add(entry.harness);
     const reason = harnessRefusal({ probeError: entry?.probeError });
     if (typeof entry?.harness === "string" && reason) refused.set(entry.harness, reason);
     if (typeof entry?.harness !== "string" || !Array.isArray(entry.models)) continue;
@@ -42,12 +51,26 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
   const withReason = (harness: Catalog[number]): Catalog[number] => {
     if (harness.unavailable) return harness;
     const reason = refused.get(harness.id);
-    return reason ? { ...harness, unavailable: reason, probeFailed: true } : harness;
+    if (reason)
+      return {
+        ...harness,
+        unavailable: reason,
+        probeFailed: true,
+        ...(confirmed.has(harness.id) ? { refusalConfirmed: true as const } : {}),
+      };
+    if (checking.has(harness.id)) return { ...harness, checking: true };
+    if (harness.checking && byHarness.get(harness.id)?.some((model) => !isDefaultChoice(model))) {
+      const { checking: _checking, ...ready } = harness;
+      return ready;
+    }
+    return harness;
   };
   const merged = catalog.map((harness) =>
     withReason({
       ...harness,
-      models: harness.models.length > 0 ? harness.models : (byHarness.get(harness.id) ?? []),
+      models: harness.models.some((model) => !isDefaultChoice(model))
+        ? harness.models
+        : (byHarness.get(harness.id)?.length ? byHarness.get(harness.id)! : harness.models),
       ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
     }),
   );

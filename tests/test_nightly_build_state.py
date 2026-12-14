@@ -468,8 +468,12 @@ class FlaggedBuilder(DedicatedBuilder):
                 ids = [step.get('id') for step in steps]
                 self.assertIn('release-prebuild-tree', ids)
                 release = ids.index('release-prebuild-tree')
-                self.assertLess(ids.index('prebuild-pack'), release)
-                self.assertLess(release, ids.index('up_app'))
+                seed = next(i for i, s in enumerate(steps) if s.get('name') == 'Seed the direct LAN handoff')
+                self.assertLess(ids.index('prebuild-pack'), seed)
+                self.assertLess(seed, release)
+                for upload in ('up_app', 'up_app_retry'):
+                    self.assertLess(release, ids.index(upload))
+                    self.assertEqual(steps[ids.index(upload)]['with']['path'], 'prebuilt-app-handoff/')
                 step = steps[release]
                 self.assertIn("steps.prebuild-pack.outcome == 'success'", step['if'])
                 self.assertIn('!env.LEFT_SLOT', step['if'])

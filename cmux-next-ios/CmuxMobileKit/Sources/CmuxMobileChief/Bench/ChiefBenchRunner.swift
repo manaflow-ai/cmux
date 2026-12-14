@@ -74,6 +74,8 @@ public final class ChiefBenchRunner {
         func flag(_ key: String) -> Bool { command[key] as? Bool ?? false }
         switch command["op"] as? String ?? "" {
         case "begin":
+            // What changed the scroll indicator before the phase is not the phase's.
+            _ = controller?.benchKnobTakeEvents()
             recorder.begin(command["name"] as? String ?? "phase", still: flag("still"), traced: flag("trace"))
         case "end":
             await drain()
@@ -145,6 +147,20 @@ public final class ChiefBenchRunner {
             ChiefDemoHook.shared.container?.composerTextView?.becomeFirstResponder()
         case "endEditing":
             controller?.view.endEditing(true)
+        case "knob":
+            // Whose scroll indicator shows (`mode`: app, system) and which way of placing it is
+            // drawn (`kind`), for a recording of each.
+            controller?.benchKnobUse(mode: command["mode"] as? String, kind: command["kind"] as? String, stay: flag("stay"))
+        case "flash":
+            controller?.benchKnobFlash()
+        case "seek":
+            // The indicator dragged to `place` of the conversation, held there until the rows
+            // reach it (pages land on the way) or `tries` run out.
+            let place = CGFloat(command["place"] as? Double ?? 0)
+            for _ in 0..<int("tries", 400) {
+                guard let controller, controller.benchKnobSeek(place) else { break }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
         case "wait":
             try? await Task.sleep(for: .milliseconds(int("ms", 500)))
         case "finish":
@@ -203,7 +219,31 @@ public final class ChiefBenchRunner {
             state["viewport"] = Double(frame.viewportHeight)
             if let rowsOldest = frame.rowsOldestSeq { state["rowsOldest"] = rowsOldest }
         }
-        if let controller { state["atNewest"] = controller.benchIsAtNewest }
+        if let controller {
+            state["atNewest"] = controller.benchIsAtNewest
+            // The header's bottom edge on screen, and the room the transcript keeps under it for a
+            // host's pinned row (Chief's bar): none while no bar shows.
+            state["headerBottom"] = Double(controller.view.convert(CGPoint(x: 0, y: controller.headerMaxY), to: nil).y)
+            state["headerRoom"] = Double(controller.headerAccessoryRoom)
+            // The scroll indicator: each way's bar on its track, the bar the app draws and the
+            // one UIKit draws on screen, and the stretch of the conversation the phone knows.
+            var knob: [String: [Double]] = [:]
+            for reading in controller.benchKnobReadings() { knob[reading.kind] = [Double(reading.top), Double(reading.length)] }
+            state["knob"] = knob
+            let bars = controller.benchKnobBars()
+            func rect(_ rect: CGRect, _ alpha: CGFloat) -> [Double] {
+                [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height), Double(alpha)]
+            }
+            if let own = bars.own { state["knobOwn"] = rect(own, bars.ownAlpha) }
+            if let system = bars.system { state["knobSystem"] = rect(system, bars.systemAlpha) }
+            if let track = controller.benchKnobTrack() { state["knobTrack"] = [Double(track.top), Double(track.length)] }
+            state["knobScroll"] = controller.benchKnobScroll.map { Double($0) }
+            if let known = controller.benchKnobKnown {
+                state["knownOldest"] = known.oldest
+                state["knownNewest"] = known.newest
+                state["knobAll"] = Double(known.all)
+            }
+        }
         if let head { state["head"] = head }
         guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
         try? data.write(to: URL(fileURLWithPath: channel + ".state"), options: .atomic)
