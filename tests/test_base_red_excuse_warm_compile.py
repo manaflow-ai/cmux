@@ -1,6 +1,8 @@
 """cmux#82598 (2026-12-13): a `cmux-next/warm-compile` error saying "no verdict (the warm lane could not build ...)"
 is no compile verdict, so it is ignored, never refused red_not_excused for want of a base commit with the status.
-A failure (a real compile verdict) is still judged, never ignored."""
+A failure (a real compile verdict) on a PR into feat-cmux-next is still judged, never ignored. On a PR into another
+branch (#7425) the status compiles a merge onto feat-cmux-next, no verdict on that change, so those two cases name
+feat-cmux-next as their base: with base="main" they read #7425's ignore and were red on main from 3faf96890."""
 import sys
 import unittest
 from pathlib import Path
@@ -42,18 +44,17 @@ class WarmCompileNoVerdict(unittest.TestCase):
     def test_a_failure_is_a_verdict_and_is_never_ignored(self):
         gh = FakeGitHub(status("failure", "compile failed: 3 errors"))
         try:
-            line = bre.status_job(REPO, SHA, bre.WARM_COMPILE_STATUS, gh, base="main")
+            line = bre.status_job(REPO, SHA, bre.WARM_COMPILE_STATUS, gh, base=bre.WARM_COMPILE_BRANCH)
         except bre.Refused:
             return
         self.assertFalse(str(line).startswith("ignored"), line)
 
-    def test_another_error_is_not_ignored(self):
+    def test_any_error_on_feat_cmux_next_is_the_warm_lane_s(self):
+        # #7425: the watcher posts `error` only for its own trouble (a compile error is `failure`), so every error is
+        # ignored as no verdict; #7389's narrower "another error is not ignored" predates that rule.
         gh = FakeGitHub(status("error", "compile errored"))
-        try:
-            line = bre.status_job(REPO, SHA, bre.WARM_COMPILE_STATUS, gh, base="main")
-        except bre.Refused:
-            return
-        self.assertFalse(str(line).startswith("ignored"), line)
+        line = bre.status_job(REPO, SHA, bre.WARM_COMPILE_STATUS, gh, base=bre.WARM_COMPILE_BRANCH)
+        self.assertTrue(str(line).startswith(f"ignored '{bre.WARM_COMPILE_STATUS}'"), line)
 
 
 if __name__ == "__main__":

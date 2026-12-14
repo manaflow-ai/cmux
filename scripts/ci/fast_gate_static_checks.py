@@ -482,7 +482,9 @@ _NUMBER = re.compile(r"\d+")
 # on localization_catalog.py's. localization_catalog.py's "more strings await review" note is growth it reports and
 # never fails (its DEBT_ENFORCED), so no pull request adding translated-by-machine strings to a catalog fails on it:
 # cmux#73193 did, and the debt ratchet forbids raising the baseline to quiet it.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+# check-tracked-paths-mapped.py's "N of M tracked paths fall back" is a tally too: M grows with every file a
+# pull request adds, while its findings are the "unmapped: PATH" lines; 2026-12-13 cmux#82674 failed on it.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: |\d+ of \d+ tracked paths fall back to a default)")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:

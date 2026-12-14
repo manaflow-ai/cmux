@@ -11346,6 +11346,72 @@ def trusted_policy_verdict(repo: str, base: str, sha: str, name: str, policy: st
             "nothing under web/, so no complexity verdict was skipped")
 
 
+# --- A macOS leg handed to the warm route: its run's fallback build is its verdict -----------------------------------
+# cmux-tui-build-package.yml stops an owned aarch64 macOS leg that is cold ("Hand a cold owned macOS leg to the warm
+# route") or on a crowded host ("Hand a crowded owned macOS leg to the warm route", before or after its restores) with
+# exit 1 and one error line ending "darwin-fallback-plan rebuilds TARGET on the warm route in this run", and
+# cmux-tui-artifacts.yml's build-darwin-fallback then builds TARGET in the same run. The red says the host was busy, not
+# that the change is bad, and the base, built on another host, has no such red to compare: cmux#77993 at f823adcc
+# (2026-12-13) stopped red_not_excused six times on job 151265153902 ("crowded: load 145.6 on 96 cores ..."), while
+# 'build-darwin-fallback / build aarch64-apple-darwin' (job 151268087345) built it green in run 49171985375. Such a
+# red is judged by that fallback job, not excused: green settles it, red, skipped, running or missing refuses it.
+# Only a job whose failed steps are all hand-off steps and whose every error line is the hand-off or its exit code is
+# judged so; an echoed script line naming the fallback is no error line. Detector:
+# cmux/tests/test_base_red_excuse_warm_handoff.py.
+WARM_HANDOFF_STEPS = frozenset({"Hand a cold owned macOS leg to the warm route",
+                                "Hand a crowded owned macOS leg to the warm route"})
+WARM_HANDOFF_LINE = re.compile(r"^##\[error\].*\bdarwin-fallback-plan rebuilds (?P<target>[\w.-]+) on the warm route "
+                               r"in this run\b")
+WARM_HANDOFF_EXIT = re.compile(r"^##\[error\]Process completed with exit code \d+\.?$")
+WARM_HANDOFF_FALLBACK = "build-darwin-fallback / build "
+
+
+def warm_handoff_target(job: dict, log: str) -> str | None:
+    """The target JOB handed to the warm route when its one red is that hand-off (WARM_HANDOFF_STEPS failed, nothing
+    else; every error line of LOG is the hand-off naming the job's own target or its exit code), else None."""
+    failed = [str(step.get("name") or "") for step in job.get("steps") or []  # step-name: classify
+              if step.get("conclusion") in ("failure", "timed_out", "cancelled")]
+    if not failed or any(step not in WARM_HANDOFF_STEPS for step in failed):
+        return None
+    targets, other = set(), False
+    for line in lines_of(log):
+        if not line.startswith("##[error]"):
+            continue
+        if found := WARM_HANDOFF_LINE.match(line):
+            targets.add(found["target"])
+        elif not WARM_HANDOFF_EXIT.match(line):
+            other = True
+    if other or len(targets) != 1:
+        return None
+    target = targets.pop()
+    return target if str(job.get("name") or "").endswith(f"build {target}") else None
+
+
+def warm_handoff_verdict(repo: str, name: str, job: dict, target: str, github) -> str:
+    """The audit line for red job NAME that handed TARGET to the warm route, when the newest attempt of its run's
+    'build-darwin-fallback / build TARGET' succeeded; else Refused, naming that job's state."""
+    run = job.get("run_id")
+    want = WARM_HANDOFF_FALLBACK + target
+    if run is None:
+        raise Refused(f"'{name}' handed {target} to the warm route, and its run is unnamed: nothing shows the "
+                      f"fallback '{want}' built it")
+    jobs = [found for found in last_real_jobs(repo, int(run), github) if found.get("name") == want]
+    if not jobs:
+        raise Refused(f"'{name}' handed {target} to the warm route, and run {run} has no '{want}' job: the fallback "
+                      "never ran, so nothing built it; re-run the run")
+    unfinished = [found for found in jobs if found.get("status") != "completed"]
+    if unfinished:
+        raise Refused(f"'{name}' handed {target} to the warm route, and '{want}' has not finished in run {run}: no "
+                      "verdict yet")
+    red = [found for found in jobs if found.get("conclusion") != "success"]
+    if red:
+        raise Refused(f"'{name}' handed {target} to the warm route, and the fallback did not build it in run {run}: "
+                      + ", ".join(f"'{want}' (job {found.get('id')}) is {found.get('conclusion')}" for found in red))
+    return (f"excused '{name}': its one red is the hand-off of {target} to the warm route (job {job.get('id')}), and "
+            f"the same run {run} built it there: " + ", ".join(f"'{want}' (job {found.get('id')}) succeeded"
+                                                              for found in jobs))
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -11393,6 +11459,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         return Head(f"ignored '{name}': it gave no compile verdict, but {proof} compiled {sha} and passed")
     if name == WEB_COMPLEXITY_JOB and (policy := trusted_policy_refusal(head_log)) is not None:
         return Head(trusted_policy_verdict(repo, base, sha, name, policy, github, run_reads))
+    if (target := warm_handoff_target(job, head_log)) is not None:
+        return Head(warm_handoff_verdict(repo, name, job, target, github))
     if name == FLEET_COMPILE_JOB and any(FLEET_COMPILE_FAIL.match(text) for text in lines_of(head_log)):
         # A pull-request-only job: the fleet's receipts at the merge-base are its base verdict. When they do not
         # excuse it, the job is compared with base runs, as before.

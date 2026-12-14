@@ -3621,6 +3621,81 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(judge("mux", (124, err), (2, err))[0], "fail")
         self.assertEqual(judge("mux", (2, err), (127, ""))[0], "fail")
 
+    def test_ts_judge_vp_check_ignores_timing_summary_and_matches_oxlint_diagnostics(self):
+        """cmux#82762 (2026-12-13): vp check's `Found 1 error ... (14.8s, 4 threads)` vs base's `(13.2s, 4 threads)`
+        falsely failed a base-red PR while missing the actual `× typescript(TS2345)` diagnostic."""
+        judge = self.module.ts_judge
+        base_out = (
+            "  × typescript(TS2345): Argument of type '\"annotation.count.one\" | \"annotation.count.other\"' "
+            "is not assignable to parameter of type 'StringKey'.\n"
+            "   ╭─[src/agent-session/acpmux/composer/composerQueueModel.ts:42:17]\n"
+            "   ╰────\n"
+            "Found 1 error and 0 warnings in 9877 files (13.2s, 4 threads)\n"
+            "error: Type errors found\n"
+            "error: script \"typecheck\" exited with code 1\n"
+        )
+        merge_same = base_out.replace(":42:17]", ":48:17]").replace("(13.2s, 4 threads)", "(14.8s, 4 threads)")
+        verdict, _ = judge("webviews", (1, merge_same), (1, base_out))
+        self.assertEqual(verdict, "base-red")
+
+        # Adding a NEW vp check diagnostic on top of the base-red fails AND reports the actual diagnostic line (not Found N error):
+        new_diag = (
+            "  × typescript(TS2322): Type 'number' is not assignable to type 'string'.\n"
+            "   ╭─[src/pages/settings/Pane.tsx:19:5]\n"
+            "   ╰────\n"
+        )
+        merge_new = new_diag + merge_same.replace("Found 1 error", "Found 2 errors")
+        verdict2, why2 = judge("webviews", (1, merge_new), (1, base_out))
+        self.assertEqual(verdict2, "fail")
+        self.assertIn("1 error line(s)", why2)
+        diff = self.module.ts_new_diagnostics(merge_new, base_out)
+        self.assertEqual(diff, ["src/pages/settings/Pane.tsx:19:5: × typescript(TS2322): Type 'number' is not assignable to type 'string'."])
+
+        # Base green + PR introduces vp check diagnostic: surfaces actual diagnostic with file:line:col (not wrapper noise):
+        diff_green = self.module.ts_new_diagnostics(merge_same, "")
+        self.assertEqual(
+            diff_green,
+            ["src/agent-session/acpmux/composer/composerQueueModel.ts:48:17: × typescript(TS2345): "
+             "Argument of type '\"annotation.count.one\" | \"annotation.count.other\"' is not assignable to parameter of type 'StringKey'."],
+        )
+
+    def test_ts_check_prints_actual_vp_check_diagnostics_outside_group_and_in_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
+            git("init", "-q")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "webviews").mkdir()
+            (repo / "webviews/package.json").write_text("{}", encoding="utf-8")
+            (repo / "webviews/check").write_text("", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.strip()
+            vp_out = (
+                "  × typescript(TS2345): Argument of type '\"bad\"' is not assignable to parameter of type 'StringKey'.\n"
+                "   ╭─[src/foo.ts:12:3]\n"
+                "   ╰────\n"
+                "Found 1 error and 0 warnings in 9877 files (14.8s, 4 threads)\n"
+                "error: Type errors found\n"
+                "error: script \"typecheck\" exited with code 1\n"
+            )
+            (repo / "webviews/check").write_text(vp_out, encoding="utf-8")
+            spec = self.module.TS_WORKSPACES["webviews"]
+            fake = {"webviews": (spec[0], ("true",), "cat check; ! test -s check", ())}
+            summary = repo / "summary.md"
+            buf = io.StringIO()
+            with mock.patch.dict(self.module.TS_WORKSPACES, fake), contextlib.redirect_stdout(buf):
+                rc = self.module.main(["ts-check", "--workspaces", "webviews", "--base", base,
+                                       "--repo", tmp, "--summary", str(summary)])
+            self.assertEqual(rc, 1)
+            stdout = buf.getvalue()
+            after_group = stdout.split("::endgroup::", 1)[1]
+            self.assertIn("src/foo.ts:12:3: × typescript(TS2345):", after_group)
+            self.assertNotIn("Found 1 error", after_group)
+            summary_text = summary.read_text(encoding="utf-8")
+            self.assertIn("src/foo.ts:12:3: × typescript(TS2345):", summary_text)
+
     def test_ts_check_reports_a_new_type_error_and_passes_base_debt(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
