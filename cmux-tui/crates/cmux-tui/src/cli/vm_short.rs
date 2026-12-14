@@ -254,10 +254,10 @@ pub(super) fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
         .filter(|row| text(row, "title").as_deref() == Some(named))
         .filter_map(|row| text(row, "machine_id"))
         .collect();
-    if titled.is_empty() {
-        if let Some(refused) = being_made(named, listed) {
-            return refused;
-        }
+    if titled.is_empty()
+        && let Some(refused) = being_made(named, listed)
+    {
+        return refused;
     }
     match titled.as_slice() {
         [only] => Resolved::Id(only.clone()),

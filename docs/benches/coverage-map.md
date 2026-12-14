@@ -221,6 +221,7 @@ whether it fails on a number.
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
 | `ChiefBenchPressureUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief pressure UI bench, `scripts/chief-bench.py`) |
@@ -252,6 +253,7 @@ whether it fails on a number.
 | `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | yes: the Screen Sharing home's display-cycle constraint pass averages under 250 ms over 5 resizes and 5 rebuilds and under 5 ms over 50 quiet passes, at 50-400 device rows (hq#40963, #69176) |
 | `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | none (prints build, presence and permission storm ms at 150 hosts, #67572) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
+| `Native120HzScrollSmoothnessBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Native120HzScrollSmoothnessBenchTests.swift` | none | yes: tab strip, vertical tab list, canvas hover and sidebar scroll p95 under 8.33 ms (120 Hz); cached Mac Screen labels p95 under 0.5 ms |
 | `OmnibarOpenTabsPerKeyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | `CMUX_OMNIBAR_TABS_BENCH` | no |
 | `OmnibarOpenTabsPerKeyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | none | yes: a count |
 | `OmniboxPhaseABenchmarkTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/OmniboxPhaseABenchmarkTests.swift` | none | p99 under 8-10 ms |

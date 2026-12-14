@@ -278,7 +278,7 @@ side_up() {
   python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$side_app" --config "$side_root/$side_name/config" \
     --out "$out" 2>&1 | sed 's/^CMR /SSVP app /'
   [[ "${PIPESTATUS[0]}" == 0 && -s "$out/token-store-path" ]] || { echo "SSVP app FAIL rig: the $who copy was not signed in"; return 1; }
-  rm -f "$out/token-store-path"
+  side_store="$(cat "$out/token-store-path")"; rm -f "$out/token-store-path"
   # remote.screenSharingProfile is a user-only setting: the copy's own cmux-next.json carries it (as
   # screen-share-vs.py app launch writes it for an app it starts).
   python3 -I - "$side_root/$side_name/config/cmux-next.json" "$profile" <<'PY' || { echo "SSVP app FAIL rig: the profile setting"; return 1; }
@@ -289,43 +289,38 @@ if profile:
     root.setdefault("remote", {})["screenSharingProfile"] = profile
 json.dump(root, open(path, "w"), indent=2)
 PY
+  side_launch || return 1
+  echo "SSVP app $who NIGHTLY $(plutil -extract CFBundleVersion raw -o - "$side_app/Contents/Info.plist" 2>/dev/null) \
+backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
+  side_hub "$who"
+}
+side_launch() {
   local env=(--env CMUX_NEXT_SOCKET_MODE=automation --env CMUX_NEXT_TEST_WINDOW_FRAME=0,0,1500,950)
   [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && env+=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
   # --shown: on the real main display; the presented leg refuses a window off the primary display.
   "$side_sh" launch "$side_name" --shown "${env[@]}" -- --skip-onboarding >>"$work/side.log" 2>&1 \
     || { echo "SSVP app FAIL rig: side-instance launch: $(tail -3 "$work/side.log" | tr '\n' ' ')"; return 1; }
-  echo "SSVP app $who NIGHTLY $(plutil -extract CFBundleVersion raw -o - "$side_app/Contents/Info.plist" 2>/dev/null) \
-backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
-  side_hub "$who"
 }
-# side_hub host|viewer: one line with the copy's device hub readiness (mac_screen.state `hub`), polled up to
-# 30 s for it to run with this device registered. The presented leg needs that on the viewer's copy, and the
-# account sign-in above does not prove it: the hub starts only once the device identity loads. Typed fields
-# only (no device list, no account); information, never a failure of this half.
+# side_hub host|viewer: one line with the copy's device hub readiness, polled up to 60 s for it to run with this
+# device registered; a hub that is not up also reads the app's auth.status and whether the copy traded the staged
+# session for an access token (scripts/measure/ssvp-side-hub.py). The presented leg needs the hub on both copies.
+# A copy that comes up signed out with the staged refresh token still untraded (`auth_signed_in=false
+# store="refresh token only"`) had its launch restore fail transiently, and a NIGHTLY before the auth runtime's
+# signed-out restore retry never tries again (run 49129835298: one half each time, at random): it is relaunched,
+# twice at most, so its launch restore runs again with the same untouched session.
+side_store=""
 side_hub() {
-  echo "SSVP app $1 hub $(python3 -I - "$vs" "$side_app" <<'PY'
-import json, subprocess, sys, time
-vs, app = sys.argv[1], sys.argv[2]
-keep = ("configured", "running", "startup_error", "restoring", "connecting", "status", "connection",
-        "connection_detail", "registered", "last_error")
-deadline, row = time.time() + 30, {}
-while True:
-    try:
-        out = subprocess.run([sys.executable, "-I", vs, "app", "rpc", "mac_screen.state", "{}", "--app", app],
-                             capture_output=True, text=True, timeout=20).stdout.strip().splitlines()
-        reply = json.loads(out[-1]) if out else {}
-    except Exception as e:  # noqa: BLE001 - reported below, the poll goes on
-        reply = {"error": type(e).__name__}
-    err = reply.get("error")
-    row = ({"rpc_error": (err.get("code") if isinstance(err, dict) else None) or str(err)[:200]} if err
-           else {k: v[:200] if isinstance(v, str) else v for k, v in (reply.get("hub") or {}).items() if k in keep})
-    if (row.get("running") and row.get("registered")) or time.time() >= deadline:
-        break
-    time.sleep(2)  # bounded by the 30 s deadline
-print(("ready " if row.get("running") and row.get("registered") else "NOT READY ")
-      + " ".join(f"{k}={json.dumps(v)}" for k, v in row.items()))
-PY
-)"
+  local row tries=0
+  while true; do
+    row="$(python3 -I scripts/measure/ssvp-side-hub.py "$vs" "$side_app" --store "$side_store" --wait-s 60)"
+    echo "SSVP app $1 hub $row"
+    [[ "$row" == "NOT READY "* && "$row" == *"auth_signed_in=false"* && "$row" == *'store="refresh token only"'* ]] \
+      && (( tries < 2 )) || return 0
+    tries=$((tries + 1))
+    echo "SSVP app $1 relaunch $tries of 2: signed out with the staged session untraded"
+    "$side_sh" stop "$side_name" >>"$work/side.log" 2>&1 || true
+    side_launch || return 0
+  done
 }
 trap 'viewer_done; rig_quit; vd_stop; side_down; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; [[ -n "$side_root" ]] && rm -rf "$side_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"

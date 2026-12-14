@@ -34,12 +34,18 @@ const built = fs.existsSync(page);
 if (!built && process.env.CI) throw new Error(`agent-pane-styles: ${page} is not built`);
 if (!built) console.warn("agent-pane-styles: skipping (run scripts/cmux-next/build-agent-pane-web.sh)");
 
-/** A source sheet as the page ships it: the build runs gate-css.mjs over the joined sheets (the
- * focus-ring gate, so each `:focus-visible` carries it, the list-subject keys, then splitHasLists, so a
- * selector list with a `:has(...)` ships as one rule per selector, #59968), then drops their comments
- * (scripts/agent-pane/paneCssComments.mjs). The plugins are the config's, as in gate-css.mjs. */
+/** A source sheet as the page ships it: the build strips local `@import` lines (inlining the
+ * imported sheet before it), runs gate-css.mjs over the joined sheets (the focus-ring gate, so
+ * each `:focus-visible` carries it, the list-subject keys, then splitHasLists, so a selector list
+ * with a `:has(...)` ships as one rule per selector, #59968), then drops comments and redundant
+ * whitespace (scripts/agent-pane/paneCssComments.mjs). The plugins are the config's, as in
+ * gate-css.mjs. */
 const shipped = (file: string) =>
-  withoutComments(postcss(config.plugins).process(fs.readFileSync(file, "utf8"), { from: undefined }).css);
+  withoutComments(
+    postcss(config.plugins).process(fs.readFileSync(file, "utf8").replace(/^@import .*\n?/gm, ""), {
+      from: undefined,
+    }).css,
+  );
 
 /** Trailing spaces are stripped from the page, and a sheet's own @import lines (the page inlines
  * the imported sheet before it), so compare without them. */

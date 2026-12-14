@@ -321,6 +321,25 @@ test("Copilot uses its product name and opens the terminal without adding an emp
   expect(events).toEqual(["login", "close"]);
 });
 
+test("Muse Code opens terminal login before health loads, without adding an account route", async () => {
+  const { loginFor } = await import("./localAccountSignIn");
+  const added: NewChatAccount[] = [];
+  const terminals: string[] = [];
+  const dialog = await render("muse-code", added, [], undefined, {
+    harnessName: "Muse Code (code)",
+    logIn: async () => {
+      const command = loginFor([], [], "muse-code");
+      if (!command) return "none";
+      terminals.push(command);
+      return "opened";
+    },
+  });
+  expect(dialog.textContent).toContain("Opens Muse Code sign-in in a terminal tab");
+  await submit(dialog);
+  expect(terminals).toEqual(["muse login"]);
+  expect(added).toEqual([]);
+});
+
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
   const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
   await submit(none);
@@ -501,3 +520,38 @@ test("AddAccountPanel resets sending lock when add throws synchronously so retry
   expect(attempts).toBe(2);
   expect(addedIds).toEqual(["chatgpt-2"]);
 });
+
+for (const [family, text] of [
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["cursor", "cursor-agent login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  ["copilot", "cmux harness login copilot"],
+  ["github-copilot-cli", "cmux harness login github-copilot-cli"],
+  ["github-copilot", "opencode auth login --provider github-copilot"],
+  ["openrouter", "cmux openrouter login"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  ["muse", "muse login"],
+  ["antigravity", "agy acp --login"],
+] as const) {
+  test(`Add account runs the ${family} login in a terminal before health loads`, async () => {
+    const { openAccountLogin } = await import("./localAccountSignIn");
+    const added: NewChatAccount[] = [];
+    const events: unknown[] = [];
+    const sheet = await render(family, added, [], undefined, {
+      logIn: () =>
+        openAccountLogin([], [], family, "/work", async (method, params) => {
+          events.push([method, params]);
+        }),
+      onClose: () => events.push("close"),
+    });
+    await submit(sheet);
+    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
+    expect(added).toEqual([]);
+  });
+}

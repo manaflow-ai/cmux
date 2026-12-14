@@ -25,7 +25,7 @@ impl HistoryWriter for SegmentZero<'_> {
         let file = file.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
         file.sync_all()?;
         {
-            let _writers = self.store.writers.lock_or_recover();
+            let _writers = self.store.lock_writers();
             crate::home_fs::rename(&self.tmp, &self.path)?;
             cold_segments::supersede_history(&self.dir)?;
         }

@@ -15,3 +15,4 @@ export { CAPPED_ID, subagentReportLog, subagentReportRows } from "./subagentRepo
 export { goalSnapshot } from "./goalFixture";
 export { imageRows } from "./imagesFixture";
 export { videoRows } from "./videoFixture";
+export { annotationRows } from "./annotationFixture";

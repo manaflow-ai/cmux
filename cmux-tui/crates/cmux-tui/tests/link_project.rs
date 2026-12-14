@@ -83,7 +83,6 @@ fn delayed(mut from: UnixStream, mut to: UnixStream) {
 fn machine(socket: &Path, home: &Path, extend: bool) {
     let listener = UnixListener::bind(socket).unwrap();
     let home = home.to_path_buf();
-    let extend = extend;
     let service: &'static FsService =
         Box::leak(Box::new(FsService::new(Roots::new([home.clone()]))));
     std::thread::spawn(move || {

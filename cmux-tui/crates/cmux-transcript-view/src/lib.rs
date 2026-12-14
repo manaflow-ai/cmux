@@ -67,20 +67,33 @@ struct Row {
     /// `messageId` of a reply, `toolCallId` of a tool call.
     key: Option<String>,
     text: String,
+    /// Classification of the current reply text, computed only when the row is laid out.
+    reply_style: Option<Style>,
     /// The wrap for `width_bits` (the width's `f32` bits): byte ranges of `text`'s laid-out tail.
     wrap: Option<(u32, Vec<(usize, usize)>)>,
 }
 
 impl Row {
     fn new(kind: Kind, key: Option<String>, text: String) -> Self {
-        Self { kind, key, text, wrap: None }
+        Self { kind, key, text, reply_style: None, wrap: None }
     }
 
-    fn style(&self) -> Style {
+    fn text_changed(&mut self) {
+        self.reply_style = None;
+        self.wrap = None;
+    }
+
+    fn style(&mut self) -> Style {
         match self.kind {
             Kind::User => Style::User,
-            Kind::Reply if is_work_narration(&self.text) => Style::Quiet,
-            Kind::Reply => Style::Reply,
+            Kind::Reply => {
+                if let Some(style) = self.reply_style {
+                    return style;
+                }
+                let style = if is_work_narration(&self.text) { Style::Quiet } else { Style::Reply };
+                self.reply_style = Some(style);
+                style
+            }
             Kind::Thought => Style::Thought,
             Kind::Tool => Style::Tool,
         }
@@ -213,7 +226,7 @@ impl Transcript {
                 return false;
             }
             last.text.push_str(chunk);
-            last.wrap = None;
+            last.text_changed();
             return true;
         }
         self.push(Row::new(kind, key.map(str::to_owned), chunk.to_owned()));
@@ -239,7 +252,7 @@ impl Transcript {
             return false;
         }
         row.text = text;
-        row.wrap = None;
+        row.text_changed();
         true
     }
 

@@ -1598,6 +1598,104 @@ class CountTests(unittest.TestCase):
         fields, _ = logs.vm_log(f'level=WARN message="{msg}" state={VM} resend=12')
         self.assertEqual(fields, {"msg": msg, "level": "warn"})
 
+    def test_gaps_keeps_each_machines_pauses_and_wakes_with_no_id(self):
+        def ev(ms, msg, machine, eid, **extra):
+            e = event({"msg": msg, "team": TEAM, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + ms
+            e["$metadata"]["id"] = eid
+            return e
+        evs = [ev(1_000, "cloud.machine.pausing_told", VM, "a"),
+               ev(31_000, "cloud.machine.woken_behind_ledger", VM, "b", paused_for_ms=30_000),
+               ev(20_000, "cloud provider call failed", VM, "c", op="start", code="cloud.provider.capacity"),
+               ev(41_000, "cloud provider call failed", VM, "d", op="create", code="cloud.provider.capacity"),
+               ev(45_000, "cloud provider call failed", VM, "g", op="start", code="cloud.provider.unavailable",
+                  error="VM API: HTTP 503: ServiceUnavailable (vm-provider.createQueueFull (no response))"),
+               ev(46_000, "cloud provider call failed", VM, "h", op="start", code="cloud.provider.power_unconfirmed"),
+               ev(5_000, "cloud.machine.pausing_told", "vm_other", "e")]
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "gaps", "needles": "gaps", "days": "1",
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                code = logs.main()
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = up.call_args.args
+        self.assertEqual((header["id_kind"], header["machines"]), ("gaps", 2))
+        self.assertEqual([r["e"] for r in rows], ["0p 19F 30i 14F 1f", "0p"])
+        self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
+        self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
+
+    def test_gaps_fail_closed_on_identity_aliases_conflicts_and_bad_timestamps(self):
+        def one(body, timestamp=self.T0):
+            e = event(body, status=200)
+            e["timestamp"] = timestamp
+            return e
+
+        for key in ("machine", "machineId", "machine_id", "vm", "vmId", "vm_id"):
+            with self.subTest(key=key):
+                got = logs.gap_event(one({"msg": "cloud.machine.pausing_told", key: VM}),
+                                     "cloud.machine.pausing_told")
+                self.assertEqual(got[:3], (VM, self.T0, "p"))
+        self.assertIsNone(logs.gap_event(one({"msg": "cloud.machine.pausing_told", "machine": VM,
+                                               "machineId": "vm_other"}), "cloud.machine.pausing_told"))
+        for timestamp in (True, "bad", float("nan"), float("inf"), -1):
+            with self.subTest(timestamp=timestamp):
+                self.assertIsNone(logs.gap_event(one({"msg": "cloud.machine.pausing_told", "machine": VM}, timestamp),
+                                                 "cloud.machine.pausing_told"))
+
+    def test_gaps_marks_all_projected_wake_failures(self):
+        def wake(msg, **extra):
+            e = event({"msg": msg, "machine": VM, **extra}, status=200)
+            e["timestamp"] = self.T0
+            return logs.gap_event(e, msg)[2]
+
+        self.assertEqual(wake("cloud.machine.ledger_wake", ok=False), "L")
+        self.assertEqual(wake("cloud.machine.exec_wake", ok=False), "E")
+        self.assertEqual(wake("cloud.parked_wake", ok=False), "K")
+        self.assertEqual(wake("cloud.parked_wake_failed"), "K")
+
+    def test_gaps_classifies_capacity_spellings(self):
+        def failed(text):
+            e = event({"msg": "cloud provider call failed", "machine": VM, "op": "start", "error": text}, status=200)
+            e["timestamp"] = self.T0
+            return logs.gap_event(e, "cloud provider call failed")[2]
+
+        for text in ("no room", "out of capacity", "provider-unavailable", "cloud.provider_unavailable",
+                     "startVm (no response)", "HTTP 429", "QueueFull"):
+            with self.subTest(text=text):
+                self.assertEqual(failed(text), "F")
+        self.assertEqual(failed("power_unconfirmed"), "f")
+
+    def test_gaps_dedupe_events_by_metadata_id(self):
+        e = event({"msg": "cloud.machine.pausing_told", "machine": VM}, status=200)
+        e["timestamp"] = self.T0
+        e["$metadata"]["id"] = "same"
+        per, rows = logs.gap_rows({"cloud.machine.pausing_told": ([e, dict(e)], 1, 0)})
+        self.assertEqual(per["cloud.machine.pausing_told"]["events"], 1)
+        self.assertEqual(rows[0]["e"], "0p")
+
+    def test_gaps_requires_its_fixed_needle(self):
+        for needles in ("", "cloud.machine.pausing_told", "gaps,other"):
+            with self.subTest(needles=needles):
+                path = event_file({"service": PROD, "id": "gaps", "needles": needles})
+                try:
+                    code, _, query, upload = run_main(["--from-event", path])
+                finally:
+                    os.unlink(path)
+                self.assertRegex(str(code), "needles:")
+                query.assert_not_called()
+                upload.assert_not_called()
+
     def test_count_sums_the_agent_reapers_deletes(self):
         def report(n):
             e = event(f'timestamp=2026-11-28T21:10:01.000Z level=INFO fiber=#3 message="cmux-vm agent reaper" '

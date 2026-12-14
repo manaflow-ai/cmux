@@ -734,7 +734,7 @@ impl Driver {
             self.underlay.flush();
             self.service();
             self.run_probes();
-            self.underlay.flush();
+            self.end_pass();
             self.dump_trace();
         }
     }
