@@ -522,7 +522,7 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        here = workflow_jobs.without_ci_infra_overlay(self.workflow())
+        here = self.workflow()
         self.assertEqual(workflow_jobs.secret_names(here), set())
         for name, job in here["jobs"].items():
             with self.subTest(job=name):
