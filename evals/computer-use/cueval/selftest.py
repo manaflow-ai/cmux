@@ -211,6 +211,18 @@ def main(out_dir: str | None = None) -> int:
     expect(tr.tool_calls[0]["outcome"] == "uncertain" and not tr.tool_calls[0]["no_effect"],
            "Claude also trusts the explicit outcome")
 
+    from .routing_metrics_test import RoutingMetricsTests
+    import unittest
+    route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                  "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
+                  "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
+    parsed = parse_codex_stream([json.dumps(codex_look)] * 2)
+    summary = metrics.trial_summary(parsed.tool_calls, parsed.turn_usage)
+    expect(summary["adjacent_unchanged_native_reads"] == 1 and summary["route_calls"]["native"] == 2,
+           "Codex direct tool results preserve unchanged metadata in trial summary")
+
     # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
     from . import platform_env as penv
     from . import tasks as tasksmod
@@ -351,6 +363,7 @@ def main(out_dir: str | None = None) -> int:
            and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
            f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
     summary = report.text_summary(os.path.join(out, "agent-retry"))
+    expect("Observed direct tool choices" in summary, "summary publishes direct route coverage")
     expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
            f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 

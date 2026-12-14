@@ -251,6 +251,23 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
             f"images ~{img} tokens = {100 * img / fresh if fresh else 0:.0f}% of fresh input",
             f"after an action, the next call was a look (screenshot/tree/list/wait): "
             f"{sum(r.get('relooks_after_action') or 0 for r in rows)} times over {len(rows)} trials"]
+    routed = [r for r in rows if "route_calls" in r and "route_switches" in r]
+    if routed:
+        out += ["", "Observed direct tool choices (attempts, not proof of effects; scripts are opaque):"]
+        for arm in sorted({r["arm"] for r in routed}):
+            rs = [r for r in routed if r["arm"] == arm]
+            all_arm_rows = sum(1 for r in rows if r["arm"] == arm)
+            counts = {k: sum(r["route_calls"].get(k, 0) for r in rs)
+                      for k in ("browser", "native", "opaque", "other")}
+            switches = {k: sum(r["route_switches"].get(k, 0) for r in rs)
+                        for k in ("browser_to_native", "native_to_browser")}
+            repeats = sum(r.get("adjacent_unchanged_native_reads", 0) for r in rs)
+            out.append(f"  {arm}: {len(rs)}/{all_arm_rows} trials with counters; "
+                       f"browser={counts['browser']} native={counts['native']} "
+                       f"opaque={counts['opaque']} other={counts['other']}; "
+                       f"browser->native={switches['browser_to_native']} "
+                       f"native->browser={switches['native_to_browser']}; "
+                       f"adjacent unchanged native reads={repeats}")
     reran = [r for r in rows if r.get("api_attempt")]
     left = [r for r in rows if r.get("fail_cause") == "api_error"]
     if reran or left:  # published, not hidden: a model API outage must not read as a Computer Use pass
