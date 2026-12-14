@@ -227,18 +227,18 @@ jobs:
           GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
         run: |
           set -euo pipefail
-          # The branch can have moved since its cmux-tui build: build only the commit whose tree published.
+          # A dispatch builds the branch's tip, which can be past $SHA by now. That is fine: nightly.yml's
+          # resolve-tree-pending.sh takes the tip's cmux-tui tree by content key (the tree $SHA just published when
+          # the client paths did not change), else builds the tip's client set itself with its x86_64 slice. Skipping
+          # here when the tip was past $SHA meant a busy feat-cmux-next never reached the Intel nightly: no push run
+          # builds an rc_dry tree, so no later cmux-tui build dispatched it either.
           now="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" -q .object.sha)"
-          if [ "$now" != "$SHA" ]; then
-            echo "::notice::$BRANCH moved from $SHA to $now; that commit's own cmux-tui build dispatches it"
-            exit 0
-          fi
           if [[ "$BRANCH" == rc-dry/* ]]; then
             gh workflow run nightly.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
           else
             gh workflow run nightly.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f rc_dry=intel
           fi
-          echo "RC dry run of $SHA dispatched on $BRANCH (nightly.yml)" >> "$GITHUB_STEP_SUMMARY"
+          echo "RC dry run dispatched on $BRANCH (nightly.yml) at its tip $now; cmux-tui tree published at $SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Read the cmux-bot budget after the dispatch
         if: always()
         continue-on-error: true

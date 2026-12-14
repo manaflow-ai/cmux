@@ -185,6 +185,13 @@ jobs:
           # 08:55:30Z; the job's 900 s cap ran out at 08:14 and `gh release view` failed, so the day's prune did
           # not run. This job runs once a day and a reset is at most an hour away: wait it out.
           GH_BUDGET_WAIT_MAX_SECONDS: "3600"
+          # Run 49156413956 (2026-12-13 20:00Z): the read pool got a deleted run's 404, the shim ran the read again on
+          # the job token, and the attest reserve (scripts/ci/api_call_log/gh) answered "API rate limit exceeded"
+          # because the shared hour was under 200 a few minutes before its reset; the 404 branch below never ran, and
+          # 7 of 8 passes on 12-13 were red. With no reserve here the read reaches gh_budget_wait.sh, which waits out
+          # a spent hour (inside the 3600 s above) and returns the 404. The job token pays only for reads the pool
+          # failed: one per deleted run.
+          API_CALL_LOG_RESERVE_FLOOR: "0"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
