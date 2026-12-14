@@ -393,7 +393,7 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
             mac_app: None,
         },
     );
-    ask(&session.id, "turn-start");
+    ask(&session.id, turn, "turn-start");
 }
 
 /// A record the hub writes: a finished tool call that edited a UI file or ran a shell command asks
@@ -453,7 +453,7 @@ pub(super) fn record(session: &str, kind: &str, msg: &Value) {
                 if !turns().get(&session).is_some_and(|t| t.id == turn_id && t.live) {
                     return;
                 }
-                ask(&session, "build");
+                ask(&session, &turn_id, "build");
             }
         });
     }
@@ -464,7 +464,7 @@ pub(super) fn record(session: &str, kind: &str, msg: &Value) {
             .get(&session)
             .is_some_and(|t| t.id == turn_id && t.live && t.debounce == debounce);
         if settled {
-            ask(&session, trigger);
+            ask(&session, &turn_id, trigger);
         }
     });
 }
@@ -520,8 +520,8 @@ pub(crate) fn built(session: Option<&str>, source: &str, tree: Option<&Path>) ->
         };
         return json!({"asked": false, "reason": reason});
     }
-    for (id, _) in &asked {
-        ask(id, "build");
+    for (id, turn_id) in &asked {
+        ask(id, turn_id, "build");
     }
     let own = session.and_then(|s| asked.iter().find(|(id, _)| id == s)).map(|(_, turn)| turn);
     let chats: Vec<Value> =
@@ -542,7 +542,7 @@ pub(super) fn turn_ended(session: &Session, turn: &str) {
         }
     };
     if ours {
-        ask(&session.id, "turn-end");
+        ask(&session.id, turn, "turn-end");
     }
 }
 
@@ -564,10 +564,14 @@ pub(crate) fn remove_session(id: &str) {
 
 /// Asks for a frame now; one capture at a time per chat, the newest ask waiting behind it (a turn's
 /// end wins over any other).
-fn ask(session: &str, trigger: &'static str) {
+fn ask(session: &str, turn_id: &str, trigger: &'static str) {
     {
         let mut all = turns();
-        let Some(turn) = all.get_mut(session) else { return };
+        let Some(turn) =
+            all.get_mut(session).filter(|t| t.id == turn_id && (t.live || trigger == "turn-end"))
+        else {
+            return;
+        };
         if turn.frames.len() >= MAX_FRAMES && trigger != "turn-end" {
             return;
         }
@@ -580,33 +584,46 @@ fn ask(session: &str, trigger: &'static str) {
         turn.capturing = true;
     }
     if tokio::runtime::Handle::try_current().is_err() {
-        if let Some(turn) = turns().get_mut(session) {
+        if let Some(turn) = turns().get_mut(session).filter(|t| t.id == turn_id) {
             turn.capturing = false;
         }
         return;
     }
     let session = session.to_owned();
+    let turn_id = turn_id.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut trigger = trigger;
-        loop {
-            take(&session, trigger, REPL_SESSION);
-            let mut all = turns();
-            let Some(turn) = all.get_mut(&session) else { return };
-            match turn.again.take() {
-                Some(next) => trigger = next,
-                None => {
-                    turn.capturing = false;
-                    return;
-                }
-            }
-        }
+        run_captures(&session, &turn_id, trigger, |trigger| {
+            take(&session, &turn_id, trigger, REPL_SESSION);
+        });
     });
 }
 
-/// Takes one frame of `session`'s current turn and keeps it unless it is the same picture as the
+/// Drain only the queue belonging to this worker's turn. A replacement turn has its own worker
+/// and may already be capturing when this one returns from a blocking screenshot.
+fn run_captures(
+    session: &str,
+    turn_id: &str,
+    mut trigger: &'static str,
+    mut capture: impl FnMut(&'static str),
+) {
+    loop {
+        capture(trigger);
+        let mut all = turns();
+        let Some(turn) = all.get_mut(session).filter(|t| t.id == turn_id) else { return };
+        match turn.again.take() {
+            Some(next) => trigger = next,
+            None => {
+                turn.capturing = false;
+                return;
+            }
+        }
+    }
+}
+
+/// Takes one frame of the requested turn and keeps it unless it is the same picture as the
 /// last kept. The kept frame, or none. Blocking.
-fn take(session: &str, trigger: &'static str, repl: &str) -> Option<Frame> {
-    let (turn_id, page, dir, picture) = shoot(session, repl)?;
+fn take(session: &str, turn_id: &str, trigger: &'static str, repl: &str) -> Option<Frame> {
+    let (turn_id, page, dir, picture) = shoot(session, Some(turn_id), repl)?;
     let outline = shape::take(&dir.join(format!("{repl}.capture.png")));
     keep(session, &turn_id, &dir, &picture, trigger, page.url, outline)
 }
@@ -615,10 +632,14 @@ fn take(session: &str, trigger: &'static str, repl: &str) -> Option<Frame> {
 /// drives the iOS Simulator, its screen, else, in a turn that ran a Mac app, its front window, else,
 /// in a turn that customizes the app, the app's window. The turn, captured tab metadata (`simulator`,
 /// `app` or `window` when no page), the turn's folder and the picture. Blocking.
-fn shoot(session: &str, repl: &str) -> Option<(String, CapturedPage, PathBuf, Rgb)> {
+fn shoot(
+    session: &str,
+    expected_turn: Option<&str>,
+    repl: &str,
+) -> Option<(String, CapturedPage, PathBuf, Rgb)> {
     let (turn_id, workspace, chrome, simulator, mac_app) = {
         let all = turns();
-        let turn = all.get(session)?;
+        let turn = all.get(session).filter(|t| expected_turn.is_none_or(|id| t.id == id))?;
         (turn.id.clone(), turn.workspace.clone(), turn.chrome, turn.simulator, turn.mac_app.clone())
     };
     let base = root();
@@ -869,7 +890,7 @@ fn look_now(session: &str) -> Value {
         turn.chrome = true;
         turn.simulator = true;
     }
-    let Some((turn_id, page, dir, picture)) = shoot(session, LOOK_REPL_SESSION) else {
+    let Some((turn_id, page, dir, picture)) = shoot(session, None, LOOK_REPL_SESSION) else {
         return json!({"error": "no agent-driven page is showing in this chat's workspace, no iOS Simulator is booted, no Mac app this turn ran has a window Computer Use may look at without asking, and the app's window could not be captured: open a page with the browser or `open` tools, then look again"});
     };
     let outline = shape::take(&dir.join(format!("{LOOK_REPL_SESSION}.capture.png")));
