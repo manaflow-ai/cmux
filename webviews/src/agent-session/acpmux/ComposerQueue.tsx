@@ -1371,7 +1371,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
           // dropped, so the button stays mounted as a turn starts or ends under the pointer.
           // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
-          <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+          <Tooltip
+            className="ui-card"
+            label={sendNowLabel}
+            detail={sendNowTitle}
+            side="top"
+            disabled={sendNowTitle === undefined}
+          >
             <button
               type="button"
               className="acpmux-queued-action acpmux-queued-steer"
@@ -1466,7 +1472,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         action={
           offersSend ? (
             // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
-            <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+            <Tooltip
+              className="ui-card"
+              label={sendNowLabel}
+              detail={sendNowTitle}
+              side="top"
+              disabled={sendNowTitle === undefined}
+            >
               <button
                 type="button"
                 className="cv-user__send-now cv-user__stop-send"

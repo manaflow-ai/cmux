@@ -886,7 +886,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]), "flow_steps": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -946,6 +946,10 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
     # without --video before it queues one (video_refusal).
     out["flow"] = planned_flow(changed)
+    # Its steps, so the client asks for a worker that can deliver them (cmuxterm-hq build-fleet/hot-verify
+    # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
+    # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
+    out["flow_steps"] = planned_flow_steps(out["flow"])
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -3482,6 +3486,17 @@ def planned_flow(changed) -> str | None:
                         "for the generic walk") from None
         return None
     return flow["name"] if flow else None
+
+
+def planned_flow_steps(name: str | None) -> list:
+    """The steps of the flow NAME (planned_flow's answer), [] for the generic walk or a flow that is gone."""
+    if not name:
+        return []
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError:
+        return []
+    return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
 
 
 def video_refusal(flow: dict | None, no_video: bool) -> str | None:

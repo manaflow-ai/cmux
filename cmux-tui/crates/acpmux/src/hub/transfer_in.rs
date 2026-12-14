@@ -489,6 +489,9 @@ impl Hub {
                 _ => received_harness(&cfg, harness, as_harness, family, agent)?,
             }
         };
+        // The harness the chat starts on here must be signed in here, on this machine's own
+        // login: refused before the source freezes anything (`transfer_own_login.rs`).
+        self.own_login_here(lands.as_deref().unwrap_or(harness)).await?;
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
             inside(Path::new("/"), f["path"].as_str().unwrap_or(""))?;
@@ -695,6 +698,9 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // A moved chat runs on this machine's own sign-in: a login carried from another of the
+        // person's machines is refused here, before anything is imported (`transfer_own_login.rs`).
+        super::transfer_own_login::refuse_carried_login(credential.as_ref(), self.cloud_target())?;
         // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
         // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
         let on = crate::chat_secrets::move_offers_on();

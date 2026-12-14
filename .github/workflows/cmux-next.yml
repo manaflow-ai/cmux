@@ -1803,12 +1803,6 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      # The script tests read ci-stable's scripts/ci, so they are ci-stable's tests of it too (as the guard jobs lay them).
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: tests
-          what: tests
       # Why: note-133
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh

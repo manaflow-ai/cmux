@@ -287,34 +287,36 @@ export function assembleCardHtml(input: {
   return { html, bytes, rawBytes, compressed };
 }
 
-function hostImportSpec(host: Exclude<GalleryHostKind, "native">): { modulePath: string; exportName: string } | null {
+export function hostImportSpec(
+  host: Exclude<GalleryHostKind, "native">,
+): { modulePath: string; exportName: string } | null {
   switch (host) {
     case "component":
       return null; // Handled directly by runtime.tsx with reusable React root for instant variant switches.
     case "agent-pane":
-      return { modulePath: "../../src/gallery/frame/agentPane", exportName: "mountAgentPane" };
+      return { modulePath: "src/gallery/frame/agentPane", exportName: "mountAgentPane" };
     case "settings-page":
-      return { modulePath: "../../src/gallery/frame/settingsPasswords", exportName: "mountSettingsPage" };
+      return { modulePath: "src/gallery/frame/settingsPasswords", exportName: "mountSettingsPage" };
     case "passwords-page":
-      return { modulePath: "../../src/gallery/frame/settingsPasswords", exportName: "mountPasswordsPage" };
+      return { modulePath: "src/gallery/frame/settingsPasswords", exportName: "mountPasswordsPage" };
     case "history-page":
-      return { modulePath: "../../src/gallery/frame/historyKeybindings", exportName: "mountHistoryPage" };
+      return { modulePath: "src/gallery/frame/historyKeybindings", exportName: "mountHistoryPage" };
     case "keybindings-page":
-      return { modulePath: "../../src/gallery/frame/historyKeybindings", exportName: "mountKeybindingsPage" };
+      return { modulePath: "src/gallery/frame/historyKeybindings", exportName: "mountKeybindingsPage" };
     case "icon-picker-page":
-      return { modulePath: "../../src/gallery/frame/iconPicker", exportName: "mountIconPickerPage" };
+      return { modulePath: "src/gallery/frame/iconPicker", exportName: "mountIconPickerPage" };
     case "markdown-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountMarkdownPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountMarkdownPage" };
     case "diff-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountDiffPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountDiffPage" };
     case "apps-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountAppsPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountAppsPage" };
     case "cloud-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountCloudPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountCloudPage" };
     case "editor-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountEditorPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountEditorPage" };
     case "changelog-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountChangelogPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountChangelogPage" };
   }
 }
 
@@ -343,6 +345,11 @@ async function resolveEntryFile(entryId: string): Promise<{ relPath: string; abs
   return { relPath: match.path, absPath: path.join(webviewsRoot, match.path), host: match.entry.host };
 }
 
+export function resolveHostModulePath(host: Exclude<GalleryHostKind, "native">): string | null {
+  const spec = hostImportSpec(host);
+  return spec ? path.resolve(webviewsRoot, spec.modulePath.replace(/^(?:\.\.\/)+/, "")) : null;
+}
+
 function generateVirtualEntry(input: {
   entryAbsPath: string;
   host: Exclude<GalleryHostKind, "native">;
@@ -352,9 +359,9 @@ function generateVirtualEntry(input: {
   const runtimePath = path.join(webviewsRoot, "src/gallery/card/runtime.tsx");
   const paneStringsPath = path.join(webviewsRoot, "src/gallery/frame/paneStrings.ts");
   const spec = hostImportSpec(input.host);
-  const hostImport = spec
-    ? `import { ${spec.exportName} } from ${JSON.stringify(path.resolve(webviewsRoot, spec.modulePath.replace(/^\.\.\//, "")))};`
-    : "";
+  const hostModulePath = resolveHostModulePath(input.host);
+  const hostImport =
+    spec && hostModulePath ? `import { ${spec.exportName} } from ${JSON.stringify(hostModulePath)};` : "";
   const paneStringsImport = input.needsPaneCss
     ? `import { installPaneStrings } from ${JSON.stringify(paneStringsPath)};`
     : "";
@@ -399,6 +406,8 @@ function galleryCardPlugin(input: {
     "virtual:cmux-gallery/entry-index": () => ({ [input.entryId]: input.entryRelPath }),
     "virtual:cmux-gallery/fixtures": () => readSharedFixtures(),
     "virtual:cmux-gallery/looks": () => readGoldenLooks(),
+    // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
+    "virtual:cmux-artifact-runtime": () => "",
   };
   return {
     name: "cmux-gallery-card",

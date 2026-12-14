@@ -5,7 +5,7 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -42,10 +42,10 @@ export type OverlayAnnotation = {
   id: string;
   annotation?: string;
   number?: number;
-  /** Files on the comment (a store with `attach`): drawn as chips in the editor. */
+  /** Files on the comment (a store with `attach`). */
   attachments?: readonly OverlayAttachment[];
 };
-/** A file on a comment, as the editor draws its chip: an image's bytes for its thumbnail. */
+/** A file on a comment: an image's bytes for its thumbnail. */
 export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
@@ -92,8 +92,7 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
-  /** Reads `files` (picked, pasted or dropped on the editor) onto annotation `id`'s comment; the note
-   *  to show when some were refused. Absent: the editor takes no files. */
+  /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
   attach?(id: string, files: File[]): Promise<string | undefined>;
   /** Takes file `attachmentId` off annotation `id`'s comment. */
   detach?(id: string, attachmentId: string): void;
@@ -114,6 +113,10 @@ export type AnnotationLabels = {
   attach?: string;
   /** A file chip's ×. */
   removeAttachment?(name: string): string;
+  /** A chip standing for a file still being read. */
+  reading?: string;
+  /** The Send button's title while a file is still being read. */
+  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };

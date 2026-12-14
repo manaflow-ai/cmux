@@ -386,7 +386,9 @@ test("`--on local` while AutoCloud brings the Auto chat home in another process 
     return call(method, path, body);
   };
   try {
-    for (const when of [/^PUT .*\/policy$/, /^POST .*\/back\/begin$/]) {
+    // .../back/commit: the other process's bring back begins after ours, so Cloud drops our copy and ours finds
+    // none to finish (no_transfer; readback run 49257583997).
+    for (const when of [/^PUT .*\/policy$/, /^POST .*\/back\/begin$/, /^POST .*\/back\/commit$/]) {
       expect(await place(b.deps, chat, "cloud")).toMatchObject({ status: "moved", place: "cloud" });
       expect(await place(b.deps, chat, "auto")).toMatchObject({ status: "set", place: "cloud", policy: "auto" });
       at = when;

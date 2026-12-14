@@ -1785,6 +1785,7 @@ jobs:
           CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
           CMUX_TUI_TREE_READ_SPARES: &tree-read-spares ${{ env.CI_POOL_GH_TOKEN_SPARES }}
           PREFETCH_GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}  # request-tree-publish.sh's dispatch (actions: write)
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
@@ -2158,7 +2159,7 @@ jobs:
       - &x46-mint
         name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -6305,18 +6306,16 @@ jobs:
       - *legacy-route-shared-3
       - *checkout-the-gh-token-wrapper
       - *claim-publication-mac
-      - *gh-app-token-read
-      - *gh-app-install-tooling
-      - *wait-through-github-api-rate-l
-      - *select-xcode
-      - *select-xcode-sdk
+      # Why: 2026-12-14-nightly-next-pkg-off-the-signer.md
       - name: Download published variant
         continue-on-error: true
         timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          SOURCE_RUN: *same-run-id-5
-        run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-pkg/input --connections 32
+        uses: *a-download
+        with:
+          name: cmux-nightly-variant-${{ matrix.variant }}
+          path: nightly-pkg/input
+          run-id: *same-run-id-5
+          github-token: ${{ github.token }}
       # Why: 2026-11-28-nightly-next-pkg-comments.md
       - name: Import signing cert for the .pkg
         env: *nightly-env-dup-1
@@ -8008,11 +8007,15 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - *set-up-node
+      - *nightly-step-dup-7
+      - name: Pack create-dmg for the signer
+        run: bash scripts/create-dmg-kit.sh pack
       - name: Upload the grafted variant
         uses: *a-upload
         with:
           name: live-code-variant-unsigned-${{ env.BUILD }}
-          path: ${{ runner.temp }}/live-code-variant/live-code-variant.tar.gz
+          path: ${{ runner.temp }}/live-code-variant
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
           compression-level: 0
@@ -8044,10 +8047,6 @@ jobs:
       - *checkout-default
       - *nightly-step-dup-8
       - *legacy-route-shared-5
-      - *select-xcode
-      - *select-xcode-sdk
-      - *set-up-node
-      - *nightly-step-dup-7
       - name: Download the grafted variant
         uses: *a-download
         with:
@@ -8075,7 +8074,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
-        run: ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
+        run: bash scripts/create-dmg-kit.sh run ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
       - name: Delete the signing keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete

@@ -103,8 +103,8 @@ async function settle() {
 }
 
 /// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
-/// tooltip's words (undefined when none opened).
-async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+/// tooltip's label and wrapping explanation (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<{ label: string | null; detail: string | null } | undefined> {
   const view = dom!.window;
   await act(async () => {
     for (const type of ["pointerover", "pointerenter", "pointermove"])
@@ -117,9 +117,14 @@ async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
       await new Promise((resolve) => setTimeout(resolve, 0));
   });
   const tip = view.document.querySelector('[role="tooltip"]');
-  // The one tooltip look: the glass label.
+  // The shared glass hover card keeps its label and explanation separate.
   if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
-  return tip?.textContent ?? undefined;
+  return tip
+    ? {
+        label: tip.querySelector(".ui-tooltip-text")?.textContent ?? null,
+        detail: tip.querySelector(".ui-tooltip-detail")?.textContent ?? null,
+      }
+    : undefined;
 }
 
 /** A menu item's label, without the key it names (Edit message's ↩). */
@@ -1562,16 +1567,22 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   const hint = btn!.querySelector("kbd.ui-key-hint");
   expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
   expect(hint?.textContent).toBe("⌘↩");
-  // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
+  // The action and what it stops are separate parts of the wrapping hover card.
   expect(btn!.hasAttribute("title")).toBe(false);
-  expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
+  expect(await tooltipOn(btn!)).toEqual({
+    label: "composer.queueStopAndSend",
+    detail: "composer.queueStopAndSendTooltip",
+  });
 
   // The pointer still on it: running subagents are named too.
   await draw({ running: true, canSteer: false, hasRunningSubagents: true });
   const [btnWithSubagents] = actions(container, "p-1");
   expect(btnWithSubagents).toBe(btn);
   expect(btnWithSubagents!.hasAttribute("title")).toBe(false);
-  expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
+  expect(await tooltipOn(btnWithSubagents!)).toEqual({
+    label: "composer.queueStopAndSend",
+    detail: "composer.queueStopAndSendSubagentsTooltip",
+  });
   const menuItems = await openMenu(container, "p-1");
   expect(menuItems[0]).toBe("composer.queueStopAndSend");
   const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
