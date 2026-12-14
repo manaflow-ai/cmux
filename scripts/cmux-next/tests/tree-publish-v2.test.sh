@@ -137,9 +137,12 @@ chmod +x "$TMP/bin/curl"
 # so the calls below can run it under `env`.
 cat > "$TMP/publish-both.sh" <<SH
 #!/usr/bin/env bash
-TREE_KEY="$v2" TREE_KEY_VERSION=v2 bash "$TMP/publish.sh" || exit
+# The v2 call's step output read_cache is the compatibility call's TREE_R2_READ_CACHE, as in the workflow.
+out="\${GITHUB_OUTPUT:-\$(mktemp)}"
+TREE_KEY="$v2" TREE_KEY_VERSION=v2 GITHUB_OUTPUT="\$out" bash "$TMP/publish.sh" || exit
 if [[ -n "$legacy" && "$legacy" != "$v2" ]]; then
-  TREE_KEY="$legacy" TREE_KEY_VERSION=v2-legacy bash "$TMP/publish.sh" || exit
+  read_cache="\$(sed -n 's/^read_cache=//p' "\$out" | tail -1)"
+  TREE_KEY="$legacy" TREE_KEY_VERSION=v2-legacy TREE_R2_READ_CACHE="\$read_cache" GITHUB_OUTPUT="\$out" bash "$TMP/publish.sh" || exit
 fi
 SH
 chmod +x "$TMP/publish-both.sh"
