@@ -215,3 +215,16 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
     return "theme";
   return undefined;
 }
+
+/// The chat's load phase, on `<html>` as `data-chat-load`: "loading" while the saved copy shows its
+/// history, "loaded" once the live page took over with that history. The optional copy root mirrors the
+/// phase into the shadow copy because page selectors are rewritten to its stand-in by snapshotCss.mjs.
+/// Leo, 2026-12-14: "you need to be able to set up loading/loaded states with history".
+export const CHAT_LOAD_ATTRIBUTE = "data-chat-load";
+export type ChatLoadPhase = "loading" | "loaded";
+export const CHAT_LOAD_CUE_HOLD_GLOBAL = "__cmuxAcpmuxTestLoadCueHold";
+
+export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase, copyRoot?: Element): void {
+  doc.documentElement.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
+  copyRoot?.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
+}

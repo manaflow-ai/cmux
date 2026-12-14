@@ -15,6 +15,8 @@ import {
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
+  CHAT_LOAD_CUE_HOLD_GLOBAL,
+  setChatLoadPhase,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -31,6 +33,8 @@ type Shown = {
   chromeOnly?: boolean;
   hold?: { by: string; at: number; differs?: string };
 };
+
+type HeldSwap = { ms: number; matched: boolean; releaseLoadCueHold?: boolean };
 
 function shown(): Shown | undefined {
   if (typeof window === "undefined") return undefined;
@@ -165,7 +169,7 @@ export function chatSnapshotReport(): Record<string, unknown> {
 
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
-export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
+export function removeChatSnapshot(doc: Document = document, held?: HeldSwap): boolean {
   // The copy's input watch (``reportChatSnapshot``) ends with the copy, however it goes, and so does
   // a takeover that waits for the live rows to fill the view (``swapChatSnapshot``).
   stopCopyInput?.();
@@ -174,10 +178,22 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
-  if (root) root.style.removeProperty("opacity");
   if (!host) return false;
+  const hold = (doc.defaultView as unknown as Record<string, unknown> | null)?.[CHAT_LOAD_CUE_HOLD_GLOBAL];
+  const holdMs = typeof hold === "number" && Number.isFinite(hold) && hold > 0 ? hold : undefined;
+  if (holdMs !== undefined && !held?.releaseLoadCueHold) {
+    const view = doc.defaultView;
+    if (view) {
+      view.setTimeout(() => {
+        removeChatSnapshot(doc, { ...(held ?? { ms: 0, matched: true }), releaseLoadCueHold: true });
+      }, holdMs);
+      return true;
+    }
+  }
+  if (root) root.style.removeProperty("opacity");
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
+  setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
