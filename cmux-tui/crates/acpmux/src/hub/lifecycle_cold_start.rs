@@ -855,7 +855,9 @@ impl Hub {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter(|o| !super::muse_effort::synthetic(o) && !super::meta_effort::synthetic(o))
+                    .filter(|o| {
+                        !super::muse_effort::synthetic(o) && !super::meta_effort::synthetic(o)
+                    })
                     .filter_map(|o| {
                         Some((o.get("id")?.as_str()?.to_owned(), o.get("currentValue")?.clone()))
                     })

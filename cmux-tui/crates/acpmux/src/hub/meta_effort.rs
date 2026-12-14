@@ -28,11 +28,8 @@ fn levels_of(model: &Value) -> Option<(Vec<(String, String)>, Option<String>)> {
     if levels.is_empty() {
         return None;
     }
-    let current = meta
-        .get("reasoningEffort")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
+    let current =
+        meta.get("reasoningEffort").and_then(Value::as_str).map(str::to_owned).or_else(|| {
             rows.iter()
                 .find(|r| r.get("default").and_then(Value::as_bool) == Some(true))
                 .and_then(|r| r.get("value").or_else(|| r.get("id")))
@@ -51,7 +48,9 @@ fn model_entry<'a>(models: &'a Value, id: &str) -> Option<&'a Value> {
 }
 
 /// Each listed model's levels from its `_meta.reasoningEfforts`, for the model catalog.
-pub(super) fn catalog_efforts(models: Option<&Value>) -> std::collections::HashMap<String, Vec<String>> {
+pub(super) fn catalog_efforts(
+    models: Option<&Value>,
+) -> std::collections::HashMap<String, Vec<String>> {
     models
         .and_then(|m| m.get("availableModels"))
         .and_then(Value::as_array)
@@ -67,7 +66,10 @@ pub(super) fn catalog_efforts(models: Option<&Value>) -> std::collections::HashM
 
 /// The running model's levels, when the agent lists them on the model and names no effort
 /// option of its own.
-fn running(meta: &SessionMeta, opts: &[Value]) -> Option<(String, Vec<(String, String)>, Option<String>)> {
+fn running(
+    meta: &SessionMeta,
+    opts: &[Value],
+) -> Option<(String, Vec<(String, String)>, Option<String>)> {
     let own: Vec<Value> = opts.iter().filter(|o| !synthetic(o)).cloned().collect();
     if crate::model_catalog::effort_option_id(&own).is_some() {
         return None;
@@ -109,7 +111,8 @@ pub(super) fn options(meta: &SessionMeta, value: &mut Value) {
 
 /// The level the running model runs on, when it lists its levels on itself.
 pub(super) fn current(meta: &SessionMeta) -> Option<String> {
-    let opts = meta.config_options.as_deref().and_then(Value::as_array).cloned().unwrap_or_default();
+    let opts =
+        meta.config_options.as_deref().and_then(Value::as_array).cloned().unwrap_or_default();
     let (_, levels, reported) = running(meta, &opts)?;
     let has = |l: &str| levels.iter().any(|(v, _)| v == l);
     meta.effort_request.clone().filter(|l| has(l)).or(reported.filter(|l| has(l)))
@@ -129,14 +132,21 @@ impl Hub {
     ) -> Result<Option<Value>, RpcError> {
         let (model, tier) = {
             let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            let raw = meta.config_options.as_deref().and_then(Value::as_array).cloned().unwrap_or_default();
+            let raw = meta
+                .config_options
+                .as_deref()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             let Some((model, levels, _)) = running(&meta, &raw) else {
                 return Ok(None);
             };
             let tier = value
                 .as_str()
                 .filter(|v| levels.iter().any(|(l, _)| l == v))
-                .ok_or_else(|| RpcError::invalid_params("Unsupported reasoning effort for this model"))?
+                .ok_or_else(|| {
+                    RpcError::invalid_params("Unsupported reasoning effort for this model")
+                })?
                 .to_owned();
             (model, tier)
         };

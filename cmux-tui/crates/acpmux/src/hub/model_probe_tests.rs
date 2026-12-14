@@ -1251,9 +1251,7 @@ async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() 
 /// `session/new` answer, 2026-12-13). The picker showed Reasoning: None for Claude Opus 5.5 under
 /// Grok, which offers Low to Max; Composer 2.5 lists none (only a Speed option) and keeps none.
 fn grok_available() -> Value {
-    let level = |id: &str, label: &str, default: bool| {
-        json!({"id": id, "value": id, "label": label, "description": null, "default": default})
-    };
+    let level = |id: &str, label: &str, default: bool| json!({"id": id, "value": id, "label": label, "description": null, "default": default});
     json!({
         "currentModelId": "grok-4.7",
         "availableModels": [
@@ -1275,7 +1273,12 @@ fn grok_available() -> Value {
 async fn grok_lists_each_models_own_reasoning_levels_from_its_model_meta() {
     let hub = hub(&["grok", "agent", "stdio"]);
     let options = model_options(&["grok-4.7", "composer-2.5", "claude-opus-5-5"]);
-    assert!(hub.remember_models_from("acme", Some(&options), Some(&grok_available()), hub.model_lists.stamp()));
+    assert!(hub.remember_models_from(
+        "acme",
+        Some(&options),
+        Some(&grok_available()),
+        hub.model_lists.stamp()
+    ));
     let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
     assert_eq!(efforts["claude-opus-5-5"], ["low", "medium", "high", "xhigh", "max"]);
     assert_eq!(efforts["grok-4.7"], ["low", "medium", "high"]);
@@ -1315,26 +1318,42 @@ for line in sys.stdin:
         models = available.to_string(),
     );
     let hub = hub(&["python3", "-c", &script]);
-    let mut meta = session_meta("acme", Some(model_options(&["claude-opus-5-5", "composer-2.5"])), Some(available.clone()));
+    let mut meta = session_meta(
+        "acme",
+        Some(model_options(&["claude-opus-5-5", "composer-2.5"])),
+        Some(available.clone()),
+    );
     meta.harness_argv = vec!["python3".into(), "-c".into(), script.clone()];
     let session = hub.insert_test_session(meta);
 
     let shown = hub.session_detail(&session)["configOptions"].clone();
-    let effort = shown.as_array().unwrap().iter().find(|o| o["category"] == "thought_level").cloned();
+    let effort =
+        shown.as_array().unwrap().iter().find(|o| o["category"] == "thought_level").cloned();
     let effort = effort.expect("Opus 5.5 under Grok offers its levels");
-    let levels: Vec<_> = effort["options"].as_array().unwrap().iter().map(|o| o["value"].clone()).collect();
+    let levels: Vec<_> =
+        effort["options"].as_array().unwrap().iter().map(|o| o["value"].clone()).collect();
     assert_eq!(levels, ["low", "medium", "high", "xhigh", "max"]);
     assert_eq!(effort["currentValue"], "medium");
 
     hub.set_config(&session, "effort", json!("max")).await.unwrap();
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     let set: Vec<Value> = calls.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    let last = set.iter().rev().find(|c| c["method"] == "session/set_model").expect("effort sent as set_model");
+    let last = set
+        .iter()
+        .rev()
+        .find(|c| c["method"] == "session/set_model")
+        .expect("effort sent as set_model");
     assert_eq!(last["params"]["modelId"], "claude-opus-5-5");
     assert_eq!(last["params"]["_meta"]["reasoningEffort"], "max");
     assert!(!set.iter().any(|c| c["method"] == "session/set_config_option"));
     let shown = hub.session_detail(&session)["configOptions"].clone();
-    let effort = shown.as_array().unwrap().iter().find(|o| o["category"] == "thought_level").unwrap().clone();
+    let effort = shown
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["category"] == "thought_level")
+        .unwrap()
+        .clone();
     assert_eq!(effort["currentValue"], "max");
     assert_eq!(current_effort(&session.meta()).as_deref(), Some("max"));
     assert!(hub.set_config(&session, "effort", json!("ultra")).await.is_err());

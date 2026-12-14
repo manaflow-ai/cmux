@@ -443,6 +443,9 @@ pub struct AcpCachedEntry {
 pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
+    /// Whether each model offers a Speed (Fast) switch, where the agent says so per model
+    /// (Grok's `_meta.modelOptions`, `hub/meta_fast.rs`). Empty: the agent said nothing.
+    pub fast: std::collections::HashMap<String, bool>,
     pub binary: Option<CacheKey>,
     pub(crate) auth: Option<AuthFingerprint>,
     pub from_model_option: bool,
