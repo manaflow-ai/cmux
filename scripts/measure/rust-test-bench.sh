@@ -153,10 +153,14 @@ main() {
     local depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
     if ! git cat-file -e "$source_sha^{commit}" 2>/dev/null; then
-      git fetch -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$source_sha" ||
+      git fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$source_sha" ||
         { echo "rust-test-bench.sh: could not fetch $source_sha" >&2; exit 3; }
     fi
-    git checkout -q --detach "$source_sha"
+    # Forced, as back_to_step_ref's checkout is: a step's checkout carries the CI overlay (the
+    # infra's scripts/ci laid over the commit), so a tracked file differs from the commit and a
+    # plain checkout of a commit whose copy differs refused ("Your local changes ... would be
+    # overwritten"): every source= run on that slot failed. The overlay is laid again per step.
+    git checkout -q -f --detach "$source_sha"
   fi
   # ghostty-vt-sys builds libghostty-vt from ghostty-next; a step's checkout has empty submodules.
   git submodule update --init --depth 1 ghostty-next >/dev/null ||

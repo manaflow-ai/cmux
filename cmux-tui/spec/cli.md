@@ -279,20 +279,22 @@ from `cmux terminal list` and renders only that terminal, without session
 chrome or unrelated event traffic. Startup attach does not accept internal
 runtime identifiers, abbreviated identifiers, names, or `current`.
 
-Interactive and headless ownership are intentionally separate:
+Interactive and headless ownership have explicit lifecycle commands:
 
 | Form | Contract |
 | --- | --- |
-| `cmux` or `cmux --session NAME` | Create or attach an interactive session. |
-| `cmux daemon start --session NAME` | Start a headless owner. |
+| `cmux` or `cmux --session NAME` | Start or reuse a detached owner and attach interactively by default. |
+| `cmux daemon ensure --session NAME` | Start or reuse a detached owner without attaching. |
+| `cmux daemon start --session NAME` | Run a headless owner in the foreground. |
 | `cmux attach --session NAME` | Attach an existing owner and fail if it is absent. |
 
-The explicit split prevents two clients from silently creating competing
-owners. A future attach-or-create shortcut needs a readiness and concurrency
-contract before it can be added safely.
+The ordinary interactive path uses the same detached-owner readiness contract
+as ensure; competing clients converge on one owner. A session normally
+survives its clients detaching. Set `server.detached_owner` to `false` to host
+it in the first TUI process instead. Modes requiring in-process ownership,
+including ephemeral state, retain that path.
 
-Migration from tmux or Zellij keeps the owner and client steps visible. Run the
-owner in one terminal:
+For callers supervising a foreground owner, run it in one terminal:
 
 ```bash
 cmux daemon start --session agents
@@ -304,8 +306,8 @@ Then attach from another terminal:
 cmux attach --session agents
 ```
 
-Callers supervise the owner. A blind attach retry cannot distinguish a missing
-owner from an owner still starting.
+The caller supervises the foreground owner and waits for readiness before
+attaching. For unattended start-or-reuse, use `daemon ensure`.
 
 `daemon` is the local durable mux owner for exactly one named session
 (`cmux-tui server …` is the same scope; on `cmux`, `server` is the machine
@@ -313,6 +315,7 @@ server, see `cmux help server`):
 
 ```text
 cmux daemon start [START OPTIONS]
+cmux daemon ensure [--session <name>] [--socket <path>] [--restore-progress]
 cmux daemon status [--session <name>] [--socket <path>]
 cmux daemon stats [--session <name>] [--socket <path>] [--json]
 cmux daemon stop [--session <name>] [--socket <path>] [--force] [--end-terminals]
@@ -327,8 +330,7 @@ admission); see `docs/journal-operations.md` for how to read it.
 `daemon start` is the canonical foreground spelling of `--headless`.
 The shared `--session` and `--socket` routing options can also precede the
 scope, for example `cmux --session agents daemon start --socket /path/to.sock`.
-Detached startup is deferred until cmux has explicit supervisor ownership,
-readiness, log, PID/state, crash, and stop contracts.
+Detached startup uses the owner readiness and identity checks described below.
 The owner binds its local socket before it restores its session (registry,
 terminal host adoption). While it restores, the socket accepts connections
 and answers an `identify` with `restore_progress: true` at once:
@@ -559,12 +561,21 @@ resolves to the caller's own session socket (`CMUX_TUI_SOCKET` or
 request routes to the caller's own session, so an agent never acts on the
 workspace or pane the person is looking at. It is the session's focused object
 when no caller is known or the caller cannot be found (a shell outside cmux, a
-stale terminal id, an app that does not answer), under `--socket`, `--session`
-or `--machine`, below an explicit parent that is not the caller's, above an
-explicit id or name, and for a browser target. The daemon itself only knows
-`current` as focused. `cmux agents` keeps `current` focused and does not take
-`caller`. The MCP tools resolve `current` to the chat's own place themselves,
+stale terminal id, an app that does not answer), on a route to another session
+or machine, below an explicit parent that is not the caller's, or above an
+explicit id or name. A known agent chat that the app cannot place is refused.
+The daemon itself only knows `current` as its active object. `cmux agents`
+keeps `current` focused and does not take `caller`. The MCP tools resolve
+`current` to the chat's own place themselves, refuse an unresolved chat,
 use `focused` for the object the person looks at, and do not take `caller`.
+
+Browser requests have separate caller resolution: when the app identifies a
+caller and its nearby browser, a `current` browser with implicit or `current`
+parents follows that browser. A placed caller with an explicit no-browser
+answer receives `selector.not_found`; a reported browser in another session
+receives `selector.invalid`. An explicit parent keeps its own scope. When
+caller-browser resolution is unavailable, the daemon's active selection can
+apply; name a browser tab id for a deterministic target.
 
 An agent name (`cmux agent start NAME`) and any tab name that is unique in the
 session select that tab's terminal, tab or pane wherever such a selector goes:
@@ -747,6 +758,7 @@ machine list
 machine <selector> show
 machine <selector> session list
 machine <selector> session <selector> open
+machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for "why" [--until DONE|2h] [--json]
 
 session list
 session <selector> open|show|snapshot|events|ping|shutdown
@@ -846,7 +858,7 @@ terminal <selector> send --text <message|-> [--wait idle|prompt|none] [--pattern
 terminal <selector> run [--pattern <regex>] [--timeout <d>] [--force] -- <command...>
 terminal <selector> state read
 terminal <selector> history read|clear
-terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
 terminal <selector> process show|wait
 terminal <selector> viewport scroll
 
@@ -866,6 +878,9 @@ notification clear [--terminal <term_id> | --workspace <ws_id> | --notification 
 notification ack --client <id> <notification-id>...
 notification banners
 notification open <banner-id>
+feedback
+feedback --email <email> --body <text> [--image <path> ...]
+welcome [--json]
 attention request --tab <tab_…> --reason <text>
 attention clear --tab <tab_…>
 attention next [--after <tab_…>] [--focus]
@@ -971,12 +986,38 @@ passkey, pairing, attention or Run banner acts on the person's own click, so
 opening one is `person_required`. Release
 builds serve both, so a probe can check a Nightly's banners from outside the app.
 
+`feedback` is cmux Classic's feedback verb. With no flags it opens the app's
+Send Feedback composer (`action.run sendFeedback` with `focus`, as Help > Send
+Feedback does). With `--email` and `--body` (both required, `--image` up to 10
+times, paths relative to the caller's directory) it sends the report without
+the composer through the app's `feedback.submit {email, body, image_paths}`,
+which posts what the composer's Send posts (cmux.com/api/feedback, or
+`CMUX_FEEDBACK_API_URL` in the app's environment) and answers `{submitted:
+true, attachment_count}`. A draft Send would refuse (bad email, empty or too
+long message, more than 10 images, a file that is not an image) is
+`invalid_params` and posts nothing; a failed post is `request_failed`, with the
+composer's own words. It shows nothing and moves no focus.
+
+`welcome` is cmux Classic's welcome banner, updated for cmux NEXT. It prints
+the true-color gradient logo, cmux NEXT's default keyboard shortcuts read
+directly from `cmux-action-catalog` (in the active locale), the docs/community
+links, and the footer commands (`cmux --help`, `cmux settings
+keyboard-shortcuts`, `cmux feedback`). It needs no running daemon or cmux app,
+honors `NO_COLOR` and `TERM=dumb`, adapts subtle colors to macOS dark/light
+appearance, and returns a structured JSON object under `--json`/`--jsonl`.
+
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,
-complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
-`next_offset` as `--after` to resume exactly, and omit it to read from the
-earliest still-retained byte. `complete` is false when `--max-bytes` (default
-262144, maximum 4194304) truncated the window. The command works on live
+end_offset, complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
+`next_offset` as `--after` to resume exactly, `--after end` to read only output
+printed from now on, and omit it to read from the
+earliest still-retained byte (offset 0 when the whole stream is kept, near the
+end when only the in-memory tail is). `complete` means nothing more to read
+now, never that the terminal ended: it is false when `--max-bytes` (default
+262144, maximum 4194304, larger is refused as usage.invalid) or the
+projection's history budget cut the window (a shorter page; go on from
+`next_offset`), or when `gap` is true (a host reconnect lost earlier bytes).
+`next_offset` equal to `end_offset` is caught up. The command works on live
 terminals and on exited ones under both exit policies; after exit, reads
 before the durable exit snapshot's coverage answer with the snapshot's screen
 projection (`start_offset` 0), so the read never needs unbounded record
@@ -1120,7 +1161,8 @@ status and line counts, adds patches only with `--patch` (each cut at
 `--max-patch-bytes`, 262144 by default, and marked `patch_truncated`; each
 hunk keeps `--context-lines` unchanged lines around it, 3 by default), lists at
 most `--max-files` (500) files with the rest counted in `files_omitted`, and
-counts at most 200 untracked files, reporting the rest as `untracked_skipped`.
+counts the lines of untracked text files up to 16 MiB of them per read, in
+path order, reporting the files past it as `untracked_uncounted`.
 `--after-path` (`after_path`) lists the files after a path, so the reply's
 `next_path` reads the next page. With `--patch` and exactly one file path,
 `--patch-offset` (`patch_offset`, a decimal byte offset; start at 0) returns a

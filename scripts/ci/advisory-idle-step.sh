@@ -9,13 +9,15 @@
 # with the token it holds).
 #
 #   MODE      classic-api-guard (the only one so far)
-#   PR        the pull request number (its refs/pull/PR/merge commit lists the changed paths)
-#   HEAD_SHA  the head the controller saw; a merge commit of another head is not judged
+#   PR        the pull request number (its refs/pull/PR/merge commit lists the changed paths, else the head's
+#             diff from its merge base with the checked-out base does)
+#   HEAD_SHA  the head the controller saw; a merge commit of another head is not judged, the head itself is
 #   LINE      1 when the description has a `Classic API change: <reason>` line, else 0 (the controller
 #             reads the description from the webhook; the step never sees its text)
 #
 # Exit: 0 pass (no classic auto-deployed path, or a reason given), 10 warn (a classic path changed with no
-# reason line), 4 unknown (no merge commit of this head yet), 2 bad arguments, anything else an error.
+# reason line), 4 unknown (neither a merge commit of this head nor the head and its merge base with the base),
+# 2 bad arguments, anything else an error.
 # Leo, 2026-11-24 05:02Z: "we can do it better, no? simply have a scheduler that does better."
 set -euo pipefail
 
@@ -42,14 +44,28 @@ remote=${CMUX_ADVISORY_REMOTE:-https://github.com/manaflow-ai/cmux.git}
 # changes there. Trees only, no blobs; a merge commit of another head (the ref lags a push) is not judged.
 depth=()
 [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=2)
-if ! git fetch --quiet --no-tags --no-write-fetch-head --filter=blob:none ${depth[@]+"${depth[@]}"} \
-    "$remote" "+refs/pull/$pr/merge:refs/advisory/merge" \
-  || ! git rev-parse --verify --quiet refs/advisory/merge^1 > /dev/null \
-  || [ "$(git rev-parse refs/advisory/merge^2)" != "$head" ]; then
-  echo "advisory: no merge commit of $head for #$pr yet; verdict unknown"
-  exit 4
+fetch=(git fetch --no-recurse-submodules --quiet --no-tags --no-write-fetch-head --filter=blob:none)
+if "${fetch[@]}" ${depth[@]+"${depth[@]}"} "$remote" "+refs/pull/$pr/merge:refs/advisory/merge" \
+  && git rev-parse --verify --quiet refs/advisory/merge^1 > /dev/null \
+  && [ "$(git rev-parse refs/advisory/merge^2)" = "$head" ]; then
+  from=refs/advisory/merge^1 to=refs/advisory/merge
+else
+  # GitHub makes refs/pull/N/merge only when something asks for the pull request's mergeability, and none
+  # while it conflicts: 2026-11-29 21:28-23:02Z, 20 of 320 runs found no merge commit of their head (11 no
+  # ref, 9 another head's: #68156's was made at 19:13Z, its head pushed at 21:59Z, and still was at 02:50Z),
+  # so each head kept "unknown" for good. The head itself, fetched by its SHA, diffed from its merge base
+  # with the checked-out base: the paths the pull request's Files changed lists. A shallow checkout has no
+  # merge base to find, so it stays unknown.
+  if [[ ${#depth[@]} -gt 0 ]] \
+    || ! "${fetch[@]}" "$remote" "+$head:refs/advisory/head" \
+    || ! from=$(git merge-base HEAD refs/advisory/head); then
+    echo "advisory: no merge commit of $head for #$pr yet; verdict unknown"
+    exit 4
+  fi
+  to=$head
+  echo "advisory: no merge commit of $head for #$pr; judging the head from its merge base ${from:0:12}"
 fi
-git diff --name-only --no-renames refs/advisory/merge^1 refs/advisory/merge > "$tmp/paths.txt"
+git diff --name-only --no-renames "$from" "$to" > "$tmp/paths.txt"
 records=$(wc -l < "$tmp/paths.txt" | tr -d ' ')
 : > "$tmp/body.md"
 if [ "$line" = 1 ]; then

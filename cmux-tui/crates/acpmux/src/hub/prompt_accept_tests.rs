@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Fuzz row g, g1: a prompt that comes while another prompt holds the chat's turn lock and has
 //! not shown its turn yet (`start_turn` runs after awaits) is accepted at once, queued next, not
 //! after that whole turn (`queue.rs` `queue_slot`, `Session::turn_claimed`).
@@ -15,7 +16,7 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 
 async fn chat_with_store(store: Option<Box<dyn crate::store::Store>>) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -58,7 +59,11 @@ async fn a_peer_inbox_delivery_is_accepted_before_the_agent_probe_times_out() {
 
     let child = s.child.lock().await;
     let (tx, receipt) = tokio::sync::oneshot::channel();
+    // Its caller reads the reply and stays connected, so the send waits past acceptance and the
+    // unsend answers it (one that reads nothing ends once delivered, `inbox.rs`).
+    let (_connected, reader) = tokio::sync::watch::channel(false);
     let opts = PromptOptions {
+        reply_reader: Some(reader),
         prompt_id: Some("peer-delivery".into()),
         provenance: Some(json!({"kind": "session_message", "from": "acp:peer",
                                 "fromName": "peer", "to": format!("acp:{}", s.id)})),
@@ -211,6 +216,7 @@ async fn dropping_an_unaccepted_turn_lock_wait_retires_its_queue_count() {
         admitted: false,
         after_turn: false,
         steer_on_start: false,
+        agent_steer: false,
         answer_due: None,
     };
     let mut accept = |_| panic!("the prompt has not reached acceptance");

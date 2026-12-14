@@ -18,10 +18,11 @@
 //! What a seal packs is the lines an export packs ([`Hub::write_lines`]): records through the
 //! chat's last stored seq, after [`Hub::display_logged`]. The first seal of a chat in a daemon's
 //! life is a whole [`pack::pack`], which checks every sealed segment the store holds against the
-//! log (BLAKE3, about 4 ms a segment) and encodes from the first that differs. After it, while
-//! the log's stamp ([`Store::log_stamp`]: a count of rewrites of lines already written) stays the
-//! same, a seal reads only the records after the last sealed segment's last seq and extends the
-//! pack from there ([`pack::pack_after`]): its cost is the 4 MiB that filled and the open tail,
+//! log (BLAKE3, about 4 ms a segment) and encodes from the first that differs, unless an earlier
+//! daemon of the same build kept its trust in them at the log's stamp (`pack_trust.rs`). After
+//! it, while the log's stamp ([`Store::log_stamp`]: a count of rewrites of lines already
+//! written) stays the same, a seal reads only the records after the last sealed segment's last
+//! seq and extends the pack from there ([`pack::pack_after`]): its cost is the 4 MiB that filled and the open tail,
 //! whatever the log's length. A rewritten log (retention, a history that arrived) changes the
 //! stamp, and the next seal is a whole pack again.
 //!
@@ -29,6 +30,11 @@
 //! is not packed: its log here is not the chat's whole log. Nothing here changes the log, the
 //! cold archive (`store/cold.rs`) or cold segments; the pack is a second copy, about a twelfth
 //! of the log's size, in the chat's folder, and goes with it.
+//!
+//! Each seal also encodes the open tail, and the next names new chunks in its place, so after a
+//! seal the store removes every chunk no manifest names that is older than [`sweep_grace`]
+//! ([`pack::Store::sweep_unnamed`]). Before that, a chat's pack kept every tail it ever sealed,
+//! and a long chat's `history-pack` held about twice what its manifest named.
 //!
 //! `ACPMUX_PACK_AS_IT_GROWS=0` turns it off (nothing is installed; a pack is then made only at
 //! a move, as before).
@@ -45,6 +51,13 @@ fn enabled() -> bool {
         std::env::var("ACPMUX_PACK_AS_IT_GROWS").ok().as_deref().map(str::trim),
         Some("0" | "false" | "off")
     )
+}
+
+/// How old a chunk no manifest names must be before a seal removes it: a move's export or a
+/// peer that read the manifest before this seal may still ask for a tail it named. Zero under
+/// test, so a test sees the store right after a seal.
+fn sweep_grace() -> std::time::Duration {
+    if test_sizes() { std::time::Duration::ZERO } else { std::time::Duration::from_secs(3600) }
 }
 
 /// What one seal of a chat did.
@@ -137,7 +150,7 @@ impl Hub {
         let _turn = PackTurn::take(id);
         let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         let Some(session) = session else {
-            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            self.forget_pack_trust(id);
             return Ok(None);
         };
         if session.purged.load(Ordering::SeqCst)
@@ -146,7 +159,7 @@ impl Hub {
         {
             // Its entry goes with it: a purged or moved chat's id is not kept for the daemon's
             // life, and a chat that comes back (a history that arrived) is packed whole.
-            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            self.forget_pack_trust(id);
             return Ok(None);
         }
         // Every record stored by now; one whose append is under way waits for the next seal.
@@ -159,27 +172,42 @@ impl Hub {
             Ok(opened) => opened,
             Err(error) => {
                 // As any failed seal below: the next one trusts nothing.
-                self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+                self.forget_pack_trust(id);
                 return Err(error);
             }
         };
-        let checked =
-            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id) == Some(&stamp);
-        let work = store.root().join(format!("work-{}", uuid::Uuid::now_v7().simple()));
+        // Trusted by this daemon or kept by an earlier one (`pack_trust.rs`).
+        let checked = self.pack_trusted(id, &store, stamp);
+        // A gone daemon's scratch first: one cut short by a relaunch is not left behind.
+        super::pack_trust::sweep_pack_work_in(store.root());
+        let work = PackScratch(super::pack_trust::pack_work_dir(store.root()));
         let sealed = (|| -> anyhow::Result<Sealed> {
-            if checked && let Some(extended) = self.extend_pack(&session, through, &store, &work)? {
+            if checked
+                && let Some(extended) = self.extend_pack(&session, through, &store, &work.0)?
+            {
                 return Ok(extended);
             }
-            let (manifest, stats, _) = self.pack_through(&session, through, &store, &work)?;
+            let (manifest, stats, _) = self.pack_through(&session, through, &store, &work.0)?;
             Ok(Sealed { manifest, stats, extended: false })
         })();
-        let _ = crate::home_fs::remove_dir_all(&work);
+        drop(work);
         if sealed.is_err() {
             // Whatever failed, the next seal trusts nothing: it packs whole and re-verifies.
-            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            self.forget_pack_trust(id);
         }
         let sealed = sealed?;
-        self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), stamp);
+        self.trust_pack(id, &store, stamp, &sealed.manifest);
+        // The tails earlier seals encoded and this manifest no longer names (module docs).
+        match store.sweep_unnamed(std::time::SystemTime::now() - sweep_grace()) {
+            Ok(swept) if swept.chunks > 0 => tracing::debug!(
+                session = %id,
+                "chat pack: {} unnamed chunks removed ({} bytes)",
+                swept.chunks,
+                swept.bytes
+            ),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(session = %id, "chat pack not swept: {error}"),
+        }
         Ok(Some(sealed))
     }
 
@@ -218,6 +246,22 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_as_it_grows_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Set by the duress test (`duress_whole_pack_of_a_real_chat`): the sizes a daemon uses, not
+    /// the small ones the other tests use to reach every branch.
+    pub(in crate::hub) static PRODUCTION_SIZES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether the pack uses the small test sizes: every test but the duress one.
+#[cfg(test)]
+pub(super) fn test_sizes() -> bool {
+    !PRODUCTION_SIZES.with(|c| c.get())
+}
+#[cfg(not(test))]
+pub(super) fn test_sizes() -> bool {
+    false
+}

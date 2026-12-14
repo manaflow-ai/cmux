@@ -7,16 +7,22 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
-import { ChatHeaderTools } from "../src/agent-session/acpmux/header/ChatHeaderTools";
-import { setHeaderState } from "../src/agent-session/acpmux/header/headerState";
-import { acpmuxPerf } from "../src/agent-session/acpmux/perf";
-import { useSessionInfo } from "../src/agent-session/acpmux/session-info/useSessionInfo";
-import { resetSessionInfoState, setSessionInfoOpen } from "../src/agent-session/acpmux/session-info/sessionInfoState";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { activity, assistant, chat, summary, tool, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
+const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
+const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { acpmuxPerf } = await importWithDom(() => import("../src/agent-session/acpmux/perf"));
+const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
+const { resetSessionInfoState, setSessionInfoOpen } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const { activity, assistant, chat, summary, tool, user } = await importWithDom(
+  () => import("../src/gallery/fixtures/acpmux"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -109,7 +115,7 @@ const galleryImages = (container: HTMLElement) =>
     image.getAttribute("src"),
   );
 const galleryTitles = (container: HTMLElement) =>
-  [...container.ownerDocument.querySelectorAll(".acpmux-chat-gallery-tile.is-render .acpmux-chat-gallery-title")].map(
+  [...container.ownerDocument.querySelectorAll(".acpmux-chat-gallery-tile.is-render .acpmux-render-card-title")].map(
     (title) => title.textContent,
   );
 
@@ -163,6 +169,9 @@ test("a render replaced in place, the gallery still one render, shows the new re
   expect(galleryTitles(container)).toEqual(["First page"]);
   await act(async () => root!.render(<Pane snapshot={withRows(renderRows("Second page", "<p>two</p>"))} />));
   expect(galleryTitles(container)).toEqual(["Second page"]);
+  expect(container.ownerDocument.querySelector(".acpmux-chat-gallery-tile.is-render pre")?.textContent).toBe(
+    "<p>two</p>",
+  );
 });
 
 test("a streamed reply that changes nothing in the gallery renders no Session Info section", async () => {

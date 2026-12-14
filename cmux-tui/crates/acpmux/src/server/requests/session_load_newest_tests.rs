@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `session/load` of a chat past [`super::session_open::REPLAY_LIMIT`] records replays the newest
 //! ones and says how many older ones it left out. It replayed the oldest 100,000 and stopped with
 //! no word of it: a long chat's transcript ended days before the chat did.

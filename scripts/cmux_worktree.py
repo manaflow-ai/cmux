@@ -38,6 +38,8 @@ seed's commit to the one asked for, writing only the files that differ.
         landed, locked, or recently used. Lists only, unless --apply, which
         runs a plain `git worktree remove` (git refuses anything not clean)
         on the removable ones and `git worktree prune` for missing folders.
+        An overlay checkout git unregistered but could not delete (its folder
+        is a mount point) is finished as `git cow remove` finishes it.
 
 Installed as `git-cow` on PATH (any name ending in git-cow), this file is `git cow`:
     git cow add [-b|-B BRANCH | --detach] [--no-track|--track] [-q] PATH [COMMIT]
@@ -47,6 +49,16 @@ makes or checks out the branch PATH's last part names) and clones the files as
 remote branch name git would make a local branch of, GIT_COW=0) runs plain
 `git worktree add`; `git cow list|remove|move|prune|lock|unlock|repair` are
 `git worktree`'s; `git cow seed|dedupe|gc` are this tool's.
+
+`git cow remove` runs `git worktree remove` first (git is the dirty-tree
+guard). On Linux a worktree can be an overlayfs mount (`wt`'s overlay
+checkouts: a `<parent>/.wt-overlay/<name>/mount.json` names it). git
+unregisters such a worktree and then cannot delete its mount point ("Device or
+resource busy"), which leaves a mount nobody owns, a folder that will not
+rmdir and the shared lower layer pinned. When git refused and the worktree is
+gone from git, `git cow remove` unmounts it, drops its own layer and removes
+the folder. An overlay checkout that is not mounted (after a reboot) is never
+collected: its files are in its layer, and the folder shows none of them.
 
 Why not symlinks: a symlinked node_modules resolves to the other worktree's
 real path, so Vite, Metro and Node's resolver see packages outside the project
@@ -78,7 +90,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-GIT_COW_VERSION = "2026.11.26"
+GIT_COW_VERSION = "2026.12.06"
 LANDING_REFS = ("origin/feat-cmux-next", "origin/main")
 DEFAULT_BASES = ("origin/feat-cmux-next", "HEAD")
 # The seed moves to the commit asked for once this many files differ.
@@ -92,6 +104,7 @@ REFUSED_EXTENSIONS = (b"link", b"sdir")
 CLONE_NOFOLLOW = 0x0001
 F_LOG2PHYS = 49  # <sys/fcntl.h>
 GITLINK_MODE = 0o160000
+CE_SKIP_WORKTREE = 0x4000
 
 
 # ---------------------------------------------------------------- utilities
@@ -157,21 +170,27 @@ def can_clone_cheaply() -> bool:
     return libc() is not None
 
 
-def clone_supported(src_dir: Path, dst_dir: Path) -> bool:
-    """Whether a file in src_dir can be cloned into dst_dir: one volume that has clones
-    (APFS; btrfs or XFS with reflink=1). A probe file is cloned and both are removed."""
+def clone_probe(src_dir: Path, dst_dir: Path) -> Tuple[bool, Optional[str]]:
+    """Probe cloning between two directories and return a reason when it fails."""
     src_dir.mkdir(parents=True, exist_ok=True)
     probe = src_dir / f".cmux-worktree-probe-{os.getpid()}"
     copy = dst_dir / f".cmux-worktree-probe-{os.getpid()}"
     try:
         probe.write_bytes(b"probe")
         clone_path(probe, copy)
-        return True
-    except OSError:
-        return False
+        return True, None
+    except OSError as error:
+        code = errno.errorcode.get(error.errno or 0, "EUNKNOWN")
+        return False, f"{code}: {error.strerror or error}"
     finally:
         probe.unlink(missing_ok=True)
         copy.unlink(missing_ok=True)
+
+
+def clone_supported(src_dir: Path, dst_dir: Path) -> bool:
+    """Whether a file in src_dir can be cloned into dst_dir: one volume that has clones
+    (APFS; btrfs or XFS with reflink=1). A probe file is cloned and both are removed."""
+    return clone_probe(src_dir, dst_dir)[0]
 
 
 def physical_offset(path: Path) -> Optional[int]:
@@ -478,6 +497,7 @@ class AddResult:
     files_written: Optional[int] = None
     seed_moved: bool = False
     note: Optional[str] = None
+    clone_fallback: Optional[str] = None
     cargo: List[dict] = field(default_factory=list)
 
 
@@ -489,6 +509,11 @@ def resolve_commit(repo: Path, commit: Optional[str]) -> str:
     raise GitError(f"no such commit: {commit or ' or '.join(DEFAULT_BASES)}")
 
 
+def _sparse_rules(worktree: Path) -> Optional[bytes]:
+    sparse = git_dir(worktree) / "info" / "sparse-checkout"
+    return sparse.read_bytes() if sparse.is_file() else None
+
+
 def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
     """Fill `dest` (a worktree made with --no-checkout) with clones of the seed's
     files, and write its index: the seed's entries with the clones' stat data.
@@ -496,6 +521,8 @@ def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
     shared, so the seed does not move meanwhile."""
     with FileLock(seed.lock_path, exclusive=False):
         seed_commit = seed.commit()
+        if _sparse_rules(seed.root) != _sparse_rules(dest):
+            raise ValueError("sparse-checkout rules differ from the seed")
         seed_index = read_index(git_dir(seed.root) / "index", oid_size)
         check_index_rewritable(seed_index, seed.root)
         made: List[Path] = []
@@ -515,7 +542,8 @@ def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
             raise
     entries = []
     for entry in seed_index.entries:
-        if entry.mode == GITLINK_MODE or entry.flags & 0x8000:  # submodule or assume-valid: as the seed has it
+        # Submodule, assume-valid, or sparse-checkout skip-worktree (not on disk): keep as the seed has it.
+        if entry.mode == GITLINK_MODE or entry.flags & 0x8000 or entry.extended & CE_SKIP_WORKTREE:
             entries.append(entry)
             continue
         # A file the clean seed lacks raises: the caller checks out instead.
@@ -629,16 +657,21 @@ def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str]
     target_commit = git(path, "rev-parse", "HEAD").strip()
     oid_size = oid_size_of(repo)
     result = AddResult(str(path), target_commit, "checkout", 0.0)
+    clone_reason = None
     try:
         if os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
-            raise OSError(errno.ENOTSUP, "CMUX_WORKTREE_NO_CLONE=1")
-        if not (Seed(seed_dir).exists() and can_clone_cheaply()) and not clone_supported(seed_dir.parent, path):
-            raise OSError(errno.ENOTSUP, f"{path} and {seed_dir.parent} share no volume with clones")
+            clone_reason = "disabled by CMUX_WORKTREE_NO_CLONE=1"
+            raise OSError(errno.ENOTSUP, clone_reason)
+        if not (Seed(seed_dir).exists() and can_clone_cheaply()):
+            supported, clone_reason = clone_probe(seed_dir.parent, path)
+            if not supported:
+                raise OSError(errno.ENOTSUP, clone_reason or "clone probe failed")
         seed = ensure_seed(repo, seed_dir, target_commit)
         seed_commit, _ = clone_from_seed(seed, path, oid_size)
         result.method = "clone"
         result.seed_commit = seed_commit
     except (OSError, ValueError, GitError) as error:
+        result.clone_fallback = clone_reason or str(error)
         result.note = f"cloning failed, checked out instead: {error}"
         log(f"cmux-worktree: {result.note}")
         seed_commit = None
@@ -760,7 +793,7 @@ def _dedupe_entries(worktree: Path, seed: Seed, seed_entries: Dict[bytes, IndexE
         seed_entry = seed_entries.get(entry.path)
         mode = entry.mode
         if (seed_entry is None or entry.stage != 0 or mode & 0o170000 != 0o100000
-                or entry.flags & 0x8000 or entry.extended & 0x4000
+                or entry.flags & 0x8000 or entry.extended & CE_SKIP_WORKTREE
                 or seed_entry.oid != entry.oid or seed_entry.mode != mode or entry.stat[9] == 0):
             continue
         file_path = worktree / os.fsdecode(entry.path)
@@ -845,6 +878,175 @@ def dedupe(repo: Path, seed_dir: Path, apply: bool, idle_hours: float, only: Opt
     return reports
 
 
+# ---------------------------------------------------------------- overlay checkouts
+
+OVERLAY_STORE = ".wt-overlay"
+
+
+def overlay_layer(target: Path) -> Optional[Path]:
+    """TARGET's own overlay layer (<parent>/.wt-overlay/<name>) when its mount.json names TARGET, else None."""
+    layer = target.parent / OVERLAY_STORE / target.name
+    try:
+        record = json.loads((layer / "mount.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("target") not in (str(target), str(target.resolve())):
+        return None
+    return layer
+
+
+def no_live_worktree(target: Path) -> bool:
+    """TARGET holds no worktree git knows: no .git file, or one naming a gitdir git has already removed. Beneath a
+    live overlay mount a removed worktree's .git is gone; after the unmount the folder's own gitlink names the
+    gitdir `git worktree remove` already deleted."""
+    try:
+        link = (target / ".git").read_text(encoding="utf-8").strip()
+    except IsADirectoryError:
+        return False  # a repository of its own, never a worktree to collect
+    except OSError:
+        return True
+    gitdir = link.split("gitdir:", 1)[1].strip() if link.startswith("gitdir:") else ""
+    return not gitdir or not os.path.isdir(gitdir)
+
+
+def overlay_orphan(target: Path) -> bool:
+    """TARGET is an overlay checkout git no longer knows, still there: what a failed `git worktree remove` of a
+    mounted one leaves."""
+    return target.is_dir() and overlay_layer(target) is not None and no_live_worktree(target)
+
+
+def _privileged(*argv: str) -> subprocess.CompletedProcess:
+    command = list(argv) if os.geteuid() == 0 else ["sudo", "-n", *argv]
+    return subprocess.run(command, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+
+
+def mount_holders(target: Path, proc: Path = Path("/proc")) -> Tuple[List[str], int]:
+    """The processes holding something inside TARGET, read from PROC as this user: each as "PID (NAME: how)", how
+    being cwd, root, exe, fd N or mmap. Also how many processes it could not read (another user's, without root),
+    so a report never says "nobody" when it only could not look."""
+    inside = str(target).rstrip("/")
+
+    def under(path: str) -> bool:
+        path = path[:-len(" (deleted)")] if path.endswith(" (deleted)") else path
+        return path == inside or path.startswith(inside + "/")
+
+    held: List[str] = []
+    unreadable = 0
+    for entry in sorted(proc.glob("[0-9]*"), key=lambda e: int(e.name) if e.name.isdigit() else 0):
+        if not entry.name.isdigit() or entry.name == str(os.getpid()):
+            continue
+        how: List[str] = []
+        denied = False
+        for link in ("cwd", "root", "exe"):
+            try:
+                if under(os.readlink(entry / link)):
+                    how.append(link)
+            except PermissionError:
+                denied = True
+            except OSError:
+                pass
+        try:
+            for fd in sorted((entry / "fd").iterdir(), key=lambda f: int(f.name) if f.name.isdigit() else 0):
+                try:
+                    if under(os.readlink(fd)):
+                        how.append(f"fd {fd.name}")
+                except OSError:
+                    pass
+        except PermissionError:
+            denied = True
+        except OSError:
+            pass
+        try:
+            mapped = {line.split(None, 5)[5].strip() for line in
+                      (entry / "maps").read_text(encoding="utf-8", errors="replace").splitlines()
+                      if len(line.split(None, 5)) == 6}
+            if any(under(path) for path in mapped):
+                how.append("mmap")
+        except PermissionError:
+            denied = True
+        except OSError:
+            pass
+        if how:
+            try:
+                name = (entry / "comm").read_text(encoding="utf-8").strip()
+            except OSError:
+                name = "?"
+            held.append(f"{entry.name} ({name}: {', '.join(how)})")
+        elif denied:
+            unreadable += 1
+    return held, unreadable
+
+
+def lazy_unmount_note(target: Path, held: List[str], unreadable: int) -> str:
+    """What to say after `umount -l` detached TARGET: the mount lives on until its holders let go, so name them."""
+    if held:
+        who = "still held by " + "; ".join(held[:10]) + (f" and {len(held) - 10} more" if len(held) > 10 else "")
+    else:
+        who = "no holder this user can see"
+    if unreadable:
+        who += f" ({unreadable} process(es) this user cannot read; as root: fuser -vm {target})"
+    return f"plain umount was busy, so it was detached lazily (umount -l): {who}. The overlay stays alive, " \
+           "and its lower in use, until they let go"
+
+
+def collect_overlay_orphan(target: Path) -> str:
+    """Finish the removal git could not: unmount TARGET, delete its own layer, the dead gitlink and the folder.
+    Returns what it did; OSError when it left TARGET in place. Refuses an unmounted one: everything that checkout
+    wrote is in its layer, so its empty folder is not the checkout (remount it, then remove it again)."""
+    layer = overlay_layer(target)
+    if layer is None or layer.parent.name != OVERLAY_STORE or layer.name != target.name:
+        raise OSError(f"{target}: not an overlay checkout")
+    with open(layer.parent / ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the lock `wt` holds while it judges which lowers are in use
+        if not os.path.ismount(target):
+            raise OSError(f"{target}: an overlay checkout that is not mounted (its files are in {layer / 'u'}); "
+                          "left in place. next: wt overlay remount, then remove it again")
+        if not no_live_worktree(target):
+            raise OSError(f"{target}: git still knows this worktree; left in place")
+        lazy = ""
+        done = _privileged("umount", str(target))
+        if done.returncode:  # a process still has a file or its cwd inside: detach now, freed when it lets go
+            held, unreadable = mount_holders(target)  # read before the detach, while the paths still name TARGET
+            done = _privileged("umount", "-l", str(target))
+            if not done.returncode:
+                lazy = lazy_unmount_note(target, held, unreadable)
+        if done.returncode:
+            raise OSError(f"umount {target}: {done.stderr.strip()[-300:]}")
+        shutil.rmtree(layer, ignore_errors=True)
+        if layer.exists():  # overlayfs's work dir belongs to root
+            done = _privileged("rm", "-rf", "--one-file-system", "--", str(layer))
+            if done.returncode:
+                raise OSError(f"rm {layer}: {done.stderr.strip()[-300:]}")
+    gitlink = target / ".git"
+    if gitlink.is_file() and no_live_worktree(target):
+        gitlink.unlink()
+    target.rmdir()  # beneath the mount it held only that gitlink: anything else and this refuses
+    said = f"{target}: git unregistered this overlay checkout but could not delete its mount; unmounted, its layer " \
+           "and folder removed"
+    return f"{said}; {lazy}" if lazy else said
+
+
+def remove_worktree(repo: Path, args: List[str]) -> Tuple[int, str]:
+    """`git worktree remove ARGS` in REPO; when git refuses and the worktree is an overlay checkout git has already
+    let go of, finish it (collect_overlay_orphan). Returns git's exit status (0 once finished) and what to say."""
+    result = subprocess.run(["git", "-C", str(repo), "worktree", "remove", *args], capture_output=True, text=True)
+    said = (result.stdout + result.stderr).strip()
+    if result.returncode == 0:
+        return 0, said
+    paths = [arg for arg in args if not arg.startswith("-")]
+    if len(paths) != 1:
+        return result.returncode, said
+    target = Path(paths[0])
+    target = target if target.is_absolute() else Path(repo) / target
+    target = Path(os.path.abspath(target))
+    if not overlay_orphan(target):  # git kept it: a dirty tree, a lock, its own refusal
+        return result.returncode, said
+    try:
+        return 0, collect_overlay_orphan(target)
+    except OSError as error:
+        return result.returncode, f"{said}\ngit cow: {error}"
+
+
 # ---------------------------------------------------------------- gc
 
 @dataclass
@@ -913,12 +1115,13 @@ def gc(repo: Path, seed_dir: Path, idle_days: float, apply: bool, landing: List[
     if apply:
         for entry in entries:
             if entry.verdict == "remove":
-                result = subprocess.run(["git", "-C", str(repo), "worktree", "remove", entry.worktree],
-                                        capture_output=True, text=True)
-                if result.returncode != 0:
-                    entry.verdict, entry.reason = "keep", f"git refused: {result.stderr.strip()}"
+                code, said = remove_worktree(repo, [entry.worktree])
+                if code != 0:
+                    entry.verdict, entry.reason = "keep", f"git refused: {said}"
                 else:
                     entry.verdict = "removed"
+                    if said:
+                        entry.reason += f"; {said}"
         if any(entry.verdict == "prune" for entry in entries):
             git(repo, "worktree", "prune")
             for entry in entries:
@@ -1015,6 +1218,11 @@ def git_cow_main(argv: List[str]) -> int:
         except GitError as error:
             print(f"git cow: {error}", file=sys.stderr)
             return 128
+    if argv[0] == "remove":
+        code, said = remove_worktree(Path.cwd(), argv[1:])
+        if said:
+            print(said if code else f"git cow: {said}", file=sys.stderr)
+        return code
     if argv[0] in GIT_WORKTREE_COMMANDS:
         return subprocess.run(["git", "worktree", *argv]).returncode
     return main(argv)

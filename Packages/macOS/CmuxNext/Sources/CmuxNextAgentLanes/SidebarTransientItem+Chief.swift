@@ -11,8 +11,11 @@ import Foundation
 /// The Chief's acpmux (`ChatsFeed.chiefTurnStates`) names its sessions by role: a turn is
 /// `optchat-<home>-<n>`, a subagent `optchat-sub-<home>-a<n>`, a compactor `optchat-compact-…`.
 /// The Chief needs you while any of its turns waits on a permission or question, works while one
-/// runs, and is idle otherwise. Folded, the subagent rows hide only the idle ones: a working,
-/// waiting, failed or lost subagent always shows, so the list never folds away an active one.
+/// runs, and is idle otherwise. Folded, the subagent rows hide the idle ones, so the list never folds away an
+/// active one. A dead subagent (failed or lost) never draws under the Chief and counts on no badge: its work
+/// ended, and nothing in the row can bring it back (cmux#65795: an October subagent whose resumed turn failed, and
+/// a fork of it, sat under the Chief with a red mark and counted on its badge). The Chief pane's Subagents menu
+/// still lists it, with its error.
 extension SidebarTransientItem {
     private static let chiefSubagentPrefix = LayoutItemID.transientPrefix + "chief-sub:"
 
@@ -23,20 +26,38 @@ extension SidebarTransientItem {
 
     /// The Chief item's indicator and badge (the subagents that need a person).
     public static func chiefStatus(lanes: some Collection<AgentActivityLane>) -> (activity: StatusIndicatorState, badge: Int?) {
-        let turns = lanes.filter { ChiefSessionRole(name: $0.name) == .turn }
-        let attention = lanes.count(where: { ChiefSessionRole(name: $0.name) == .subagent && $0.needsAttention })
-        return (chiefActivity(turns: turns), attention > 0 ? attention : nil)
+        var attention = 0
+        var active: StatusIndicatorState?
+        var newest: (number: Int, state: AgentActivityLane.State)?
+        for lane in lanes {
+            switch ChiefSessionRole(name: lane.name) {
+            case .subagent:
+                if lane.state == .input { attention += 1 }
+            case .turn:
+                if lane.state == .input { active = .waiting }
+                else if lane.state == .working {
+                    if active == nil { active = .working }
+                } else if active == nil {
+                    let number = lane.turnNumber ?? -1
+                    if newest.map({ number > $0.number }) ?? true { newest = (number, lane.state) }
+                }
+            case .other: break
+            }
+        }
+        return (active ?? newest.map { activity(of: $0.state) } ?? .idle, attention > 0 ? attention : nil)
     }
 
     /// The subagent rows under the Chief item, in order; none draw while the item is not in the
-    /// sidebar. `showsIdle`: the list is unfolded, so idle subagents show too.
+    /// sidebar. `showsIdle`: the list is unfolded, so idle subagents show too. `showsDead`: failed and lost
+    /// subagents too (the Chief pane's Subagents menu); the sidebar never draws them.
     @MainActor
-    public static func chiefSubagents(lanes: some Collection<AgentActivityLane>, showsIdle: Bool) -> [SidebarTransientItem] {
+    public static func chiefSubagents(lanes: some Collection<AgentActivityLane>, showsIdle: Bool,
+                                      showsDead: Bool = false) -> [SidebarTransientItem] {
         let subagents = lanes.filter { ChiefSessionRole(name: $0.name) == .subagent }
             .sorted { ($0.subagentNumber ?? .max, $0.name) < ($1.subagentNumber ?? .max, $1.name) }
         var items: [SidebarTransientItem] = []
         var anchors = chiefAnchors
-        for lane in subagents where showsIdle || lane.state != .idle {
+        for lane in subagents where (showsIdle || lane.state != .idle) && (showsDead || !lane.isDead) {
             var row = SidebarItemInfo(title: lane.subagentTitle, symbol: "person.crop.circle",
                                       brand: SidebarItemInfo.agentBrand(forHarness: lane.harness))
             row.agentColor = SidebarItemInfo.stableAgentColor(for: lane.id)
@@ -90,6 +111,9 @@ nonisolated enum ChiefSessionRole: Equatable {
 }
 
 extension AgentActivityLane {
+    /// The session failed or its agent is gone: its work ended.
+    nonisolated var isDead: Bool { state == .failed || state == .lost }
+
     /// A turn session's number (`optchat-<home>-<n>`, `-<m>` after it when acpmux deduped the name).
     nonisolated var turnNumber: Int? {
         let parts = name.split(separator: "-")

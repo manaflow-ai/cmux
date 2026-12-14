@@ -8,64 +8,70 @@
 //! | `HomeBrainHost` | `bundled_chief_allowed`, `agents_disabled`, `host_resolve_plan`, `host_arguments`, `search_path`, `host_environment`, `host_start_step` |
 //! | `ChiefHostStop` | `lock_pid`, `handoff_target`, `host_process`, `app_acpmux_end_keep` |
 //! | `ChiefBrainWatch` | `watch_step` |
-//! | `ChiefBrainKeeper` | `keeper_ensure`, `keeper_ensure_for_chat`, `keeper_is_running`, `keeper_ask`, `keeper_after_start` |
+//! | `ChiefBrainKeeper` | `keeper_ensure`, `keeper_ensure_for_chat`, `keeper_owner_connected`, `keeper_is_running`, `keeper_ask`, `keeper_after_start` |
 //! | `ChiefAcpmuxHeal` | `heal_plan`, `heal_finish_step` |
 //! | `ChiefReplyWatchdog` | `reply_watchdog` |
 //! | `ChiefSettleNotice` | `settle_notice` |
 //! | `HomeEngineTurn` | `engine_turn_from_line`, `engine_turns_from_report`, `engine_turns_from_traces`, `engine_turn_usage` |
-//! | `ModelRouterLease` | `lease_step` |
 //! | `ChiefProfilePageRelay` | `profile_relay_route`, `profile_relay_retry`, `profile_relay_reuse` |
 //! | `PageCallDeadline`, `PageAnswerDeadline` | `page_call_step` |
+//! | `ChiefControlClient`, `ChiefControlError`, `HomeChiefEngineError` | `control_error`, `control_engine_error`, `engine_set_params`, `engine_set_keys` |
 //!
 //! The `cmux-chief` crate is the host's own core (inbox, turns, outbox, its policy): none of
 //! it decides these app-side starts, watches or heals, so this area does not depend on it.
 
+pub mod control;
 pub mod heal;
 pub mod host;
 pub mod keeper;
-pub mod lease;
 pub mod notices;
 pub mod relay;
 pub mod time;
 pub mod turn;
 pub mod watch;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// This area's op names (without the `chief_brain.` prefix).
-pub const OPS: &[&str] = &[
-    "bundled_chief_allowed",
-    "agents_disabled",
-    "host_resolve_plan",
-    "host_arguments",
-    "search_path",
-    "host_environment",
-    "host_start_step",
-    "lock_pid",
-    "handoff_target",
-    "host_process",
-    "app_acpmux_end_keep",
-    "watch_step",
-    "keeper_ensure",
-    "keeper_ensure_for_chat",
-    "keeper_is_running",
-    "keeper_ask",
-    "keeper_after_start",
-    "heal_plan",
-    "heal_finish_step",
-    "reply_watchdog",
-    "settle_notice",
-    "engine_turn_from_line",
-    "engine_turns_from_report",
-    "engine_turns_from_traces",
-    "engine_turn_usage",
-    "lease_step",
-    "profile_relay_route",
-    "profile_relay_retry",
-    "profile_relay_reuse",
-    "page_call_step",
+pub const OPS: &[Op] = &[
+    op("bundled_chief_allowed", Derived),
+    op("agents_disabled", Derived),
+    op("host_resolve_plan", Derived),
+    op("host_arguments", Derived),
+    op("search_path", Derived),
+    op("host_environment", Derived),
+    op("host_start_step", Derived),
+    op("lock_pid", Derived),
+    op("handoff_target", Derived),
+    op("host_process", Derived),
+    op("app_acpmux_end_keep", Derived),
+    op("watch_step", Derived),
+    op("keeper_ensure", Derived),
+    op("keeper_ensure_for_chat", Derived),
+    op("keeper_owner_connected", Derived),
+    op("keeper_is_running", Derived),
+    op("keeper_ask", Derived),
+    op("keeper_after_start", Constant),
+    op("heal_plan", Derived),
+    op("heal_finish_step", Derived),
+    op("reply_watchdog", Derived),
+    op("settle_notice", Constant),
+    op("engine_turn_from_line", Derived),
+    op("engine_turns_from_report", Derived),
+    op("engine_turns_from_traces", Derived),
+    op("engine_turn_usage", Constant),
+    op("profile_relay_route", Derived),
+    op("profile_relay_retry", Constant),
+    op("profile_relay_reuse", Derived),
+    op("page_call_step", Derived),
+    op("control_error", Derived),
+    op("control_engine_error", Derived),
+    op("engine_set_params", Derived),
+    op("engine_set_keys", Derived),
 ];
 
 #[derive(Debug, Deserialize)]
@@ -148,6 +154,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let r: keeper::KeeperRequest = parse(request)?;
             reply(&keeper::ensure_for_chat(&r.keeper))
         }
+        "keeper_owner_connected" => reply(&keeper::owner_connected(&parse(request)?)),
         "keeper_is_running" => {
             let r: keeper::KeeperRequest = parse(request)?;
             reply(&json!({ "running": keeper::is_running(&r.keeper) }))
@@ -183,10 +190,6 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 turn::usage(r.cache_read, r.cache_write, r.input, r.output, r.present);
             reply(&UsageReply { hit_rate, tokens })
         }
-        "lease_step" => {
-            let r: lease::LeaseRequest = parse(request)?;
-            reply(&lease::step(r.state, r.event))
-        }
         "profile_relay_route" => reply(&relay::route(&parse(request)?)),
         "profile_relay_retry" => reply(&relay::retry(&parse(request)?)),
         "profile_relay_reuse" => {
@@ -197,6 +200,16 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let r: relay::CallRequest = parse(request)?;
             reply(&relay::call_step(r.state, r.event))
         }
+        "control_error" => reply(&control::control_error(&parse(request)?)),
+        "control_engine_error" => {
+            let r: control::EngineErrorRequest = parse(request)?;
+            reply(&control::engine_error(&r.error))
+        }
+        "engine_set_params" => {
+            let r: control::ParamsRequest = parse(request)?;
+            reply(&json!({ "params": control::engine_set_params(&r.fields, r.chief.as_deref()) }))
+        }
+        "engine_set_keys" => reply(&json!({ "keys": control::ENGINE_SET_KEYS })),
         _ => Err(OpError::Unknown),
     }
 }

@@ -1,51 +1,54 @@
 import CoreGraphics
 import Foundation
 
-/// What a terminal tab's grid card shows: the Mac's screen, a picture of the page, or nothing.
-/// Never a waiting state or a stand-in (Leo, 2026-11-24, on a grid of black cards, skeletons
-/// and a fake prompt: "wer need to chase all these placeholders doen and prevent them").
+/// What a terminal tab's grid card shows.
 public enum TerminalCardContent: Equatable, Sendable {
-    /// The page's snapshot (the session started in this launch), also while its link is down:
-    /// the last-known page stays, with nothing drawn over it.
+    /// The connecting placeholder over the last frame (the session started).
+    case connecting
+    /// The page's snapshot (the session started in this launch).
     case snapshot
-    /// The Mac's screen as text: fetched for a tab not opened in this launch, or newer than
-    /// the page's snapshot.
+    /// The Mac's screen as text, fetched for a tab not opened in this launch.
     case screenText
     /// A frame saved in an earlier launch, for a tab not opened in this
-    /// launch, until the Mac's screen arrives: drawn at full strength (never
-    /// greyed, Leo 2026-11-24), but not counted as the current screen (VERIFY-round8 Claim 8: old Codex output shown while
+    /// launch, until the Mac's screen arrives: drawn dimmed, never as the
+    /// current screen (VERIFY-round8 Claim 8: old Codex output shown while
     /// the Mac had moved on).
     case savedFrame
-    /// Nothing is known of the tab yet: the card is the terminal's background.
-    case nothing
+    /// The static labeled placeholder.
+    case placeholder
 
     /// `screenTextIsNewer`: the Mac's screen text arrived after the page's
     /// last snapshot (a started tab whose page is off screen while the grid
     /// shows, D6): the text is the current screen then.
-    public static func choose(sessionStarted: Bool, hasSnapshot: Bool, screenText: String?,
+    public static func choose(sessionStarted: Bool, connecting: Bool, hasSnapshot: Bool, screenText: String?,
                               screenTextIsNewer: Bool = false) -> Self {
-        let text = screenText.map { $0.contains(where: { !$0.isWhitespace }) } ?? false
         if sessionStarted {
-            if screenTextIsNewer, text { return .screenText }
-            if hasSnapshot { return .snapshot }
-            return text ? .screenText : .nothing
+            if connecting { return .connecting }
+            if screenTextIsNewer, let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
+            return hasSnapshot ? .snapshot : .placeholder
         }
         // Not opened in this launch: a saved frame may be from long ago (or a
         // blank first frame); the Mac's screen now is the truth.
-        if text { return .screenText }
-        return hasSnapshot ? .savedFrame : .nothing
+        if let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
+        return hasSnapshot ? .savedFrame : .placeholder
     }
 
-    /// How strongly the card's picture is drawn: always full. A last-known frame is not greyed
-    /// while the Mac's screen is on its way (Leo, 2026-11-24: "all the connecting... indicators
-    /// and the graying out of workspaces, nah let's not do that").
-    public var drawnOpacity: Double { 1 }
+    /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is
+    /// one, over the Mac's screen as text; a started page that is connecting shows its frame too.
+    /// Without a frame, the same choice as the grid's.
+    public func preferringFrame(hasSnapshot: Bool, started: Bool) -> Self {
+        guard hasSnapshot else { return self }
+        switch self {
+        case .screenText, .connecting: return started ? .snapshot : .savedFrame
+        case .snapshot, .savedFrame, .placeholder: return self == .placeholder ? (started ? .snapshot : .savedFrame) : self
+        }
+    }
 
     /// Whether the card stands for the terminal's screen now.
     public var isCurrent: Bool {
         switch self {
         case .snapshot, .screenText: true
-        case .savedFrame, .nothing: false
+        case .connecting, .savedFrame, .placeholder: false
         }
     }
 }
@@ -233,28 +236,36 @@ public struct TerminalCardLiveRefresh: Sendable {
 
 /// Where a terminal card's snapshot sits in its page-sized card view.
 /// TabsKit lays a card out at page size, top-aligned, and shows only the
-/// top `width * 249.3 / 177` points (its card aspect, `OverviewLayout`);
+/// top `width * aspect` points (its card aspect, `tabsKitCardAspect`);
 /// the snapshot moves up so its bottom, the newest rows and the prompt, is
 /// the card's bottom edge (VERIFY-round5 V5-6; the kit's hook for this is
 /// UPSTREAM-REQUESTS U4).
 public struct TerminalCardCrop: Equatable, Sendable {
+    /// TabsKit's card on iPhone (Safari's, 249.3 / 177); a regular width and height gives the page's own.
     public static let cardAspect: CGFloat = 249.3 / 177.0
     public var width: CGFloat
     public var imageHeight: CGFloat
     /// The blank band at the image's bottom (the page's toolbar inset, under
     /// the composer), left below the card's edge.
     public var bottomTrim: CGFloat
+    /// The card's height over its width (`tabsKitCardAspect`).
+    public var aspect: CGFloat
 
-    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0) {
+    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0, aspect: CGFloat = Self.cardAspect) {
         self.width = width
         self.imageHeight = imageHeight
         self.bottomTrim = bottomTrim
+        self.aspect = aspect
     }
 
     /// The part of the card view TabsKit shows.
-    public var visibleHeight: CGFloat { width * Self.cardAspect }
+    public var visibleHeight: CGFloat { width * aspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
+
+    /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
+    /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).
+    public static func top(_ crop: TerminalCardCrop, asPage: Bool) -> CGFloat { asPage ? 0 : crop.imageTop }
 }
 
 /// When the page's frame is saved for the next cold launch after output is
@@ -283,7 +294,7 @@ public enum TerminalFrameSaveSchedule {
 }
 
 /// The Mac's screen text on a card (qa11 card-a-grid): TabsKit shows only the
-/// top `width * cardAspect` points of the page-sized card view, so a full
+/// top `width * aspect` points of the page-sized card view, so a full
 /// screen drawn from its top lost its last rows and the prompt. The card
 /// shows the last rows that fit (trailing blank rows are the empty screen
 /// below the prompt); a short screen stays at the top like the page.

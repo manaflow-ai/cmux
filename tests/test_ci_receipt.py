@@ -22,7 +22,10 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_receipt  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tests"))
-import git_fixture_env  # noqa: E402
+import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
+_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
 
 REPO = "manaflow-ai/cmux"
 CANONICAL = "python3 scripts/ci/ci_receipt.py produce fast-gates"
@@ -358,6 +361,9 @@ class Verify(unittest.TestCase):
         self.assertEqual(ci_receipt.audited("42", HEAD, 10), ci_receipt.audited("42", HEAD, 10))
 
 
+SAVED_PRODUCE_FAST_GATES = ci_receipt.produce_fast_gates
+
+
 class Produce(unittest.TestCase):
     def repo(self, scratch: str) -> tuple[Path, "Callable[..., str]"]:
         repo = Path(scratch) / "repo"
@@ -393,6 +399,30 @@ class Produce(unittest.TestCase):
             ci_receipt.produce_fast_gates = saved
             ci_receipt.lane_records = saved_records
         return code, out.getvalue()
+
+    def test_a_red_lane_run_tells_the_controller_why(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, _ = self.repo(scratch)
+            notes, saved_cwd = [], Path.cwd()
+            saved_miss, saved_records = ci_receipt.record_miss, ci_receipt.lane_records
+            ci_receipt.record_miss = lambda job, **kw: notes.append((job, kw))
+            try:
+                # run_produce stubs lane_records off; the red path checks it through the module, so turn it on here.
+                import contextlib, io, os  # noqa: E401, PLC0415
+                os.chdir(repo)
+                ci_receipt.produce_fast_gates = lambda work, head, base: 3
+                ci_receipt.lane_records = lambda args, env=None: True
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = ci_receipt.produce(SimpleNamespace(job="fast-gates", remote=str(repo)))
+            finally:
+                os.chdir(saved_cwd)
+                ci_receipt.record_miss, ci_receipt.lane_records = saved_miss, saved_records
+                ci_receipt.produce_fast_gates = SAVED_PRODUCE_FAST_GATES
+            self.assertEqual(code, 3)
+            (job, kw), = notes
+            self.assertEqual(job, "fast-gates")
+            self.assertIn("red on the lane (exit 3)", kw["reason"])
+            self.assertTrue(ci_receipt.SHA.match(kw["head_tree"]) and ci_receipt.SHA.match(kw["base"]))
 
     def test_a_failed_execution_mints_no_receipt(self):
         # A real command that runs and fails in the merge worktree, not an argv mismatch refused before it runs.
@@ -436,6 +466,20 @@ class Produce(unittest.TestCase):
             receipt = json.loads(next(line for line in out.splitlines() if line.startswith("CMUX_CI_RECEIPT="))
                                  .split("=", 1)[1])
             self.assertEqual(receipt["head"], committed)
+
+    def test_the_scratch_merge_worktree_is_full_from_a_sparse_checkout(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, git = self.repo(scratch)
+            (repo / "deep").mkdir()
+            (repo / "deep" / "f").write_text("x")
+            git("add", "deep")
+            git("commit", "-qm", "deep")
+            git("sparse-checkout", "set", "--cone", "nothere")
+            self.assertFalse((repo / "deep" / "f").exists())
+            into = Path(scratch) / "work"
+            ci_receipt.add_full_worktree(repo, into, git("rev-parse", "HEAD"))
+            self.assertEqual((into / "deep" / "f").read_text(), "x")
+            self.assertEqual((into / "a").read_text(), "1")
 
     def test_tested_head_is_the_snapshot_parent_with_the_same_tree(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -710,6 +754,60 @@ class LaneRecord(unittest.TestCase):
 
 
 
+class LaneMiss(unittest.TestCase):
+    """2026-11-27: 2 of 17 lane-receipt misses (cmux#61440, #61590) had no reason any host could read."""
+
+    def test_a_miss_is_posted_with_its_reason_and_never_raises(self):
+        import json as j  # noqa: PLC0415
+        sent = []
+
+        def post(url, data):
+            sent.append((url, j.loads(data)))
+            return 200, b"{}"
+        ci_receipt.record_miss("fast-gates", head=HEAD, head_tree=HEAD_TREE, base="", reason="the fast gates were red",
+                               post=post, env={"CMUX_CI_CONTROLLER": "http://c:1/"})
+        url, body = sent[0]
+        self.assertEqual(url, "http://c:1/v1/ci/lane-receipt/miss")
+        self.assertEqual((body["check"], body["head_tree"], body["base"], body["reason"]),
+                         ("fast-gates", HEAD_TREE, "", "the fast gates were red"))
+
+        def down(url, data):
+            raise OSError("unreachable")
+        for answer in (down, lambda u, d: (404, b"not found"), lambda u, d: (400, b"bad")):  # an older controller
+            ci_receipt.record_miss("fast-gates", head=HEAD, head_tree=HEAD_TREE, base=BASE, reason="x", post=answer,
+                                   env={})
+        # Inside Actions, for another job, or with no tree, nothing is sent.
+        for job, env, tree in (("fast-gates", {"GITHUB_ACTIONS": "true"}, HEAD_TREE), ("rust-workspaces", {}, HEAD_TREE),
+                               ("fast-gates", {}, "")):
+            ci_receipt.record_miss(job, head=HEAD, head_tree=tree, base=BASE, reason="x", post=post, env=env)
+        self.assertEqual(len(sent), 1)
+
+    def test_a_refused_record_and_a_given_up_spool_say_why(self):
+        import json as j  # noqa: PLC0415
+        urls = []
+
+        def refuse(url, data):
+            urls.append((url, j.loads(data).get("reason")))
+            return 403, b"no"
+        ci_receipt.record_lane("fast-gates", head=HEAD, head_tree=HEAD_TREE, base=BASE, merge_tree=MERGE_TREE,
+                               seconds=1, post=refuse, env={"CMUX_CI_CONTROLLER": "http://c:1"})
+        self.assertEqual([u for u, _ in urls], ["http://c:1/v1/ci/lane-receipt", "http://c:1/v1/ci/lane-receipt/miss"])
+        self.assertIn("refused", urls[1][1])
+        with tempfile.TemporaryDirectory() as folder:
+            env = {"CI_RECEIPT_SPOOL": folder, "CMUX_CI_CONTROLLER": "http://c:1"}
+            ci_receipt.record_lane("fast-gates", head=HEAD, head_tree=HEAD_TREE, base=BASE, merge_tree=MERGE_TREE,
+                                   seconds=1, post=lambda u, d: (502, b""), env=env, spawn=lambda: None)
+            later = time.time() + ci_receipt.SPOOL_FOR_S + 1
+            urls.clear()
+
+            def gone(url, data):
+                urls.append((url, j.loads(data).get("reason")))
+                return (502, b"") if url.endswith("/lane-receipt") else (200, b"{}")
+            ci_receipt.flush(env=env, post=gone, sleep=lambda s: None, now=lambda: later)
+            self.assertEqual(urls[-1][0], "http://c:1/v1/ci/lane-receipt/miss")
+            self.assertIn("unanswered", urls[-1][1])
+
+
 class GitCompareTest(unittest.TestCase):
     """base_covers reads OLDER...BASE with git, so a REST budget spent elsewhere does not drop a receipt."""
 
@@ -779,7 +877,7 @@ class LaneAskDeadlineTest(unittest.TestCase):
     def test_lookup_waits_as_long_as_a_record(self):
         seen = []
         original = ci_receipt.deadline_http.request
-        ci_receipt.deadline_http.request = lambda request, deadline: (seen.append(deadline), (200, b"{}", {}))[1]
+        ci_receipt.deadline_http.request = lambda request, deadline, **_: (seen.append(deadline), (200, b"{}", {}))[1]
         try:
             ci_receipt.lane_ask({"tree": "t"}, "token", "https://example.invalid/lane-receipt")
         finally:
@@ -795,7 +893,7 @@ class LaneAskDeadlineTest(unittest.TestCase):
             slept.append(seconds)
             now[0] += seconds
         original = ci_receipt.deadline_http.request
-        ci_receipt.deadline_http.request = lambda request, deadline: answers.pop(0)
+        ci_receipt.deadline_http.request = lambda request, deadline, **_: answers.pop(0)
         try:
             return ci_receipt.lane_ask({"tree": "t"}, "token", "https://example.invalid/lane-receipt",
                                        clock=lambda: now[0], sleep=sleep), slept
@@ -821,4 +919,3 @@ class LaneAskDeadlineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

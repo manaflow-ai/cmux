@@ -175,7 +175,8 @@ def job_reasons(job: str, level: str = "failure") -> str:
             return ""
         return reasons(github(f"/repos/{repo}/check-runs/{found[-1]['id']}/annotations?per_page=50"), level)
     except Exception as error:  # noqa: BLE001 - a report never fails the run
-        warn(f"annotations of {job}: {error}")
+        from github_refusal import describe  # noqa: PLC0415 - a log line only
+        warn(f"annotations of {job}: {describe(error)}")
         return ""
 
 

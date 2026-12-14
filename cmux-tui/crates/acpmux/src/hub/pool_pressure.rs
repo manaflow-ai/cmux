@@ -23,6 +23,12 @@
 //!   full idle period, logged with the cause `pool-pressure`. The elastic fleet holds scale-up
 //!   while the pool sheds (`tools/lane_elastic.py`), so sleeping lanes free host room for the
 //!   work that waits. Its next prompt resumes it as any hibernated chat.
+//! - Scale-up (`admission.rs`, `admission_scale_up.rs`; default off,
+//!   `ACPMUX_POOL_HOLDS_SCALE_UP=1`): a Claude create past the lane cap does not ask the fleet
+//!   for a machine while the level is shed and Codex has no room either ([`holds_scale_up`],
+//!   lane_elastic's `pool_hold`): a new host would only start lanes into a pool that answers
+//!   529 and 503 (RFD 0205 section 3.6). The create still starts as asked, and the warning says
+//!   `scaleUpHeld`.
 
 use super::*;
 use std::path::{Path, PathBuf};
@@ -148,6 +154,23 @@ pub(crate) fn sleeps_sooner(p: Option<&Pressure>, priority: &str) -> bool {
     p.is_some_and(|p| p.level == Level::Shed) && priority == crate::subrouter_priority::BACKGROUND
 }
 
+/// The environment switch of the scale-up hold (module docs): on only when set to 1, true,
+/// on or yes.
+pub(crate) const HOLD_ENV: &str = "ACPMUX_POOL_HOLDS_SCALE_UP";
+
+/// Whether the scale-up hold is switched on in an environment read through `env`.
+pub(crate) fn hold_on(env: impl Fn(&str) -> Option<String>) -> bool {
+    super::cold_wake::env_flag(env(HOLD_ENV).as_deref()) == Some(true)
+}
+
+/// Why a Claude create's scale-up is held under `p`, or None: the pool sheds and Codex has no
+/// room either (lane_elastic `pool_hold`'s rule, so the daemon and the fleet scaler agree).
+pub(crate) fn holds_scale_up(p: Option<&Pressure>) -> Option<String> {
+    let p = p.filter(|p| p.level == Level::Shed && !p.codex_room)?;
+    let codex = p.codex.as_deref().unwrap_or("?");
+    Some(format!("model pool shedding ({}) and Codex has no room ({codex} usable)", p.why))
+}
+
 impl Hub {
     /// The ids live chats report to (`lane.reportsTo`): leaders, which stay up. Kept for
     /// [`KEEP`], so an idle pass under pressure costs one walk of the live chats, not one per
@@ -164,7 +187,9 @@ impl Hub {
         let leaders: std::collections::HashSet<String> = self
             .live_session_handles()
             .iter()
-            .filter_map(|s| s.meta().tags.get(super::REPORTS_TO_TAG).map(|t| t.value.clone()))
+            .filter_map(|s| {
+                s.read_meta(|m| m.tags.clone()).get(super::REPORTS_TO_TAG).map(|t| t.value.clone())
+            })
             .collect();
         let leaders = Arc::new(leaders);
         *last = Some((Instant::now(), leaders.clone()));
@@ -179,19 +204,27 @@ impl Hub {
         if !sleeps_sooner(pressure.as_ref(), crate::subrouter_priority::BACKGROUND) {
             return false;
         }
-        let meta = session.meta();
+        // Only the name and the priority tag: a whole `SessionMeta` clone here (its `lastTurn`
+        // JSON and tags) ran once per chat on every idle pass and was most of a pressed
+        // daemon's CPU (perf, 2026-11-30: 25% of samples in this function, almost all clone
+        // and drop).
+        let (name, tag) = session.read_meta(|m| {
+            // fleet-only-ok: unchanged behavior; this only borrows what the old full-meta clone read.
+            (m.name.clone(), m.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.clone()))
+        });
         let leads = usize::from(self.pool_pressure_leaders().contains(&session.id));
-        let tag = meta.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.as_str());
         let priority = crate::subrouter_priority::classify_role(
-            &meta.name,
+            &name,
             self.for_a_person(session),
             leads,
-            tag,
+            tag.as_deref(),
         );
+        // One a coordinator or the person waits on stays up (`wait_edges.rs`).
+        let priority = self.inherit_priority(session, priority);
         sleeps_sooner(pressure.as_ref(), priority)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pool_pressure_tests.rs"]
 mod tests;

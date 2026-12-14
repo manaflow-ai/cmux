@@ -33,45 +33,14 @@ use cmux_json::JsonSet as _;
 mod claude_turn;
 mod program;
 pub(crate) mod wire;
+pub use crate::harness_examples::{EXAMPLES, example};
 use wire::{TempFolder, Wire};
-
-/// Example profiles shipped with acpmux, by id (`harness add --example`).
-pub const EXAMPLES: &[(&str, &str)] = &[
-    ("claude", include_str!("../../harnesses/claude.toml")),
-    ("codex", include_str!("../../harnesses/codex.toml")),
-    ("opencode", include_str!("../../harnesses/opencode.toml")),
-    ("cursor", include_str!("../../harnesses/cursor.toml")),
-    ("pi", include_str!("../../harnesses/pi.toml")),
-    ("gemini", include_str!("../../harnesses/gemini.toml")),
-    ("antigravity", include_str!("../../harnesses/antigravity.toml")),
-    ("aider", include_str!("../../harnesses/aider.toml")),
-    ("muse", include_str!("../../harnesses/muse.toml")),
-    ("muse-terminal", include_str!("../../harnesses/muse-terminal.toml")),
-    ("unii", include_str!("../../harnesses/unii.toml")),
-    ("hermes", include_str!("../../harnesses/hermes.toml")),
-    ("openclaw", include_str!("../../harnesses/openclaw.toml")),
-];
 
 /// The guide an agent follows to integrate a harness (`cmux harness guide`).
 pub const GUIDE: &str = include_str!("../../skills/integrate-harness/SKILL.md");
 
 /// The prompt doctor sends.
 pub const DOCTOR_PROMPT: &str = "Reply with the single word OK.";
-
-/// An example by id or by its longer name (`claude-code`, `gemini-cli`).
-pub fn example(name: &str) -> Option<&'static str> {
-    let id = match name {
-        "claude-code" => "claude",
-        "gemini-cli" => "gemini",
-        "agy" | "antigravity-cli" => "antigravity",
-        "muse-code" => "muse",
-        "hermes-agent" => "hermes",
-        "cursor-agent" | "cursor-cli" => "cursor",
-        "aider-terminal" | "terminal" => "aider",
-        other => other,
-    };
-    EXAMPLES.iter().find(|(e, _)| *e == id).map(|(_, text)| *text)
-}
 
 pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
     match cmd {
@@ -103,6 +72,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
                 CodexRuntimeCmd::Status => crate::managed_codex::status(),
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
+            Ok(())
+        }
+        HarnessCmd::Route { id } => {
+            println!("{}", crate::joined_model_plane::route_word(&id));
             Ok(())
         }
         HarnessCmd::List { folder: None } => list(json_out),
@@ -327,13 +300,18 @@ async fn add_endpoint_cmd(
     };
     // `--key`: read before anything else (the models read uses it), never from argv. It goes to
     // the daemon's one locked add path, which stores it in an item of this profile only.
-    let value = if with_key {
-        Some(crate::cli::harness_secret::read_value(kind.secret_key())?)
-    } else {
-        None
-    };
+    let value =
+        if with_key { Some(crate::harness_secret::read_value(kind.secret_key())?) } else { None };
     let mut p = p.clone();
     let sources = ProfileSources::current();
+    crate::harness_admin::resolve_cmux_models(
+        &mut p,
+        value.is_some(),
+        crate::agent_tools::cmux_cli(),
+        |cmux| async move { crate::hosted_mcp::signed_in_platform(cmux.as_os_str()).await },
+    )
+    .await
+    .map_err(|e| anyhow!("{e}"))?;
     crate::harness_admin::fetch_endpoint_models(
         &mut p,
         value.as_ref().map(|v| v.as_str()),
@@ -357,9 +335,9 @@ async fn add_endpoint_cmd(
             // the profile a replace no longer names.
             store: &|cmd| {
                 if cmd.stdin.is_empty() {
-                    crate::cli::harness_secret::run_delete(cmd)
+                    crate::harness_secret::run_delete(cmd)
                 } else {
-                    crate::cli::harness_secret::run_store(cmd)
+                    crate::harness_secret::run_store(cmd)
                 }
             },
             value: value.as_ref().map(|v| v.as_str()),
@@ -1064,6 +1042,20 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
         .collect();
     let resolved = profiles::resolve_env_refs(&mut env, &*opts.lookup_env, &*opts.lookup_keychain);
     env.extend(opts.extra_env.clone());
+    #[cfg(unix)]
+    if crate::config::derive_family(id, profile) == "github-copilot"
+        && !env.contains_key(crate::agent_credentials::COPILOT_TOKEN)
+        && let Err(code) = crate::subscriptions::standalone_copilot_env(cfg, &mut env).await
+    {
+        let text = if code == "keychain_locked" {
+            "Unlock your Mac's keychain to use GitHub Copilot."
+        } else {
+            // retry-prompt-ok: only the person can sign in to GitHub Copilot again
+            "Reconnect GitHub Copilot in Settings > Models."
+        };
+        r.push("auth", StepStatus::Fail, text, None);
+        return r.done();
+    }
     r.masks = env.values().filter(|v| v.len() >= 6).cloned().collect();
     r.masks.sort_by_key(|m| std::cmp::Reverse(m.len()));
     match resolved {
@@ -1084,12 +1076,15 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
             return r.done();
         }
     }
+    // Never pass the Copilot grant to a profile's external login check.
+    let mut auth_env = env.clone();
+    auth_env.remove(crate::agent_credentials::COPILOT_TOKEN);
     // 4. The login check, when the profile has one.
     let meta = cfg.profile_meta.get(id);
     if let Some(check) =
         meta.and_then(|m| m.auth.as_ref()).map(|a| a.check.clone()).filter(|c| !c.is_empty())
     {
-        match run_short(&check, &env, Duration::from_secs(30)).await {
+        match run_short(&check, &auth_env, Duration::from_secs(30)).await {
             Ok(_) => r.push("auth", StepStatus::Pass, &check.join(" "), None),
             Err(e) => {
                 let fix = meta.and_then(|m| m.auth.as_ref()).and_then(|a| a.login.clone());
@@ -1213,13 +1208,21 @@ async fn acp_steps(
         &crate::config::derive_family(id, profile),
         |k| std::env::var(k).ok(),
     );
-    let mut cmd = match crate::agent::harness_command_ready(id, &spawn, folder, None, None).await {
-        Ok(cmd) => cmd,
-        Err(e) => {
-            r.push("launch", StepStatus::Fail, &e.to_string(), None);
-            return;
-        }
-    };
+    if let Some(key) = spawn.env.get(crate::acp_key_auth::GEMINI_API_KEY_ENV)
+        && !key.is_empty()
+        && !r.masks.contains(key)
+    {
+        r.masks.push(key.clone());
+        r.masks.sort_by_key(|m| std::cmp::Reverse(m.len()));
+    }
+    let (mut cmd, _scratch) =
+        match crate::agent::harness_command_ready(id, &spawn, folder, None, None).await {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                r.push("launch", StepStatus::Fail, &e.to_string(), None);
+                return;
+            }
+        };
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -1259,12 +1262,26 @@ async fn acp_steps(
         &format!("pid {} in {}", pid.unwrap_or(0), folder.display()),
         None,
     );
-    let mut wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
+    // A `codex app-server` profile runs under the hub's bridge, as a real start does
+    // (`agent.rs`): the doctor speaks ACP to the bridge, never to the app-server.
+    let codex_bridge = matches!(spawn.kind, HarnessKind::Acp)
+        && crate::codex_app_server::is_profile_launch(&profile.argv);
+    let bridge = codex_bridge.then(|| crate::codex_app_server::translator_for_person(false));
+    let mut wire = match Wire::new(stdin, stdout, bridge).await {
+        Ok(wire) => wire,
+        Err(e) => {
+            r.push("initialize", StepStatus::Fail, &e, None);
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                unsafe {
+                    libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
+            // timeout: reap after SIGKILL to the group; a killed child exits at once, 5 s only bounds a stuck reap.
+            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            drain.abort();
+            return;
+        }
     };
     let endpoint = crate::byo_endpoint::Kind::of_env(&profile.env);
     // An endpoint's first turn may install its provider package first.
@@ -1339,7 +1356,11 @@ fn endpoint_prompt_verdict(
     let problem = crate::byo_endpoint::classify(&format!("{detail}\n{stderr}"));
     let fix = r.mask(&crate::byo_endpoint::fix(problem, kind, id));
     // No prompt step: the handshake stopped before it, and that step has the fix.
-    if let Some(i) = at {
+    if let Some(i) = at.or_else(|| {
+        (problem == crate::byo_endpoint::Problem::UpdateOpenCode)
+            .then(|| r.steps.iter().rposition(|step| step.status == StepStatus::Fail))
+            .flatten()
+    }) {
         r.steps[i].status = StepStatus::Fail;
         r.steps[i].fix = Some(fix);
     }
@@ -1495,7 +1516,7 @@ async fn handshake(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "harness_tests.rs"]
 mod tests;
 
@@ -1580,6 +1601,6 @@ impl StderrTail {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_stderr_tail_tests.rs"]
 mod stderr_tail_tests;

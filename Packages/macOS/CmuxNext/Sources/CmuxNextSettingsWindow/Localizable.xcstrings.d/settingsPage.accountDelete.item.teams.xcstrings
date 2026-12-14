@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.accountDelete.item.teams" : {
+      "comment" : "Settings > Accounts > Delete Account: deleted item",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams where you are the only member (teams you share stay)"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفرق التي أنت عضوها الوحيد (تبقى الفرق المشتركة)"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Timovi u kojima ste jedini član (zajednički timovi ostaju)"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams, hvor du er det eneste medlem (delte teams bliver)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams, in denen du das einzige Mitglied bist (geteilte Teams bleiben)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipos en los que eres el único miembro (los compartidos se mantienen)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les équipes dont vous êtes le seul membre (les équipes partagées restent)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I team in cui sei l'unico membro (i team condivisi restano)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなただけがメンバーのチーム（共有チームは残ります）"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ក្រុមដែលមានតែអ្នកជាសមាជិក (ក្រុមដែលចែករំលែកនៅដដែល)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "혼자 속한 팀(공유 팀은 유지됨)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team der du er eneste medlem (delte team blir værende)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zespoły, w których jesteś jedynym członkiem (wspólne zostają)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipes em que você é o único membro (as compartilhadas permanecem)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команды, где вы единственный участник (общие команды остаются)"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ทีมที่คุณเป็นสมาชิกเพียงคนเดียว (ทีมที่แชร์ยังอยู่)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tek üyesi olduğunuz ekipler (paylaşılan ekipler kalır)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команди, де ви єдиний учасник (спільні команди залишаються)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các nhóm mà bạn là thành viên duy nhất (nhóm dùng chung vẫn giữ)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你一人的团队（共享团队保留）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你一人的團隊（共用團隊會保留）"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

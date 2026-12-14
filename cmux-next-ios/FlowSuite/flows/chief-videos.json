@@ -1,0 +1,32 @@
+{
+  "id": "chief-videos",
+  "title": "Chief's Photos drawer, its full picker and the New Message picker offer videos beside photos: a picked video shows its length on its card, prepares under a progress ring with Send held (location removed, one 720p copy when over 100 MB, refused with Video Too Large when still over), goes to the Mac's owner with its length, size and poster, and its bubble draws the poster with a play disc and plays it full screen",
+  "source": [
+    "aziz:2026-12-06-chief-videos"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefVideoTests"
+  ],
+  "ui": [
+    "ChiefVideoUITests"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationVideoTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationVideo.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationFile.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoImport.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoViews.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoGrid.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoSheet.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ComposerAttachmentShelf.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefDaemonBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoVideoSeed.swift",
+    "cmux-next-ios/UITests/ChiefVideoUITests.swift"
+  ]
+}

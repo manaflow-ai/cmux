@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextTerminal
 import CmuxNextFocus
+import CmuxNextPopups
 /// The one key dispatcher (plans/cmux-next/keybindings.md section 4,
 /// focus.md section 5). It decides every key-down of every cmux window in
 /// `CmuxApplication.sendEvent` (``interceptKeyDown(_:in:heldBefore:)``), before any
@@ -145,11 +146,9 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             }
         }
         // The code editor's Cmd-[ / Cmd-] are outdent and indent (Monaco), not page Back / Forward.
+        // Anywhere else but a web page they do nothing, also on a page with its own history: Go Back
+        // and Go Forward are Opt-Cmd-, / Opt-Cmd-. only (Lawrence 2026-12-02).
         guard !context.bits.contains(.codeEditorFocused), consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
-        // On a page with its own history, Cmd-[ / Cmd-] are Go Back / Go Forward (history.md 4.2b).
-        if facts.showsPageHistory, let id = BrowserChordTable.pageHistoryAction(for: event, registry: registry) {
-            return .run(Candidate(id: id, tier: registry.keyTier(for: id), source: .registry(argument: nil)))
-        }
         return .consume
     }
 
@@ -319,35 +318,35 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// binding table decides, with the popup's own context (a browser page,
     /// its omnibar while editing; no main-window focus), and the popup takes
     /// the keys that act on it. A close action (Cmd-W) closes the popup,
-    /// never the opener's tab; Focus Location Bar / Focus Address Bar
-    /// (Cmd-L) reach the popup's omnibar, never the opener's. Other keys
-    /// (Opt-Cmd-F: Search All Windows) go on as before.
+    /// never the opener's tab; the popup runs Cmd-L, Back, Forward, Reload
+    /// (``BrowserPopupWindow/perform(command:)``; a sign-in window too). Other
+    /// keys (Opt-Cmd-F: Search All Windows) go on as before.
     private func routesPopupKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        guard let services, let popup = services.popups.window(containing: window), Self.isChord(event.modifierFlags) else { return false }
+        guard let services, let popup = services.popups.window(containing: window) ?? BrowserPopupWindow.containing(window),
+              Self.isChord(event.modifierFlags) else { return false }
         var bits = registry.context.subtracting(ActionContext.focusBits).union(.browserFocused)
         if popup.addressBar.isEditing { bits.insert(.omnibarFocused) }
         var context = KeyContext(bits: bits)
         context[KeyContext.windowKind] = .string(KeyContext.WindowKindValue.browserPopup)
         guard let winner = resolve(event, context: context) else { return false }
-        if WindowKeyTable.isClose(winner.command) {
+        if WindowKeyTable.isClose(winner.command), services.popups.window(containing: window) != nil {
             services.popups.close(popup.page)
             return true
         }
-        switch winner.command {
-        case "focusLocation", "focusBrowserAddressBar":
-            popup.focusAddressBar()
-            return true
-        default:
-            return false
-        }
+        return popup.perform(command: winner.command.rawValue)
     }
 
     /// Printable keys typed before a page could take them, and the page
     /// (focus, readiness id) they wait for and one delivering now.
-    var typeAhead = TypeAheadQueue()
+    /// How long keys typed into a page that cannot take them yet wait for it (its queue and its park). A new tab's
+    /// field reports ready in one render when the machine is idle, but takes seconds while it is busy, and the keys
+    /// typed meanwhile were dropped at 2 s (Leo, 2026-12-12: "when i open a new tab under load sometimes my first
+    /// typed characters get lost").
+    nonisolated static let typeAheadWait: Duration = .seconds(8)
+    var typeAhead = TypeAheadQueue(maxAge: KeyRouter.typeAheadWait)
     var typeAheadFocus: TypeAheadWait?
     var deliveringTypeAhead: String?
-    lazy var parkedTyping = ParkedTyping(router: self) // text for a New Tab page that its pane no longer shows
+    lazy var parkedTyping = ParkedTyping(router: self, limit: KeyRouter.typeAheadWait) // text for a New Tab page that its pane no longer shows
     var typeAheadTail = TypeAheadTail<HeldTypeAheadKey>() // Return and the keys after it, waiting behind a page's queued text
     /// The New Tab action owns this buffer before a cold page has a readiness object.
     lazy var newTabInputCoordinator = NewTabInputCoordinator(router: self)

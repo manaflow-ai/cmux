@@ -1,7 +1,8 @@
 import Foundation
 
 /// Turns user commands ("Add Home to Sidebar", "Pin to Section") into one
-/// layout op against the current document. Pure; the caller sends the op.
+/// layout op against the current document (Rust `add_op`, `remove_op`).
+/// Pure; the caller sends the op.
 public nonisolated enum SidebarLayoutPlanner {
     /// Adds `ref` to the first items section of `region` that shows in
     /// every room: first in the top region, last elsewhere. With no such
@@ -10,19 +11,13 @@ public nonisolated enum SidebarLayoutPlanner {
     public static func add(_ ref: LayoutItemRef, to region: SidebarRegion = .top, in document: SidebarLayoutDocument,
                            look: SectionLook = .builtIn, showsLabel: Bool = true, newItem: LayoutItemID = .mint(),
                            newSection: LayoutSectionID = .mint()) -> SidebarLayoutOp? {
-        guard document.firstItem(with: ref) == nil else { return nil }
-        let item = LayoutItem(id: newItem, ref: ref, showsLabel: showsLabel)
-        let index = region == .top ? 0 : Int.max
-        if let section = document.sections.first(where: { $0.region == region && $0.room == nil && $0.content == .items }) {
-            return .itemAdd(item, section: section.id, index: index)
-        }
-        return .sectionAdd(LayoutSection(id: newSection, region: region, look: look, items: [item]), index: index)
+        SidebarLayoutReducer.plan(.add(document, ref, region, look, showsLabel: showsLabel, newItem: newItem, newSection: newSection)).op
     }
 
     /// Removes every item with `ref` ("Remove Home from Sidebar"); nil
     /// when the layout holds none.
     public static func remove(_ ref: LayoutItemRef, in document: SidebarLayoutDocument) -> SidebarLayoutOp? {
-        document.firstItem(with: ref) == nil ? nil : .itemRemoveRef(ref)
+        SidebarLayoutReducer.plan(.remove(document, ref)).op
     }
 }
 

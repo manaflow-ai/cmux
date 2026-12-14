@@ -228,8 +228,8 @@ pub fn cmux_program() -> Option<PathBuf> {
 /// Whether the checkout at `folder` still fills (its sync barrier is not open).
 #[cfg(unix)]
 pub fn filling(folder: &Path) -> bool {
-    use cmux_git::sync_barrier::{Probe, probe};
-    !matches!(probe(folder), Ok(Probe::Ready(_)))
+    use cmux_git::sync_barrier::{BarrierState, observe};
+    !matches!(observe(folder), Ok(BarrierState::Ready))
 }
 
 #[cfg(not(unix))]
@@ -285,6 +285,6 @@ fn unmodeled_mcp_policy(policy: &Value) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "project_mcp_tests.rs"]
 mod tests;

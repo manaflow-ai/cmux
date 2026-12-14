@@ -1,7 +1,9 @@
 #if DEBUG
 import AppKit
 import CmuxNextActions
+import struct CmuxNextDaemon.DaemonChurnFixture
 import CmuxNextDesign
+import CmuxNextRemote
 import CmuxNextSettings
 import CmuxNextSidebar
 
@@ -28,45 +30,35 @@ import CmuxNextSidebar
 /// Answers the machine id, whether the registry holds `cloudWorkspace`, and the header's frame.
 @MainActor
 enum DebugCloudMachineFixture {
-    /// The fixture machine's id when the call names none.
-    static let defaultName = "demo-cloud"
+    static let defaultName = "demo-cloud" // the fixture machine's id when the call names none
 
-    /// The fixture accepts the sidebar's status names plus `starting`, which is the
-    /// Cloud API spelling for the sidebar's `resuming` state. Keeping this mapping
-    /// here makes capture inputs explicit and rejects typos instead of silently
-    /// rendering the connected state.
-    static func parseStatus(_ raw: String?) -> SidebarMachine.Status? {
-        guard let raw else { return .connected }
-        switch raw {
-        case "connected": return .connected
-        case "connecting": return .connecting
-        case "reconnecting": return .reconnecting
-        case "offline": return .offline
-        case "update-available", "updateAvailable": return .updateAvailable
-        case "update-required", "updateRequired": return .updateRequired
-        case "install-required", "installRequired": return .installRequired
-        case "installing": return .installing
-        case "auth-failed", "authFailed": return .authFailed
-        case "unreachable": return .unreachable
-        case "failed": return .failed
-        case "paused": return .paused
-        case "paused-idle", "pausedIdle": return .pausedIdle
-        case "pausing": return .pausing
-        case "starting", "resuming": return .resuming
-        case "deleting": return .deleting
-        default: return nil
-        }
-    }
+    /// A capture's status name (``SidebarMachine/Status/init(fixtureName:)``); none names `connected`.
+    static func parseStatus(_ raw: String?) -> SidebarMachine.Status? { if let raw { SidebarMachine.Status(fixtureName: raw) } else { .connected } }
 
     /// Holds (or, `false`, drops) `cloudWorkspace` in `services`' registry context, as a Cloud machine's
     /// active workspace does, without a session or a sign-in: only in that app's ``AppServices/DebugFixtures``, never
     /// another's (tests build their own), and DEBUG only, so a Release build never holds it.
     static func seed(_ services: AppServices, _ on: Bool = true) {
-        services.debugFixtures.holdsCloudWorkspace = on
         services.cloudContextDidChange()
     }
 
+    /// `debug.cloud_machine_fixture {churn: {machines?, flip?, from?, spans?}}`: ``DaemonChurnFixture``'s fixture SSH machines (no link), their rows passes.
+    static func churn(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+        let fixture = { services.machines.ssh.filter { $0.daemon.store.registryID?.hasPrefix("s-churn-") == true } }, seeded = fixture().count
+        for index in seeded..<(seeded + max(0, params["machines"]?.intValue ?? 0)) {
+            guard let host = try? SSHHost(destination: SSHDestination(parsing: "bench@churn-\(index).invalid")).named("Churn \(index)") else { continue }
+            let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-churn-\(index)", isDirectory: true)), environment: { [:] }, mainWork: services.mainWork)
+            services.machines.add(session); DaemonChurnFixture.seed(session.daemon.store, index: index)
+        }
+        let machines = fixture(), from = params["from"]?.intValue ?? 0
+        for step in 0..<max(0, params["flip"]?.intValue ?? 0) where !machines.isEmpty { DaemonChurnFixture.flip(machines[(from + step) % machines.count].daemon.store, index: (from + step) % machines.count) }
+        guard params["spans"]?.boolValue == true else { return ["machines": JSONValue(machines.count)] }
+        let passes = BenchSpans.end().filter { $0.name == "sidebar.pass" }; BenchSpans.begin()
+        return ["machines": JSONValue(machines.count), "passes": JSONValue(passes.count), "pass_ms": .number(passes.reduce(0) { $0 + $1.milliseconds })]
+    }
+
     static func show(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+        if case .object(let churn)? = params["churn"] { return Self.churn(churn, services: services) }
         let name = params["name"]?.stringValue ?? defaultName
         guard let status = parseStatus(params["status"]?.stringValue) else {
             return .object(["error": .string("invalid cloud machine status: \(params["status"]?.stringValue ?? "")")])
@@ -78,7 +70,6 @@ enum DebugCloudMachineFixture {
             return .object(["error": .string("no window")])
         }
         let sidebar = controller.sidebar
-        if let backend = params["backend"]?.boolValue { services.cloud.debugBackendFixture = backend }
         if let show = params["sidebar"]?.boolValue {
             // Machine headers are drawn only with a section per computer (`sidebar.groupByComputer`).
             DesignSettings.shared.sidebarSections.groupsByComputer = show

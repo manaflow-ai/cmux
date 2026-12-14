@@ -42,7 +42,8 @@ import Testing
         var found: [SidebarIconButton] = []
         var stack = [view]
         while let node = stack.popLast() {
-            if let button = node as? SidebarIconButton, button.label == label, shows(button) { found.append(button) }
+            // A pin that is its own Unpin (`SidebarPinToggle`) draws nothing at rest; `PinIsItsOwnUnpinTests` covers it.
+            if let button = node as? SidebarIconButton, button.label == label, shows(button), !button.drawsIconOnlyOnHover { found.append(button) }
             stack.append(contentsOf: node.subviews)
         }
         return found
@@ -94,7 +95,23 @@ import Testing
         }
     }
 
-    /// A pinned workspace's tile in the Pinned block offers Unpin beside its more button on hover.
+    /// The one Unpin a hovered tile offers (Lucas 2026-12-01: "lets also only have 1 pin icon here, so that when the user
+    /// pins a workspace, the pin slides to the left, and that becomes the way that they can unpin"): the leading pin's
+    /// own Unpin (`SidebarPinToggle`) on a tile that draws its pin, the Unpin beside the more button on one that draws
+    /// none. Nil, recording an issue, when the tile shows no Unpin or shows two.
+    static func soleUnpin(of view: SidebarItemRowView) -> SidebarIconButton? {
+        let besideMore = buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view)
+        guard view.pinSquareFrame != nil else {
+            #expect(besideMore.count == 1, "\(view.titleText): a tile with no leading pin shows \(besideMore.count) Unpins on hover")
+            return besideMore.first
+        }
+        #expect(besideMore.isEmpty, "\(view.titleText): a tile whose pin is its Unpin shows a second Unpin on hover")
+        guard let toggle = view.pinToggle, !toggle.button.isHidden,
+              toggle.button.label == CmuxNextSidebar.Strings.unpinWorkspace else { return nil }
+        return toggle.button
+    }
+
+    /// A pinned workspace's tile in the Pinned block offers Unpin on hover: its leading pin, left of its more button.
     @Test func aPinnedTileOffersUnpinOnHover() throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
@@ -106,8 +123,7 @@ import Testing
         #expect(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).isEmpty, "a tile draws Unpin at rest")
         PinnedLikeRegularTests.hover(view, in: pins.harness)
         defer { PointerHover.setDebugPointer(nil, in: pins.harness.window) }
-        let unpin = try #require(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).first,
-                                 "a hovered pinned tile offers no Unpin")
+        let unpin = try #require(Self.soleUnpin(of: view), "a hovered pinned tile offers no Unpin")
         let more = try #require(view.hoverMore)
         #expect(unpin.frame.maxX <= more.frame.minX + 0.5, "Unpin overlaps the tile's more button")
         _ = unpin.accessibilityPerformPress()

@@ -31,7 +31,7 @@
   --acpmux-status-island-mark: var(--agent-accent);
 }
 .acpmux-status-island[data-tone="attention"] {
-  --acpmux-status-island-mark: var(--acpmux-needs-you-mark);
+  --acpmux-status-island-mark: var(--acpmux-attention-mark);
 }
 .acpmux-status-island[data-tone="error"] {
   --acpmux-status-island-mark: var(--agent-danger, var(--agent-text));

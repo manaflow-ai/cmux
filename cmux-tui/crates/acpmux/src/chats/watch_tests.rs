@@ -144,10 +144,15 @@ fn delivered(f: &Filter, at: Duration, changed: &[String]) -> Option<(Duration, 
 }
 
 fn bursts(script: Vec<(Duration, Message)>) -> Vec<Burst> {
+    paced_bursts(script, Duration::ZERO)
+}
+
+/// The bursts of `script` when every index pass takes `took`.
+fn paced_bursts(script: Vec<(Duration, Message)>, took: Duration) -> Vec<Burst> {
     let mut out = Vec::new();
     coalesce(&mut Script::new(script), |burst| {
         out.push(burst);
-        true
+        Some(took)
     });
     out
 }
@@ -356,4 +361,129 @@ fn can_make_links() -> bool {
     let dir = tempfile::tempdir().unwrap();
     let made = std::os::windows::fs::symlink_dir(dir.path(), dir.path().join("probe"));
     !matches!(made, Err(e) if e.raw_os_error() == Some(1314))
+}
+
+/// The inodes every inotify instance of this process watches, read from the kernel.
+#[cfg(target_os = "linux")]
+fn inotify_watched_inodes() -> std::collections::HashSet<u64> {
+    let mut out = std::collections::HashSet::new();
+    for entry in std::fs::read_dir("/proc/self/fdinfo").unwrap().flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        for line in text.lines().filter(|line| line.starts_with("inotify")) {
+            let ino = line.split_whitespace().find_map(|part| part.strip_prefix("ino:"));
+            if let Some(ino) = ino.and_then(|hex| u64::from_str_radix(hex, 16).ok()) {
+                out.insert(ino);
+            }
+        }
+    }
+    out
+}
+
+/// A root whose adapter names its session folders (Codex) is watched as those folders and its
+/// own entries: no folder of its other trees gets a watch, however many it holds (on a lane VM
+/// `~/.codex/.tmp` held 28,353 folders, 28,910 watches whole). A session folder made later is
+/// watched once the root's own watch has seen it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_root_with_session_folders_watches_none_of_its_other_folders() {
+    use std::os::unix::fs::MetadataExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(base.path()).unwrap().join(".codex");
+    let mut other = Vec::new();
+    for a in 0..8 {
+        for b in 0..8 {
+            let dir =
+                root.join(".tmp").join(format!("plugin-{a}")).join(format!("node_modules-{b}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            other.push(dir);
+        }
+    }
+    other.push(root.join(".tmp"));
+    other.push(root.join("log"));
+    std::fs::create_dir_all(root.join("log")).unwrap();
+    std::fs::create_dir_all(root.join("sessions/2026/11/29")).unwrap();
+    let ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
+
+    let codex = WatchedRoot { path: root.clone(), kind: AdapterKind::Codex };
+    let filter = Arc::new(Filter { roots: vec![codex.clone()] });
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let trees = Trees::new(filter, tx, Duration::ZERO).unwrap();
+    let mut watch = FolderWatch::new(
+        0,
+        codex,
+        folders_of(&WatchedRoot { path: root.clone(), kind: AdapterKind::Codex })
+            .expect("Codex names its session folders"),
+    );
+    let mut errors = Vec::new();
+    assert!(watch.arm(&trees, &mut errors));
+    assert!(errors.is_empty(), "{errors:?}");
+
+    let watched = inotify_watched_inodes();
+    for dir in &other {
+        assert!(!watched.contains(&ino(dir)), "{} is watched", dir.display());
+    }
+    for dir in [&root, &root.join("sessions"), &root.join("sessions/2026/11/29")] {
+        assert!(watched.contains(&ino(dir)), "{} is not watched", dir.display());
+    }
+    // Armed again with nothing changed: no change, so no rescan.
+    assert!(!watch.arm(&trees, &mut errors));
+
+    // A session folder made later: the run loop drops any old watch of it and arms again.
+    let archived = root.join("archived_sessions");
+    std::fs::create_dir_all(&archived).unwrap();
+    assert!(watch.is_session_folder(&archived));
+    assert!(!watch.is_session_folder(&root.join(".tmp")));
+    watch.watched.remove(&archived);
+    assert!(watch.arm(&trees, &mut errors));
+    assert!(inotify_watched_inodes().contains(&ino(&archived)));
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// A root that changes without pause (a running Codex writes its state database several times a
+/// second) and whose pass is slow (a database rescan, ~2 s on a busy Mac): the passes are spaced
+/// by `PACE` times their cost, not run back to back, and every change still reaches the index
+/// exactly once, the last one too.
+#[test]
+fn a_slow_pass_earns_rest_and_loses_no_change() {
+    let f = filter();
+    // A change every 100 ms for 30 s.
+    let script = || -> Vec<_> {
+        (0..300).filter_map(|n| delivered(&f, ms(100 * n as u64), &[session(0, n)])).collect()
+    };
+    let mut sent: Vec<PathBuf> = (0..300).map(|n| PathBuf::from(session(0, n))).collect();
+    let took = Duration::from_secs(2);
+    let got = paced_bursts(script(), took);
+    // Back to back, one pass per MAX_BURST: 15. Paced: one per MAX_BURST + PACE * 2 s.
+    let unpaced = bursts(script());
+    assert!(unpaced.len() >= 15, "{}", unpaced.len());
+    let most = (30_000 / (MAX_BURST + took * PACE).as_millis() + 2) as usize;
+    assert!(got.len() <= most, "{} passes, at most {most} wanted", got.len());
+    let mut all: Vec<PathBuf> = got.iter().flat_map(|b| b.paths.clone()).collect();
+    assert_eq!(all.len(), sent.len(), "a change was read twice or lost");
+    all.sort();
+    sent.sort();
+    assert_eq!(all, sent);
+    // A cheap pass keeps the old pace.
+    assert_eq!(paced_bursts(script(), ms(1)).len(), unpaced.len());
+}
+
+/// A pass's rest is bounded: a change after a very slow pass waits at most MAX_REST.
+#[test]
+fn the_rest_after_a_pass_is_bounded() {
+    let f = filter();
+    let script: Vec<_> = [0u64, 3_000]
+        .iter()
+        .enumerate()
+        .filter_map(|(n, at)| delivered(&f, ms(*at), &[session(0, n)]))
+        .collect();
+    let mut source = Script::new(script);
+    let start = source.now();
+    let mut sizes = Vec::new();
+    coalesce(&mut source, |burst| {
+        sizes.push(burst.paths.len());
+        Some(Duration::from_secs(3600))
+    });
+    assert_eq!(sizes, vec![1, 1]);
+    // The first pass ended after QUIET; the second change waited out its rest, MAX_REST.
+    assert_eq!(source.now() - start, QUIET + MAX_REST);
 }

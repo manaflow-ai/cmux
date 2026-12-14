@@ -1,5 +1,5 @@
 import { PromptHeads } from "../promptHeads";
-import type { MinimapTick, MinimapTurn } from "./model";
+import { replyPreview, type MinimapTick, type MinimapTurn } from "./model";
 
 /// Logical rail rows: a count-only prefix, then the prompts the chat's index names (`earlier`, older than the held
 /// rows), then the prompts we hold, then the prompts newer than them a window of the chat lets go of (`later`). Geometry and spacers use `length`; only displayed rows and interaction targets
@@ -115,7 +115,9 @@ export function indexedTurn(heads: PromptHeads, sessionId: string, at: number): 
     id,
     key: `${sessionId}#${promptId ? `prompt-${promptId}` : id}`,
     prompt: PromptHeads.text(heads, at).trim(),
-    reply: [],
+    // The turn's reply head, from the index or from the held rows before their window let them go (direct.ts
+    // `promptsHeldIn`): the card previews an older turn as it did while its page was held (RFD 0199 §1).
+    reply: replyPreview(PromptHeads.reply(heads, at)),
   };
   kept.turns.set(at, turn);
   return turn;

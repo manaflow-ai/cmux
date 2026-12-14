@@ -1,8 +1,14 @@
 import { visibleLayoutRange, layoutGeometry } from "../model";
 
 /// Where a chat's transcript rests: the row at the top of the view and how far into it; null is the
-/// latest message, which a reopened chat follows anyway.
-export type ScrollAnchor = { rowId: string; offset: number };
+/// latest message, which a reopened chat follows anyway. `seq`: the record the row was made by, when
+/// known, so a reopen reads the page around it before anything draws (direct.ts `openAround`); a
+/// place kept before it was carried has none and opens as before.
+export type ScrollAnchor = { rowId: string; offset: number; seq?: number };
+
+/// The `seq` a kept place carries, when it is a usable record number (pure).
+export const anchorSeq = (seq: unknown): { seq: number } | Record<string, never> =>
+  typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? { seq } : {};
 
 /// Where a transcript scrolled to `top` rests: null at its latest message.
 export function restingAnchor(
@@ -45,6 +51,19 @@ export function warmAnchorTop(
   const at = Number(hint);
   const index = shown[at]?.id === id ? at : shown.findIndex((row) => row.id === id);
   return index < 0 ? undefined : layoutGeometry(placed).topAt(index) + Number(offset);
+}
+
+/// A held warm place (warmAnchor) while a fast scroll outruns the warm rows: itself while its row is
+/// among `shown`, else "", no place. Its row gone (older history paged in above and the window let
+/// the newer pages go), it was looked for across every row each frame, and the warm rows fell back to
+/// the live offset: a viewport and more either side of every frame of a fling (VirtualTranscript
+/// `warmLost`).
+export function heldWarmAnchor(
+  placed: Parameters<typeof visibleLayoutRange>[0],
+  shown: readonly { id: string }[],
+  held: string,
+) {
+  return held === "" || warmAnchorTop(placed, shown, held) !== undefined ? held : "";
 }
 
 /// Where a view whose reader's place is held (`heldPlace`) goes in this pass: the place itself once

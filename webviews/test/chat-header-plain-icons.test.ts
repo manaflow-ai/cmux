@@ -1,10 +1,10 @@
 // The chat header's top-right icons are plain glyphs at rest (Leo 2026-10-25: "why do the icons have their
 // own background border situation instead of just being, you know, good"; Leo 2026-10-31: "AND THE
-// FUCKING BACKGROUND ON THIS FUCKING BUILD ON THESE BUTTONS STILL ISN'T FUCKING REMOVESD"): no rule for a
+// background on this build on these buttons still isn't removesd"): no rule for a
 // header tool draws a fill at rest, nor a border or shadow in any state, in the chat header, the tab row
 // or Start Agent's floating chat. The pointer's icon gets the hover pill, and an open panel's toggle (or a
 // button holding its open menu) gets the filled rounded square with the lit ink (Leo 2026-11-02: "HAVE THE
-// FUCKING TOGGLED HIGHLIGHT", settled by his reference image of the header with its list button
+// TOGGLED HIGHLIGHT", settled by his reference image of the header with its list button
 // highlighted; cmux#32687). #28962 removed the resting fill only. The keyboard focus ring stays. The same
 // states are checked in a real browser by chat-header-tab-row-surface.test.ts.
 // A declaration's `!important` only raises its priority: `background:none !important` is no fill.

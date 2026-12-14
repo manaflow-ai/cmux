@@ -2,6 +2,7 @@
 //! record as the view's reader does (direct.ts; multiplayer/participants.ts `promptAuthor`,
 //! conversation/incomingMessage.ts `cliHost` and `recordedAgentText`, sentFromHarness.ts), and
 //! the start of a prompt's text that its turn's group row names (decision 235).
+use super::OwnedRow;
 use serde::Deserialize;
 use serde_json::{Map, Value, value::RawValue};
 use std::borrow::Cow;
@@ -62,8 +63,13 @@ struct Provenance {
 
 /// A sender who only named itself (`--from`), as the hub records its `from`.
 const NAMED_SENDER: &str = "fromAgent";
-/// The hub's own messages with words for the agent: they draw as its message.
-const ACPMUX_MESSAGE_KINDS: &[&str] = &["inbox_digest", "turn_cap"];
+/// The hub's own messages with words for the agent: they draw as its message, which a finished
+/// turn's Worked for folds as its first entry, never the person's prompt. Its surge digest
+/// (hub/surge_triage.rs `PROVENANCE_KIND`) is one: read as the person's, it drew as their prompt
+/// with an empty "Worked for 0s" under it (Leo, 2026-11-29: "this becomes literally empty worked
+/// for 0s because of the \"held during a message surge\" ... we need to make it count as/look liek
+/// a tool call").
+const ACPMUX_MESSAGE_KINDS: &[&str] = &["inbox_digest", "surge_digest", "turn_cap"];
 /// The hub's continuations of a failed turn or subagent, and its cache compaction: no one's prompt.
 const BOOKKEEPING_KINDS: &[&str] = &["auto_resume", "cache_compact", "subagent_retry"];
 /// Sessions here that send messages, which name their sender by its session.
@@ -486,4 +492,26 @@ fn text(raw: &RawValue) -> Option<Cow<'_, str>> {
 
 fn json(value: Value) -> String {
     serde_json::to_string(&value).unwrap_or_else(|_| "null".into())
+}
+
+/// A turn's end notice as it is written: when acpmux's own next attempt of a failed prompt failed
+/// too, the notice says so, and the page draws it without reading the prompt's id (FIELDS.md
+/// `failedAgain`). `group` is the turn's group row, whose `promptId` is the prompt that opened it.
+pub(super) fn ended(mut end: OwnedRow, status: &str, group: Option<&OwnedRow>) -> OwnedRow {
+    let prompt_id = group.and_then(|group| group.fields.get("promptId"));
+    if failed(status) && prompt_id.is_some_and(|id| resumed(id)) {
+        end.fields.insert("failedAgain".into(), "true".into());
+    }
+    end
+}
+/// A turn that ended on an error, as the page's `isFailed` reads a turn-end notice.
+fn failed(status: &str) -> bool {
+    matches!(status, "failed" | "error")
+}
+/// Whether a group row's `promptId` (a JSON string) names acpmux's own next attempt of a failed
+/// prompt: `P~resume-n` (acpmux `hub/auto_resume.rs` SUFFIX).
+fn resumed(prompt_id: &str) -> bool {
+    let id = prompt_id.strip_suffix('"').unwrap_or(prompt_id);
+    let digits = id.trim_end_matches(|c: char| c.is_ascii_digit());
+    digits.len() < id.len() && digits.ends_with("~resume-")
 }

@@ -2,12 +2,12 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextFileGrid
 import CmuxNextFiles
 import CmuxNextScreenshots
 import CmuxNextSettings
 import Foundation
-import Observation
 
 /// Opens `cmux://screenshots` and makes its pages: one thumbnail cache; a `screenshots.*` change finds the folders again.
 @MainActor
@@ -25,7 +25,7 @@ final class ScreenshotsPageService {
     /// The last folders found, and the settings they were found for.
     private var detected: (settings: ScreenshotsSettings, sources: [ScreenshotSource])?
     private var detection: Task<Void, Never>?
-    private var followsSettings = false
+    private var settingsTracking: CancellableTracking.Held? // the armed tracking of `screenshots.*`: one at a time, ends with the service
 
     init(services: AppServices, environment: any ScreenshotEnvironment = SystemScreenshotEnvironment()) {
         self.services = services
@@ -74,20 +74,18 @@ final class ScreenshotsPageService {
 
     /// Re-arms on each `screenshots.*` change for as long as the service lives.
     private func followSettings() {
-        guard !followsSettings, let settings = services?.settings else { return }
-        followsSettings = true
-        withObservationTracking {
+        guard settingsTracking?.registration.isEnded != false, let settings = services?.settings else { return } // none armed
+        settingsTracking = CancellableTracking.track {
             _ = settings.snapshot.screenshots
         } onChange: { [weak self] in
             // task-owner: one hop per settings change; re-arms itself while the service lives
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                followsSettings = false
                 followSettings()
                 let settings = self.settings()
                 if gate.mayDetect, detected?.settings != settings { detect(settings) }
             }
-        }
+        }.registration.held
     }
 
     /// Finds the folders for `settings` off the main actor and gives them to every open page.

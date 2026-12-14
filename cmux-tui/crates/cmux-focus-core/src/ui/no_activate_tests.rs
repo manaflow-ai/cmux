@@ -320,5 +320,69 @@ fn the_state_round_trips_in_the_wire_shape() {
     let back: NoActivateGuard = serde_json::from_value(json).unwrap();
     assert_eq!(back, guardian);
     let fresh: NoActivateGuard = serde_json::from_str("{}").unwrap();
-    assert!(fresh.is_enabled, "an empty state is a new, enabled guard");
+    assert!(fresh.is_enabled(), "an empty state is a new, enabled guard");
+    assert_eq!(fresh.phase_label(), "inactive");
+}
+
+#[test]
+fn disable_then_reenable_clears_pending_wait_and_chosen_activation() {
+    // Pending wait cleared on disable; stale SettleWait ignored after re-enable.
+    let mut host = Host::new();
+    let mut waiting = NoActivateGuard::new(Some(7));
+    assert_eq!(waiting.phase_label(), "inactive");
+    host.send(&mut waiting, Event::AppDidBecomeActive);
+    assert_eq!(waiting.phase_label(), "waiting");
+    let stale_generation = host.scheduled.first().map(|(_, generation)| *generation);
+    assert_eq!(stale_generation, Some(0));
+
+    host.send(&mut waiting, Event::SetEnabled { enabled: false });
+    assert_eq!(waiting.phase, ActivationPhase::Disabled);
+    assert_eq!(waiting.phase_label(), "disabled");
+    assert!(!waiting.is_enabled());
+    // Resign while disabled keeps the guard disabled.
+    host.send(&mut waiting, Event::AppDidResignActive);
+    assert_eq!(waiting.phase, ActivationPhase::Disabled);
+
+    host.send(&mut waiting, Event::SetEnabled { enabled: true });
+    assert_eq!(waiting.phase, ActivationPhase::Inactive);
+    assert_eq!(waiting.phase_label(), "inactive");
+    // Late timer from before disabling must not fire give-back or chose.
+    host.elapse(&mut waiting, INTENT_ARRIVAL_WINDOW_NS);
+    assert_eq!(host.handed_back_to, None);
+    assert_eq!(waiting.give_back_count(), 0);
+    assert_eq!(host.chose, 0);
+
+    // Next activation schedules a bumped generation and old generation still misses.
+    host.send(&mut waiting, Event::AppDidBecomeActive);
+    assert_eq!(host.scheduled.first().map(|(_, generation)| *generation), Some(1));
+    host.send(&mut waiting, Event::SettleWait { generation: 0 });
+    assert_eq!(waiting.phase_label(), "waiting");
+    host.elapse(&mut waiting, INTENT_ARRIVAL_WINDOW_NS);
+    assert_eq!(waiting.give_back_count(), 1);
+    assert_eq!(waiting.phase_label(), "given_back");
+
+    // GivenBack also clears on disable -> re-enable instead of emitting StepAside.
+    host.send(&mut waiting, Event::SetEnabled { enabled: false });
+    host.send(&mut waiting, Event::SetEnabled { enabled: true });
+    assert_eq!(waiting.phase, ActivationPhase::Inactive);
+    let answer = host.send(&mut waiting, Event::AppDidBecomeActive);
+    assert!(matches!(answer.effects.first(), Some(Effect::Schedule { generation: 2, .. })));
+
+    // Chosen activation cleared on disable so re-enabling starts cleanly in Inactive.
+    let mut chosen_host = Host::new();
+    let mut chosen = NoActivateGuard::new(Some(9));
+    chosen_host.command_held = true;
+    chosen_host.send(&mut chosen, Event::AppDidBecomeActive);
+    assert_eq!(chosen.phase, ActivationPhase::Chosen);
+    assert_eq!(chosen.phase_label(), "chosen");
+    chosen_host.command_held = false;
+
+    chosen_host.send(&mut chosen, Event::SetEnabled { enabled: false });
+    assert_eq!(chosen.phase, ActivationPhase::Disabled);
+    chosen_host.send(&mut chosen, Event::SetEnabled { enabled: true });
+    assert_eq!(chosen.phase, ActivationPhase::Inactive);
+    chosen_host.send(&mut chosen, Event::WindowDidBecomeKey);
+    assert_eq!(chosen.phase_label(), "waiting");
+    chosen_host.elapse(&mut chosen, INTENT_ARRIVAL_WINDOW_NS);
+    assert_eq!(chosen.give_back_count(), 1);
 }

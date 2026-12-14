@@ -14,7 +14,7 @@ import Testing
 @MainActor @Suite struct DaemonTerminalSizingPolicyTests {
     private func session(_ daemon: FakeTerminalDaemon) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
     }
@@ -112,13 +112,6 @@ import Testing
     }
 
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
     }
 }

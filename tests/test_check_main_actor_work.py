@@ -105,16 +105,52 @@ class BlockingRuleTests(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertEqual(hits(f"func f() {{\n    {call}\n}}\n"), [(2, rule)])
 
+    def test_scan_after_a_closed_one_line_loop_is_not_in_the_loop(self):
+        # ActionRegistry.foldersLast (2026-12-14): its `hasPrefix` sat 8 lines under the `while` that closed the
+        # function above it, and read as a scan inside that loop.
+        source = ("func trim(_ items: inout [Int]) {\n    while items.last == 0 { items.removeLast() }\n}\n"
+                  "func folders(_ names: [String]) -> [String] {\n    names.filter { $0.hasPrefix(\"folder.\") }\n}\n")
+        self.assertEqual(hits(source), [])
+
+    def test_scan_in_an_open_loop_body_is_flagged_and_the_window_ends_with_the_body(self):
+        source = ("func f(_ s: String) {\n    var i = s.startIndex\n    while i < s.endIndex {\n"
+                  "        if s[i...].hasPrefix(\"x\") { break }\n        i = s.index(after: i)\n    }\n"
+                  "    _ = s.hasPrefix(\"y\")\n}\n")
+        self.assertEqual(hits(source), [(4, check.LOOP_RULE)])
+
     def test_menu_remove_item_is_not_a_file_change(self):
         self.assertEqual(hits("func f(menu: NSMenu, item: NSMenuItem) {\n    menu.removeItem(item)\n    menu.removeItem(at: 0)\n}\n"), [])
 
-    def test_reviewed_exception_passes(self):
+    def test_untyped_exception_silences_the_call_but_is_its_own_hit(self):
+        # Lawrence, 2026-11-27: "The comment should have to name the UI type it touches, not how small the data is".
         source = """func f() {
     // main-actor-ok: a one-line pid file in the app's own container, written once at launch.
     try? Data().write(to: url)
 }
 """
-        self.assertEqual(hits(source), [])
+        self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
+
+    def test_exception_naming_an_appkit_or_core_animation_type_passes(self):
+        for marker in ("main-actor-ok(NSView): walks the view tree on the picking move",
+                       "main-actor-ok(CATransaction): the commit's completion block"):
+            with self.subTest(marker=marker):
+                source = f"""func f() {{
+    // {marker}
+    let p = Process()
+}}
+"""
+                self.assertEqual(hits(source), [])
+
+    def test_exception_naming_a_data_type_is_untyped(self):
+        for marker in ("main-actor-ok(NSData): a few bytes", "main-actor-ok(String): two keys",
+                       "main-actor-ok(): small"):
+            with self.subTest(marker=marker):
+                source = f"func f() {{\n    let p = Process() // {marker}\n}}\n"
+                self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
+
+    def test_untyped_exception_counts_off_main_too(self):
+        source = "nonisolated func f() {\n    // main-actor-ok: why\n    fsync(fd)\n}\n"
+        self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
 
     def test_same_calls_off_main_are_not_flagged(self):
         source = """nonisolated func f() {

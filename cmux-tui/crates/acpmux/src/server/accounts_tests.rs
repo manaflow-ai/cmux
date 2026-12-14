@@ -21,6 +21,7 @@ fn turning_off_the_default_account_clears_its_defaults_but_not_a_chats_binding()
     let (dir, state) = (root.join("routes"), root.join("state"));
     std::fs::create_dir_all(&dir).unwrap();
     let file = RouteFile {
+        credential_instance: None,
         name: Some("Work key".into()),
         kind: RouteKind::DirectApiKey,
         families: vec!["claude".into()],
@@ -28,6 +29,8 @@ fn turning_off_the_default_account_clears_its_defaults_but_not_a_chats_binding()
         openai_base_url: None,
         auth: None,
         secret: Some("env:ANTHROPIC_WORK_KEY".into()),
+        claude_token_expires_at: None,
+        cloud_enabled: None,
         headers: BTreeMap::new(),
         health_url: None,
         fallback: vec![],
@@ -38,7 +41,9 @@ fn turning_off_the_default_account_clears_its_defaults_but_not_a_chats_binding()
         disabled: false,
         provider: None,
     };
-    routes::add(Some(&dir), "claude-key", &file, false).unwrap();
+    let route = routes::add(Some(&dir), "claude-key", &file, false).unwrap();
+    let revision = super::super::connections::key_revision(&route.file).unwrap();
+    let instance = Some(route.file.credential_instance);
     routes::update_bindings(&state, |b| {
         b.families.insert("claude".into(), "claude-key".into());
         b.families.insert("codex".into(), "codex-2".into());
@@ -47,12 +52,29 @@ fn turning_off_the_default_account_clears_its_defaults_but_not_a_chats_binding()
         b.chats.insert("chat-1".into(), "claude-key".into());
     })
     .unwrap();
-    set(Some(&dir), &state, "claude-key", Some(true), None).unwrap();
+    set(
+        Some(&dir),
+        &state,
+        "claude-key",
+        None,
+        None,
+        Some((false, revision.clone())),
+        instance.clone(),
+    )
+    .unwrap();
+    let saved = routes::find(Some(&dir), "claude-key").unwrap();
+    assert_eq!(saved.file.cloud_enabled, Some(false));
+    assert_eq!(saved.file.secret, file.secret);
+    assert_eq!(saved.file.disabled, file.disabled);
+    set(Some(&dir), &state, "claude-key", None, None, Some((true, revision)), instance).unwrap();
+    assert_eq!(routes::find(Some(&dir), "claude-key").unwrap().file.cloud_enabled, Some(true));
+
+    set(Some(&dir), &state, "claude-key", Some(true), None, None, None).unwrap();
     assert_eq!(
         routes::bindings(&state).families.get("claude").map(String::as_str),
         Some("claude-key")
     );
-    set(Some(&dir), &state, "claude-key", Some(false), None).unwrap();
+    set(Some(&dir), &state, "claude-key", Some(false), None, None, None).unwrap();
     let b = routes::bindings(&state);
     assert_eq!(b.families.get("claude"), None, "a turned-off account still picks new chats");
     assert_eq!(b.global, None);
@@ -75,7 +97,10 @@ fn a_codex_login_names_its_plan_and_email_from_the_id_token() {
     let dir = std::env::temp_dir().join(format!("acpmux-accounts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let claims = json!({"email": "alex@example.com",
-                        "https://api.openai.com/auth": {"chatgpt_plan_type": "pro"}});
+                        "https://api.openai.com/auth": {"chatgpt_plan_type": "pro",
+                            "chatgpt_account_id": "acct-1",
+                            "organizations": [{"title": "Other", "is_default": false},
+                                              {"title": "Acme", "is_default": true}]}});
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
     let auth = json!({"tokens": {"id_token": format!("h.{payload}.s"), "refresh_token": "x"}});
     std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
@@ -83,9 +108,51 @@ fn a_codex_login_names_its_plan_and_email_from_the_id_token() {
     assert!(login.signed_in);
     assert_eq!(login.plan.as_deref(), Some("pro"));
     assert_eq!(login.email.as_deref(), Some("alex@example.com"));
+    assert_eq!(login.org.as_deref(), Some("Acme"));
+    assert_eq!(login.org_id.as_deref(), Some("acct-1"));
     std::fs::write(dir.join("auth.json"), "{}").unwrap();
     assert!(!codex_login(&dir).signed_in, "an empty login file is not a login");
     std::fs::remove_file(dir.join("auth.json")).unwrap();
     assert!(!codex_login(&dir).signed_in);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_claude_login_names_its_org_and_a_personal_one_reads_personal() {
+    let dir = std::env::temp_dir().join(format!("acpmux-accounts-org-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |org: &str| {
+        let account = json!({"oauthAccount": {"emailAddress": "alex@example.com",
+            "organizationName": org, "organizationUuid": "org-1"}});
+        std::fs::write(dir.join(".claude.json"), account.to_string()).unwrap();
+    };
+    write("Acme Inc");
+    let login = claude_login(Some(&dir));
+    assert_eq!(login.org.as_deref(), Some("Acme Inc"));
+    assert_eq!(login.org_id.as_deref(), Some("org-1"));
+    write("alex@example.com's Organization");
+    assert_eq!(claude_login(Some(&dir)).org.as_deref(), Some("Personal"));
+    write("Alex\u{2019}s Organization");
+    assert_eq!(claude_login(Some(&dir)).org.as_deref(), Some("Personal"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disabled_codex_login_is_not_reported_as_default() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routes");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    let mut codex = routes::find(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    codex.disabled = true;
+    routes::add(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID, &codex, true).unwrap();
+
+    let accounts = list(Some(&dir), &state, &routes::Bindings::default());
+    let row =
+        accounts.iter().find(|a| a["id"] == routes::CODEX_LOGIN_ROUTE_ID).expect("codex-login row");
+    assert_eq!(row["enabled"], false);
+    assert_eq!(row["default"], false);
+    assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
 }

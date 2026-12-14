@@ -7,7 +7,7 @@ import Testing
 /// our toasts/prompts, make a swift playground for me to pick my favorite"): the pick persists, and every
 /// toast and prompt the app draws takes it at once, the ones already showing included.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct CmuxToastStyleTests {
     /// Every kind of toast the app shows: a hint, a notice with Don't Show Again, an Undo, a Details, an
     /// error and a prompt with two actions.
@@ -102,6 +102,21 @@ struct CmuxToastStyleTests {
         #expect(Set(CmuxToastStyle.allCases.map(\.look)).count == CmuxToastStyle.allCases.count, "two styles draw the same")
         #expect(Set(CmuxToastStyle.allCases.map(\.title)).count == CmuxToastStyle.allCases.count)
         for style in CmuxToastStyle.allCases { #expect(!style.summary.isEmpty) }
+    }
+
+    /// RFD 0207: the playground's Overlay glass style draws the toast on the glass the other floating surfaces
+    /// draw (`.appKitRegular` today), and nothing else changes: the default style and the tuned glass stay.
+    @Test func theOverlayGlassStyleMatchesTheOtherOverlays() {
+        let look = CmuxToastStyle.overlayGlass.look
+        #expect(look.glass?.variant == OverlayGlassVariant.picked)
+        #expect(look.glass == .liquid)
+        var standard = CmuxToastStyle.standard.look
+        #expect(standard.glass == nil, "the default style still follows Debug Settings > Toasts > Glass")
+        standard.glass = look.glass
+        #expect(standard == look, "only the glass differs from today's toast")
+        #expect(CmuxToastTunables.glass.defaultValue == .liquidVeil, "the default toast glass is unchanged")
+        #expect(CmuxToastStyleStore(defaults: Self.defaults()).style == .standard)
+        for variant in OverlayGlassVariant.allCases { #expect(CmuxToastGlass.matching(variant).variant == variant) }
     }
 
     // MARK: The playground

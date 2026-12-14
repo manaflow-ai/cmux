@@ -420,6 +420,30 @@ class LiveState:
         return snapshot
 
 
+def routable_xcode_app(xcode_app: str, raw_slots: str | None) -> tuple[str, str]:
+    """Keep the configured Xcode pin until a receipt-backed pool advertises it.
+
+    Rewriting a 27.2 pin to a 26.6 pool lets a job build with the wrong Xcode. The repository-variable
+    check reports the same mismatch before the pin rollout.
+    """
+    configured = XCODE_VERSION.search(xcode_app or "")
+    if not configured:
+        return xcode_app, ""
+    machines: dict[str, int] = {}
+    for label, count in _slots(raw_slots).items():
+        match = OWNED_FAMILY.fullmatch(label)
+        if match:
+            version = match.group("version")
+            machines[version] = machines.get(version, 0) + count
+    wanted = _version_key(configured.group("version"))
+    if not machines or any(_version_key(version) == wanted for version in machines):
+        return xcode_app, ""
+    versions = ", ".join(sorted(machines, key=_version_key))
+    return xcode_app, (f"xcode-pin-missing: CMUX_CI_XCODE_APP_PR pins Xcode {configured.group('version')}, "
+                      f"but CI_OWNED_POOL_SLOTS names receipt-backed pools only for Xcode {versions}; no owned "
+                      "runner is eligible until the class receipts and pool labels move")
+
+
 def _slots(raw: str | None) -> dict[str, int]:
     """Parse positive, valid owned-pool capacities from CI configuration."""
     try:
@@ -485,7 +509,9 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
 
     owned: list[Pool] = []
     if runners is not None:
-        xcode_app = env.get("CMUX_CI_XCODE_APP_PR", "")
+        xcode_app, drift = routable_xcode_app(env.get("CMUX_CI_XCODE_APP_PR", ""), env.get("CI_OWNED_POOL_SLOTS"))
+        if drift:
+            print(f"::warning title=CMUX_CI_XCODE_APP_PR::{drift}", file=sys.stderr)
         labels = {label for label in _slots(env.get("CI_OWNED_POOL_SLOTS"))
                   if owned_matches_xcode(label, xcode_app)}
         # Only the configured class pools: a runner can carry an owned-looking
@@ -504,14 +530,14 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
             owned_entry = pools.get(label) if isinstance(pools, Mapping) else {}
             queued_bands = owned_entry.get("queued_bands", {}) if isinstance(owned_entry, Mapping) else {}
             owned.append(Pool(label, len(online), len(online) - idle, queued, free=free,
-                               xcode_app=owned_xcode_app(label, env.get("CMUX_CI_XCODE_APP_PR", "")),
+                               xcode_app=owned_xcode_app(label, xcode_app),
                                queued_bands=queued_bands if isinstance(queued_bands, Mapping) else {}))
     age = snapshot_age(snapshot)
     gone = dead_macos_26(snapshot)
     counts = {label: {"running": count(label, "running"), "queued": count(label, "queued"),
                       "reserved": count(label, "reserved_queued"),
                       "stalled": blacksmith_stalled(count(label, "queued"), count(label, "oldest_queued_minutes"), age)
-                      or label in gone}
+                      or label in gone or large_backed_up(label, count(label, "queued"))}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],
                             xcode_app=env.get("CMUX_CI_XCODE_APP_MACOS_15", "") if label == BLACKSMITH[2] else "",
@@ -655,6 +681,20 @@ def stuck_queue(snapshot: Mapping[str, Any] | None, label: str) -> bool:
         return int(entry.get("queued", 0)) > 0 and float(entry.get("oldest_queued_minutes", 0)) >= BLACKSMITH_STALL_MINUTES
     except (TypeError, ValueError):
         return False
+
+
+# One job queued on the 12vcpu label already means it has no idle host: it is served by one Blacksmith macOS host
+# (single-host-fallbacks.json), the capacity of 5 above is a count the picker assumes, not one the vendor grants.
+# 2026-11-29: compile admission 141274494514 (run 46239994547) waited 19.6 min there while a 6vcpu job of the same
+# run started in 49 s, and the 10 jobs fanned out behind it waited up to 18 min. The picker counted a free slot
+# (capacity - running, queued ignored) and gave it the whole run or the borrowed compile.
+LARGE_BACKED_UP_QUEUED = 1
+
+
+def large_backed_up(label: str, queued: int) -> bool:
+    """Whether `label` is the 12vcpu one and has a queued job: no room for a new run, a last resort only (the pool is
+    routed around, never switched off: an all-backed-up snapshot still picks it, as for any stalled label)."""
+    return label == BLACKSMITH[0] and queued >= LARGE_BACKED_UP_QUEUED
 
 
 def blacksmith_stalled(queued: int, oldest_queued_minutes: float, age: float = 0.0) -> bool:

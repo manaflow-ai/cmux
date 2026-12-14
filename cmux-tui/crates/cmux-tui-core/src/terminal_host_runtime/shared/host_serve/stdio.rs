@@ -193,20 +193,23 @@ pub fn serve_terminal_host_stdio(
     // The discovery files' remaining syncs, after Ready: they only order
     // the files on disk for a power cut, which also ends this host.
     let record_dir = Path::new(&launch.record_path).parent().map(Path::to_path_buf);
-    let _ = thread::Builder::new().name("terminal-host-publication-sync".into()).spawn(move || {
-        if let Some(lease) = unsynced_lease {
-            let _ = sys::barrier_sync(&lease);
-        }
-        if let Some(record_dir) = record_dir {
-            let _ = sys::barrier_sync_dir(&record_dir);
-        }
-    });
+    let _ = thread::Builder::new()
+        .name("terminal-host-publication-sync".into())
+        .stack_size(super::super::LIGHT_HOST_THREAD_STACK_BYTES)
+        .spawn(move || {
+            if let Some(lease) = unsynced_lease {
+                let _ = sys::barrier_sync(&lease);
+            }
+            if let Some(record_dir) = record_dir {
+                let _ = sys::barrier_sync_dir(&record_dir);
+            }
+        });
 
     let launch_owner_deadline = Instant::now() + HOST_LAUNCH_OWNER_TIMEOUT;
     let mut backoff = host_accept::accept_backoff();
     // No client stream since this instant: the owner daemon is gone. After
     // the orphan grace (tagged DEV, staging, debug builds: 10 minutes; every
-    // other build: ABANDONED_HOST_GRACE, a week) with still no client the
+    // other build: ABANDONED_HOST_GRACE, also 10 minutes) with still no client the
     // host ends its terminal the way an owner's Terminate does (exit record
     // included), so a deleted build or a renamed tag does not hold a PTY
     // until reboot. Any accepted connection restarts the clock, so a

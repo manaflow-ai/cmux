@@ -240,7 +240,7 @@ fn replay_transcripts() {
     println!(
         "replay: sessions {sessions}, cold wakes >= {DEFAULT_MIN_TOKENS} {cold} writing {cold_written}; \
          the timer fires before {caught} of them (writing {caught_written}, mean context {})",
-        if caught > 0 { caught_context / caught } else { 0 }
+        caught_context.checked_div(caught).unwrap_or(0)
     );
 }
 
@@ -455,7 +455,7 @@ fn the_compacted_record_follows_the_terminal() {
     let fake = Fake::new();
     let start = Instant::now();
     let mut timer = Timer::default();
-    let mut compact = |timer: &mut Timer, n: usize| {
+    let compact = |timer: &mut Timer, n: usize| {
         timer.turn_ended(&terminal(n), Some(armed_for(&fake, start)));
         timer.fire_due(start, |_, _| Some(&fake));
         timer.fire_due(timer.next_due().unwrap(), |_, _| Some(&fake));

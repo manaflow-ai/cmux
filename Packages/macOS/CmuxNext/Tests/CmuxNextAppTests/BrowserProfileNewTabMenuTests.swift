@@ -169,8 +169,11 @@ struct BrowserProfileNewTabMenuTests {
             PaneHandlers.focus(dock.layoutPaneID, in: content)
             try await PasswordManagerRouteTests.until({ window.focusedPane === dock }, report: { "the dock did not take the focus back" })
             let before = Set(services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map(\.id))
+            // Create a second profile so the switcher lists a browserProfile.newTab row (as on New Tab).
+            let secondID = try await services.browserProfiles.createProfile(name: "Work", color: nil, icon: nil)
+            try await services.browserProfiles.awaitReported(secondID, deadline: .seconds(5))
             // The tab was made without activating it, so it has no page yet: the menu needs only the tab.
-            let menu = BrowserToolbarHandlers.profileMenu(forTab: tab.id, services: services)
+            let menu = BrowserToolbarHandlers.profileMenu(forTab: tab.id, services: services, profileSwitchAction: "browserProfile.newTab")
             let row = try #require(Self.rows(menu).first { ActionRegistry.menuRun(of: $0)?.id == ActionID(rawValue: action) }, "the profile menu has no \(action) row")
             let run = try #require(ActionRegistry.menuRun(of: row))
             let refusal = services.registry.capturingRefusal {

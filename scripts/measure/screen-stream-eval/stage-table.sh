@@ -42,23 +42,13 @@ build_app() {
   [[ -n "$app" && -d "$app" ]] || return 1
   printf '%s\n' "$app"
 }
-# The hub sign-in file of this Mac, or nothing.
-auth_file() {
-  local f="${CMUX_STAGE_TABLE_AUTH_FILE:-}" home
-  if [[ -n "$f" ]]; then [[ -f "$f" ]] && printf '%s\n' "$f"; return; fi
-  home=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
-  for f in "$home/rd-hub-rig/private/creds.env" "$home/.secrets/cmuxterm-dev.env"; do
-    [[ -f "$f" ]] && { printf '%s\n' "$f"; return 0; }
-  done
-  return 1
-}
+source "$root/scripts/measure/screen-stream-eval/stage-signin-check.sh"  # auth_file, no_signin
 # The step's agent session (cmux-ci run --sign-in agent) in the DEV app APP's own token store: the store's path on
 # stdout, an empty 0600 CMUX_AUTH_CREDENTIALS_FILE at $out/.signin-ROLE.env (the app then signs in from the store, not
 # from an ambient file), a refusal's reason in $out/signin-ROLE.log. The token is never in argv, environment or logs.
 session_signin() {
   python3 -I "$root/scripts/measure/screen-stream-eval/stage-signin.py" store "$2" "$out/.signin-$1.env" 2>"$out/signin-$1.log"
 }
-no_signin="no hub sign-in file (CMUX_STAGE_TABLE_AUTH_FILE, ~/rd-hub-rig/private/creds.env, ~/.secrets/cmuxterm-dev.env) and no step session (cmux-ci run --sign-in agent)"
 # Where the host half tells the viewer half its app (the peer server runs `cat`): per run, by the token, in the
 # host account's own cache folder (a guessed shared /tmp name could be another account's file or link).
 host_app_name="$(shasum -a 256 "$token_file" | cut -c1-16).host-app"
@@ -81,7 +71,8 @@ if [[ "$role" == host ]]; then
   for _ in $(seq 1 50); do [[ -S "$rig_root/state/rig.sock" ]] && break; sleep 0.2; done
   [[ -S "$rig_root/state/rig.sock" ]] && echo "SCREEN-STREAM-EVAL-STAGE stage-table host: rig up (pid $rig_pid)" \
     || echo "SCREEN-STREAM-EVAL-STAGE stage-table host: the rig did not start: $(tail -n 3 "$out/rig.log" | tr '\n' ' ' | cut -c1-300)"
-  python3 -I "$vs" peer-serve --bind "$addr" --port "$port" --token-file "$token_file" --hold-s 7200 &
+  # No first-contact bound here (0): the viewer half builds its tools, rd and its DEV app before its first dial.
+  python3 -I "$vs" peer-serve --bind "$addr" --port "$port" --token-file "$token_file" --hold-s 7200 --first-contact-s 0 &
   serve=$!
   app_pid="" store=""
   trap '[[ -n "$app_pid" ]] && kill "$app_pid" 2>/dev/null; kill "$rig_pid" 2>/dev/null; [[ -n "$store" ]] && rm -f "$store"; rm -f "$host_app_file"' EXIT

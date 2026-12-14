@@ -13,6 +13,7 @@
 #include "auth_callback_policy.h"
 #include "context_proxy_policy.h"
 #include "include/cef_parser.h"
+#include "navigation_guard_policy.h"
 #include "shim_internal.h"
 
 namespace cmux_shim {
@@ -41,9 +42,9 @@ std::map<std::string, ContextProxy>& proxies() {
   return map;
 }
 
-std::map<int, int>& guards() {
-  static std::map<int, int> map;
-  return map;
+NavigationGuardTable& guards() {
+  static NavigationGuardTable table;
+  return table;
 }
 
 struct AuthCallback {
@@ -145,13 +146,8 @@ static bool IsCloudDesktopHost(std::string host) {
   return host.size() > suffix.size() && host.compare(host.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-constexpr int kStoreGuardMask = 3;
-constexpr int kAgentGuardBit = 4;
-
 bool NavigationViolatesGuard(int browser_id, const std::string& url) {
-  auto it = guards().find(browser_id);
-  if (it == guards().end()) return false;
-  int store = it->second & kStoreGuardMask;
+  int store = guards().StoreMode(browser_id);
   if (store == 0) return false;
   bool loopback = false;
   std::string host;
@@ -163,18 +159,20 @@ bool NavigationViolatesGuard(int browser_id, const std::string& url) {
 }
 
 bool BrowserIsAgentDriven(int browser_id) {
-  auto it = guards().find(browser_id);
-  return it != guards().end() && (it->second & kAgentGuardBit) != 0;
+  return guards().IsAgentDriven(browser_id);
 }
 
 bool NavigationRefusedForAgent(int browser_id, const std::string& url) {
-  auto it = guards().find(browser_id);
-  if (it == guards().end() || (it->second & kAgentGuardBit) == 0) return false;
+  if (!guards().IsAgentDriven(browser_id)) return false;
   return AgentRefusesURL(url);
 }
 
+bool InheritNavigationGuard(int child_id, int opener_id) {
+  return guards().Inherit(child_id, opener_id);
+}
+
 void ForgetNavigationGuard(int browser_id) {
-  guards().erase(browser_id);
+  guards().Forget(browser_id);
   auth_callbacks().erase(browser_id);
 }
 
@@ -286,11 +284,7 @@ void cmux_shim_set_auth_callback(int browser_id, const char* scheme, const char*
 }
 
 void cmux_shim_set_navigation_guard(int browser_id, int mode) {
-  if (mode == 0) {
-    guards().erase(browser_id);
-  } else {
-    guards()[browser_id] = mode;
-  }
+  guards().Set(browser_id, mode);
 }
 
 }  // extern "C"

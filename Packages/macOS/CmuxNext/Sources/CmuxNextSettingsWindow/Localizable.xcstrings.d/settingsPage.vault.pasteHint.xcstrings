@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.vault.pasteHint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تلميح: الصق ملف ‎.env كاملًا في أي حقل اسم لإضافة عدة عناصر دفعة واحدة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Savjet: zalijepite cijeli .env u bilo koje polje Naziv da dodate više stavki odjednom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tip: Indsæt en hel .env i et vilkårligt Navn-felt for at tilføje mange på én gang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tipp: Füge eine ganze .env in ein beliebiges Name-Feld ein, um viele auf einmal hinzuzufügen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tip: paste a whole .env into any Name field to add many at once."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consejo: pega un .env completo en cualquier campo Nombre para añadir muchos a la vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Astuce : collez un .env entier dans n'importe quel champ Nom pour en ajouter plusieurs à la fois."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggerimento: incolla un intero .env in un campo Nome qualsiasi per aggiungerne molti in una volta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヒント: .env 全体を任意の「名前」フィールドに貼り付けると、まとめて追加できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គន្លឹះ៖ បិទភ្ជាប់ .env ទាំងមូលទៅក្នុងវាល ឈ្មោះ ណាមួយ ដើម្បីបន្ថែមច្រើនក្នុងពេលតែមួយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팁: 이름 필드에 .env 전체를 붙여 넣으면 한 번에 여러 개를 추가할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tips: Lim inn en hel .env i et hvilket som helst Navn-felt for å legge til mange samtidig."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wskazówka: wklej cały plik .env do dowolnego pola Nazwa, aby dodać wiele naraz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dica: cole um .env inteiro em qualquer campo Nome para adicionar vários de uma vez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Совет: вставьте весь .env в любое поле «Имя», чтобы добавить сразу несколько."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เคล็ดลับ: วาง .env ทั้งไฟล์ลงในช่อง ชื่อ ช่องใดก็ได้เพื่อเพิ่มหลายรายการพร้อมกัน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İpucu: Birçoğunu aynı anda eklemek için bir .env'nin tamamını herhangi bir Ad alanına yapıştırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порада: вставте весь .env у будь-яке поле «Назва», щоб додати кілька одразу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mẹo: dán toàn bộ .env vào bất kỳ ô Tên nào để thêm nhiều mục cùng lúc."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示：将整个 .env 粘贴到任意“名称”字段，即可一次添加多个。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示：將整個 .env 貼到任一「名稱」欄位，即可一次加入多個。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

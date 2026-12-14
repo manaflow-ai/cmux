@@ -175,25 +175,6 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "machine reconnect",
         ..Action::DEFAULT
     },
-    // Switch Host…: the palette lists every host the sidebar's Hosts section and Settings > Machines
-    // list (`palette_target_source` `hosts`: the app's `MachineSectionRow.rows`, this Mac, linked, Cloud,
-    // SSH and joined machines, connected or not) and opens the chosen one: its newest workspace when one
-    // is open, else a new workspace on it, else its connect or sign-in path. Rex parity (Host > Session).
-    Action {
-        id: "machine.switch",
-        group: GROUP,
-        title: t("RemoteActions", "action.machine.switch", "Switch Host…"),
-        keywords: &["host", "machine", "switch", "go to", "remote", "ssh", "cloud", "server", "mac", "session"],
-        category: "remote",
-        symbol: "server.rack",
-        surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        palette_target: Some("machine"),
-        palette_target_source: Some("hosts"),
-        targets: &["machine"],
-        cli_name: "machine switch",
-        ..Action::DEFAULT
-    },
     Action {
         id: "remote.newWorkspace",
         group: GROUP,
@@ -278,12 +259,14 @@ pub static ACTIONS: &[Action] = &[
         symbol: "arrow.down.circle",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "connection", 102)], ..SurfacePlan::DEFAULT },
+        // Not destructive: installing or updating cmux-tui on the person's own machine loses
+        // nothing (its terminals keep running), so a click runs it. `--confirm` is still taken
+        // and changes nothing, for scripts written when it asked.
         arguments: &[args::CONFIRM.optional()],
         palette_target_source: Some("ssh"),
         palette_target: Some("machine"),
         targets: &["machine"],
         cli_name: "remote install",
-        is_destructive: true,
         waits_for_result: true,
         ..Action::DEFAULT
     },

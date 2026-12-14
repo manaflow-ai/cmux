@@ -12,7 +12,11 @@
 //! thinking between actions, and hides only on [`CursorEvent::Hide`]: the
 //! agent's turn ended, its session ended, its process exited, the person
 //! stopped it, or Computer Use or its grants were turned off
-//! ([`Lifecycle`]). No timer decides that.
+//! ([`Lifecycle`]). One backstop, from classic cmux: a drawn cursor with no
+//! event for [`crate::cursor_draw::LINGER`] hides too, so a lost turn end
+//! never leaves it on screen.
+
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +27,7 @@ pub const CMUX_BLUE: [u8; 3] = [0x0A, 0x84, 0xFF];
 /// The outline, for contrast on blue and dark content.
 pub const OUTLINE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CursorEvent {
     /// Glide to a point (global desktop points) before acting there.
@@ -75,6 +79,27 @@ pub enum CursorEvent {
     Hide { session: String },
 }
 
+// Cursor events also carry display captions and other desktop-derived data.
+// Keep Debug suitable for diagnostic logs, independently of the event's
+// explicitly consumed overlay representation.
+impl fmt::Debug for CursorEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self {
+            Self::Move { .. } => "Move",
+            Self::Click { .. } => "Click",
+            Self::Typing { .. } => "Typing",
+            Self::Keys { .. } => "Keys",
+            Self::Scroll { .. } => "Scroll",
+            Self::Drag { .. } => "Drag",
+            Self::Look { .. } => "Look",
+            Self::Paused { .. } => "Paused",
+            Self::Refused { .. } => "Refused",
+            Self::Hide { .. } => "Hide",
+        };
+        f.debug_struct(kind).field("session", &self.session()).finish_non_exhaustive()
+    }
+}
+
 fn one() -> u8 {
     1
 }
@@ -99,6 +124,11 @@ impl CursorEvent {
 /// Where cursor events go. The worker forwards them to its overlay.
 pub trait CursorSink: Send + Sync {
     fn show(&self, event: CursorEvent);
+    /// The platform window id `session` is currently targeting (e.g. a macOS
+    /// `CGWindowID`), or `None` for display-level / spotlight events. Overlays
+    /// use this to z-order directly above the target window (behind foreground
+    /// windows like cmux) and hide when the target is occluded or off-screen.
+    fn set_target_window(&self, _session: &str, _window_id: Option<&str>) {}
 }
 
 /// No overlay (headless, or the person turned the cursor off).
@@ -175,6 +205,10 @@ impl CursorSink for Lifecycle {
         }
         self.inner.show(event);
     }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        self.inner.set_target_window(session, window_id);
+    }
 }
 
 /// Keeps a short caption for typing (no secrets in full on screen).
@@ -189,3 +223,7 @@ pub fn caption(text: &str) -> String {
         s
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_privacy_tests.rs"]
+mod privacy_tests;

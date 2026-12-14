@@ -6,6 +6,7 @@ import CmuxNextDesign
 public import CmuxNextImportSuggestions
 import CmuxNextOnboarding
 public import CmuxNextSettings
+import CmuxNextWakeups
 import Observation
 
 /// The import suggestion cards for the whole app: it scans this Mac off the
@@ -94,7 +95,9 @@ public final class ImportSuggestionsCenter {
         state.expire(now: now())
         activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                             queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.rescanIfStale() }
+            Task { @MainActor in
+                self?.rescanIfStale()
+            }
         }
         scan { [weak self] in self?.resumeInterrupted() }
     }
@@ -153,7 +156,6 @@ public final class ImportSuggestionsCenter {
         let imported = await host.importedProfiles()
         // The daemon checks for Classic files without opening them.
         let classic = await host.classicAvailability()
-        let offersAutoCloud = host.autoCloud?.offered() ?? false
         // Browser import turned off meanwhile: no other browser's data is read. The scan itself
         // runs detached, so the cancel reaches it through `stop`, checked before each source.
         guard !Task.isCancelled else { return [] }
@@ -161,8 +163,7 @@ public final class ImportSuggestionsCenter {
         return await withTaskCancellationHandler {
             await Task.detached(priority: .utility) {
                 ImportScanner(home: environment.homeDirectory, environment: environment, variables: variables,
-                              importedProfiles: imported, classicAvailability: classic, shouldStop: { stop.isSet },
-                              offersAutoCloud: offersAutoCloud).scan()
+                              importedProfiles: imported, classicAvailability: classic, shouldStop: { stop.isSet }).scan()
             }.value
         } onCancel: {
             stop.set()
@@ -182,7 +183,6 @@ public final class ImportSuggestionsCenter {
     static let agentApps = [
         "agents.claudeCode": "com.anthropic.claudefordesktop", "agents.codex": "com.openai.codex",
         "terminal.iterm2": "com.googlecode.iterm2", "terminal.ghostty": "com.mitchellh.ghostty", "cmux.classic": "com.cmuxterm.app",
-        "agents.conductor": "com.conductor.app",
     ]
 
     /// The cards Settings › Import lists now; empty while the cards are off.
@@ -230,14 +230,8 @@ public final class ImportSuggestionsCenter {
                 // Runs the import again; the migration ledger skips what already came over.
                 put(job)
                 runClassic(id)
-            case .conductor:
-                put(job)
-                runConductor(id)
-            case .autoCloud:
-                // A fresh plan: `cmux migrate`'s ledger skips projects already moved.
-                put(job)
-                runMoveToAutoCloud(id)
             case .claudeCode, .codex, .ghostty: finish(job)
+            case .conductor: ledger.remove(id)
             }
         case .dismiss:
             if state.requests.contains(where: { $0.id == id }) {
@@ -365,17 +359,13 @@ public final class ImportSuggestionsCenter {
             // The action's own import, tracked: its preview asks before anything opens.
             put(ImportJob(finding: finding, now: now()))
             runClassic(id)
-        case .conductor:
-            put(ImportJob(finding: finding, now: now()))
-            runConductor(id)
-        case .autoCloud:
-            // Its own preview asks before anything moves.
-            put(ImportJob(finding: finding, now: now()))
-            runMoveToAutoCloud(id)
         case .iterm2:
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
             open(id, caller: caller)
+        case .conductor:
+            ledger.remove(id)
+            saveLedger()
         }
     }
 
@@ -390,7 +380,7 @@ public final class ImportSuggestionsCenter {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.openInBackground(url)
             }
-        case .cmuxClassic, .conductor, .autoCloud, nil: break
+        case .cmuxClassic, .conductor, nil: break
         }
     }
 

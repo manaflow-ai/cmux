@@ -27,6 +27,11 @@ Need more (more vCPU or RAM, several machines, a Mac or a GPU):
 
 \`cmux capabilities\` says whether this build has \`cmux machine request\` yet. Until it does, tell
 the person what you need and why; they pick a size or a plan.
+
+Must it stay awake past an idle pause (a soak, a long download)? Billed at its size while it runs,
+at most 24 h; \`--hours 0\` ends it:
+
+    cmux machine keep-warm --hours N --for "why"
 `;
 
 export function homeReadmeFile(): { path: string; text: string; mode: number } {

@@ -110,19 +110,13 @@ pub(crate) struct At {
 
 impl LayoutState {
     pub(crate) fn locate(&self, pane: PaneId) -> Result<At, Reject> {
-        if !self.panes.contains_key(&pane) {
-            return Err(Reject::UnknownPane(pane));
-        }
-        for (workspace, w) in self.workspaces.iter().enumerate() {
-            for (screen, s) in w.screens.iter().enumerate() {
-                for (column, c) in s.columns.iter().enumerate() {
-                    if let Some(position) = c.panes.iter().position(|id| *id == pane) {
-                        return Ok(At { workspace, screen, column, position });
-                    }
-                }
-            }
-        }
-        Err(Reject::UnknownPane(pane))
+        let slot = self.require_pane(pane)?;
+        Ok(At {
+            workspace: slot.workspace,
+            screen: slot.screen,
+            column: slot.column,
+            position: slot.pane,
+        })
     }
 
     fn column_mut(&mut self, at: At) -> &mut Column {
@@ -272,7 +266,7 @@ pub(crate) fn move_tab_to_row(
     check_height(op.height_permille)?;
     let source = state.pane_of(op.tab).ok_or(Reject::UnknownTab(op.tab))?;
     let anchor = state.locate(op.anchor)?;
-    let only = state.panes[&source].len() == 1;
+    let only = state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1);
     if op.respawn.is_some() && !only {
         return Err(Reject::RespawnNotNeeded);
     }
@@ -422,7 +416,7 @@ pub(crate) fn apply(
             set_row_heights(state, *column, heights, *fit, events)
         }
         LayoutOpKind::FlattenRows { column } => flatten_rows(state, *column, events),
-        // `apply_kind` routes only the four row ops here.
+        // `kinds::apply_checked` routes only the four row ops here.
         _ => {
             debug_assert!(false, "not a row op: {kind:?}");
             Ok(())

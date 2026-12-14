@@ -84,6 +84,17 @@ fn place_chat_never_spills_to_a_target_whose_room_is_not_known() {
 }
 
 #[test]
+fn place_chat_auto_keeps_targets_without_the_legacy_labs_flag() {
+    let gated = super::auto_targets_gated(&cloud(json!("room")), false);
+    assert_eq!(gated, cloud(json!("room")));
+    let v = place_chat_decision(&gated, over());
+    assert_eq!(v["placement"], json!({"at": "there", "place": "cloud"}));
+    assert_eq!(v["targets"], 1);
+    let named = json!({"where": "cloud", "targets": [{"place": "cloud", "headroom": "room"}]});
+    assert_eq!(super::auto_targets_gated(&named, false), named);
+}
+
+#[test]
 fn place_chat_with_auto_cloud_off_has_no_fork() {
     let params = json!({"where": "auto", "parent": {"machine": "vm_a", "fork": true}, "key": "s1"});
     let v = super::with_fork(place_chat_decision(&params, within()), &params, false);

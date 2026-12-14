@@ -148,7 +148,7 @@ async fn census(_hub: &Arc<Hub>, _params: &Value) -> Result<Value, RpcError> {
 
 #[cfg(unix)]
 async fn census(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    use crate::cli::process_census::{self, SessionInfo, Sessions};
+    use crate::process_census::{self, SessionInfo, Sessions};
     let caller = match params.get("callerSession").filter(|v| !v.is_null()) {
         None => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
@@ -261,6 +261,6 @@ pub(super) fn push_update(conn: &Conn, ev: &HubEvent) {
     conn.send(&Message::notification(method::MUX_PROCESS_UPDATE, json!({"process": process})));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "processes_process_page_params_tests.rs"]
 mod process_page_params_tests;

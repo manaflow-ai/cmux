@@ -15,6 +15,10 @@
 //! acpmux Stop hook beside the check ends the turn at any later stop of a turn the check already
 //! sent back (Claude Code's `stop_hook_active`), work or no work between.
 //!
+//! Harness magic `continue` (RFD 0158 §15, opt-in) lifts that one-a-turn rule while the work
+//! moves: later stops go to the check again, up to [`SOFT_BUDGET`] continuations, until a stop
+//! finds no file or commit changed since the previous one ([`Continuation`]).
+//!
 //! Only text: acpmux writes the hook itself, so a caller can add no command hook through it (a
 //! preset's `args` refuse `--settings` for that reason).
 //!
@@ -123,33 +127,16 @@ impl Hub {
     }
 }
 
-/// Claude Code's env var for how many times in a row a Stop hook may block the turn from ending
-/// with no tool call between (2.1.330: default 8; the count goes back to 0 after a turn step that
-/// ran a tool). Past it, Claude Code ends the turn.
-pub(crate) const BLOCK_CAP_ENV: &str = "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP";
-
-/// The cap a stop condition's chat gets: one re-prompt with no new work. A chat that only answers a
-/// block with text again (a subagent that waits on the person's OK and says "still holding") ends
-/// its turn there, instead of 8 more checks and 8 more hold messages (user, 2026-11-23: "it spams
-/// too much 'still holding' even though the turn has ended"). A chat that goes back to work runs a
-/// tool, which resets the count, so the goal still keeps it going.
-pub(crate) const BLOCK_CAP: &str = "1";
-
-/// The response for the native Stop callback after the condition has already sent the turn back.
-/// Claude Code's hook input says `stop_hook_active:true` from the first block of a turn on, tool
-/// calls or not. The first stop (`false`) gets an empty successful response, so the prompt check
-/// decides. A later stop gets `continue:false`, which Claude Code applies before another block.
-pub(crate) fn repeat_stop(input: &Value) -> Value {
-    if input.get("stop_hook_active").and_then(Value::as_bool) == Some(true) {
-        json!({
-            "continue": false,
-            "suppressOutput": true,
-            "stopReason": "The stop condition was checked once this turn"
-        })
-    } else {
-        json!({})
-    }
-}
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use crate::stop_continue::CONTINUE_FOR_TEST;
+// The old paths (RFD 0280): code above base may still name them here.
+#[allow(unused_imports)]
+pub(crate) use crate::stop_continue::{
+    BLOCK_CAP, BLOCK_CAP_ENV, CONTINUE_FEATURE, CONTINUE_SETTING, Continuation, ContinueCounters,
+    FINGERPRINT_LIMIT, SOFT_BUDGET, continue_enabled, continue_enabled_in, repeat_stop,
+    worktree_fingerprint,
+};
 
 /// The settings document that holds the condition as a prompt Stop hook and the block cap
 /// ([`BLOCK_CAP`]) in its `env`. The repeat check is registered as Claude's native callback,
@@ -163,6 +150,41 @@ pub(crate) fn settings(condition: &str) -> Value {
     })
 }
 
+/// Adds the chat's stop condition to Claude Code's `args`. A later `--settings` replaces an
+/// earlier one whole (claude_cloud_auth.rs), so a profile's own inline `--settings` (cmux
+/// models' `apiKeyHelper`, byo_endpoint.rs) takes the hook into it instead of losing to it.
+pub(crate) fn add_claude_args(args: &mut Vec<String>, meta: &SessionMeta) {
+    let Some(condition) = meta.stop_condition.as_deref() else { return };
+    let inline = args
+        .iter()
+        .rposition(|a| a == "--settings")
+        .filter(|at| !args.iter().take(*at).any(|a| a == "--"))
+        .and_then(|at| {
+            let value = args.get(at.checked_add(1)?)?;
+            match serde_json::from_str::<Value>(value) {
+                Ok(Value::Object(own)) => Some((at.checked_add(1)?, own)),
+                _ => None,
+            }
+        });
+    match inline.and_then(|(at, own)| Some((args.get_mut(at)?, own))) {
+        Some((slot, mut own)) => {
+            if let Value::Object(ours) = settings(condition) {
+                for (key, value) in ours {
+                    // An object both hold (`env`) keeps the profile's keys too.
+                    match (own.get_mut(&key), value) {
+                        (Some(Value::Object(theirs)), Value::Object(add)) => theirs.extend(add),
+                        (_, value) => {
+                            own.insert(key, value);
+                        }
+                    }
+                }
+            }
+            *slot = Value::Object(own).to_string();
+        }
+        None => args.extend(claude_args(meta)),
+    }
+}
+
 /// Claude Code's words for the chat's stop condition: `--settings <json>`, or none.
 pub(crate) fn claude_args(meta: &SessionMeta) -> Vec<String> {
     meta.stop_condition
@@ -171,6 +193,6 @@ pub(crate) fn claude_args(meta: &SessionMeta) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "stop_condition_tests.rs"]
 mod tests;

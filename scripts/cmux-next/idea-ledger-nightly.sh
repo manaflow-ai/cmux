@@ -3,7 +3,7 @@
 #
 # Runs idea-ledger.py as it is on origin/feat-cmux-next, or main with LEDGER_REF=main (so a
 # merged fix takes effect the next night), inside LEDGER_CHECKOUT so merge ancestry is answered by local git, not
-# the API. Waits for the shared GraphQL quota (as glaeda-gh last saw it) instead of draining it, keeps each night's
+# the API. Waits for the shared GraphQL quota (as cmux-gh last saw it) instead of draining it, keeps each night's
 # output under LEDGER_STATE/<date>, and replaces the body of LEDGER_ISSUE (OWNER/REPO#N) with the
 # Markdown page, only when that repo is private. With LEDGER_ISSUE unset it only writes the files.
 #
@@ -23,14 +23,16 @@ case "$ref" in
   feat-cmux-next|main) ;;
   *) echo "idea-ledger: LEDGER_REF must be feat-cmux-next or main, not $ref" >&2; exit 2 ;;
 esac
-git -C "$checkout" fetch --quiet origin "$ref" nightly-next
+git -C "$checkout" fetch --no-recurse-submodules --quiet origin "$ref" nightly-next
 git -C "$checkout" show "origin/$ref:scripts/cmux-next/idea-ledger.py" > "$state/idea-ledger.py"
 
 # The page costs a few hundred GraphQL points; wait for the reset rather than starve other sessions.
-# If glaeda-gh can't say (not installed, daemon down), ask GitHub once per minute instead.
+# If cmux-gh can't say (not installed, daemon down), ask GitHub once per minute instead.
+client=cmux-gh
+command -v "$client" >/dev/null 2>&1 || client=glaeda-gh
 ready=""
 for _ in $(seq 1 90); do
-  left="$(glaeda-gh budget --json 2>/dev/null | python3 -c 'import json,sys,time; g=json.load(sys.stdin)["budget"]["graphql"]; print(int(g["remaining"]) if g["reset"] > time.time() else 5000)' 2>/dev/null \
+  left="$("$client" budget --json 2>/dev/null | python3 -c 'import json,sys,time; g=json.load(sys.stdin)["budget"]["graphql"]; print(int(g["remaining"]) if g["reset"] > time.time() else 5000)' 2>/dev/null \
     || gh api rate_limit --jq .resources.graphql.remaining 2>/dev/null || echo 0)"
   if [ "${left%.*}" -ge 1500 ]; then ready=1; break; fi
   sleep 60
@@ -58,5 +60,6 @@ if [ -n "${LEDGER_ISSUE:-}" ]; then
     echo
     cat "$out/ledger.md"; } > "$out/issue-body.md"
   truncate -s '<65000' "$out/issue-body.md"  # GitHub refuses a body over 65,536 characters
-  gh issue edit "$number" --repo "$repo" --body-file "$out/issue-body.md" > /dev/null
+  # REST: the runners' gh issue edit reads Projects (classic) fields GitHub refuses.
+  gh api -X PATCH "repos/$repo/issues/$number" -F "body=@$out/issue-body.md" --silent
 fi

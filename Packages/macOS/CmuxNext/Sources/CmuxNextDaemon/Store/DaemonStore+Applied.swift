@@ -3,9 +3,12 @@ import Foundation
 /// Transaction echoes and read-your-writes waiters: what runs once the
 /// store holds the daemon's result of a command.
 extension DaemonStore {
-    /// The daemon echoed `transaction`: record it and run its waiters.
-    func confirm(_ transaction: ClientTransactionID) {
+    /// The daemon echoed `transaction`: record it and run its waiters. `unapplied`: the store could not apply the
+    /// echo's event (it resyncs), so the records lack its result: it confirms with the snapshot that covers
+    /// `sequence` (``AppliedWaits``), and no waiter reads the old place as the result.
+    func confirm(_ transaction: ClientTransactionID, unapplied: Bool = false, at sequence: UInt64? = nil) {
         guard !confirmedTransactions.contains(transaction) else { return }
+        if unapplied { return appliedWaits.hold(transaction, at: sequence) }
         confirmedTransactions.append(transaction)
         if confirmedTransactions.count > transactionLimit {
             confirmedTransactions.removeFirst(confirmedTransactions.count - transactionLimit)
@@ -27,7 +30,7 @@ extension DaemonStore {
         if let stage, stage.holds(through: sequence, echo: transaction) { stage.commitAll() }
         if confirmedTransactions.contains(transaction) { return body() }
         if let sequence, appliedSequence >= sequence { return body() }
-        appliedWaiters.append(AppliedWaiter(transaction: transaction, sequence: sequence, body: body))
+        appliedWaits.waiters.append(AppliedWaits.Waiter(transaction: transaction, sequence: sequence, body: body))
     }
 
     /// Returns once the store holds the daemon's result of `transaction` (``whenApplied(_:reaching:_:)``
@@ -47,17 +50,17 @@ extension DaemonStore {
     /// store will hold nothing newer for them).
     func runAppliedWaiters(_ transaction: ClientTransactionID?, snapshot: Bool = false, all: Bool = false) {
         // Inside an apply, the caller flushes once the visible state is back.
-        guard !appliedWaiters.isEmpty, applyDepth == 0, !overlayLifted else { return }
-        let isDue: (AppliedWaiter) -> Bool = { [appliedSequence, confirmedTransactions] waiter in
+        guard applyDepth == 0, !overlayLifted else { return }
+        // Echoes held for a resync confirm once its snapshot is in the records; their waiters are due below.
+        if transaction == nil { for echo in appliedWaits.takeCovered(appliedSequence: appliedSequence, snapshot: snapshot) { confirm(echo) } }
+        guard !appliedWaits.waiters.isEmpty else { return }
+        let due = appliedWaits.take { [appliedSequence, confirmedTransactions] waiter in
             if all { return true }
             if let transaction { return waiter.transaction == transaction }
             if confirmedTransactions.contains(waiter.transaction) { return true }
             guard let sequence = waiter.sequence else { return snapshot }
             return appliedSequence >= sequence
         }
-        let due = appliedWaiters.filter(isDue)
-        guard !due.isEmpty else { return }
-        appliedWaiters.removeAll(where: isDue)
         for waiter in due { waiter.body() }
     }
 

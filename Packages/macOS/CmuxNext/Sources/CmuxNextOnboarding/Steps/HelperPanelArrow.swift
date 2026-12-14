@@ -19,7 +19,7 @@ final class HelperPanelArrow: NSImageView {
         super.init(frame: .zero)
         image = NSImage(systemSymbolName: "arrowshape.up.fill", accessibilityDescription: nil)
         symbolConfiguration = .init(pointSize: Self.pointSize, weight: TypeScale.regular)
-        contentTintColor = .controlAccentColor
+        contentTintColor = performWithTheme { Palette.litGlyph }
         imageScaling = .scaleNone
         outline.image = NSImage(systemSymbolName: "arrowshape.up", accessibilityDescription: nil)
         outline.symbolConfiguration = .init(pointSize: Self.pointSize, weight: TypeScale.regular)

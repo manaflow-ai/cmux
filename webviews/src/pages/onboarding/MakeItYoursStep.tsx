@@ -60,6 +60,8 @@ import {
 } from "./walk";
 import { SHELF_SETUPS, keepSetup, revertSetup, shelfValues, trySetup, type SetupId, type Shelf } from "./setupShelf";
 import { Faces } from "./walkLook";
+import { rangeDrag } from "../../ui/rangeRelease";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 /** The looks of the screen (the gallery's variant switch): `preview` ships. */
 export type MakeItYoursLook = "preview" | "segmented" | "form" | "cards" | "rows";
@@ -138,9 +140,6 @@ function OpacitySlider({ value, label, disabled }: { value: number; label: strin
           aria-labelledby="onb-make-opacity-label"
           aria-valuetext={percent(shown)}
           disabled={disabled}
-          onPointerDown={() => {
-            dragging.current = true;
-          }}
           onChange={(event) => {
             const next = Number(event.currentTarget.value);
             if (dragging.current) {
@@ -151,10 +150,8 @@ function OpacitySlider({ value, label, disabled }: { value: number; label: strin
             // A key (or an assistive app's step): its own gesture, written now.
             send(next);
           }}
-          onPointerUp={release}
-          onPointerCancel={release}
-          onLostPointerCapture={release}
-          onBlur={release}
+          // A drag on the thumb ends on its mouseup, with no pointerup (rangeRelease.ts).
+          {...rangeDrag({ start: () => (dragging.current = true), end: release })}
         />
         <span className="onb-make-adjust-value" aria-hidden="true">
           {percent(shown)}
@@ -190,7 +187,7 @@ const NOISE_KEYS = {
   bannersSound: "onboarding.makeItYours.noise.bannersSound",
 } as const;
 
-/** Screen 1: the five look tiles (House, what the person has, first) and Tidy, off unless already set. */
+/** Screen 1: the six look tiles (Studio, our pick, badged) (House, what the person has, first) and Tidy, off unless already set. */
 function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValues }) {
   const { strings } = useOnboarding();
   const walk = useWalk();
@@ -224,7 +221,12 @@ function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValu
                 />
                 <Faces bundle={bundle} />
                 <span className="onb-walk-look-text">
-                  <span className="onb-walk-look-name">{strings.t(bundle.nameKey)}</span>
+                  <span className="onb-walk-look-name">
+                    {strings.t(bundle.nameKey)}
+                    {bundle.pick && (
+                      <span className="onb-make-badge">{strings.t("onboarding.makeItYours.bundle.pick")}</span>
+                    )}
+                  </span>
                   <span className="onb-walk-line">{strings.t(bundle.lineKey)}</span>
                 </span>
               </label>
@@ -471,6 +473,7 @@ export function MakeItYoursStep({
   opened?: WalkValues | null;
 }) {
   const { strings, store } = useOnboarding();
+  const cloudOn = useReleaseFlag("cloudRelease");
   // The walk's Tune asks density as three levels, the outer two behind More (hq RFD 0057, S6); it opens
   // on all of them when the setting is already an outer one.
   const [outerShown, setOuterShown] = useState(() => !DENSITY_THREE.includes(choices?.density ?? "cozy"));
@@ -536,9 +539,9 @@ export function MakeItYoursStep({
       </div>
     </Group>
   );
-  // An older host sends no `chatsRunIn`: no row.
+  // An older host sends no `chatsRunIn`: no row. Nor while cmux Cloud is off by release flag: This Mac is the only place.
   const runIn =
-    choices.chatsRunIn == null ? null : (
+    choices.chatsRunIn == null || !cloudOn ? null : (
       <Group look={look} className="onb-make-run-in" label={strings.t("onboarding.makeItYours.runIn.label")}>
         <div
           className="onb-make-segments ui-slide-host"

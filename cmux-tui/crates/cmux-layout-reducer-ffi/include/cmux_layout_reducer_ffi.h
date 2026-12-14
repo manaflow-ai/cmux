@@ -206,6 +206,52 @@ int32_t cmux_sidebar_tab_drag_refusal(
     size_t *output_len);
 uint8_t cmux_sidebar_base_y(double display_y, uint8_t has_gap, double gap_y, double gap_height, double *base_y);
 
+/*
+ * The sidebar's layout as a handle (sidebar_layout_handle.rs,
+ * cmux_layout_reducer::sidebar_layout_state). The app's rows cross once, in
+ * bytes, after it lays the whole list out; a loose row's insert or removal, a
+ * group's fold and a row's new height then cross with the changed rows only
+ * and answer a delta in bytes. Every call names the token of the rows the
+ * caller holds: another token answers CMUX_SIDEBAR_LAYOUT_STALE and changes
+ * nothing (seed, then ask again). CMUX_SIDEBAR_LAYOUT_REFUSED is a rule that
+ * cannot splice the change: nothing changed, lay the list out in full. A
+ * handle is used on one thread at a time.
+ *
+ *   cmux_sidebar_layout_new()                 -> handle
+ *   cmux_sidebar_layout_configure(config)     {metrics, options} JSON -> OK | ERR_INVALID
+ *   cmux_sidebar_layout_seed(rows)            the rows (sidebar_layout_bytes.rs) -> their token | 0
+ *   cmux_sidebar_layout_apply(token, request) {op: insert | remove | fold, ...} JSON (sidebar_layout_state.rs)
+ *                                             -> OK with *reply (the delta: the handle's own bytes until the next
+ *                                             call on it) and *next_token | REFUSED | STALE
+ *   cmux_sidebar_layout_resize(token, position, height) -> OK with *next_token | REFUSED | STALE
+ *
+ * An insert or remove that carries `keycaps` (whether the session tree's keycaps are shown) is answered a delta with
+ * one more part at its end: the rows above the change whose node indices moved (sidebar_layout_state.rs). Without
+ * it the delta is as before, and under a session tree the change is REFUSED.
+ */
+#define CMUX_SIDEBAR_LAYOUT_REFUSED 1
+#define CMUX_SIDEBAR_LAYOUT_STALE 2
+typedef struct CmuxSidebarLayout CmuxSidebarLayout;
+
+CmuxSidebarLayout *cmux_sidebar_layout_new(void);
+void cmux_sidebar_layout_free(CmuxSidebarLayout *layout);
+int32_t cmux_sidebar_layout_configure(CmuxSidebarLayout *layout, const uint8_t *config, size_t config_len);
+uint64_t cmux_sidebar_layout_seed(CmuxSidebarLayout *layout, const uint8_t *rows, size_t rows_len);
+int32_t cmux_sidebar_layout_apply(
+    CmuxSidebarLayout *layout,
+    uint64_t token,
+    const uint8_t *request,
+    size_t request_len,
+    const uint8_t **reply,
+    size_t *reply_len,
+    uint64_t *next_token);
+int32_t cmux_sidebar_layout_resize(
+    CmuxSidebarLayout *layout,
+    uint64_t token,
+    uint32_t position,
+    double height,
+    uint64_t *next_token);
+
 typedef struct CmuxSidebarMirror CmuxSidebarMirror;
 
 CmuxSidebarMirror *cmux_sidebar_mirror_new(void);
@@ -889,7 +935,7 @@ typedef struct CmuxScrollSync {
     uint8_t source;
     uint8_t animated;
     uint8_t reveals;
-    uint8_t reserved[5];
+    uint8_t reserved[5]; /* [0]: keeps_view, a key resize press's trade: keep the anchor, reveal nothing */
 } CmuxScrollSync;
 
 typedef struct CmuxScrollEffects {
@@ -1191,6 +1237,10 @@ int32_t cmux_shown_resize_dock_width(const CmuxShownResizeDock *docks, size_t co
                                      double gap, double minimum_width, CmuxShownResizeBounds *out);
 /* the move and the two width pairs to try, first to second; the caller keeps the first that places right */
 int32_t cmux_shown_resize_trade(const CmuxShownResizeTrade *input, CmuxShownResizeTradeAnswer *out);
+/* the same on a strip with outer_gap at each of its two ends (none under the Shell style); input->gap is the one
+   between two columns, and cmux_shown_resize_trade is this with outer_gap == input->gap */
+int32_t cmux_shown_resize_trade_with_outer_gap(const CmuxShownResizeTrade *input, double outer_gap,
+                                               CmuxShownResizeTradeAnswer *out);
 /* writes every row's height (out_count == input->count) */
 int32_t cmux_shown_resize_row_heights(const CmuxShownResizeRows *input, int64_t *out, size_t out_count);
 
@@ -1317,5 +1367,75 @@ int32_t cmux_pane_drop_zone(const CmuxPaneDropScreen *screen, double x, double y
 /* classic cmux's pane drop overlay inside body, inset padding */
 int32_t cmux_pane_drop_classic_highlight(CmuxPaneDropRect body, uint8_t zone, double padding,
                                          CmuxPaneDropRect *out);
+
+/* Tab drag ghost (cmux NEXT TabDragGhostMotion, TabDragGhostLayout,
+ * TabDragWindowPick, TabDragLifecycle).  The app holds a
+ * CmuxTabDragGhostMotion by value; the mutating calls take it by pointer
+ * (null is a no-op).  Sizes travel as CmuxTabDragPoint (x width, y height). */
+typedef struct { double x, y, width, height; } CmuxTabDragRect;
+typedef struct { double x, y; } CmuxTabDragPoint;
+typedef struct { double value, velocity, target; } CmuxTabDragSpring;
+typedef struct { double response, damping_fraction; } CmuxTabDragSpringParameters;
+typedef struct {
+    CmuxTabDragRect target_rect;
+    CmuxTabDragSpring dx, dy, dw, dh, cardness, opacity, scale;
+    double requested_cardness;
+    CmuxTabDragSpringParameters rect_spring, morph_spring;
+    uint8_t reduce_motion;
+    uint8_t has_preview;
+} CmuxTabDragGhostMotion;
+typedef struct {
+    CmuxTabDragRect rect;
+    double cardness, opacity, scale;
+    uint8_t settled;
+} CmuxTabDragGhostPresented;
+typedef struct {
+    CmuxTabDragRect tab, card;
+    double cardness, scale;
+    CmuxTabDragPoint pivot;
+} CmuxTabDragGhostLayout;
+typedef struct {
+    CmuxTabDragRect frame;
+    uint8_t is_content;
+    uint8_t is_visible;
+} CmuxTabDragWindowCandidate;
+typedef struct {
+    uint8_t phase, begins_commit, restore, release;
+} CmuxTabDragLifecycleStep;
+enum {
+    CMUX_TAB_DRAG_PHASE_DRAGGING = 0,
+    CMUX_TAB_DRAG_PHASE_COMMITTING = 1,
+    CMUX_TAB_DRAG_PHASE_SETTLED = 2,
+    CMUX_TAB_DRAG_PHASE_RESTORED = 3,
+    CMUX_TAB_DRAG_LIFECYCLE_CANCEL = 0,
+    CMUX_TAB_DRAG_LIFECYCLE_BEGIN_COMMIT = 1,
+    CMUX_TAB_DRAG_LIFECYCLE_SETTLE = 2,
+};
+CmuxTabDragGhostMotion cmux_tab_drag_ghost_motion_new(
+    CmuxTabDragRect rect, double cardness, uint8_t reduce_motion,
+    CmuxTabDragSpringParameters rect_spring, CmuxTabDragSpringParameters morph_spring);
+void cmux_tab_drag_ghost_motion_set_target(
+    CmuxTabDragGhostMotion *state, CmuxTabDragRect rect, double cardness,
+    double opacity, double scale, uint8_t jump, CmuxTabDragPoint velocity);
+void cmux_tab_drag_ghost_motion_set_has_preview(CmuxTabDragGhostMotion *state,
+                                                uint8_t has_preview);
+uint8_t cmux_tab_drag_ghost_motion_step(CmuxTabDragGhostMotion *state, double dt);
+void cmux_tab_drag_ghost_motion_snap(CmuxTabDragGhostMotion *state);
+CmuxTabDragGhostPresented cmux_tab_drag_ghost_motion_presented(CmuxTabDragGhostMotion state);
+CmuxTabDragGhostLayout cmux_tab_drag_ghost_layout(
+    CmuxTabDragGhostMotion state, CmuxTabDragPoint card_size, double inset,
+    CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_grab_point(
+    CmuxTabDragRect tab, CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_on_screen_point(CmuxTabDragGhostLayout layout,
+                                                     CmuxTabDragPoint point);
+CmuxTabDragRect cmux_tab_drag_ghost_on_screen_rect(CmuxTabDragGhostLayout layout,
+                                                   CmuxTabDragRect rect);
+/* candidates front to back; -1 when none holds the point */
+int64_t cmux_tab_drag_window_pick(CmuxTabDragPoint point,
+                                  const CmuxTabDragWindowCandidate *candidates,
+                                  size_t count);
+CmuxTabDragLifecycleStep cmux_tab_drag_lifecycle_step(uint8_t phase, uint8_t event,
+                                                      uint8_t current, uint8_t ok);
 
 #endif

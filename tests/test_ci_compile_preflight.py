@@ -9,15 +9,19 @@ SignInButton from a path that does not exist) landed with every web build skippe
 feat-cmux-next's web bundle build and NIGHTLY red. This test keeps the gate that catches them:
   - both changes reach a web bundle, so the preflight builds them; a change that reaches none builds nothing;
   - the build's bundler errors (the exact lines NIGHTLY run 45907763450 printed) become annotations;
-  - the router admits a conservative web-bundle input superset (or unknown diffs), while docs/tooling-only changes
-    skip the caller job at the job level; the callee has no job-level `if:` and preserves the build verdict for inputs;
+  - the gate has no tier rule: pr-router.yml calls it on every head its route job runs for, with no `start` gate
+    and no label or tier condition; the callee's job skips on web=false unless a bundle consumer forces it.
+    The route skips known non-web paths or uses the exact bundle-input check; unknown inputs fail open.
+    never-web-check keeps the ignored paths disjoint from bundle inputs, so a head that reaches a bundle builds. Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse.";
   - the build step runs build-web-bundles.sh, the build NIGHTLY runs.
 The build itself (a merged tree with each break, red) is proven on a runner: the PR that added this test.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -26,6 +30,13 @@ import sys
 import unittest
 import tempfile
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/compile_preflight.py"
@@ -33,12 +44,10 @@ CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-spec = importlib.util.spec_from_file_location("compile_preflight", SCRIPT)
-cp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cp)
-router_spec = importlib.util.spec_from_file_location("pr_router", ROOT / "scripts/ci/pr_router.py")
-router = importlib.util.module_from_spec(router_spec)
-router_spec.loader.exec_module(router)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import compile_preflight as cp  # by name: one module object per file (tests/test_script_module_loads.py)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/pr_router.py")))
+import pr_router as router  # by name: one module object per file (tests/test_script_module_loads.py)
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
@@ -90,6 +99,71 @@ class WebTouched(unittest.TestCase):
                                        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"]), [])
 
 
+class TestOnlyChanges(unittest.TestCase):
+    """CMUX-1165: a change to a webviews test or bench file that no built file imports does not start the bundle
+    build (14 of 114 heads that ran it, 2026-12-02 02-07Z, changed nothing else a bundle reads). Its tests and the
+    type check still route on it: routed_inputs is unchanged."""
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *args],
+                              check=True, capture_output=True, text=True,
+                              env=git_fixture_env.write_env()).stdout.strip()
+
+    def test_the_measured_test_only_heads_build_nothing(self) -> None:
+        from unittest import mock
+
+        if not (ROOT / "webviews").is_dir():
+            self.skipTest("webviews/ is not checked out (sparse checkout)")
+        if cp.partial_clone(ROOT):
+            # The changed-tests job's checkout filters blobs: router_web answers None there by design.
+            self.skipTest("this checkout filters blobs, so the import scan cannot read webviews/ here")
+        files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
+                 "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
+                 "webviews/bench/chat-open-ab.sh"]
+        self.assertEqual(cp.unshipped(ROOT, cp.key_module(ROOT), files), set(files))
+        # Changed-tests CI materializes the whole tree but retains the promisor
+        # config from its first checkout. Exercise the import scan with these files.
+        with mock.patch.object(cp, "partial_clone", return_value=False):
+            web, why = cp.router_web(ROOT, files)
+        self.assertIs(web, False, why)
+        self.assertIn("3 webviews test or bench file(s)", why)
+        # The tests themselves still route the web checks.
+        key = cp.key_module(ROOT)
+        self.assertTrue(cp.web_touched(files, key.routed_inputs(str(ROOT)), key.pathspec_matcher))
+
+    def test_galleries_dev_server_and_sources_still_build(self) -> None:
+        if not (ROOT / "webviews").is_dir():
+            self.skipTest("webviews/ is not checked out (sparse checkout)")
+        key = cp.key_module(ROOT)
+        for path in ("webviews/src/agent-session/acpmux/composer.gallery.ts", "webviews/dev-server/plugins.ts",
+                     "webviews/src/agent-session/acpmux/VirtualTranscript.tsx", "webviews/package.json"):
+            self.assertEqual(cp.unshipped(ROOT, key, [path]), set(), path)
+        self.assertIs(cp.router_web(ROOT, ["webviews/test/x.test.ts", "webviews/src/App.tsx"])[0], True)
+
+    def test_a_test_file_a_built_source_imports_is_an_input(self) -> None:
+        key = cp.key_module(ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "webviews/src/a.ts": 'import { x } from "../test/support/shared";\n',
+                "webviews/src/b.ts": 'const all = import.meta.glob("../test/fixtures/*.json");\n',
+                "webviews/test/support/shared.ts": "export const x = 1;\n",
+                "webviews/test/fixtures/one.json": "{}\n",
+                "webviews/test/support/only-tests.ts": "export const y = 2;\n",
+                "webviews/test/a.test.ts": 'import { y } from "./support/only-tests";\n',
+            }
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            git_fixture_env.init_repo(root)
+            self.git(root, "add", "-A")
+            self.assertTrue(cp.imported_by_build(root, key, "webviews/test/support/shared.ts"))
+            self.assertTrue(cp.imported_by_build(root, key, "webviews/test/fixtures/one.json"))
+            self.assertFalse(cp.imported_by_build(root, key, "webviews/test/support/only-tests.ts"))
+            self.assertEqual(cp.unshipped(root, key, sorted(files)),
+                             {"webviews/test/support/only-tests.ts", "webviews/test/a.test.ts"})
+
+
 class WebTouchedCommand(unittest.TestCase):
     def test_prints_one_output_line(self) -> None:
         if not (ROOT / "webviews").is_dir():
@@ -136,13 +210,15 @@ class BuildErrors(unittest.TestCase):
             root = Path(tmp)
             (root / "scripts/cmux-next").mkdir(parents=True)
             (root / "scripts/cmux-next/build-web-bundles.sh").write_text("#!/bin/bash\nexit 0\n")
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            git_fixture_env.init_repo(root)
+            git_env = git_fixture_env.fixture_env()
             subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com",
-                            "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "source tree"], check=True)
-            source_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+                            "commit", "--allow-empty", "-qm", "source tree"], env=git_env, check=True)
+            source_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                                 env=git_env, text=True).strip()
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
                                  capture_output=True, text=True, check=True,
-                                 env={**os.environ, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
+                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
         receipt = json.loads(next(line.removeprefix("CMUX_WEB_BUILD ") for line in out.stdout.splitlines()
                                   if line.startswith("CMUX_WEB_BUILD ")))
         self.assertEqual(receipt["source_sha"], source_sha)
@@ -150,19 +226,54 @@ class BuildErrors(unittest.TestCase):
         self.assertEqual(receipt["source_key"], "bundle-key")
 
 
+class FetchDeadline(unittest.TestCase):
+    def test_a_stalled_fetch_aborts_with_its_cause(self) -> None:
+        from unittest import mock
+        attempts = []
+
+        def fake_run(cmd, **kwargs):
+            timeout = kwargs["timeout"]
+            attempts.append(timeout)
+            self.assertIn("http.lowSpeedTime=60", cmd)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        stderr = io.StringIO()
+        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                cp.git_run(Path("."), "fetch", "origin", "main")
+        self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn(
+            f"::error::git fetch ran past {attempts[0]} s and then {attempts[1]} s: fetch origin main",
+            stderr.getvalue(),
+        )
+
+    def test_other_git_commands_have_no_deadline(self) -> None:
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(cp.subprocess, "run", fake_run):
+            cp.git_run(Path("."), "rev-parse", "HEAD")
+        self.assertIsNone(seen["timeout"])
+
+
 class LiveBase(unittest.TestCase):
     """cmux#51044: the preflight built GitHub's stale merge commit and passed; the base had moved."""
 
     def git(self, cwd, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *args],
-                              check=True, capture_output=True, text=True).stdout.strip()
+                              check=True, capture_output=True, text=True,
+                              env=git_fixture_env.fixture_env()).stdout.strip()
 
     def test_a_stale_merge_commit_is_rebuilt_on_the_live_tip(self) -> None:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             origin = Path(tmp) / "origin"
-            origin.mkdir()
-            self.git(origin, "init", "-q", "-b", "main")
+            git_fixture_env.init_repo(origin, "-b", "main")
             (origin / "a.tsx").write_text("import {\n  x,\n} from './m';\n")
             self.git(origin, "add", ".")
             self.git(origin, "commit", "-qm", "base")
@@ -181,7 +292,7 @@ class LiveBase(unittest.TestCase):
             self.git(origin, "commit", "-qm", "base moves")
             tip = self.git(origin, "rev-parse", "HEAD")
             work = Path(tmp) / "work"
-            self.git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "stale", f"file://{origin}", str(work))
+            git_fixture_env.clone_repo(f"file://{origin}", work, "--no-local", "--depth=2", "--branch", "stale")
             self.assertEqual(self.git(work, "rev-parse", "HEAD"), stale)
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
                                  capture_output=True, text=True)
@@ -196,8 +307,13 @@ class LiveBase(unittest.TestCase):
 
     def test_the_callee_merges_onto_the_live_base_then_fails_fast(self) -> None:
         block = job_block(CALLEE.read_text(), "web")
-        merge = block.index("compile_preflight.py merge-live-base")
-        touched = block.index("compile_preflight.py web-touched")
+        merge = block.index("merge-live-base")
+        self.assertIn('preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"', block)
+        self.assertIn('python3 -I "$preflight" merge-live-base', block)
+        # The check that reads the merged root (source_ref == '') runs after the merge; the early one runs only when
+        # the bundle source is the checkout's own GitHub merge commit, whose answer the merge does not change.
+        touched = block.index('compile_preflight.py web-touched "$WEB_SOURCE_ROOT"')
+        self.assertIn("inputs.source_ref != '' && inputs.source_ref == github.sha", block)
         dup = block.index("tests/test_webviews_no_duplicate_import_names.py")
         install = block.index("name: Setup Bun")
         self.assertLess(merge, touched)
@@ -212,19 +328,20 @@ class LiveBase(unittest.TestCase):
         self.assertLess(parse, block.index("compile_preflight.py web-build"), "the parse fails before the build")
 
 
-class RouterAdmission(unittest.TestCase):
-    def test_router_calls_it_only_for_web_inputs_or_unknown_diffs(self) -> None:
+class NeverSkipped(unittest.TestCase):
+    def test_router_calls_it_on_every_tier(self) -> None:
         block = job_block(ROUTER.read_text(), "compile-preflight")
         self.assertIn("uses: ./.github/workflows/cmux-next-compile-preflight.yml", block)
         condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
-        self.assertIn("needs.route.outputs.start", condition)
-        self.assertIn("cmux-next-compile-preflight.yml", condition)
-        self.assertIn("!cancelled()", condition)
+        self.assertEqual(condition, "${{ !cancelled() && needs.route.result == 'success' }}")
+        for tier_word in ("start", "ready-to-land", "full-ci", "CI_LAND", "draft", "fast-gates"):
+            self.assertNotIn(tier_word, condition)
 
+    def test_router_affects_cover_the_resolved_bundle_inputs(self) -> None:
         config = json.loads(MANIFEST.read_text())["callees"]["cmux-next-compile-preflight.yml"]
         affects = config["affects"]
         self.assertIn("webviews/**", affects)
-        self.assertIn("scripts/cmux-next/**", affects)
+        self.assertIn("scripts/cmux-next/*web*", affects)
         self.assertIn("cmux-tui/crates/acpmux/spec/acpmux-protocol.json", affects)
 
         # The conservative superset must admit every input the full checkout's key currently resolves.
@@ -248,6 +365,36 @@ class RouterAdmission(unittest.TestCase):
         self.assertFalse(admits("docs/ci/notes.md"))
         self.assertFalse(admits("cmux-tui/crates/acpmux/src/lib.rs"))
         self.assertFalse(admits("tools/format/check.py"))
+        # Packages/macOS/** and scripts/cmux-next/** routed every Swift and cmux-next script head: 76 of 121 routed
+        # merges in the 400 to 2026-11-27 20Z reached no web input. Their web inputs still route.
+        self.assertTrue(admits("Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings"))
+        self.assertTrue(admits("Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/a.key.json"))
+        self.assertTrue(admits("Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift"))
+        self.assertTrue(admits("Resources/markdown-viewer/viewer-navigation.js"))
+        self.assertTrue(admits("scripts/cmux-next/build-agent-pane-web.sh"))
+        self.assertTrue(admits("scripts/cmux-next/web-bundle-key.py"))
+        self.assertFalse(admits("Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"))
+        self.assertFalse(admits("scripts/cmux-next/sync-app-runtime.sh"))
+        self.assertFalse(admits("Resources/Info.plist"))
+
+    def test_never_web_check_fails_an_input_affects_does_not_route(self) -> None:
+        # The fail-closed half of the narrow list: a webviews source importing a file outside `affects` fails the
+        # head that adds the import. Before, the check read only `paths-ignore`, absent since #61854, and passed all.
+        config = json.loads(MANIFEST.read_text())["callees"]["cmux-next-compile-preflight.yml"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/workflow_paths_cover_inputs.py").write_text(
+                (ROOT / "scripts/ci/workflow_paths_cover_inputs.py").read_text())
+            narrow = dict(config, affects=[p for p in config["affects"] if p != "examples/**"])
+            (root / "scripts/ci/pr_router.json").write_text(json.dumps({"callees": {
+                "cmux-next-compile-preflight.yml": narrow}}))
+            ignored = cp.router_ignores(root)
+            self.assertTrue(ignored("examples/gallery/gallery.json"))
+            self.assertFalse(ignored("webviews/src/pages/setup-card/SetupCard.tsx"))
+            (root / "scripts/ci/pr_router.json").write_text(json.dumps({"callees": {
+                "cmux-next-compile-preflight.yml": config}}))
+            self.assertFalse(cp.router_ignores(root)("examples/gallery/gallery.json"))
 
     def test_route_skips_unaffected_files_and_fail_opens_unknown_diffs(self) -> None:
         event = {"action": "synchronize", "pull_request": {"draft": False, "head": {}, "base": {}, "labels": []}}
@@ -260,17 +407,129 @@ class RouterAdmission(unittest.TestCase):
         self.assertIn(name, web_start)
         self.assertIn(name, unknown_start)
 
-    def test_the_callee_job_has_no_job_level_if_and_builds_as_nightly(self) -> None:
+    def test_the_callee_job_skips_only_on_the_routes_no_web_verdict_and_builds_as_nightly(self) -> None:
         text = CALLEE.read_text()
         block = job_block(text, "web")
-        self.assertNotRegex(block, r"^    if:", "a job-level if: would report the check skipped")
+        conditions = re.findall(r"^    if: (.*)$", block, re.M)
+        self.assertEqual(conditions, ["${{ inputs.web != 'false' || inputs.force_web }}"], "web=false skips unless a bundle consumer forces it")
+        if "\n  ci-infra-overlay:\n" in text:
+            overlay = job_block(text, "ci-infra-overlay")
+            self.assertEqual(re.findall(r"^    if: (.*)$", overlay, re.M), conditions,
+                             "the overlay takes a runner only when its web consumer does")
+            self.assertIn("needs: ci-infra-overlay", block)
+        else:  # the job lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284): no overlay job beside it
+            self.assertIn("uses: ./.github/actions/ci-infra-lay", block)
+        self.assertIn('compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"', block)
+        router = job_block(ROUTER.read_text(), "compile-preflight")
+        self.assertIn("web: ${{ needs.route.outputs.preflight_web || 'true' }}", router)
+        self.assertIn("preflight_web: ${{ steps.route.outputs.preflight_web }}", job_block(ROUTER.read_text(), "route"))
         self.assertIn("name: web bundle build", block)
         self.assertIn("compile_preflight.py web-build", block)
         self.assertIn('compile_preflight.py web-touched "$WEB_SOURCE_ROOT" HEAD^1 HEAD', block)
         self.assertIn("fetch-depth: 2", block)
 
+    def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self) -> None:
+        # A pool runner keeps its own Bun cache across jobs; the restore unpacked the 1.1 GB archive over it anyway,
+        # a 30 s median of a 205 s build job (11-27 05:30-11:36Z). The check runs first, and the restore only when the
+        # runner's cache is empty; CI_BUN_CACHE_RESTORE_WARM=1 restores everywhere again (fast gates' same rule).
+        block = job_block(CALLEE.read_text(), "web")
+        warm_at = block.index("name: Is this runner's own Bun package cache warm")
+        restore_at = block.index("name: Restore the webviews Bun package cache")
+        build_at = block.index("name: Build the web bundles")
+        self.assertLess(warm_at, restore_at)
+        self.assertLess(restore_at, build_at)
+        self.assertIn("id: bun-warm", block[warm_at:restore_at])
+        self.assertIn("vars.CI_BUN_CACHE_RESTORE_WARM", block[warm_at:restore_at])
+        self.assertIn("steps.bun-warm.outputs.warm != 'true'", block[restore_at:build_at])
+        # The build itself never depends on the warm check: a warm runner still builds.
+        build_if = re.search(r"name: Build the web bundles.*\n\s+if: (.*)", block).group(1)
+        self.assertNotIn("bun-warm", build_if)
+
+
+class NeverWebCheck(unittest.TestCase):
+    """compile_preflight.py never-web-check: no web bundle input is a path the router's paths-ignore skips."""
+
+    def test_the_checkout_passes(self) -> None:
+        if not (ROOT / "webviews").is_dir():
+            self.skipTest("webviews/ is not checked out (sparse checkout)")
+        run = subprocess.run([sys.executable, "-I", str(SCRIPT), "never-web-check", str(ROOT)],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_an_ignored_web_input_is_named(self) -> None:
+        ignored = cp.router_ignores(ROOT)
+        self.assertTrue(ignored("cmuxd/src/main.rs"))
+        problems = cp.never_web_problems(ROOT, ["scripts/ci/compile_preflight.py", "webviews"],
+                                         lambda path: path.endswith((".py", ".rs")))
+        self.assertIn("scripts/ci/compile_preflight.py", problems)
+        self.assertIn("webviews/probe.rs", problems)
+
+
+class PreflightWeb(unittest.TestCase):
+    """pr_router.preflight_web: the route's verdict the callee's `web` input carries."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import pr_router
+
+        cls.router = pr_router
+        cls.callees = pr_router.load_manifest()
+
+    def web(self, files: list[str] | None, labels: tuple[str, ...] = ()) -> bool:
+        event = {"pull_request": {"labels": [{"name": name} for name in labels]}}
+        return self.router.preflight_web(event, self.callees, files,
+                                         exact=lambda root, paths: (None, "unreadable fixture"))[0]
+
+    def test_a_rust_swift_python_or_docs_only_change_skips(self) -> None:
+        self.assertFalse(self.web(["cmuxd/src/main.rs", "Cargo.lock", "cmuxd/Cargo.toml"]))
+        self.assertFalse(self.web(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift", "scripts/foo.py"]))
+        self.assertFalse(self.web(["docs/handbook/x.md", ".github/workflows/rust-tests.yml"]))
+
+    def test_a_possible_bundle_input_builds_when_exact_inputs_are_unreadable(self) -> None:
+        for path in ("webviews/src/App.tsx", "webviews/README.md", "webviews/scripts/x.py",
+                     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+                     "scripts/cmux-next/web-bundle-key.py", ".github/workflows/pr-router.yml",
+                     ".github/workflows/cmux-next-compile-preflight.yml", "schemas/x.json", "README.md"):
+            self.assertTrue(self.web(["cmuxd/src/main.rs", path]), path)
+
+    def test_tier_none_and_carried_heads_keep_web_coverage(self) -> None:
+        event = {"action": "synchronize", "pull_request": {
+            "draft": False, "head": {}, "base": {}, "labels": []}}
+        name = "cmux-next-compile-preflight.yml"
+        for decided, carried in ((("none", "test"), None), (("full", "test"), {name})):
+            for files in (None, ["webviews/src/App.tsx"]):
+                with self.subTest(decided=decided, files=files):
+                    start, _ = self.router.route(event, self.callees, files,
+                                                 decided=decided, carried=carried)
+                    self.assertNotIn(name, start)
+                    self.assertTrue(self.router.preflight_web(event, self.callees, files, start=start)[0])
+        condition = re.search(r"^    if: (.*)$", job_block(ROUTER.read_text(), "compile-preflight"), re.M).group(1)
+        self.assertEqual(condition, "${{ !cancelled() && needs.route.result == 'success' }}")
+
+    def test_full_ci_unknown_or_empty_files_build(self) -> None:
+        self.assertTrue(self.web(["cmuxd/src/main.rs"], labels=("full-ci",)))
+        self.assertTrue(self.web(None))
+        self.assertTrue(self.web([]))
+
 
 class SharedWebArtifact(unittest.TestCase):
+    def test_live_base_reset_runs_before_the_root_overlay_is_laid(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        stage_at, stage = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
+        merge_at, merge = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Merge the head onto the live base")
+        lay_at, lay = next((i, step) for i, step in enumerate(steps)
+                           if step.get("name") == "Lay ci-stable scripts/ci (RFD 0284)"
+                           and (step.get("with") or {}).get("path") == "scripts/ci")
+        self.assertLess(stage_at, merge_at)
+        self.assertLess(merge_at, lay_at)
+        self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
+        self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
+        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
         document = yaml.safe_load(CALLEE.read_text())
@@ -280,6 +539,16 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertNotIn("ref", checkouts[0]["with"])
         self.assertEqual(checkouts[1]["with"]["path"], "web-source")
         self.assertEqual(checkouts[1]["with"]["ref"], "${{ inputs.source_ref }}")
+        self.assertIn("inputs.source_ref != github.sha", checkouts[1]["if"])
+        worktree = next(step for step in steps if step.get("name", "").startswith("The requested bundle source is the root checkout"))
+        self.assertIn("inputs.source_ref == github.sha", worktree["if"])
+        # With publish false nothing reads the consumer tree: no worktree, the root (live base) is the one source.
+        self.assertIn("inputs.publish", worktree["if"])
+        source_root = document["jobs"]["web"]["env"]["WEB_SOURCE_ROOT"]
+        self.assertIn("(inputs.publish || inputs.source_ref != github.sha)", source_root)
+        self.assertIn('git worktree add --force --detach web-source "$SOURCE_REF"', worktree["run"])
+        names = [step.get("name") for step in steps]
+        self.assertLess(names.index(worktree["name"]), names.index("Merge the head onto the live base"))
         build = next(step for step in steps if step.get("name") == "Build the web bundles (the build NIGHTLY runs)")
         self.assertIn('scripts/ci/compile_preflight.py web-build "$WEB_SOURCE_ROOT"', build["run"])
 
@@ -294,24 +563,35 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn('never-web-check "$WEB_SOURCE_ROOT"', routing["run"])
         merge = next(step for step in steps if step.get("name") == "Merge the head onto the live base")
         self.assertIn("inputs.source_ref == '' || inputs.validate_live_base", merge["if"])
+        # A head the early check found reaches no web bundle skips the live-base fetch and merge: nothing reads it.
+        self.assertIn("steps.touched-early.outputs.web != 'false'", merge["if"])
         react = yaml.safe_load((ROOT / ".github/workflows/ci-web.yml").read_text())["jobs"]
         self.assertEqual(react["react-apps-head-bundles"]["with"]["source_ref"], "${{ inputs.sha || github.sha }}")
-        compare = next(step for step in steps if step.get("id") == "live-web")
+        compare = next(step for step in steps if step.get("id") == "live-web-key")
+        need = next(step for step in steps if step.get("id") == "live-web")
         build = next(step for step in steps if step.get("name") == "Validate the different live-base web sources")
         self.assertEqual(build["if"], "steps.live-web.outputs.build == 'true'")
-        # Execute the workflow's comparison and build command against a stand-in bundler. A
-        # stale merge with distinct source inputs must build; an identical tree must not.
-        for key, expected in (("consumer-key", 0), ("live-base-key", 1)):
-            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+        self.assertEqual(need["if"], "steps.live-web-key.outputs.differs == 'true'")
+        # Execute the workflow's comparison, the reuse decision and the build command against a stand-in
+        # bundler. A stale merge with distinct source inputs must build unless those exact sources already
+        # built green (a cache entry under their key); an identical tree must not build twice.
+        for key, hit, expected in (("consumer-key", "", 0), ("live-base-key", "", 1),
+                                   ("live-base-key", "false", 1), ("live-base-key", "true", 0)):
+            with self.subTest(key=key, hit=hit), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 scripts = root / "scripts/cmux-next"
                 scripts.mkdir(parents=True)
                 (scripts / "web-bundle-key.py").write_text("print(" + repr(key) + ")")
                 (scripts / "build-web-bundles.sh").write_text("#!/bin/bash\necho build >> builds\n")
-                env = dict(os.environ, CONSUMER_KEY="consumer-key", GITHUB_OUTPUT=str(root / "out"),
-                           RUNNER_TEMP=tmp, CMUX_WEB_SOURCE_KEY=key)
+                env = dict(os.environ, CONSUMER_KEY="consumer-key", GITHUB_OUTPUT=str(root / "key-out"),
+                           GITHUB_STEP_SUMMARY=str(root / "summary"), RUNNER_TEMP=tmp, CMUX_WEB_SOURCE_KEY=key)
                 subprocess.run(["bash", "-e", "-c", compare["run"]], cwd=root, env=env, check=True)
-                if "build=true" in (root / "out").read_text().splitlines():
+                outputs = dict(line.split("=", 1) for line in (root / "key-out").read_text().splitlines())
+                self.assertEqual(outputs["key"], key)
+                if outputs.get("differs") == "true":
+                    env.update(KEY=outputs["key"], HIT=hit, GITHUB_OUTPUT=str(root / "out"))
+                    subprocess.run(["bash", "-e", "-c", need["run"]], cwd=root, env=env, check=True)
+                if (root / "out").exists() and "build=true" in (root / "out").read_text().splitlines():
                     command = build["run"].replace("scripts/ci/compile_preflight.py", str(SCRIPT))
                     subprocess.run(["bash", "-e", "-c", command], cwd=root, env=env, check=True,
                                    capture_output=True, text=True)
@@ -320,6 +600,49 @@ class SharedWebArtifact(unittest.TestCase):
         for name in ("Setup Bun", "Setup Node"):
             step = next(step for step in steps if step.get("name") == name)
             self.assertIn("steps.live-web.outputs.build == 'true'", step["if"])
+
+    def test_live_base_validation_is_keyed_and_its_build_is_the_one_save(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        names = [step.get("name") for step in steps]
+        consumer_lookup = next(step for step in steps if step.get("id") == "web-bundle-cache")
+        lookup = next(step for step in steps if step.get("id") == "live-web-cache")
+        # Lookup only: the consumer tree's bytes in web-bundles-out must not be overwritten.
+        self.assertIs(lookup["with"]["lookup-only"], True)
+        self.assertEqual(lookup["if"], "steps.live-web-key.outputs.differs == 'true'")
+        self.assertEqual(lookup["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web-key.outputs.key }}")
+        # The GitHub cache's version hashes the path string: lookups and the save must share it.
+        self.assertEqual(lookup["with"]["path"], consumer_lookup["with"]["path"])
+        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+        self.assertEqual(len(saves), 1, "one per-ref save, as before (tests/ci_per_ref_cache_saves_baseline.txt)")
+        save = saves[0]
+        self.assertEqual(save["with"]["path"], consumer_lookup["with"]["path"])
+        self.assertEqual(save["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web.outputs.build == 'true' "
+                         "&& steps.live-web.outputs.key || steps.web-bundle-key.outputs.key }}")
+        self.assertIn("steps.live-web.outputs.build == 'true'", save["if"])
+        swap_in = names.index("Put the live-base web bundles where the cache save reads")
+        swap_out = names.index("Put the consumer tree's web bundles back")
+        validate = names.index("Validate the different live-base web sources")
+        self.assertLess(validate, swap_in)
+        self.assertEqual(names.index(save["name"]), swap_in + 1)
+        self.assertEqual(swap_out, swap_in + 2)
+        # Every consumer of web-bundles-out runs after the consumer bytes are back.
+        for consumer in ("Bind the artifact to its source key and output bytes", "Publish this run's web bundles to R2",
+                         "Publish this run's web bundles without a fleet identity"):
+            self.assertGreater(names.index(consumer), swap_out)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "web-bundles-out").mkdir()
+            (root / "web-bundles-out" / "consumer.js").write_text("consumer")
+            (root / "live-web-bundles-out").mkdir()
+            (root / "live-web-bundles-out" / "live.js").write_text("live")
+            env = dict(os.environ, RUNNER_TEMP=tmp)
+            subprocess.run(["bash", "-e", "-c", steps[swap_in]["run"]], env=env, check=True)
+            self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
+            subprocess.run(["bash", "-e", "-c", steps[swap_out]["run"]], env=env, check=True)
+            self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["consumer.js"])
+            self.assertEqual([p.name for p in (root / "live-web-bundles-out").iterdir()], ["live.js"])
+            self.assertFalse((root / "consumer-web-bundles-out").exists())
 
     def test_manifest_accepts_copy_and_rejects_wrong_key_changed_missing_or_extra_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -414,9 +737,14 @@ class SharedWebArtifact(unittest.TestCase):
             inputs = trigger["workflow_call"]["inputs"]
             self.assertIn("web_bundle_artifact", inputs)
             job = workflow["jobs"][job_name]
-            downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")]
-            self.assertTrue(downloads)
-            self.assertTrue(all(step.get("with", {}).get("name") == "${{ inputs.web_bundle_artifact }}" for step in downloads))
+            web_downloads = [
+                step for step in job["steps"] if step.get("with", {}).get("path") == "${{ runner.temp }}/web"
+            ]
+            for action in ("actions/download-artifact@", "./.github/actions/r2-artifact/download"):
+                with self.subTest(workflow=filename, action=action):
+                    downloads = [step for step in web_downloads if step.get("uses", "").startswith(action)]
+                    self.assertEqual(len(downloads), 1)
+                    self.assertEqual(downloads[0]["with"]["name"], "${{ inputs.web_bundle_artifact }}")
 
     def test_cache_restore_uses_the_saved_output_path(self) -> None:
         """A cache hit must restore files, not only report that a key exists."""
@@ -439,7 +767,7 @@ class SharedWebArtifact(unittest.TestCase):
             if step.get('name') in {
                 'Restore pinned Bun 1.4.4 from the CI cache bucket',
                 'Setup Bun', 'Give this job its own bun',
-                'Restore pinned Node 24.22.1 from the CI cache bucket',
+                'Restore pinned Node from the CI cache bucket',
                 'Setup Node', 'Restore the webviews Bun package cache',
                 'Build the web bundles (the build NIGHTLY runs)',
             }
@@ -462,6 +790,40 @@ class SharedWebArtifact(unittest.TestCase):
         size = job_block((ROOT / ".github/workflows/cmux-next-size-budget.yml").read_text(), "web-head")
         self.assertIn("steps.web-bundle-run.outputs.hit != 'true'", size)
         self.assertIn('if [[ "$WEB_BUNDLE_HIT" != true ]]; then', size)
+
+
+    def test_no_consumer_builds_only_the_live_base_and_uploads_nothing(self) -> None:
+        # A pr-router run whose size budget and pr web pipeline do not run reads no bundle: the consumer tree's build
+        # and the run artifact upload fed nobody (job 141202064758: 118 s + 86 s of a 5.5 min job).
+        import yaml
+        router = yaml.safe_load(ROUTER.read_text())["jobs"]
+        publish = router["compile-preflight"]["with"]["publish"]
+        for reader in ("size-budget", "web-pipeline"):
+            self.assertIn("compile-preflight", router[reader]["needs"])
+        self.assertIn("'cmux-next-size-budget.yml'", publish)
+        self.assertIn("'pr-pipeline.yml'", publish)
+        self.assertIn("'web-browser'", publish)
+        workflow = yaml.safe_load(CALLEE.read_text())
+        self.assertIs((workflow.get("on") or workflow[True])["workflow_call"]["inputs"]["publish"]["default"], True)
+        steps = workflow["jobs"]["web"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("(inputs.publish || steps.live-web.outputs.build != 'true')",
+                      by_name["Build the web bundles (the build NIGHTLY runs)"]["if"])
+        self.assertNotIn("inputs.publish", by_name["Validate the different live-base web sources"]["if"])
+        for name in ("Bind the artifact to its source key and output bytes", "Select the run artifact transport",
+                     "Name this run's web bundles"):
+            self.assertIn("inputs.publish", by_name[name]["if"])
+        swap_in = by_name["Put the live-base web bundles where the cache save reads"]["run"]
+        swap_out = by_name["Put the consumer tree's web bundles back"]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "live-web-bundles-out").mkdir()
+            (root / "live-web-bundles-out" / "live.js").write_text("live")
+            env = dict(os.environ, RUNNER_TEMP=tmp)
+            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True)
+            self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
+            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True)
+            self.assertFalse((root / "web-bundles-out").exists())
 
 
 class R2WebTransport(unittest.TestCase):

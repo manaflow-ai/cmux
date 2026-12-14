@@ -20,6 +20,7 @@
 //!   the order is only for merging.
 
 pub mod backdrop_switch;
+pub mod build_defaults;
 pub mod chrome_theme;
 pub mod controller;
 pub mod custom;
@@ -33,13 +34,16 @@ pub mod layout;
 pub mod link_rules;
 pub mod looks;
 pub mod managed;
+pub mod models;
 pub mod notifications;
+pub mod quick_toggles;
 pub mod schema;
 pub mod section_reads;
 pub mod settings_window;
 pub mod shortcut;
 pub mod site_engines;
 pub mod snapshot;
+pub mod stored_defaults;
 pub mod theme;
 
 use serde_json::Value;
@@ -57,6 +61,7 @@ pub enum OpError {
 /// op that is not its own.
 type AreaCall = fn(&str, &Value) -> Option<Result<Value, OpError>>;
 const AREAS: &[AreaCall] = &[
+    build_defaults::call,
     backdrop_switch::call,
     chrome_theme::call,
     controller::call,
@@ -69,7 +74,9 @@ const AREAS: &[AreaCall] = &[
     layout::call,
     link_rules::call,
     looks::call,
+    quick_toggles::call,
     managed::call,
+    models::call,
     notifications::call,
     schema::call,
     section_reads::call,
@@ -77,6 +84,7 @@ const AREAS: &[AreaCall] = &[
     shortcut::call,
     site_engines::call,
     snapshot::call,
+    stored_defaults::call,
     theme::call,
 ];
 

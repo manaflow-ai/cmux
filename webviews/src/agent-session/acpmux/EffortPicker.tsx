@@ -130,12 +130,7 @@ export function EffortPicker({
           <EffortLabel label={level} short={short && short !== level ? short : undefined} />
           {chevron}
         </MenuButton>
-        <MenuPopup
-          side={newTab ? "bottom" : "top"}
-          align="start"
-          className="acpmux-effort-menu"
-          resize={{ id: "composer.effort" }}
-        >
+        <MenuPopup side={newTab ? "bottom" : "top"} align="start" className="acpmux-effort-menu">
           {sliding && (
             <ReasoningSlider
               title={t("picker.reasoning")}
@@ -211,7 +206,8 @@ function EffortLabel({ label, short }: { label: string; short?: string | undefin
       <span data-fit-part="effort" data-fit-forms="full">
         {label}
       </span>
-      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short" data-label={short} />
+      {/* A chip of its own keeps "Med" at the row's last step (`hidden`, composerRowFit.ts): it never draws a bare chevron. */}
+      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short hidden" data-label={short} />
     </>
   );
 }

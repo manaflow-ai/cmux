@@ -32,9 +32,8 @@ extension CEFPaneHost {
         runtime.register(tab, browser: browser)
         // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
         tab.webAuthnRefused = opener?.webAuthnRefused ?? false
-        // Opened by a page: past a new tab's first paint (PageBackground), and
-        // Chromium, not us, drives its document, so its page area is its own.
-        tab.reachedFirstRealPage(settled: true)
+        tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
+        tab.adoptPageBackground()
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
         // Chromium made the popup this window's active tab. Show the opener
@@ -48,7 +47,7 @@ extension CEFPaneHost {
     func reactivateVisibleTab() {
         guard let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID else { return }
         lastActivated = browser
-        _ = runtime.shim?.tabActivate(browser)
+        hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// The panel shows a popup that is still in its opener's window: create
@@ -85,6 +84,9 @@ extension CEFPaneHost {
         var openers: [CEFPaneHost] = []
         for tab in tabs where tab.awaitsWindowMove { // a copy: a tab that goes home leaves `tabs`
             guard let browser = tab.browserID else { continue }
+            // Moving a painted WebContents can expose its old frame before the
+            // destination host gets a chance to apply its own backdrop.
+            tab.applyPageBackground(to: browser)
             #if DEBUG || CMUX_BENCH_HOOKS
             let moved = runtime.benchMarks.span("cef.tab_move") { shim.tabMoveToWindow(browser, anchor, -1) }
             #else
@@ -110,10 +112,16 @@ extension CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID {
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             // The shown popup names the page window now: its placeholder closes below.
             hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
             hostView.postGeometryChange()
+            // The popup window asked for its page's keyboard when it showed (`BrowserPopupWindows.open`), while the
+            // page was still in its opener's window: the ask was kept (`awaitsWindowMove`), and the in-tree attach of
+            // this window's placeholder came before the move, so nothing granted it. In tree the page takes the keys
+            // only through a grant (no page window becomes key), so the move grants it now (CMUX-1255).
+            visible.grantPendingFocusIfShown()
         }
         if let blank = placeholder, tabs.contains(where: { $0 !== blank && !$0.awaitsWindowMove && $0.browserID != nil }) {
             placeholder = nil

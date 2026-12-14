@@ -1,0 +1,33 @@
+{
+  "id": "composer-notices-top-toast",
+  "title": "A page's notices (a terminal's or a chat's connection line with Retry, a send that did not go, a failed attachment) are the workspace's top toast, never a line in the composer dock; the key row and composer keep their place; the reconnect toast and the pages' connection lines wait out a 2-3 s relink (3.5 s)",
+  "source": ["regression:composer-notices-top-toast", "aziz:2026-12-04"],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalPageNoticeTests",
+    "CmuxMobileTerminalTests/TerminalShowsCacheTests",
+    "CmuxMobileAgentChatTests/ChatPageNoticeTests",
+    "CmuxMobileAgentChatTests/ChatKeepsRowsWhileAwayTests",
+    "CmuxMobileLiveTests/ReconnectToastGraceTests",
+    "CmuxMobileLiveTests/MultiMacLinkTests"
+  ],
+  "ui": ["ComposerNoticesToastUITests", "TerminalComposerAlwaysUITests", "ShellEndedOverlayUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+PageNotices.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
+    "cmux-next-ios/UITests/ComposerNoticesToastUITests.swift"
+  ]
+}

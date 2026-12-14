@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::json;
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::range_fetch::{DEFAULT_RANGES, DEFAULT_THRESHOLD, Options, client, fetch_to_file};
 
 #[derive(Args, Debug)]

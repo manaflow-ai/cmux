@@ -3,8 +3,8 @@ import Foundation
 import Testing
 
 /// A pulled build is never offered, kept or installed, and nothing asks about it (Leo 2026-10-29:
-/// "why the fuck am I even getting a thing that I can download that I can just— that was pulled in
-/// the first place? Just fucking cancel it, or, like, do something else about it. Just don't have
+/// "why am I even getting a thing that I can download that I can just— that was pulled in
+/// the first place? Just cancel it, or, like, do something else about it. Just don't have
 /// that be the downloading thing."). Build 4091813159501 was staged on his Mac, then pulled, and
 /// the app showed "This Nightly Was Pulled" with Wait for the Fix and Roll Back. Now the staged
 /// pulled build is dropped quietly and the newest good build downloads; a running pulled build
@@ -75,7 +75,7 @@ import Testing
     @Test func aPulledStagedBuildIsDroppedQuietlyAndTheNewestDownloads() async throws {
         let h = Base.make(ring: "nightly", replaceable: false, pulled: ["300"])
         var downloads = 0
-        h.updater.acceptAvailable = { downloads += 1 }
+        h.updater.acceptAvailable = { _ in downloads += 1; return false }
         await h.updater.pulledWatch.refresh().value
         #expect(h.sparkle.cancels == 1, "pulled build 300 stayed staged")
         #expect(h.sparkle.backgroundChecks == 1, "nothing looked for the newest good build")
@@ -100,6 +100,30 @@ import Testing
         #expect(h.sparkle.cancels == 1 && h.sparkle.backgroundChecks == 1)
     }
 
+    /// The same pulled staged build on an app whose install needs an administrator's password: nobody asked, so
+    /// the newest good build is not downloaded (the password dialog would hold the app with nobody to answer
+    /// it); the fetch ends and the build waits for a click instead of a "Getting the Newest Build" card. The
+    /// click then asks as the person.
+    @Test func aPulledStagedBuildsReplacementThatNeedsAPasswordWaitsForAClick() async throws {
+        let h = Base.make(ring: "nightly", replaceable: false, pulled: ["300"])
+        var automatic = 0, clicks = 0
+        h.updater.acceptAvailable = { byPerson in
+            if byPerson { clicks += 1 } else { automatic += 1 }
+            return !byPerson // the install needs a password: only a click downloads
+        }
+        await h.updater.pulledWatch.refresh().value
+        #expect(h.updater.newestFetch == .stagedPulled)
+
+        h.sparkle.staged = nil
+        h.updater.debugIndicatorPhase = .hidden
+        h.updater.debugIndicatorPhase = .checking
+        h.updater.debugIndicatorPhase = .available(version: "4.0.0")
+        #expect(automatic == 1 && clicks == 0, "the fetch did not ask for the newest build (automatic \(automatic), clicks \(clicks))")
+        #expect(h.updater.newestFetch == nil, "the newest-build fetch kept waiting on a download that never starts")
+        h.updater.downloadClicked()
+        #expect(clicks == 1, "the click did not ask as the person (automatic \(automatic), clicks \(clicks))")
+    }
+
     /// With downloads asking first, a cached appcast offers the pulled build again on the update-found
     /// step: it shows no card and no Update Available button, never downloads, and its Sparkle prompt
     /// ends. A found build the list marks pulled later leaves the step the same way.
@@ -107,7 +131,7 @@ import Testing
         let h = Base.make(ring: "nightly", replaceable: false, pulled: ["300"])
         var downloads = 0, dismissals = 0
         var found: String? = "300"
-        h.updater.acceptAvailable = { downloads += 1 }
+        h.updater.acceptAvailable = { _ in downloads += 1; return false }
         h.updater.availableBuild = { found }
         h.updater.dismissAvailable = { dismissals += 1 }
         await h.updater.pulledWatch.refresh().value
@@ -152,7 +176,7 @@ import Testing
     @Test func aPulledRunningBuildUpdatesToTheNewestInOneLine() async throws {
         let h = Base.make(ring: "nightly", replaceable: false, pulled: ["100"])
         var downloads = 0
-        h.updater.acceptAvailable = { downloads += 1 }
+        h.updater.acceptAvailable = { _ in downloads += 1; return false }
         h.sparkle.staged = nil
         h.updater.debugIndicatorPhase = .hidden
         await h.updater.pulledWatch.refresh().value
@@ -197,7 +221,7 @@ import Testing
         let h = Base.make(ring: "nightly", pulled: ["100", "300"])
         h.updater.applyManagedPolicy(channel: "stable", minimumVersion: nil)
         var downloads = 0
-        h.updater.acceptAvailable = { downloads += 1 }
+        h.updater.acceptAvailable = { _ in downloads += 1; return false }
         await h.updater.pulledWatch.refresh().value
         #expect(h.sparkle.cancels == 1, "the pulled installer must still be cancelled")
         #expect(h.sparkle.backgroundChecks == 0, "automatic recovery checked the forbidden nightly channel")

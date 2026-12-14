@@ -107,16 +107,21 @@ nonisolated extension OmnibarStep {
     mutating func commitKeyword(_ text: String, _ disposition: OmnibarInput.Disposition) {
         guard let keyword = state.keyword else { return }
         if let engine = keyword.searchEngine {
-            // Chrome: Enter in a search engine session searches there; with no
-            // text it opens the engine's site.
-            state.keyword = nil
+            // Chromium: Enter in a search engine session searches there; with no
+            // text it opens the engine's site. Background opens keep the session.
             let query = text.trimmingCharacters(in: .whitespaces)
             guard let url = engine.searchURL(for: query) ?? (query.isEmpty ? engine.siteURL : nil) else {
-                state.keyword = keyword
                 effects.append(.beep)
                 return
             }
+            if disposition != .newBackgroundTab { state.keyword = nil }
             return commit(url, disposition)
+        }
+        if disposition == .newBackgroundTab {
+            state.generation &+= 1
+            effects.append(.cancelQuery)
+            effects.append(.keywordOpenedInBackground(extensionID: keyword.extensionID, text: text))
+            return
         }
         state.keyword = nil
         state.phase = .committing(display: state.pageURL)

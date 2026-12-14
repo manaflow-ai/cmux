@@ -91,12 +91,13 @@ impl Hub {
         }
         sessions.remove(&session.id);
         self.remove_live_session_index(&session.id);
+        self.keep_reply_to(session);
         self.deleted.lock().insert(session.id.clone(), session.meta());
         // The purge's own notice, so every list drops the row as it drops a purged one.
         let _ = self.events.send(HubEvent {
             session_id: session.id.clone(),
             record: Arc::new(EventRecord {
-                seq: session.meta().last_seq + 1,
+                seq: session.read_meta(|m| m.last_seq) + 1,
                 at: now_ms(),
                 dir: "mux".into(),
                 kind: "purged".into(),
@@ -281,6 +282,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "soft_delete_tests.rs"]
 mod tests;

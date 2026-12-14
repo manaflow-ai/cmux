@@ -140,6 +140,7 @@ fn queued(prompt_id: &str, agent: Option<&str>, class: Option<Class>, text: &str
         resume: false,
         steer: false,
         steer_on_start: false,
+        agent_steer: false,
         held: false,
         awaiting_owner: false,
         revision: 0,

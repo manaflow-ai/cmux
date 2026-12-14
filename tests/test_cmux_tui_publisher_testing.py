@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -70,8 +71,8 @@ class VerdictTests(unittest.TestCase):
         self.assertTrue(testing([job("queued", minutes_ago=5, labels=("anything",))], pool=""))
 
     def test_a_pool_list_counts_each_label(self):
-        pools = "cmux-gcp-lane-build-x64,blacksmith-8vcpu-ubuntu-2404"
-        for label in ("cmux-gcp-lane-build-x64", "blacksmith-8vcpu-ubuntu-2404"):
+        pools = "cmux-need-l,blacksmith-8vcpu-ubuntu-2404"
+        for label in ("cmux-need-l", "blacksmith-8vcpu-ubuntu-2404"):
             with self.subTest(label=label):
                 self.assertTrue(testing([job("queued", minutes_ago=5, labels=(label,))], pool=pools))
                 # The 20-minute cutoff still holds on either label.
@@ -115,10 +116,14 @@ class WiringTests(unittest.TestCase):
         self.assertFalse(publisher.is_daemon_job(None))
 
     def test_the_pool_matches_the_daemon_test_job(self):
+        # The nightly path takes the one-job JIT label; anything else takes cmux-linux. #66718 dropped the
+        # overflow variable from this job's runs-on, so the pool the deferral reads names the same labels.
         runs_on = gate_runs_on(self.WORKFLOW)
-        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}")
+        self.assertTrue(runs_on.endswith("&& 'cmux-need-secret-nightly' || 'cmux-linux' }}"), runs_on)
+        pool = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                "format('{0},cmux-need-secret-nightly', 'cmux-linux') }}")
         pools = [line.strip() for line in self.WORKFLOW.splitlines() if line.lstrip().startswith("DAEMON_POOL: ")]
-        self.assertEqual(pools, [f"DAEMON_POOL: {runs_on}"] * 2)
+        self.assertEqual(pools, [f"DAEMON_POOL: {pool}"] * 2)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

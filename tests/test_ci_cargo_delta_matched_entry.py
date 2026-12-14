@@ -13,6 +13,8 @@ This pins:
 - every workflow step that applies a delta (cargo-target-delta.sh apply) restores it with the
   matched-entry prefix first and its own inputs' prefix second, from a step keyed on
   r2-cargo-target's cache-matched-key (the detector for this class: a new caller fails here).
+  A step that runs a moved script (`bash -e scripts/ci/cmux-next-steps/NAME.sh`) is read through its
+  script (tests/cmux_next_step_text.py), so a caller stays found after the move.
 
 Run: python3 tests/test_ci_cargo_delta_matched_entry.py
 Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
@@ -21,12 +23,15 @@ Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
 from __future__ import annotations
 
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from cmux_next_step_text import step_run  # noqa: E402  (a moved cmux-next.yml step's script body)
 SCRIPT = ROOT / "scripts/ci/cargo-delta-prefix.sh"
 WORKFLOWS = ROOT / ".github/workflows"
 TARGET_PREFIX = "cmux-tui-cargo-v1-x86_64-unknown-linux-musl-thin-1a2b3c4d-"
@@ -34,7 +39,7 @@ BASE = "cmux-tui-cargo-ws-v1-x86_64-unknown-linux-musl-thin-1a2b3c4d-"
 
 
 def prefix(*args: str) -> str:
-    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     lines = out.splitlines()
     assert len(lines) == 1 and lines[0].startswith("prefix="), out
     return lines[0].removeprefix("prefix=")
@@ -47,7 +52,8 @@ def delta_steps() -> list[tuple[str, str, list[dict]]]:
         doc = yaml.safe_load(path.read_text()) or {}
         for name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
-            if any("cargo-target-delta.sh apply" in str(s.get("run", "")) for s in steps):
+            # #73893 moved cmux-next.yml's "Apply the workspace delta" body to scripts/ci/cmux-next-steps/.
+            if any("cargo-target-delta.sh apply" in step_run(s) for s in steps):
                 found.append((path.name, name, steps))
     return found
 

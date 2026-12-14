@@ -41,21 +41,27 @@ answered by `ready`; later `config` and `approvals` (`forget`, `always`, `never`
 host, which routes it to an attached cmux client and answers `allow_once`,
 `allow_session`, `always`, `deny`, `never` or `unavailable`.
 
-On macOS the worker also sends `activity` lines: which agent session acted
-(its label and the app it acted on, with the time), at most every half second
-per session, and one with `ended` when the session's cursor hides. cmux Remote
-keeps the latest per session as `workers["computer-use"].activity`; the cmux-tui
-daemon sends each change to the app as `computer-use-activity`
+Every worker also sends `activity` lines (`cmux-computer-use/src/activity.rs`,
+and cmux Remote's Swift worker the same): which agent session acted (its label
+and the app it acted on, with the app's pid, and the time), at most every half
+second per session, and one with `ended` when the session's cursor hides. The
+host keeps the latest per session: cmux Remote as
+`workers["computer-use"].activity` in a DEV build, the cmux-tui daemon's own
+host (`computer_use_host/activity.rs`) in Release, NIGHTLY, Linux and Windows.
+Either way the daemon sends each change to the app as `computer-use-activity`
 (cmux-tui/spec/events.md), and the app shows a dot on its menu bar icon while
 an agent acted within the last 2 seconds, and the sessions in the menu's
-Computer Use row.
+Computer Use row. While any session acts, the daemon also watches that
+worker's live preview (`preview/watch`).
 
 ### Stop, Resume, Show Cursor and Show Window
 
 The cmux menu bar's Computer Use row lists each agent session with Stop (or
 Resume), Show Cursor and Show Window. They reach the worker as the daemon's
 `remote-host-call computer_use.session` and the host's `session`,
-`cursor/spotlight` and `window/raise` control lines.
+`cursor/spotlight` and `window/raise` control lines: cmux Remote's worker in a
+DEV build, the daemon's own worker everywhere else (each answered by
+`{"type":"session","id","result"|"error"}`).
 
 - Stop: the engine marks the session stopped (`crate::stop`). Its running call
   ends at its next checkpoint (between batch steps, between paced keys, between
@@ -67,7 +73,8 @@ Resume), Show Cursor and Show Window. They reach the worker as the daemon's
   keeps running; other agents are unaffected. The stop lives in memory (a
   restarted worker forgets it).
 - Resume (the verified app only): the session's calls run again.
-- Show Cursor: rings the agent's cursor where it is, or where it last was.
+- Show Cursor: rings the agent's cursor where it is, or where it last was
+  (the Rust worker shows its kite there for 4 s).
 - Show Window: the worker raises the window the agent last captured within its
   app (`AXRaise`), and the app brings that app to the front, since the person
   asked.
@@ -76,6 +83,20 @@ An agent can tag its cursor with an optional `cursor_tag` argument on any
 acting tool (60 characters at most); the tag stays for the session's later
 calls. Without one, the tag is the agent's cmux workspace name. When the tag
 shows is `computerUse.cursorTag` (`hover`, `always`, `never`).
+
+## Live preview
+
+While an agent acts, the window it drives shows live in its own chat (or
+terminal pane): `cmux-computer-use/src/preview.rs` keeps one card per session,
+the daemon watches the worker (`preview/watch`) and sends each card on as
+`computer-use-preview`. The frames come from the platform: cmux Remote's
+worker streams the cards' windows with ScreenCaptureKit; the Rust worker
+(Release, NIGHTLY, Linux) captures them a few times a second through the
+engine's own window capture (`preview_poll.rs`). Each frame passes the policy
+check: no frame while the app is denied, protected or Never, while Computer
+Use is off, or while the screen is locked. A still window sends no frame, a
+done card's window is only checked for its close, and nothing is captured
+while no agent acts. `computerUse.livePreview` turns it off.
 
 ## Batch
 
@@ -104,18 +125,32 @@ guard; a scripting sandbox was considered and decided against.
   the step, code (`requirement_not_met`, `wait_timeout`, an error's own code,
   `stopped_by_person`, `batch_time_limit`) and reason.
 - `wait_for` waits for an element (an id, or a `target`) to appear or
-  disappear, or for its value to equal or contain a text. It reads the
+  disappear, or for its value to equal or contain a text. A menu-bar item
+  identified by its id is read again from the menu bar; a cached item missing
+  from the current observation cannot establish either presence or absence.
+  It reads the
   window again whenever the app's AXObserver watch reports a signal (after
   the burst ends), every 500 ms as a backstop (not every change sends a
   signal), or every 150 ms when the app cannot be watched, within its timeout.
-  The person's Stop ends it at its next read. Values are compared as the walk
-  reads them; a value cut short (macOS: 2000 characters) says so when the wait
-  times out.
+  The person's Stop ends it at its next read. A value cut short (macOS:
+  2000 characters plus a display ellipsis) cannot establish exact equality.
+  A substring condition may use the observed prefix, excluding the display
+  ellipsis. The current representation conservatively treats a real ellipsis
+  at that exact boundary as ambiguous, too. The timeout explains the limit.
 - `target: {role, label, text}` is resolved when its step runs, from a fresh
   read of the window (read wider when the default read is cut short). Exactly
   one match is recorded as shown and acted on through the same use-time
   fingerprint check as an id (`stale_element` when it changed in between);
   several matches are `ambiguous_element`, none `target_not_found`.
+  A `wait_for` on a target also needs a complete tree to establish a unique
+  match before continuing. If a wider read is still truncated, the wait
+  continues until its timeout or a complete observation establishes the match.
+  On a platform that exposes the app's menu bar, a target with role
+  `menu_item` searches it too. A unique command can be selected in the same
+  batch as other actions, without a separate look. If two commands share a
+  label, inspect the menu tree and use the intended item's element id.
+  Check the effect in the step result or with a subsequent `wait_for`; a
+  delivered menu press alone does not prove a document was saved.
 - The batch's own state at the end compares with the agent's last look and
   screenshot from before the batch; the steps' captures never become what the
   agent is said to have seen, and pixel coordinates in later steps still map
@@ -213,7 +248,9 @@ the agent's words.
   person uses the mouse or keyboard, and fails with `person_in_control` if they
   keep on.
 - `computerUse.allowForeground` (default off; on for cloud VMs): whether
-  `delivery: "foreground"` may raise a window and use system-wide input.
+  `delivery: "foreground"` may raise a window and use system-wide input. On
+  macOS pointer gestures still go to the raised app's process, so the person's
+  pointer never moves; only keys use the system-wide queue.
 
 - `computerUse.alerts` (default off, also on cloud VMs): see System alerts below.
 
@@ -339,8 +376,16 @@ Grants: TCC keys a Screen Recording or Accessibility grant to the helper's bundl
 not a cdhash. replayd's screen-capture approval is keyed to the executable path. A same-team,
 same-identifier helper at the same path therefore keeps its grants, and the restarted worker
 reads them fresh. A DEV build's ad hoc helper has a cdhash requirement that no other build can
-meet, so the upgrade refuses it. Swapping the nested helper also breaks the app's outer seal,
-as `cmux app try` does.
+meet, so the upgrade refuses it.
+
+A signed app is never changed. Swapping the nested helper breaks the app's outer seal:
+`codesign --verify --deep --strict` fails with "a sealed resource is missing or invalid", every
+exec of its `bin/cmux` then waits on Gatekeeper, and GUI CI steps broke. So an app
+with a seal (`Contents/_CodeSignature/CodeResources`, every Release and NIGHTLY) is refused before
+anything is fetched, and the message names the whole-app signed updater of RFD 0224 ("One update
+system for every place cmux runs"): `cmux nightly install latest`, or Check for Updates. The hot
+swap above runs only on an unsealed app. `--undo` still puts back the helper an earlier upgrade
+replaced, which restores the original sealed bytes.
 
 ## Trust
 
@@ -443,6 +488,10 @@ Prevention, in the desktop (macOS):
     of an earlier or ended call gives nothing back.
 - Menu bar menus (`AXMenuBarItem`, menu extras) never open in the background:
   the menu bar is the frontmost app's.
+  Their accessibility items can still be listed (`get_ui_tree` with
+  `menus: true`) and selected through the normal element action path.
+  Availability and confirmation depend on the app and platform; an ambiguous
+  or refused command must leave the target unchanged.
 - The deny list holds inside menus through one rule, the same as the menu
   bar's: an item that reaches a denied or protected app (Open With, Services,
   Recent Items, or any item whose title or submenu path names such an app in
@@ -453,6 +502,9 @@ Prevention, in the desktop (macOS):
 - `launch_app` opens with `activates` and `promptsUserIfNeeded` off, and returns
   an app that already runs without an open request (a reopen event makes apps
   show and often activate a window).
+  Its input is an app id, not a document path or URL. The result may have no
+  windows while the app starts; a returned window alone is not evidence
+  that a particular document opened.
 - The approval panel and the agent cursor are non-activating panels that never
   become key.
 
@@ -468,7 +520,10 @@ audit log: `{"kept": true}`, `{"kept": true, "restored_from": "<id>"}`,
 The takeover tap's count of the person's own inputs decides who moved it; any
 input of theirs during the call leaves focus alone. Without the tap, only a
 change to the target app or to cmux Remote is put back. Foreground delivery is
-not guarded: it raises the window because it was asked to.
+not guarded: it raises the window because it was asked to. It still never
+moves the person's pointer on macOS: after the raise, clicks, drags, scrolls and
+hovers are posted to the now-front app's process, addressed to its window, never
+at the HID tap.
 
 ## Platforms and display servers
 

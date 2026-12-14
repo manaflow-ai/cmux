@@ -222,7 +222,7 @@ pub(crate) fn tab_delta(
 ) -> Option<TreeDelta> {
     let pane = state.pane_of(surface)?;
     let (workspace, screen) = state.screen_of(pane)?;
-    let entity = crate::server::tree_entity_json(state, decorations, kind, surface)?;
+    let entity = crate::tree_wire::tree_entity_json(state, decorations, kind, surface)?;
     let index = state.panes.get(&pane)?.tabs.iter().position(|candidate| *candidate == surface);
     Some(TreeDelta {
         kind,
@@ -258,6 +258,45 @@ impl Mux {
         let snapshot = registry.presentation_snapshot()?;
         *self.presentation.lock().unwrap() = Arc::new(snapshot);
         Ok(())
+    }
+
+    /// Bring the presentation cache up to date by the rows one commit wrote, in place of
+    /// [`Self::reload_presentation`], which reads every row of every presentation table and so
+    /// costs each such commit the size of the session (a new browser or agent tab re-read about
+    /// 70,000 rows in a session of 15,000 workspaces). `patch` must leave the cache as a whole
+    /// reload would. The caller holds the registry lock, as for a reload, so no other commit
+    /// can interleave.
+    pub(crate) fn patch_presentation(&self, patch: impl FnOnce(&mut PresentationSnapshot)) {
+        let mut presentation = self.presentation.lock().unwrap_or_else(PoisonError::into_inner);
+        // In place unless a reader holds the snapshot now; then it copies.
+        patch(Arc::make_mut(&mut *presentation));
+    }
+
+    /// [`Self::patch_presentation`] after `put_frontend_browser` wrote the row of a browser that
+    /// no tab holds yet, with the conversation tab record its transaction wrote, if any.
+    pub(crate) fn patch_frontend_browser_registered(
+        &self,
+        browser_id: &str,
+        record: &FrontendBrowserRecord,
+        conversation: Option<&crate::state::conversation_tabs_store::ConversationTabRecord>,
+    ) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.insert(browser_id.to_string(), record.clone());
+            if let Some(conversation) = conversation {
+                snapshot.conversation_tabs.insert(browser_id.to_string(), conversation.clone());
+            }
+        });
+    }
+
+    /// [`Self::patch_presentation`] after `delete_frontend_browser` removed the rows of a
+    /// browser whose creation failed: every cached record that those tables feed.
+    pub(crate) fn patch_frontend_browser_deleted(&self, browser_id: &str) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.remove(browser_id);
+            snapshot.conversation_tabs.remove(browser_id);
+            snapshot.app_tabs.remove(browser_id);
+            snapshot.remote_terminals.remove(browser_id);
+        });
     }
 
     /// Notifications, presentation, and tab directories for serializing the
@@ -818,7 +857,7 @@ impl Mux {
             state.workspace_revision = commit.revision;
             state.resource_revision = resource_revision;
             let decorations = self.tree_decorations_in_state(&state);
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &decorations,
                 TreeDeltaKind::WorkspaceMoved,
@@ -944,7 +983,7 @@ impl Mux {
             state.workspace_revision = commit.revision;
             state.resource_revision = resource_revision;
             let decorations = self.tree_decorations_in_state(&state);
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &decorations,
                 TreeDeltaKind::WorkspaceChanged,
@@ -1076,7 +1115,7 @@ impl Mux {
         {
             let mut registry = self.workspace_registry.lock().unwrap();
             registry.put_frontend_browser(browser_id.as_str(), &record, None)?;
-            self.reload_presentation(&registry)?;
+            self.patch_frontend_browser_registered(browser_id.as_str(), &record, None);
         }
         match create(&browser_id, record.url.clone()) {
             Ok(surface) => {
@@ -1091,7 +1130,7 @@ impl Mux {
             Err(error) => {
                 let mut registry = self.workspace_registry.lock().unwrap();
                 if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
-                    let _ = self.reload_presentation(&registry);
+                    self.patch_frontend_browser_deleted(browser_id.as_str());
                 }
                 Err(error)
             }

@@ -53,12 +53,4 @@ A cleanup archives work that exists only in a worktree before removing it.
 | Watches and the wakes they still owe | `cmux agent watch ls` |
 | Remove a watch (wakes it already owes still arrive) | `cmux agent watch rm WATCH_ID` |
 
-## This machine as a Cloud Chief's hand
-
-| Task | Command |
-| --- | --- |
-| Pair it | `cmux agent hand pair CODE --api https://cloud-api.cmux.dev` |
-| Serve Cloud requests in the foreground | `cmux agent hand run` |
-| Its id, API and roots | `cmux agent hand status` |
-
 See also [sessions](cli-sessions.md).

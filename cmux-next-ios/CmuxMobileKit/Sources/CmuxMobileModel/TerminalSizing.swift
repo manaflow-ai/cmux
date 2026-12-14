@@ -321,19 +321,6 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         state.map { "\($0.grid.cols) × \($0.grid.rows)" }
     }
 
-    /// "A", "A and B", "A, B, and C": the system's list format (no ListFormatter off Apple platforms).
-    static func joinedList(_ items: [String]) -> String {
-        #if canImport(Darwin)
-        ListFormatter.localizedString(byJoining: items)
-        #else
-        switch items.count {
-        case 0, 1: items.joined()
-        case 2: "\(items[0]) and \(items[1])"
-        default: items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
-        }
-        #endif
-    }
-
     /// Why the grid has its size.
     public var reasonText: String? {
         guard let state else { return nil }
@@ -348,6 +335,18 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         case "priority": return named.map { "Set by \($0), first in order" } ?? "Set by the first device in order"
         default: return named.map { "Set by \($0)" } ?? "Set by the device active last"
         }
+    }
+
+    static func joinedList(_ items: [String]) -> String {
+        #if canImport(Darwin)
+        return ListFormatter.localizedString(byJoining: items)
+        #else
+        switch items.count {
+        case 0, 1: return items.joined()
+        case 2: return "\(items[0]) and \(items[1])"
+        default: return items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
+        }
+        #endif
     }
 
     /// The token of a viewer in the priority order.

@@ -41,6 +41,16 @@ extension LiveFeed {
             guard let page else { return }
             let complete = page["hasMore"].map { $0 == .bool(false) } ?? false
             let reply = Self.lastReply(page["events"]?.arrayValue ?? [], sessionID: sessionID, turnID: turnID, complete: complete)
+            // A card away from memory (the reader is deep in history, MEM-CAP) takes the reply on disk:
+            // it comes back with it, as it would show had it stayed. Anything else is as before.
+            if store.item(id: item.id) == nil, let reply, item.markdown != reply {
+                var away = item
+                away.markdown = reply
+                if store.updateAway(away) {
+                    fullReplies[item.id] = reply
+                    return
+                }
+            }
             fullReplies[item.id] = reply ?? ""
             guard let reply, var current = store.item(id: item.id), current.kind == .response, current.markdown != reply else { return }
             log.info("feed reply \(item.id, privacy: .public): \(reply.count, privacy: .public) chars")
@@ -70,7 +80,7 @@ extension LiveFeed {
                 switch event {
                 case .userMessage:
                     (message, messageID, startKnown, boundary, broken) = ("", nil, false, true, true)
-                case .turnResult(let id, _, _, _) where id == turnID:
+                case .turnResult(let id, _, _, _, _) where id == turnID:
                     ended = true
                     break scan
                 case .update(.agentMessageChunk(let text, let id)):

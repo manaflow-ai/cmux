@@ -34,9 +34,9 @@ pub struct Pin {
 /// The release this build installs (`.github/workflows/cmux-rd-release.yml`): an x86_64
 /// Linux build only.
 pub const PIN: Pin = Pin {
-    version: "0.2.9",
-    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.9/cmux-rd-0.2.9-x86_64-unknown-linux-gnu.tar.gz",
-    sha256: "09e4120d8428b2e7ce626e14dbbbb74e29f0a36c2ce5b4080c958fca4496305e",
+    version: "0.2.12",
+    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.12/cmux-rd-0.2.12-x86_64-unknown-linux-gnu.tar.gz",
+    sha256: "4659c52da3e503980222c477a3cbbd3f13946a1c5e950baff35a1ea3e0e9b80a",
 };
 
 /// The one architecture [`PIN`] has a build for.
@@ -119,10 +119,10 @@ pub fn join_state(home: &Path) -> Join {
     if !matches!(crate::machine_record::load_at(home), Ok(Some(_))) {
         return Join::NotJoined;
     }
-    if crate::cli::cloud_join::copied_from_another_box_at(home) {
+    if crate::cloud_join::copied_from_another_box_at(home) {
         return Join::Copied;
     }
-    match crate::cli::cloud_join::joined_device_at(home) {
+    match crate::cloud_join::joined_device_at(home) {
         Some(device) if !loopback(&device.hub_origin) => Join::Joined,
         _ => Join::NotJoined,
     }
@@ -347,6 +347,6 @@ pub fn spawn_at_daemon_start(home: PathBuf) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cmux_rd_tests.rs"]
 mod tests;

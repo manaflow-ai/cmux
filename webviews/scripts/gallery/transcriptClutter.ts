@@ -4,7 +4,7 @@
 //
 // Leo, 2026-11-11, on a failed subagent row that drew "Ask parent to retry", a ↺, a ⋯ whose menu
 // repeated "Ask parent to retry", and "13ms" at rest, and on the edited-files card's Second opinion:
-// "this is kind of weird tbh", "why were all these added in the first place?", "holy f*** it's so
+// "this is kind of weird tbh", "why were all these added in the first place?", "wow it's so
 // sh***y to look at the transcript right now". Each control was added at rest by its own change and
 // nothing counted them; this is the count. "Ask parent to retry" is gone since (Leo, 2026-11-14:
 // "we maybe want to remove the "ask parent to retry" if we haven't already"): a failed row offers

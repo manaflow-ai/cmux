@@ -51,6 +51,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,9 +71,12 @@ SELF = (
     "scripts/ci/tooling_only.py",
 )
 FULL_LABEL = "full-ci"
-# The only base whose pull requests skip pull_request_skip jobs: its push runs them. A pull request into any other
-# base (main) runs them, since no push of its base would.
+# The bases whose pull requests skip pull_request_skip jobs: feat-cmux-next, whose push runs them, and branches stacked
+# toward it (feat-cmux-next-*, lane/*), which reach it through a pull request that skips them too, so the feat-cmux-next
+# push that lands the stack runs them. A pull request into any other base (main) runs them, since no push of its base
+# would; a lane/ branch that targets main runs them on its pull request into main.
 SKIP_BASE = "feat-cmux-next"
+SKIP_BASES = (SKIP_BASE, "lane/")
 
 # result_key's version: a change to what the key hashes bumps it, so no old green answers a new key.
 KEY_VERSION = "tree-result-v1"
@@ -129,7 +133,7 @@ class Route:
 # skips them, unless it carries the full-ci label; the push that lands it runs them (the safety net), and a red
 # there names the pull requests in its range. `check` holds each one to that: the job's `if:` carries PR_SKIP_IF,
 # its workflow starts on a feat-cmux-next push, and no job that needs it would be skipped with it.
-PR_SKIP_IF = "(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))"
+PR_SKIP_IF = "(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))"
 # A job that runs on a pull request only when its change touches the push paths: the workflow's `changes` job runs
 # cmux-tui-spec-changed.py, which reads the push trigger's own `paths:`, so the push covers every change it runs on.
 PUSH_PATHS_GATE = "needs.changes.outputs.run == 'true'"
@@ -247,7 +251,7 @@ def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: st
         jobs_here = jobs
     result = Route()
     for key in skipped_here:
-        result.pr_skip[key] = event != "pull_request" or not base_ref.startswith(SKIP_BASE) or FULL_LABEL in (labels or [])
+        result.pr_skip[key] = event != "pull_request" or not base_ref.startswith(SKIP_BASES) or FULL_LABEL in (labels or [])
 
     def everything(why: str) -> Route:
         result.everything = why
@@ -413,6 +417,17 @@ def output_key(job_id: str) -> str:
     return job_id.replace("-", "_")
 
 
+# A step's `name:` is prose and an action's `path:` is where it writes (RFD 0284's `Lay ci-stable scripts/ci` step
+# downloads cmux-infra's scripts/ci into `path: scripts/ci`): neither is a file the job runs, so neither may make a
+# tree path an input. Reading them as references made every job that lays the overlay red at once (#78543).
+NOT_A_RUN_LINE = re.compile(r"^\s*(?:-\s+)?(?:name|path):")
+
+
+def command_lines(block: str) -> str:
+    """BLOCK without its step `name:` and action `path:` lines: the text whose paths are files the job runs."""
+    return "\n".join(line for line in block.splitlines() if not NOT_A_RUN_LINE.match(line))
+
+
 def job_block(text: str, job_id: str) -> str | None:
     """The lines of JOB_ID's block under `jobs:` in a workflow, without its comment lines; None when it has none."""
     match = re.search(rf"(?m)^jobs:\n(?:.*\n)*?  {re.escape(job_id)}:\n((?:(?:    .*|\s*)\n)*)", text + "\n")
@@ -423,28 +438,32 @@ def job_block(text: str, job_id: str) -> str | None:
 
 @dataclass
 class Placement:
-    """One job's inputs and where every cmux-tui path falls, read once at a commit: for a router outside this file
-    (scripts/ci/cmux_next_route.py's daemon tier), which asks it about many changes."""
+    """One job's inputs, with other jobs' inputs loaded when packages alone cannot place the change."""
     inputs: list[str]
     packages: list[str]
-    every_input: list[str]
+    every_input: list[str] | None
+
+    def covers(self, changed: Iterable[str]) -> bool:
+        """Can this placement classify CHANGED with the inputs it already holds?"""
+        return self.every_input is not None or not any(unplaced(path, self.packages, ()) for path in changed)
 
     def unknown(self, path: str) -> bool:
-        """Graph.unknown: a path the graph cannot place, which runs the job."""
-        return unplaced(path, self.packages, self.every_input)
+        return unplaced(path, self.packages, self.every_input or ())
 
 
-def placement(job_id: str, tree: git_tree.GitTree, root: Path = ROOT, map_text: str | None = None) -> Placement:
-    """JOB_ID's Placement at TREE's commit, with the map read from ROOT (or MAP_TEXT). Raises git_tree.Unreadable
-    (ValueError on a manifest it cannot parse, KeyError on a job the map lacks) when the graph cannot be read: run the
-    job then."""
+def placement(job_id: str, tree: git_tree.GitTree, root: Path = ROOT, map_text: str | None = None, *,
+              changed: Iterable[str] | None = None) -> Placement:
+    """JOB_ID's Placement for CHANGED at TREE's commit, with the map read from ROOT (or MAP_TEXT).
+    If a required part of the graph cannot be read, let the caller fall back."""
     workspace_inputs, jobs = load_map(map_text if map_text is not None else (root / MAP).read_text(encoding="utf-8"))
     job = next((j for j in jobs if j.id == job_id), None)
     if job is None:
         raise KeyError(f"{MAP} lists no job {job_id}")
     graph = Graph(tree, workspace_inputs, jobs)
-    return Placement(graph.inputs(job), graph.packages(),
-                     sorted({entry for other in jobs for entry in graph.inputs(other)}))
+    found = Placement(graph.inputs(job), graph.packages(), None)
+    if changed is None or not found.covers(changed):
+        found.every_input = sorted({entry for other in jobs for entry in graph.inputs(other)})
+    return found
 
 
 def key_entries(text: str) -> list[str]:
@@ -500,6 +519,10 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
 
 # A script or local action a job's steps run: an input of the job that its crates do not name.
 JOB_REFERENCE = re.compile(r"(?<![\w/.-])(?:\./)?((?:scripts|\.github/actions|\.github/scripts|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+STEP_START = re.compile(r"(?m)(?=^      - )")
+STEP_NAME = re.compile(r"(?m)^(?:      - |        )name:[^\n]*")
+DOWNLOAD_ARTIFACT = re.compile(r"(?m)^(?:      - |        )uses: actions/download-artifact@")
+DOWNLOAD_PATH = re.compile(r"(?m)^          path:[^\n]*")
 ROUTED_IF = "outputs.{key} != 'false'"
 # A job another router decides reads that router's output (Job.router_output).
 ROUTER_IF = "outputs.{key} == 'true'"
@@ -558,6 +581,25 @@ def tree_result_problems(job: Job, block: str) -> list[str]:
 
 
 BATCH_SHORT = "its post-merge batch suite's paths (.github/post-merge-batch.json)"
+
+
+def job_references(block: str) -> set[str]:
+    """Return source scripts and actions named by a job, excluding downloaded overlay paths."""
+    steps = STEP_START.split(block)
+    downloaded = set()
+    for step in steps:
+        if not DOWNLOAD_ARTIFACT.search(step):
+            continue
+        for line in DOWNLOAD_PATH.findall(step):
+            downloaded.add(line.split(":", 1)[1].strip().strip("'\"").rstrip("/"))
+
+    references = set()
+    for step in steps:
+        for named in JOB_REFERENCE.findall(STEP_NAME.sub("", step)):
+            if any(under(named, destination) for destination in downloaded):
+                continue
+            references.add(named)
+    return references
 
 
 def add_workflow_paths(text: str, event: str, globs: list[str]) -> str:
@@ -695,7 +737,7 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(set(JOB_REFERENCE.findall(block))):
+        for named in sorted(job_references(block)):
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
             if any(under(named, step) for step in job.routed_elsewhere):

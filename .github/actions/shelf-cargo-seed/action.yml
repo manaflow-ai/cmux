@@ -1,0 +1,37 @@
+name: Restore the seeded App Store shelf cargo build
+description: >-
+  The shelf check's compiled dependencies and cargo registry from R2 (public reads, no credentials), seeded on
+  feat-cmux-next by app-store-shelf-cargo-seed.yml under scripts/ci/app-store-shelf-cargo-key.sh's key. Every step
+  continues on error: a miss or a slow read leaves the check to build cold, as before. The caller bounds it with
+  timeout-minutes and continue-on-error (a composite step takes no timeout of its own).
+runs:
+  using: composite
+  steps:
+    - name: Key the cargo build in R2
+      id: r2-cargo-key
+      if: ${{ github.repository == 'manaflow-ai/cmux' }}
+      continue-on-error: true
+      shell: bash
+      run: bash scripts/ci/app-store-shelf-cargo-key.sh >> "$GITHUB_OUTPUT"
+    - name: Restore the cargo build from R2
+      if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
+      continue-on-error: true
+      uses: ./.github/actions/cache-restore
+      env:
+        CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+      with:
+        backend: r2
+        path: cmux-tui/target
+        key: ${{ steps.r2-cargo-key.outputs.target-key }}
+        restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
+    - name: Restore the cargo registry from R2
+      if: ${{ steps.r2-cargo-key.outputs.registry-key != '' }}
+      continue-on-error: true
+      uses: ./.github/actions/cache-restore
+      env:
+        CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+      with:
+        backend: r2
+        path: ${{ steps.r2-cargo-key.outputs.registry }}
+        key: ${{ steps.r2-cargo-key.outputs.registry-key }}
+        restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}

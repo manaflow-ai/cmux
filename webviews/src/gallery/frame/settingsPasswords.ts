@@ -108,7 +108,9 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
     };
   }
   if (state.accounts) mock.provider.accounts = structuredClone(state.accounts);
-  if (state.environments) mock.provider.environments = structuredClone(state.environments);
+  if (state.environments) mock.provider.cloudEnvironments.environments = structuredClone(state.environments);
+  if (state.legacyEnvironments) mock.provider.environments = structuredClone(state.legacyEnvironments);
+  if (state.environmentsLate) mock.provider.environmentsLate = structuredClone(state.environmentsLate);
   if (state.sharedLinks) mock.provider.shares = structuredClone(state.sharedLinks);
   if (state.library) mock.provider.library = structuredClone(state.library);
   if (state.libraryRefusal) mock.provider.libraryRefusal = state.libraryRefusal;
@@ -130,6 +132,8 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   }
   if (state.tailnet !== undefined) mock.provider.tailnet = structuredClone(state.tailnet);
   if (state.models !== undefined) mock.provider.models = structuredClone(state.models);
+  if (state.modelsLoading) mock.provider.modelsReadHold = new Promise(() => {});
+  if (state.modelAccessChecking) mock.provider.holdModelAccess = new Promise(() => {});
   if (state.agents) mock.provider.agents.state = { ...mock.provider.agents.state, ...structuredClone(state.agents) };
   if (state.endpoint)
     mock.provider.agents.endpoint = { ...mock.provider.agents.endpoint, ...structuredClone(state.endpoint) };
@@ -153,7 +157,7 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   if (state.backdropImages) {
     const images = state.backdropImages;
     const replaceImages = () => {
-      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb")) {
+      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb, img.bg-shelf-img")) {
         const src = img.getAttribute("src") ?? "";
         const id = src.startsWith("museum/")
           ? decodeURIComponent(src)

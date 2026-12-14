@@ -5,10 +5,10 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// The tab x's hover is Helium's at every density (Lawrence 2026-11-13: "need to match the X icon on helium in terms
-/// of hover too"). Chromium's tab_close_button.cc, which Helium keeps: the hover fill is the tab's most-contrasting
-/// ink at 16 % (pressed 14 %), shown at once with no fade (`SetAnimationDuration(0)`), and the x keeps the tab's
-/// title color whether hovered or not. Each case reads what a real strip's cell draws.
+/// The close button on horizontal tabs and screen bars matches the sidebar workspace row's close button
+/// (`SidebarIconButton.rowClose` + `ChromeHover`): icon-pack `.actionClose` glyph tinted `Palette.textSecondary` at
+/// rest and `Palette.textPrimary` on hover/press, over `Palette.hoverFill` (hover) and `Palette.pressedFill` (pressed)
+/// with a continuous proportional corner.
 @MainActor @Suite(.serialized, .closesItsWindows) struct HeliumCloseHoverTests {
     nonisolated static let presets: [DensityPreset] = [.compact, .cozy, .comfortable, .spacious]
 
@@ -18,35 +18,53 @@ import Testing
         return parts
     }
 
+    private func verifyStrip(_ strip: TabStripView, preset: DensityPreset, kind: String) throws {
+        for id in ["tab0", "tab1"] {
+            let cell = try #require(strip.cells[TabID(id)])
+            cell.isHovered = true
+            let close = try #require(cell.closeBackgroundLayer, "\(preset) \(kind) \(id): the hovered tab shows its x")
+            let glyph = try #require(cell.closeGlyphLayer)
+            #expect(glyph.contents != nil, "\(preset) \(kind) \(id): draws icon-pack action.close glyph")
+            #expect(close.cornerCurve == .continuous)
+            let (secondary, primary, hoverFill, pressedFill): ([CGFloat], [CGFloat], [CGFloat], [CGFloat]) = cell.themeScope.perform {
+                (components(Palette.textSecondary.cgColor), components(Palette.textPrimary.cgColor),
+                 components(Palette.hoverFill.cgColor), components(Palette.pressedFill.cgColor))
+            }
+            #expect(components(cell.closeGlyphTint?.cgColor) == secondary, "\(preset) \(kind) \(id): rest tint matches workspace row")
+            #expect((close.backgroundColor?.alpha ?? 0) == 0, "\(preset) \(kind) \(id): no background fill at rest")
+
+            cell.isCloseHovered = true
+            #expect(components(close.backgroundColor) == hoverFill, "\(preset) \(kind) \(id): hover fill matches ChromeHover")
+            #expect(components(cell.closeGlyphTint?.cgColor) == primary, "\(preset) \(kind) \(id): hover tint matches workspace row")
+
+            cell.isClosePressed = true
+            #expect(components(close.backgroundColor) == pressedFill, "\(preset) \(kind) \(id): pressed fill matches ChromeHover")
+            #expect(components(cell.closeGlyphTint?.cgColor) == primary, "\(preset) \(kind) \(id): pressed tint matches workspace row")
+
+            cell.isClosePressed = false
+            cell.isCloseHovered = false
+            cell.isHovered = false
+        }
+    }
+
     @Test(arguments: presets)
-    func theHoverIsHeliumsSixteenPercentWithNoFade(_ preset: DensityPreset) throws {
+    func theHoverMatchesWorkspaceRowClose(_ preset: DensityPreset) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
         let scene = TabConcentricCornerTests.scene()
         defer { scene.window.close() }
-        for id in ["tab0", "tab1"] {
-            let cell = try #require(scene.strip.cells[TabID(id)])
-            cell.isHovered = true
-            let close = try #require(cell.closeBackgroundLayer, "\(preset) \(id): the hovered tab shows its x")
-            let glyph = try #require(cell.closeGlyphLayer)
-            let title = components(cell.titleLayer.foregroundColor)
-            #expect(components(glyph.strokeColor) == title, "\(preset) \(id): the x is the title's color at rest")
-            #expect(close.actions?["backgroundColor"] is NSNull, "\(preset) \(id): the fill shows at once, no fade")
+        try verifyStrip(scene.strip, preset: preset, kind: "tabs")
 
-            cell.isCloseHovered = true
-            let hover = components(close.backgroundColor)
-            #expect(abs((hover.last ?? 0) - 0.16) < 0.005, "\(preset) \(id): hover fill alpha \(hover.last ?? 0), Helium 0.16")
-            #expect(components(glyph.strokeColor) == title, "\(preset) \(id): the x keeps the title's color on hover")
-
-            cell.isClosePressed = true
-            let pressed = components(close.backgroundColor)
-            #expect(abs((pressed.last ?? 0) - 0.14) < 0.005, "\(preset) \(id): pressed fill alpha \(pressed.last ?? 0), Helium 0.14")
-            #expect(Array(pressed.prefix(3)) == Array(hover.prefix(3)), "\(preset) \(id): pressed is the same ink")
-            cell.isClosePressed = false
-            cell.isCloseHovered = false
-            cell.isHovered = false
-        }
+        let screenModel = TabStripModel(
+            tabs: [TabItem(id: TabID("tab0"), title: "Screen 1"), TabItem(id: TabID("tab1"), title: "Screen 2")],
+            selectedID: TabID("tab0")
+        )
+        let screenStrip = TabStripView(model: screenModel, isPaneTabRow: false)
+        screenStrip.frame = CGRect(x: 0, y: 0, width: 600, height: Metrics.tabStripHeight)
+        screenStrip.sync(fromModel: true, animating: false)
+        screenStrip.layoutSubtreeIfNeeded()
+        try verifyStrip(screenStrip, preset: preset, kind: "screens")
     }
 }

@@ -18,6 +18,8 @@ export type ImportCardData = {
   benefit: string;
   /// The agent's words, for a card the Chief raised.
   reason?: string;
+  /// Who raised a request ("Chief"), when this card is an active request.
+  requestedBy?: string;
   state: "ready" | "running" | "paused" | "done" | "failed" | "info";
   /// 0 to 1 while an import runs or is paused.
   progress?: number;
@@ -70,6 +72,7 @@ function card(value: unknown): ImportCardData | null {
     dismissed: raw.dismissed === true,
     ...(typeof raw.icon === "string" && raw.icon.startsWith("data:image/png;base64,") ? { icon: raw.icon } : {}),
     ...(text(raw.reason) ? { reason: text(raw.reason) } : {}),
+    ...(text(raw.requestedBy) ? { requestedBy: text(raw.requestedBy) } : {}),
     ...(text(raw.status) ? { status: text(raw.status) } : {}),
     ...(primary ? { primary } : {}),
     ...(progress !== undefined ? { progress } : {}),

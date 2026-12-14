@@ -19,9 +19,12 @@ check counts `findings` only; a key in a home, a workspace (its node_modules too
 every live process's environment and command line, read every file and directory, and finished the walk
 inside its budget. Anything less is listed (`gaps`), and a clean check must treat it as unknown.
 
-Usage: python3 -I cloud-key-probe.py [--root DIR] [--budget-s N]
+Usage: python3 -I cloud-key-probe.py [--root DIR] [--budget-s N] [--stuck-grace-s N]
   --root DIR    read DIR/proc, DIR/home, DIR/etc ... instead of the real ones (the tests plant keys there)
   --budget-s N  stop the file walk after N seconds and say so (`truncated`); default 90
+  --stuck-grace-s N  a read stuck past the budget by N more seconds (a slow lazily fetched disk, a FIFO named as
+                a process's environ) ends the probe there: it answers with what it read, a gap named, and exits, so it
+                never outlives the exec that waits for it; default 25
   --as-root     count the run as root (the tests' planted tree is read as its owner)
 """
 
@@ -31,6 +34,7 @@ import os
 import re
 import stat
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -152,7 +156,22 @@ LOGIN_FILES = {
 
 # Installed software, by place: what the image build put in /opt, and the harnesses' plugin caches.
 # Only the harnesses' own caches in a home count: a project's `.claude/plugins` (in a workspace) is the person's.
-SHIPPED = re.compile(r"^/opt/|^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins|\.claude/plugins)/")
+# `~/.claude/plugins/data/` is not a cache: it is each plugin's own writable state (CLAUDE_PLUGIN_DATA), so a key there counts.
+SHIPPED = re.compile(r"^/opt/|^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins/|\.claude/plugins/(?!data/))")
+# An installed Python library's own tree under /opt: its source and test data name the `"refresh_token":` field (an
+# OAuth client library's grants), so that context is its public text there too. Prod 11-28 (run 46130359207): 6 of 8
+# clean-room findings were these. A key's name given a value stays a finding even here.
+SHIPPED_LIBRARY = re.compile(r"^/opt/.*/(?:site|dist)-packages/")
+SHIPPED_LIBRARY_CONTEXT = frozenset({"an OAuth refresh token"})
+# A harness plugin cache's documentation (a skill's Markdown): its OAuth examples show the `"refresh_token":` field with
+# a sample value, so that context is its public text there too. Development 11-30..12-01 (gateway-e2e runs 46467416298,
+# 46506569262, 46552869261, 46574319999, 46604514752): the clean room's only finding was a Codex plugin skill's
+# `.md:190`. A plugin's own JSON or config, and a key's name given a value in its docs, stay findings. Only a skill's
+# Markdown counts: a plugin writes its own state under `~/.claude/plugins/data/` (CLAUDE_PLUGIN_DATA), where a real
+# OAuth reply could land in any file, so nothing there, and no `.txt`/`.rst` or doc outside `skills/`, is exempt.
+SHIPPED_DOCS = re.compile(
+    r"^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins|\.claude/plugins)/(?!data/)(?:[^/]+/)*skills/(?:[^/]+/)*[^/]+\.mdx?$"
+)
 # Programs the machine's installers put in its home, matched only when the file is a program (ELF), each with the only
 # kinds of match it ships: acpmux and cmux carry a secret scanner's list of known public Google keys, and Codex (copied
 # to arg0/apply_patch) its own key prefixes. Any other kind in such a file, or a match in any other program there, is a
@@ -926,8 +945,10 @@ def scan_files(root, deadline, report):
                 # found by its context (a key's name given a secret, or a `"refresh_token":` field, as in an
                 # assignment in /opt/tool/.env) is configuration, a finding anywhere.
                 shipped = shipped_kinds(where, path) or frozenset()
+                library = SHIPPED_LIBRARY_CONTEXT if SHIPPED_LIBRARY.search(where) or SHIPPED_DOCS.search(where) else frozenset()
                 for line, what in hits:
-                    listed = report["shipped"] if what in shipped and what not in CONTEXTUAL else report["findings"]
+                    public = what in shipped and (what not in CONTEXTUAL or what in library)
+                    listed = report["shipped"] if public else report["findings"]
                     listed.append({"place": "file", "where": where, "line": line, "what": what})
                 if out_of_time:
                     # A file read in part: what it showed is reported, and the walk is cut there.
@@ -962,6 +983,7 @@ def shown(root, path):
 def main(argv):
     root = "/"
     budget = 90.0
+    grace = 25.0
     as_root = os.geteuid() == 0
     i = 0
     while i < len(argv):
@@ -975,6 +997,9 @@ def main(argv):
         elif argv[i] == "--budget-s":
             budget = float(argv[i + 1])
             i += 2
+        elif argv[i] == "--stuck-grace-s":
+            grace = float(argv[i + 1])
+            i += 2
         else:
             print(__doc__, file=sys.stderr)
             return 2
@@ -987,30 +1012,68 @@ def main(argv):
         "unreadable": [],
         "truncated": False,
     }
+    # One answer, from whichever gets there first: the walk's end, or the watchdog when a read is stuck past the
+    # budget. Production run 46230923865 (11-29 06:39Z): the probe's exec gave no answer in 305 s against its 240 s
+    # budget, and the guest's next execs then got none either while it kept reading.
+    answered = threading.Lock()
+
+    def answer(stuck):
+        # The watchdog answers only if the walk has not; a walk that ends while the watchdog answers waits for its exit.
+        if not answered.acquire(blocking=not stuck):
+            return
+        for _ in range(20):
+            try:
+                print(answer_line(report, budget, t0, as_root, stuck), flush=True)
+                break
+            except RuntimeError:  # the walk grew a list while it was copied: try again
+                time.sleep(0.01)
+        if stuck:
+            # The stuck read holds this process open: close its output so the exec's answer ends here, then exit.
+            for fd in (1, 2):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            os._exit(0)
+
+    watchdog = threading.Timer(budget + grace, answer, args=(True,))
+    watchdog.daemon = True
+    watchdog.start()
     me = own_chain()
     scan_processes(root, me, report)
     report["_login"] = set()
     scan_login_files(root, report)
     scan_files(root, t0 + budget, report)
-    del report["_login"]
+    watchdog.cancel()
+    answer(False)
+    return 0
+
+
+def answer_line(report, budget, t0, as_root, stuck):
+    """The `@@keyprobe ` line: what was read, and every gap in it."""
     unreadable = sorted(set(report["unreadable"]))
+    scanned = dict(report["scanned"])
     gaps = []
     if not as_root:
         gaps.append("not run as root")
-    if report["scanned"]["procs_unreadable"]:
-        gaps.append(f"{report['scanned']['procs_unreadable']} processes unreadable")
-    if report["scanned"]["files_unreadable"]:
-        gaps.append(f"{report['scanned']['files_unreadable']} files unreadable")
+    if scanned["procs_unreadable"]:
+        gaps.append(f"{scanned['procs_unreadable']} processes unreadable")
+    if scanned["files_unreadable"]:
+        gaps.append(f"{scanned['files_unreadable']} files unreadable")
     if unreadable:
         gaps.append(f"{len(unreadable)} folders or /proc unreadable")
-    if report["truncated"]:
+    if stuck:
+        gaps.append(f"a read was stuck past the {budget:g} s budget, so the probe stopped there")
+    elif report["truncated"]:
         gaps.append(f"the file walk ran past its {budget:g} s budget")
-    report["unreadable"] = unreadable[:20]
-    report["gaps"] = gaps
-    report["complete"] = not gaps
-    report["ms"] = int((time.monotonic() - t0) * 1000)
-    print("@@keyprobe " + json.dumps(redacted(report), sort_keys=True))
-    return 0
+    out = {k: v for k, v in report.items() if k != "_login"}
+    out["findings"], out["shipped"], out["scanned"] = list(report["findings"]), list(report["shipped"]), scanned
+    out["truncated"] = bool(report["truncated"] or stuck)
+    out["unreadable"] = unreadable[:20]
+    out["gaps"] = gaps
+    out["complete"] = not gaps
+    out["ms"] = int((time.monotonic() - t0) * 1000)
+    return "@@keyprobe " + json.dumps(redacted(out), sort_keys=True)
 
 
 if __name__ == "__main__":

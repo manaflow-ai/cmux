@@ -6,6 +6,8 @@
 //! physics and the rules live once, in cmux-motion. Every function is pure
 //! (no globals, no allocation) and never panics on any input.
 
+use cmux_design_core::wallpaper::legibility;
+use cmux_design_core::wallpaper::light::Rgb as LegibilityRgb;
 use cmux_motion::{
     AnimationSwitches, LIGHT_DOMINANT_COUNT, LightField, MotionFade, MotionKind, MotionPolicy,
     MotionSpeed, MotionSpring, MotionTween, SpringParameters, TabStripGeometry, TweenCurve,
@@ -13,7 +15,7 @@ use cmux_motion::{
 };
 
 /// Bumped on any change to a type or function in the header.
-const ABI_VERSION: u32 = 8;
+const ABI_VERSION: u32 = 9;
 
 /// `SpringParameters`.
 #[repr(C)]
@@ -484,6 +486,116 @@ pub unsafe extern "C" fn cmux_motion_light_field(
     true
 }
 
+/// A picture's legibility stats (cmux-design-core `wallpaper::legibility::PictureStats`): its 2nd-percentile and
+/// darkest straight sRGB colors after a 3 by 3 blur, and its busyness, 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxPictureLegibility {
+    pub reference: [f64; 3],
+    pub darkest: [f64; 3],
+    pub busyness: f64,
+}
+
+/// A light theme's surface and inks, straight sRGB 0..=1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityInks {
+    pub surface: [f64; 3],
+    pub primary: [f64; 3],
+    pub secondary: [f64; 3],
+    pub tertiary: [f64; 3],
+}
+
+/// The automatic veil (cmux-design-core `wallpaper::legibility::Veil`): the window's wash over the picture and a
+/// card's lift over the window, both alphas of the theme background.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityVeil {
+    pub wash: f64,
+    pub card_lift: f64,
+}
+
+fn legibility_rgb(c: [f64; 3]) -> LegibilityRgb {
+    LegibilityRgb { red: c[0], green: c[1], blue: c[2] }
+}
+
+fn legibility_triple(c: LegibilityRgb) -> [f64; 3] {
+    [c.red, c.green, c.blue]
+}
+
+/// The legibility stats of a small RGBA8 picture with premultiplied alpha (rows top first, `bytes_per_row` apart,
+/// `len` bytes in all), read once when the picture loads or rotates in. False for a null pointer, an empty, too
+/// large (over 128 by 128) or fully transparent picture, or a buffer shorter than its size.
+///
+/// # Safety
+/// `pixels` is null or points to `len` readable bytes; `out` is null or points to a writable
+/// `CmuxPictureLegibility`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_picture_legibility(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    out: *mut CmuxPictureLegibility,
+) -> bool {
+    if pixels.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and `len` readable bytes per the contract above.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
+    let Some(stats) =
+        legibility::read(bytes, width as usize, height as usize, bytes_per_row as usize)
+    else {
+        return false;
+    };
+    let value = CmuxPictureLegibility {
+        reference: legibility_triple(stats.reference),
+        darkest: legibility_triple(stats.darkest),
+        busyness: stats.busyness,
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(value) };
+    true
+}
+
+/// The automatic veil for a light theme's `inks` over a picture with `stats`; `fixed_wash` is the theme's own
+/// wash (`ThemeTokens.wallpaperTintOpacity`), the most the automatic wash gives. False for a null pointer.
+///
+/// # Safety
+/// `inks` and `stats` are null or point to readable values; `out` is null or points to a writable
+/// `CmuxLegibilityVeil`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_legibility_veil(
+    inks: *const CmuxLegibilityInks,
+    stats: *const CmuxPictureLegibility,
+    fixed_wash: f64,
+    out: *mut CmuxLegibilityVeil,
+) -> bool {
+    if inks.is_null() || stats.is_null() || out.is_null() || !fixed_wash.is_finite() {
+        return false;
+    }
+    // SAFETY: non-null and readable per the contract.
+    let (i, s) = unsafe { (*inks, *stats) };
+    let veil = legibility::veil(
+        &legibility::Inks {
+            surface: legibility_rgb(i.surface),
+            primary: legibility_rgb(i.primary),
+            secondary: legibility_rgb(i.secondary),
+            tertiary: legibility_rgb(i.tertiary),
+        },
+        &legibility::PictureStats {
+            reference: legibility_rgb(s.reference),
+            darkest: legibility_rgb(s.darkest),
+            busyness: s.busyness,
+        },
+        fixed_wash,
+    );
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(CmuxLegibilityVeil { wash: veil.wash, card_lift: veil.card_lift }) };
+    true
+}
+
 /// Where `field`'s key light falls on a `width` by `height` container that a
 /// picture of `picture_aspect` (width over height) fills, aspect fill and
 /// centered, in points from the container's top left (`out_xy[0]`, `[1]`).
@@ -600,68 +712,5 @@ pub unsafe extern "C" fn cmux_motion_light_style(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base(token: u8) -> Option<CmuxMotionSpring> {
-        let mut out = CmuxMotionSpring { response: 0., damping_fraction: 0. };
-        // SAFETY: `out` is a valid, writable `CmuxMotionSpring`.
-        unsafe { cmux_motion_spring_base(token, &mut out) }.then_some(out)
-    }
-
-    /// A change of screen has no animation (Lawrence 2026-11-10): the table has no `screen`
-    /// spring. 12 tokens; `track` follows `scroll`.
-    #[test]
-    fn the_spring_table_has_no_screen_token() {
-        assert_eq!(base(4), Some(MotionSpring::Scroll.base().into()));
-        assert_eq!(base(5), Some(MotionSpring::Track.base().into()), "token 5 is not track");
-        assert_eq!(base(11), Some(MotionSpring::TabOpen.base().into()), "token 11 is not tabOpen");
-        assert_eq!(base(12), None, "the table has a 13th spring token");
-    }
-
-    /// No bounce in any motion (Lawrence 2026-11-10): no token of the table is under-damped.
-    #[test]
-    fn no_spring_token_is_under_damped() {
-        for token in 0..=u8::MAX {
-            if let Some(spring) = base(token) {
-                assert!(
-                    spring.damping_fraction >= 1.,
-                    "spring token {token} has damping fraction {}",
-                    spring.damping_fraction
-                );
-            }
-        }
-    }
-
-    /// The light field crosses the C ABI whole: a warm sun on a navy sky comes
-    /// back with its key light, and the point and rim calls take it back.
-    #[test]
-    fn light_field_round_trips() {
-        let (w, h) = (32u32, 20u32);
-        let mut px = Vec::new();
-        for y in 0..h as i32 {
-            for x in 0..w as i32 {
-                let sun = (x - 25).pow(2) + (y - 4).pow(2) < 9;
-                px.extend_from_slice(&if sun { [255, 200, 120, 255] } else { [12, 18, 40, 255] });
-            }
-        }
-        let mut field = CmuxLightField::default();
-        // SAFETY: `px` is `px.len()` readable bytes; `field` is writable.
-        assert!(unsafe { cmux_motion_light_field(px.as_ptr(), px.len(), w, h, w * 4, &mut field) });
-        assert!(field.key_x > 0.7 && field.key_y < 0.35 && field.key_strength > 0.5, "{field:?}");
-        // SAFETY: a buffer one byte short is refused, never read past.
-        assert!(!unsafe {
-            cmux_motion_light_field(px.as_ptr(), px.len() - 1, w, h, w * 4, &mut field)
-        });
-        let mut xy = [0.; 2];
-        // SAFETY: `field` is readable; `xy` is 2 writable doubles.
-        assert!(unsafe { cmux_motion_light_point(&field, 1.6, 1600., 1000., xy.as_mut_ptr()) });
-        let mut rim = CmuxLightRim::default();
-        let rect = [0., 0., 400., 1000.];
-        // SAFETY: every pointer is valid for its size.
-        assert!(unsafe {
-            cmux_motion_light_rim(&field, xy[0], xy[1], rect.as_ptr(), 1886., &mut rim)
-        });
-        assert!(rim.alpha > 0. && rim.center_x > 1., "the light lies right of a sidebar: {rim:?}");
-    }
-}
+#[path = "motion_tests.rs"]
+mod tests;

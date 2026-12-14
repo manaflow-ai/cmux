@@ -81,7 +81,8 @@ const CARDS: Record<string, string[]> = {
   "tool output": [".cv-tool-output", ".cv-tool-output__box"],
   "MCP call": [".cv-mcp-call__body"],
   "tool fields": [".cv-tool-detail__fields"],
-  "permission ask": [".acpmux-ask"],
+  // The permission ask (permissions/Panel.tsx, PermissionCard.tsx) is a `<Surface role="ask">` since
+  // Unified C2: its fill and line are the role's (ui/surface/surface.css), not a chat stylesheet's.
   "shell block": [".acpmux-shell-block"],
   "run elsewhere": [".cv-run-elsewhere"],
   "code block": [".cv-codeblock"],

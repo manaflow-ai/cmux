@@ -1,12 +1,66 @@
 // l10n-allow-file: gallery fixture prompts, not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
+import { withAnnotations } from "../annotations/annotationModel";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 
+const SAMPLE_SHOT =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect width="320" height="80" rx="8" fill="#1e2230"/><text x="16" y="45" fill="#d6dcf0" font-family="sans-serif" font-size="14">Queued inline screenshot</text></svg>',
+  );
+const queuedNormalBubbles = () => {
+  const annotationOnly = withAnnotations("", [
+    {
+      id: "ann-q-1",
+      text: "All 42 tests pass.",
+      annotation: "Double check the timeout branch too",
+      source: { messageId: "assistant-1", startOffset: 0, endOffset: 18 },
+    },
+  ]);
+  const state = chat(
+    [...earlierTurn(), user("Check the cache", 4), assistant("Checking the cache.", 3, { streaming: true })],
+    {
+      isWorking: true,
+      queue: [
+        {
+          id: "q-inline-img",
+          prompt: "it should just look like this",
+          images: [
+            { id: "img-q-1", mimeType: "image/svg+xml", name: "shot.png", width: 320, height: 80, src: SAMPLE_SHOT },
+          ],
+          inlineParts: [
+            {
+              kind: "image",
+              id: "img-q-1",
+              mimeType: "image/svg+xml",
+              name: "shot.png",
+              width: 320,
+              height: 80,
+              src: SAMPLE_SHOT,
+              placed: true,
+            },
+            { kind: "text", text: " it should just look like this" },
+          ],
+        },
+        { id: "q-ann-only", prompt: annotationOnly },
+      ],
+    },
+  );
+  return {
+    ...state,
+    summary: { ...state.summary!, harness: "gemini", family: "gemini", steering: false },
+  };
+};
 const TEXT = "Use the cache directory for the next run";
+// A finished turn before the running one: its prompt is the sent row the waiting steers measure
+// against. The running turn's prompt sits right over the live "Working for" clock, so its action row
+// is centred in the block gap (conversation.css `.acpmux-row--before-indicator`), not a sent row's gap.
+const earlierTurn = () => [user("Run the tests", 8), assistant("All 42 tests pass.", 7)];
 const snapshot = (steer: "waiting" | "landed" = "waiting") => {
   const state = chat(
     [
+      ...earlierTurn(),
       user("Check the cache", 4),
       assistant("Checking the cache.", 3, { streaming: true }),
       user(TEXT, 1, { steer, steerPromptId: "p-footer-gallery" }),
@@ -19,10 +73,12 @@ const snapshot = (steer: "waiting" | "landed" = "waiting") => {
   };
 };
 // Three waiting steers, oldest first: only the newest offers Send now (#31419), the earlier ones keep
-// Copy, Retry and × on hover; each row's last control ends on its own bubble's right edge.
+// Copy, Retry and × on hover. The three stick together as one group (#61546): the newest's last control
+// ends on its bubble's right edge, the upper ones' controls sit beside their bubbles.
 const stack = () => {
   const state = chat(
     [
+      ...earlierTurn(),
       user("Check the cache", 4),
       assistant("Checking the cache.", 3, { streaming: true }),
       user("Use the cache dir, not tmp", 1.5, { id: "user-steer-1", steer: "waiting", steerPromptId: "p-steer-1" }),
@@ -54,16 +110,35 @@ const checkAligned = (ctx: PlayContext) => {
     }
     return { right: right - bubble.right, top: copy.top - bubble.bottom };
   };
+  // Rows in a group of the person's own messages (#61546): an upper one's actions sit beside its
+  // bubble, bottom-aligned (conversation.css `.acpmux-row--before-own-message`), not under it.
+  const grouped = (row: Element) => row.closest(".acpmux-row--before-own-message") !== null;
   const rows = [...ctx.document.querySelectorAll(".cv-user")].filter((row) => row.querySelector(".cv-user__bubble"));
-  const sent = rows.find((row) => !row.querySelector(".cv-user__pending"));
+  const sent = rows.find(
+    (row) => !row.querySelector(".cv-user__pending") && !grouped(row) && !row.closest(".acpmux-row--before-indicator"),
+  );
   const waiting = rows.filter((row) => row.querySelector(".cv-user__pending"));
   if (!sent || waiting.length === 0) throw new Error("no sent prompt or waiting steer to compare");
   const reference = copyGlyph(sent);
   for (const row of waiting) {
+    if (grouped(row)) {
+      const bubble = row.querySelector(".cv-user__bubble")!.getBoundingClientRect();
+      const actions = row.querySelector(".cv-user__actions")!.getBoundingClientRect();
+      if (actions.right > bubble.left || actions.bottom > bubble.bottom + 1 || actions.top < bubble.top - 1)
+        throw new Error(
+          `a grouped waiting steer's controls are not beside its bubble (controls ${actions.left.toFixed(1)}-${actions.right.toFixed(1)} x ${actions.top.toFixed(1)}-${actions.bottom.toFixed(1)}, bubble ${bubble.left.toFixed(1)} x ${bubble.top.toFixed(1)}-${bubble.bottom.toFixed(1)})`,
+        );
+      continue;
+    }
     const box = copyGlyph(row);
-    if (Math.abs(box.right) > 1) throw new Error("a waiting steer's last control is not on its bubble's right edge");
+    if (Math.abs(box.right) > 1)
+      throw new Error(
+        `a waiting steer's last control is not on its bubble's right edge (${box.right.toFixed(1)} px off)`,
+      );
     if (Math.abs(box.top - reference.top) > 1)
-      throw new Error("a waiting steer's controls are not the sent row's gap under the bubble");
+      throw new Error(
+        `a waiting steer's controls are not the sent row's gap under the bubble (${box.top.toFixed(1)} px, sent ${reference.top.toFixed(1)} px)`,
+      );
   }
 };
 const preview = (gap?: string) => async (ctx: PlayContext) => {
@@ -179,8 +254,16 @@ export default agentPaneEntry({
       snapshot: snapshot(),
       play: checkRest,
     },
+    "send-now-help": {
+      note: "The full Send now explanation wraps above its control instead of ending in an ellipsis.",
+      snapshot: snapshot(),
+      play: async (ctx) => {
+        await ctx.hover({ selector: ".cv-user__send-now" });
+        await ctx.waitFor(() => ctx.document.querySelector(".ui-tooltip-detail"));
+      },
+    },
     stack: {
-      note: "Three waiting steers, oldest first, hovering the newest: Copy, Retry, × then Send now; only the newest offers Send now, and every row ends on its bubble's right edge, the sent row's gap under it.",
+      note: "Three waiting steers, oldest first, hovering the newest: Copy, Retry, × then Send now; only the newest offers Send now and ends on its bubble's right edge, the sent row's gap under it; the upper steers, stuck to it as one group, keep their controls beside their bubbles.",
       snapshot: stack(),
       play: async (ctx) => {
         await ctx.hover({ text: TEXT });
@@ -207,6 +290,19 @@ export default agentPaneEntry({
       note: "The agent read the prompt: only normal hover actions, with no check or dot.",
       snapshot: snapshot("landed"),
       play: async (ctx) => ctx.hover({ text: TEXT }),
+    },
+    "queued-normal-bubbles": {
+      note: "Pending prompts in the transcript render as normal right-aligned UserBubbles (inline images inside the bubble, visible annotation chips, Stop & send ⌘↩ under the right edge, no Queued header).",
+      snapshot: queuedNormalBubbles(),
+      play: async (ctx) => {
+        if (ctx.document.querySelector(".acpmux-queued-status"))
+          throw new Error("queued prompt should not show a Queued header");
+        if (!ctx.document.querySelector('[data-prompt-id="q-inline-img"] .cv-user__bubble .cv-user__inline-image'))
+          throw new Error("inline image should render inside the normal user bubble");
+        if (!ctx.document.querySelector('[data-prompt-id="q-ann-only"] .cv-user .cv-annotation-chip'))
+          throw new Error("annotation-only queued prompt should show a visible annotation chip");
+        await ctx.hover({ selector: '[data-prompt-id="q-inline-img"] .cv-user__bubble' });
+      },
     },
   },
 });

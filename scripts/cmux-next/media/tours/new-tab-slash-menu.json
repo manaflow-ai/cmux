@@ -1,5 +1,6 @@
 {
   "title": "New Tab slash menu: the composer's / list in light and dark, at a large, small and narrow window and at both density ends",
+  "env": {"CMUX_IN_TREE_PAGES": "0"},
   "steps": [
     {"title": "Launch", "wait": 2, "shot": false},
     {"title": "A large window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1440, 860]}}, "wait": 1, "shot": false},

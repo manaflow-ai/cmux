@@ -153,6 +153,32 @@ export const pageBytes = (maxBytes: unknown) =>
     MAX_PAGE_BYTES,
   );
 
+/// paging.rs NON_TRANSCRIPT_UPDATES: agent updates a `transcript` page leaves out.
+const NON_TRANSCRIPT_UPDATES = new Set([
+  "usage_update",
+  "available_commands_update",
+  "current_mode_update",
+  "config_option_update",
+  "compaction_summary",
+  "prompt_suggestion",
+]);
+
+/// paging.rs EventFilter `matches`: whether a record answers an ask's `kinds`. `transcript`, `mux` and `all` are
+/// categories, not kinds: the pane's older-history read asks for `["transcript", ...]`, and a stand-in
+/// daemon that matched it as a literal kind answered an empty page, which the pane takes for the end of the
+/// chat's history (direct.ts `historyExhausted`). A `transcript` here is every record but the agent updates
+/// paging.rs leaves out (its mux kinds are the fixtures' all).
+export function kindsMatch(kinds: unknown, rec: { dir?: string; kind?: string }): boolean {
+  if (!Array.isArray(kinds)) return true;
+  const kind = rec.kind ?? "";
+  return kinds.some((ask) => {
+    if (ask === "all") return true;
+    if (ask === "transcript") return !kind.endsWith(".replay") && !NON_TRANSCRIPT_UPDATES.has(kind);
+    if (ask === "mux") return rec.dir === "mux";
+    return kind === ask;
+  });
+}
+
 /// The newest page before `beforeSeq`, oldest first, and whether older records remain (pure). `maxBytes` is the
 /// ask's param as sent: events.rs folds superseded updates when it is named and not null.
 export function newestPage<T extends Rec>(
@@ -183,4 +209,34 @@ export function newestPage<T extends Rec>(
   }
   const page = found.flatMap((entry) => (entry ? [entry.rec] : [])).reverse();
   return { page, hasMore: index >= 0 };
+}
+
+/// A `turn-window-v1` window (hub/turn_window.rs): the records before `cursor` (`w1.<seq>`, or the log's end) from
+/// the prompt that opened the `turns`-th newest turn on, then cut as `newestPage` cuts by `limit` and `maxBytes`.
+/// `cursor` is the next older window's (`w1.<oldest seq>`), null once the window starts at the log's first record.
+export function newestWindow<T extends Rec>(
+  events: readonly T[],
+  { turns, cursor, limit = 400, maxBytes }: { turns: number; cursor?: unknown; limit?: number; maxBytes?: unknown },
+): { page: T[]; hasMore: boolean; turns: number; cursor: string | null } {
+  const before = typeof cursor === "string" && cursor.startsWith("w1.") ? Number(cursor.slice(3)) : Infinity;
+  let end = events.length;
+  while (end > 0 && events[end - 1]!.seq >= before) end -= 1;
+  let start = end;
+  let opened = 0;
+  while (start > 0 && opened < turns) {
+    start -= 1;
+    if (startsPrompt(events[start]!)) opened += 1;
+  }
+  if (opened < turns) start = 0;
+  const window = events.slice(start, end);
+  const { page } = newestPage(window, { limit, maxBytes });
+  const cut = page.length > 0 && page[0]!.seq !== window[0]?.seq;
+  const atStart = start === 0 && !cut;
+  const oldest = page[0]?.seq;
+  return {
+    page,
+    hasMore: !atStart,
+    turns: opened,
+    cursor: atStart || oldest === undefined ? null : `w1.${oldest}`,
+  };
 }

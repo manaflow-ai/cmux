@@ -7,6 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("check_team_hosts", ROOT / "scripts/ci/check_team_hosts.py")
@@ -31,7 +38,7 @@ class TeamHosts(unittest.TestCase):
             "cmux-tui/crates/y/src/ip.rs": 'let a = "100.89.225.106"; let b = "x.tail137216.ts.net";\n',
             "cmux-tui/crates/y/tests/z.rs": 'let a = "100.89.225.106";\n',
             "cmux-tui/crates/y/src/z_tests.rs": 'let a = "cmux-lawrences-mac-mini";\n',
-            "Native/OptChat/x/README.md": "the team subrouter at cmux-lawrences-mac-mini\n",
+            "Native/OptChat/x/README.md": "the team account gateway at cmux-lawrences-mac-mini\n",
             "Native/OptChat/x/measure/m.py": 'URL = "http://100.89.225.106:31415"\n',
             "other/src/a.rs": 'const U: &str = "cmux-lawrences-mac-mini";\n',
         })

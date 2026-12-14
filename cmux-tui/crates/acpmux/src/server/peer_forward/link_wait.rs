@@ -80,6 +80,27 @@ pub(in crate::server) async fn peer_read<F: std::future::Future>(
 pub(in crate::server) const PROMPT_LINK_WAIT: std::time::Duration =
     std::time::Duration::from_secs(8);
 
+/// The longest a [`LinkWait::Brief`] prompt may ask to wait for its link (`linkWaitMs`).
+pub(in crate::server) const PROMPT_DECLARED_LINK_WAIT_CAP: std::time::Duration =
+    std::time::Duration::from_secs(10 * 60);
+
+/// How long a [`LinkWait::Brief`] prompt waits for its link: [`PROMPT_LINK_WAIT`], or as long as
+/// the prompt says its caller still waits for the reply (`_meta.acpmux.linkWaitMs`,
+/// [`crate::rpc::LINK_WAIT_MS_META`]), up to [`PROMPT_DECLARED_LINK_WAIT_CAP`]. `acpmux run` keeps
+/// no refused prompt, so a refusal at 8 s ended its chat while its own `--timeout` still ran and
+/// the link was on its way back: the remote-ssh-reconnect probe (2026-12-14) sent a chat as the
+/// network came back after a 150 s ssh drop; it was refused at 8.0 s, the link was up at 12.3 s.
+pub(in crate::server) fn brief_link_wait(params: &Value) -> std::time::Duration {
+    params
+        .pointer("/_meta/acpmux")
+        .and_then(|mux| mux.get(crate::rpc::LINK_WAIT_MS_META))
+        .and_then(Value::as_u64)
+        .map_or(PROMPT_LINK_WAIT, |ms| {
+            std::time::Duration::from_millis(ms)
+                .clamp(PROMPT_LINK_WAIT, PROMPT_DECLARED_LINK_WAIT_CAP)
+        })
+}
+
 /// How long a prompt from a unix-socket client that keeps no refused message itself (the app's
 /// and the phone's chats, through cmux-tui-core) waits for its peer's link on its request before
 /// it is kept in this daemon's outbox and answered as queued for the link ([`LinkWait::Outbox`]):
@@ -171,6 +192,12 @@ pub(super) async fn hold_upload_for_link(peer: &crate::peer::Peer) -> bool {
     }
 }
 
+/// Whether a prompt asked to hear `_acpmux/prompt_held` while its chat's link is down
+/// (`capabilities::PROMPT_LINK_WAIT`): only an explicit `true` asks.
+pub(in crate::server) fn waits_for_peer_link(params: &Value) -> bool {
+    params.pointer("/_meta/acpmux/waitForLink").and_then(Value::as_bool) == Some(true)
+}
+
 /// Whether `e` is a refusal of a request that never left this daemon: the peer's link took
 /// nothing (`peer_link::unreachable_error`).
 pub(super) fn unsent(e: &RpcError) -> bool {
@@ -181,10 +208,12 @@ pub(super) fn unsent(e: &RpcError) -> bool {
 /// How a prompt for a peer's chat whose link is down waits for the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LinkWait {
-    /// Up to [`PROMPT_LINK_WAIT`], then refused as unreachable: a sender that keeps a refused
-    /// message itself. A peer daemon's forward (its own outbox tries it again) and the acpmux
-    /// CLI, which declares itself at `initialize` (`cli_caller.rs`) and queues a refused send in
-    /// this daemon's outbox ("machine is unreachable; queued here", `cli/run/standard.rs`).
+    /// Up to [`brief_link_wait`] ([`PROMPT_LINK_WAIT`] unless the prompt says its caller waits
+    /// longer), then refused as unreachable: a sender that keeps a refused message itself. A peer
+    /// daemon's forward (its own outbox tries it again) and the acpmux CLI, which declares itself
+    /// at `initialize` (`cli_caller.rs`) and queues a refused send in this daemon's outbox
+    /// ("machine is unreachable; queued here", `cli/run/standard.rs`); `acpmux run`, which reads
+    /// the reply under its own `--timeout`, says how long (`linkWaitMs`).
     Brief,
     /// Up to [`PROMPT_QUEUED_AFTER`], then kept in this daemon's outbox under its prompt id and
     /// answered as queued for the link: any other unix-socket client (the app's and the phone's
@@ -258,10 +287,15 @@ pub(super) struct Hold {
 ///
 /// The prompt is checked first, so a bad one is refused at once, as is one the remote guard
 /// keeps off every peer (`remote_guard::cloud_mobile`).
+///
+/// A send never blocks on the link (autocloud proof plan, Transport): a client that asked
+/// (`waitForLink`, prompt-link-wait-v1) and is not refused at the end of the live wait hears
+/// `_acpmux/prompt_held` at once, so its pane keeps the row "sending when ready".
 pub(super) async fn wait_for_prompt_link(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     peer: &crate::peer::Peer,
+    session: &str,
     params: &Value,
     hold: &mut Option<Hold>,
 ) -> Result<Option<Value>, RpcError> {
@@ -275,28 +309,60 @@ pub(super) async fn wait_for_prompt_link(
     }
     // A message wakes the peer's machine as its refusal would have (`ask_back`), now instead of
     // after the wait.
-    peer.wake();
-    let closed = || RpcError::internal("the client closed the connection");
     let wait = link_wait(conn);
+    // A send never blocks on the link: a client that asked (`waitForLink`, prompt-link-wait-v1)
+    // hears at once that its prompt is held for the link or kept for it, so its pane keeps the row
+    // "sending when ready". A sender that is refused at the end of the live wait hears nothing.
+    if wait != LinkWait::Brief && waits_for_peer_link(params) {
+        let prompt_id = params.pointer("/_meta/acpmux/promptId").cloned().unwrap_or(Value::Null);
+        conn.send(&Message::notification(
+            method::MUX_PROMPT_HELD,
+            json!({"sessionId": session, "promptId": prompt_id, "peer": peer.name}),
+        ));
+    }
+    peer.wake();
+    let brief = brief_link_wait(params);
+    let brief_until = tokio::time::Instant::now() + brief;
     let first = match wait {
-        LinkWait::Brief => PROMPT_LINK_WAIT,
+        // A declared wait past `PROMPT_LINK_REINFORCE` asks for the peer again as a held one does.
+        LinkWait::Brief => brief.min(PROMPT_LINK_REINFORCE.max(PROMPT_LINK_WAIT)),
         LinkWait::Outbox => PROMPT_QUEUED_AFTER,
         LinkWait::Request => PROMPT_LINK_REINFORCE,
     };
     let up = tokio::select! {
         up = await_link(peer, first) => up,
-        () = conn.closed() => return Err(closed()),
+        () = conn.closed() => return Err(client_closed()),
     };
-    if up || *peer.stopped().borrow() || wait == LinkWait::Brief {
+    if up || *peer.stopped().borrow() {
         return Ok(None);
+    }
+    if wait == LinkWait::Brief {
+        // The rest of a declared wait; a link still down at its end is refused by
+        // `forward_inner` as unreachable, as before.
+        return hold_until(conn, peer, brief_until).await;
     }
     if wait == LinkWait::Outbox {
         return queue_for_link(hub, conn, peer, params).await.map(Some);
     }
     let hold =
         hold.get_or_insert_with(|| Hold { until: tokio::time::Instant::now() + PROMPT_HOLD_FOR });
+    hold_until(conn, peer, hold.until).await
+}
+
+fn client_closed() -> RpcError {
+    RpcError::internal("the client closed the connection")
+}
+
+/// Waits for `peer`'s link until `until`, asking for the peer again each
+/// [`PROMPT_LINK_REINFORCE`]: `Ok(None)` once it is up, the peer stopped, or `until` passed; an
+/// error when the client closes its connection.
+async fn hold_until(
+    conn: &Arc<Conn>,
+    peer: &crate::peer::Peer,
+    until: tokio::time::Instant,
+) -> Result<Option<Value>, RpcError> {
     loop {
-        let left = hold.until.saturating_duration_since(tokio::time::Instant::now());
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
             return Ok(None);
         }
@@ -304,7 +370,7 @@ pub(super) async fn wait_for_prompt_link(
         peer.wake();
         let up = tokio::select! {
             up = await_link(peer, PROMPT_LINK_REINFORCE.min(left)) => up,
-            () = conn.closed() => return Err(closed()),
+            () = conn.closed() => return Err(client_closed()),
         };
         if up || *peer.stopped().borrow() {
             return Ok(None);

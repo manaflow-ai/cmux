@@ -126,7 +126,12 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
     }
     // A model with no harness starts the fork on that model of the chat's own harness
     // (`fork_subagent::ForkStart`), not a switch.
-    Ok(text("harness")?.map(|harness| crate::hub::Retarget { harness, model, remote: false }))
+    Ok(text("harness")?.map(|harness| crate::hub::Retarget {
+        harness,
+        model,
+        remote: false,
+        person: false,
+    }))
 }
 
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.
@@ -264,9 +269,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             ));
         }
     };
-    let working = matches!(session.meta().status, SessionStatus::Running | SessionStatus::Waiting);
+    let working =
+        matches!(session.read_meta(|m| m.status), SessionStatus::Running | SessionStatus::Waiting);
     let can_cut = {
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let cfg = hub.config.read().await;
         cfg.profile(&harness).and_then(|p| crate::config::turn_cut(&harness, p)).is_some()
     };
@@ -354,6 +360,6 @@ fn cancel_token(params: &Value) -> serde_json::Map<String, Value> {
     mux
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "fork_through_tests.rs"]
 mod tests;

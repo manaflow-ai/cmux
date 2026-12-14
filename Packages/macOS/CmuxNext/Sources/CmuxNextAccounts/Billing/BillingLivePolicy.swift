@@ -1,14 +1,13 @@
 package import Foundation
 
-/// Whether cmux-next opens live-mode Stripe pages. Off until the user decides
-/// to sell live plans from cmux-next (paid-product-DESIGN.md section 9): a
-/// live session is then refused with `billing.live_off` and nothing opens.
-/// Turning it on is a one-line change of ``shipped``.
+/// Whether cmux-next opens live-mode Stripe pages. Enabled now that cmux NEXT live billing
+/// is live (paid-product-DESIGN.md section 9). Turning it off refuses live checkout URLs
+/// with `billing.live_off` before opening anything.
 package nonisolated struct BillingLivePolicy: Sendable, Equatable {
     package let liveCheckout: Bool
 
     /// The value this build ships with.
-    package static let shipped = BillingLivePolicy(liveCheckout: false)
+    package static let shipped = BillingLivePolicy(liveCheckout: true)
 
     package func refuses(_ url: URL) -> Bool {
         !liveCheckout && StripeCheckoutMode(url: url) == .live

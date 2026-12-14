@@ -11,7 +11,7 @@ import CmuxNextWindowRules
 /// A closed terminal ends after the daemon's reap grace, so a close asks
 /// only while a closing terminal is doing work: an agent at work in it
 /// ("Claude is still working.", `app.warnBeforeClosingAgentSession`), else a
-/// foreground program (`app.warnBeforeClosingTab`). Idle terminals, browser
+/// foreground program (`app.warnBeforeClosingTab`), not a background task's viewer. Idle terminals, browser
 /// tabs, New Tab pages and agent chats (their session keeps running in
 /// acpmux) close at once, and the undo toast brings them back. Automation
 /// never asks.
@@ -42,7 +42,7 @@ enum TabCloseGuard {
         // Keys typed during the read are the close's, never the closing terminal's; a question parks them for its answer.
         // Opened while the closing tab still has the focus; with the hide, every key of the window is the close's.
         let coordinator = services.keyRouter.creationInputCoordinator, keys = coordinator.beginClose(of: tabs, in: window, hides: hides)
-        // Rolled back, an emptied pane comes back with its focus (any tab back shows a pane a later close hid: #32898); lifted, its hold goes unshown and the close shows its own (same turn).
+        // Rolled back, an emptied pane comes back with its focus (any tab back shows a pane a later close hid: #32898); lifted, its hold is handed off to the proceeding close without restoring the pane or double-committing.
         let hidden = !hides ? nil : HiddenTabClose.hide(parts.flatMap { part in part.ids.compactMap { part.pane.tab($0)?.surface } }, in: daemon.store,
                                                         panes: zip(parts, emptied).map { part, emptied in
             let pane = part.pane, selected = pane.stripModel.selectedID, focused = pane.isFocusedInWorkspace
@@ -55,7 +55,7 @@ enum TabCloseGuard {
                 }
                 if restored, let selected { pane.applySelection(selected) }
             }
-        }, lifted: zip(parts, emptied).filter { $0.1 }.map { part in { @MainActor in _ = part.0.pane.workspace?.layoutModel.withdrawPaneClose(part.0.pane.layoutPaneID) } })
+        }, lifted: zip(parts, emptied).filter { $0.1 }.map { part in { @MainActor in part.0.pane.workspace?.layoutModel.handOffPaneClose(part.0.pane.layoutPaneID) } })
         Task { @MainActor in
             let (prompt, asked) = await promptAndAnswers(closing: tabs, on: daemon, services: services, confirmed: true) // no answer asks
             reading.subtract(ids)
@@ -131,7 +131,7 @@ enum TabCloseGuard {
                                  confirmed: Bool = false) async -> (prompt: DestructiveConfirmation.Prompt?, asked: RunningPrograms) {
         guard let (warnings, reads) = reads(tabs, services: services) else { return (nil, [:]) }
         let others = reads.others.filter(tabs.indices.contains).map { tabs[$0] }
-        let answers = warnings.warnTab ? await daemon.processAnswers(of: others) : [:]
+        let answers = warnings.warnTab ? await daemon.processAnswers(of: others, tabClose: true) : [:]
         let asked = others.compactMap { tab in answers[tab.surface].map { answer -> WindowRules.TerminalAnswer in
             switch answer {
             case .program(let program): .init(title: tab.displayTitle, answered: true, program: program)

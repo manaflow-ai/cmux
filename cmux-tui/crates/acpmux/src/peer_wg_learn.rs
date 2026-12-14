@@ -101,8 +101,8 @@ impl Peer {
         let host =
             destination.rsplit_once('@').map_or(destination.as_str(), |(_, host)| host).to_owned();
         let resolved = tokio::task::spawn_blocking(move || {
-            let program = crate::cli::ssh_join::ssh_program();
-            crate::cli::ssh_join::ssh_hostname(&program, &host).unwrap_or(host)
+            let program = crate::ssh_join::ssh_program();
+            crate::ssh_join::ssh_hostname(&program, &host).unwrap_or(host)
         })
         .await?;
         let route = StaticPeer { public_key: key, endpoint: endpoint_of(&resolved, port), address };
@@ -141,6 +141,6 @@ impl Peer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_wg_learn_tests.rs"]
 mod tests;

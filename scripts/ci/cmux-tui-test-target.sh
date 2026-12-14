@@ -22,21 +22,23 @@
 # never holds). A pull request restores into its own checkout's cmux-tui/target, which the runner wipes after the job, and
 # nothing it builds is ever read by a later job.
 #
-# Key: cmux-next-daemon-tests-cargo-v1-<build environment>-<4-hour window>. The environment is what cargo's fingerprints
+# Key: cmux-next-daemon-tests-cargo-v1-<build environment>-<hour>. The environment is what cargo's fingerprints
 # do not see (the pinned toolchain file, the host, its C compiler, the ghostty-next gitlink and the Zig pin) and the
-# workspace path (fingerprints hold absolute paths). A save happens at most once a window (r2-cache.sh skips a key the
-# bucket has), and a restore reads the newest save under the environment's prefix. r2_cache_prune.py keeps one day.
+# workspace path (fingerprints hold absolute paths). A save happens at most once an hour (r2-cache.sh skips a key the
+# bucket has; a 4-hour window left pull requests 686-887 changed files behind, 28-40 min compiles, 2026-11-28), and a restore reads the newest save under the environment's prefix. r2_cache_prune.py keeps one day.
 #
 # Disk: a restore needs CMUX_TUI_TEST_TARGET_MIN_FREE_GIB (30) free, else it builds cold. A save drops incremental state
-# first, and a target over CMUX_TUI_TEST_TARGET_MAX_GIB (14) keeps only third-party output (scripts/ci/cargo_target_strip.py).
+# first, and a target over CMUX_TUI_TEST_TARGET_MAX_GIB (28) keeps only third-party output (scripts/ci/cargo_target_strip.py).
 # A restore that fails or is cut removes the half-unpacked target. A target that already holds a workspace build is kept
 # as is; one with third-party output only (a rust-cache restore) gives way to a hit and comes back on a miss.
 #
 # Floor: the build needs CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB (25) free on the target's disk and in TMPDIR. Under it,
 # `floor` drops the target's incremental state, then the whole leftover target (a reused self-hosted workspace keeps
 # it), and fails the step when the disk is still under CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB (12): the build would die
-# 15 minutes later on "No space left on device" or an ld Bus error (run 45737327859, 2026-11-26), and a failed run is
-# retried (cmux-tui-artifacts-retry.yml) on another runner instead.
+# 15 minutes later on "No space left on device" or an ld Bus error (run 45737327859, 2026-11-26). The refusal names
+# the runner and its free GiB, in the error and the step summary: on 2026-12-08 three daemon-test runs in a row died
+# on runner disk (48060797137, 48070073390, 48079768384) and nothing on the run page said which runner. A failed push
+# run is retried by main's cmux-tui-artifacts-retry.yml; a failed dispatch by the channel heal.
 set -euo pipefail
 
 command="${1:-}"
@@ -49,11 +51,30 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 target="$repo/cmux-tui/target"
 manifest="$target/.cmux-testbox-source-mtimes.tsv"
 min_free_gib="${CMUX_TUI_TEST_TARGET_MIN_FREE_GIB:-30}"
-max_gib="${CMUX_TUI_TEST_TARGET_MAX_GIB:-14}"
+# 28, not 14: the daemon tests' target is 21 GiB (runs 49007340549, 48995595726, 2026-12-12), so a 14 cap saved third-party
+# output only (2.7 GB, no source manifest) and every restore rebuilt the workspace's crates: 27 of the job's 31 minutes
+# (runs 49030791731, 49030682258). A kept workspace build restores in seconds with unchanged sources at their mtimes.
+max_gib="${CMUX_TUI_TEST_TARGET_MAX_GIB:-28}"
 build_floor_gib="${CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB:-25}"
 hard_floor_gib="${CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB:-12}"
 export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
 say() { echo "cmux-tui test target: $*"; }
+# A counted, greppable line (`cmux-gh log search OWNER/REPO 'cmux-tui-test-target-metric'`), also in the job summary, so a
+# partial save or a restore without the source manifest shows as a count instead of passing as a hit. kind: warn|info.
+metric() {
+  local kind="$1" name="$2" detail="$3"
+  echo "cmux-tui-test-target-metric: $name=1 $detail"
+  if [[ "$kind" == warn ]]; then
+    echo "::warning title=cmux-tui test target $name::$detail"
+  fi
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "- cmux-tui test target \`$name\`: $detail" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+}
+# realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
+# (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
+# path that need not exist, as -m does, on both.
+realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 # Only in GitHub Actions on this repository: a laptop or a lane keeps its own target.
 if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != manaflow-ai/cmux ]]; then
@@ -61,7 +82,7 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != manaflow-ai/c
   exit 0
 fi
 # A runner that moves cargo's target elsewhere keeps its own (a fleet runner's shared target): never replace it.
-if [[ -n "${CARGO_TARGET_DIR:-}" && "$(realpath -m "$CARGO_TARGET_DIR")" != "$target" ]]; then
+if [[ -n "${CARGO_TARGET_DIR:-}" && "$(realpath_m "$CARGO_TARGET_DIR")" != "$target" ]]; then
   say "CARGO_TARGET_DIR is $CARGO_TARGET_DIR, not cmux-tui/target; nothing to $command"
   exit 0
 fi
@@ -77,7 +98,7 @@ environment="$( {
   echo "$repo"
 } | sha256sum | cut -c1-16)"
 prefix="cmux-next-daemon-tests-cargo-v1-$environment-"
-window="$(date -u +%Y%m%d)h$(( 10#$(date -u +%H) / 4 * 4 ))"
+window="$(date -u +%Y%m%d)h$(date -u +%H)"
 key="$prefix$window"
 
 free_gib() { df -Pk "$1" | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
@@ -104,7 +125,10 @@ floor() {
   tmp_free="$(free_gib "$tmp")"
   df -Ph "$here" "$tmp" || true
   if ((free < hard_floor_gib || tmp_free < hard_floor_gib)); then
-    echo "::error title=runner disk under the floor::${free} GiB free here, ${tmp_free} GiB in $tmp, under $hard_floor_gib after removing this workspace's cargo target; the build would die on No space left on device, so this runner is refused (a retry lands elsewhere)" >&2
+    local runner="${RUNNER_NAME:-an unnamed runner}"
+    local refused="runner $runner refused: ${free} GiB free here, ${tmp_free} GiB in $tmp, under the $hard_floor_gib GiB floor after removing this workspace's cargo target; the build would die on No space left on device (a failed push run is retried by cmux-tui-artifacts-retry.yml, a failed dispatch by the channel heal)"
+    echo "::error title=runner disk under the floor on $runner::$refused" >&2
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo "**Runner disk under the floor:** $refused" >>"$GITHUB_STEP_SUMMARY" || true; fi
     return 1
   fi
   say "now ${free} GiB free here, ${tmp_free} GiB in $tmp"
@@ -165,6 +189,7 @@ restore_r2() {
     say "hit in $((SECONDS - started)) s ($(du -sxh "$target" | cut -f1)); unchanged sources keep the build's mtimes"
   else
     say "hit in $((SECONDS - started)) s, third-party crates only (no source manifest); workspace crates rebuild"
+    metric warn restore_no_source_manifest "restore hit without the source manifest: the saved target was partial, so the workspace crates rebuild cold (a save over the size cap, scripts/ci/cmux-tui-test-target.sh)"
   fi
   rm -f -- "$manifest"
   return 0
@@ -190,7 +215,9 @@ save() {
   # tests' build gives 159 third-party crates other features than acpmux's own build, other hashes, and every
   # agent-pane run rebuilt about 200 crates after a "hit" (5.8 to 9.1 min, no faster than a miss: 16 jobs,
   # 2026-11-26). Building acpmux here too puts its own feature set in the saved target.
-  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux) \
+  # Leave the 15-minute upload budget inside the workflow's 26-minute step, even on a cold prewarm.
+  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 bash "$repo/scripts/ci/timeout.sh" --kill-after=10 540 \
+    cargo build --locked -p acpmux --bin acpmux) \
     || say "cargo build -p acpmux ended with status $?; saving the test build as it is"
   find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} +
   rm -f -- "$manifest"
@@ -198,8 +225,10 @@ save() {
   size_gib="$(du -sxk "$target" | awk '{ printf "%d", $1 / 1048576 }')"
   if ((size_gib > max_gib)); then
     say "the target is $size_gib GiB, over $max_gib: saving third-party output only"
-    local crates
-    mapfile -t crates < <(cargo metadata --no-deps --format-version 1 --manifest-path "$repo/cmux-tui/Cargo.toml" \
+    metric warn save_partial "the target is $size_gib GiB, over the $max_gib GiB cap: saved third-party output only, so every restore rebuilds the workspace crates (raise CMUX_TUI_TEST_TARGET_MAX_GIB or shrink the target)"
+    # No mapfile: macOS runners may run this under /bin/bash 3.2, which has no mapfile (kit_sim_fleet.sh, #63758).
+    local crates=() crate
+    while IFS= read -r crate; do crates+=("$crate"); done < <(cargo metadata --no-deps --format-version 1 --manifest-path "$repo/cmux-tui/Cargo.toml" \
       | python3 -I -c 'import json,sys; m=json.load(sys.stdin); print("\n".join(sorted({p["name"] for p in m["packages"]} | {t["name"] for p in m["packages"] for t in p["targets"]})))')
     python3 -I "$repo/scripts/ci/cargo_target_strip.py" "$target" --workspace-crates "${crates[@]}"
   else

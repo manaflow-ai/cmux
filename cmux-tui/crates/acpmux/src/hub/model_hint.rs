@@ -88,7 +88,7 @@ fn missing_harness_step(spec: &str) -> Option<String> {
              or the Install button in Settings > Agents"
         ));
     }
-    if crate::cli::harness::example(id).is_some() {
+    if crate::harness_examples::example(id).is_some() {
         return Some(format!(
             "{id:?} is not set up here: install its CLI, then add it with \
              `cmux harness add {id} --example {id}`"
@@ -125,6 +125,6 @@ pub(super) fn looks_like_claude_model_id(spec: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_hint_tests.rs"]
 mod tests;

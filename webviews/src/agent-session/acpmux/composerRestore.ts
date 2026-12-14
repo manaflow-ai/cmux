@@ -2,6 +2,7 @@ import type { ComposerAttachment } from "./attachments";
 
 type ComposerRestoreHandle = {
   restore(text: string, attachments: ComposerAttachment[]): void;
+  restoreAll?(items: readonly HeldBackPrompt[]): void;
 };
 
 type ComposerQuoteHandle = {
@@ -9,6 +10,10 @@ type ComposerQuoteHandle = {
 };
 
 type HeldBackPrompt = { text: string; attachments: ComposerAttachment[] };
+
+/// Preserves per-item batches stored in `heldBack` when the composer unmounts mid-pull so replay
+/// restores each item's annotations, skills, marks, and duplicates intact.
+const batchedPrompts = new WeakMap<HeldBackPrompt, readonly HeldBackPrompt[]>();
 
 /// Restore a prompt after an async queue action, preserving it while the composer is unmounted.
 export function restoreComposerDraft(
@@ -23,6 +28,32 @@ export function restoreComposerDraft(
     return;
   }
   heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
+}
+
+/// Restore multiple pulled queue prompts at once in queue order without dropping duplicate texts.
+export function restoreComposerPrompts(
+  composer: { current: ComposerRestoreHandle | null },
+  heldBack: { current: HeldBackPrompt[] | undefined },
+  items: readonly HeldBackPrompt[],
+): void {
+  if (!items.length) return;
+  const handle = composer.current;
+  if (handle?.restoreAll) {
+    handle.restoreAll(items);
+    return;
+  }
+  const text = items
+    .map((item) => item.text)
+    .filter((entry) => entry.trim())
+    .join("\n\n");
+  const attachments = items.flatMap((item) => item.attachments);
+  if (handle) {
+    handle.restore(text, attachments);
+    return;
+  }
+  const entry: HeldBackPrompt = { text, attachments };
+  batchedPrompts.set(entry, [...items]);
+  heldBack.current = [...(heldBack.current ?? []), entry];
 }
 
 /// Quote in Reply while the composer is away (a Sandboxed receipt, a handoff review): the quote
@@ -50,7 +81,11 @@ export function replayHeldForComposer(
   if (!handle) return;
   const waiting = heldBack.current;
   heldBack.current = undefined;
-  for (const back of waiting ?? []) handle.restore(back.text, back.attachments);
+  for (const back of waiting ?? []) {
+    const batch = batchedPrompts.get(back);
+    if (batch && handle.restoreAll) handle.restoreAll(batch);
+    else handle.restore(back.text, back.attachments);
+  }
   const quotes = heldQuotes.current;
   heldQuotes.current = undefined;
   for (const quote of quotes ?? []) handle.quoteReply(quote);

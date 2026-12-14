@@ -1,0 +1,99 @@
+{
+  "title": "Settings… keeps the workspace you were in (Leo 2026-11-30): Settings lives in workspace B; from workspace A (its chat an agent started, so its row draws only while shown with sidebar.showAgentSessions off), Settings… shows B and A stays in the sidebar. Record it with: cmux-ci capture SHA --state tour:settings-keeps-left-workspace --video",
+  "settings": {},
+  "steps": [
+    {
+      "title": "Launch: the terminal daemon answers before workspaces are made",
+      "wait": 8,
+      "shot": false
+    },
+    {
+      "title": "The coordinator",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "coordinator"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "Workspace B",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "settings-home"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "Settings opens in B",
+      "cmux": [
+        "action",
+        "run",
+        "openSettings"
+      ],
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Workspace A",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Kumquat"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "An agent started A",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {
+          "lineage_fixture": {
+            "Kumquat": "coordinator"
+          }
+        }
+      },
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "In workspace A: its row shows, selected",
+      "cmux": [
+        "workspace",
+        "name:Kumquat",
+        "focus"
+      ],
+      "wait": 2
+    },
+    {
+      "title": "The profile menu",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "sidebar.profileMenu"
+        }
+      },
+      "wait": 1.5
+    },
+    {
+      "title": "Settings…: the window shows B's Settings tab; A stays in the sidebar",
+      "cmux": [
+        "action",
+        "run",
+        "openSettings"
+      ],
+      "wait": 3
+    },
+    {
+      "title": "A moment later: A is still listed",
+      "wait": 2
+    }
+  ]
+}

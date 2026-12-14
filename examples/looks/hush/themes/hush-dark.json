@@ -5,7 +5,7 @@
 // nothing that bounces. Its twin is Hush (Light).
 {
   "name": "Hush Dark",
-  "description": "Dark: cool graphite, a large rounded content card a step lighter than the sidebar, a quiet periwinkle accent.",
+  "description": "Dark gray, soft blue accent.",
 
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
@@ -55,7 +55,7 @@
 
   // Layout: one large rounded card inset into the sidebar's color, no hairlines anywhere (the card
   // separates by tone and shadow), title, tab strip and sidebar shaded apart from the card.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

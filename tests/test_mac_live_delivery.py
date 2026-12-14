@@ -56,8 +56,14 @@ class MacLiveDelivery(unittest.TestCase):
                               "needs.publish.result": published,
                               "needs.verify-publish.result": published,
                               "needs.adopt-commit-manifest.result": "success" if adopted else "skipped",
-                              "needs.adopt-commit-manifest.outputs.state": adopted}
+                              "needs.adopt-commit-manifest.outputs.state": adopted,
+                              "inputs.rc_dry": ""}
                     self.assertEqual(Context(values)(_Parser(condition).parse()), {True})
+                    if "inputs.rc_dry" in condition:
+                        # The Intel release-candidate dry run publishes nothing (RFD 0217, cmux#82147).
+                        values["inputs.rc_dry"] = "intel"
+                        self.assertEqual(Context(values)(_Parser(condition).parse()), {False})
+                        values["inputs.rc_dry"] = ""
                     # A lane branch never runs this workflow on push (the trigger excludes it); a dispatch there
                     # is its PR head's on-request build and publishes the head's own per-commit file.
                     values["github.ref"] = "refs/heads/lane/some-pr"
@@ -101,6 +107,7 @@ echo "$name" >> "$CALLS"
             point.chmod(0o755)
             env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
                    "RUNNER_TEMP": tmp, "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "1",
+                   "GITHUB_REF": "refs/heads/some-pr-head",
                    "CALLS": str(root / "calls"), "FAIL_AT": failure}
             result = subprocess.run(["bash", "-euo", "pipefail", "-c", self.step["run"]],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=10)

@@ -435,6 +435,31 @@
           ]
         },
         {
+          "key": "agents.desktopSessions.enabled",
+          "name": "desktopSessionsEnabled",
+          "note": "On by default (Leo 2026-12-01: \"acpmux/cmux should be able to see the desktop sessoins, at least the top visible ones/recent ones\"). The acpmux daemon lists each live session of the Claude and Codex desktop apps as a watched chat (cmux-tui/crates/acpmux/src/hub/desktop_bridge.rs, read at each settings change): it reads the session registry and writer locks the apps keep, on folder events, never a key or a token, and writes nothing there. A Codex thread takes messages through Codex's own queue; a Claude session takes them by its own name, opened with the peer key Claude Code publishes, as a Claude CLI session's own SendMessage does (Leo 2026-12-01: \"why cant they just/we just/acpmux/cmux just do that?\"), or with its own token once it runs acpmux register. Off, none is listed unless that key is true.",
+          "title": {
+            "key": "settings.agents.desktopSessions.enabled",
+            "text": "Show Desktop App Chats"
+          },
+          "help": {
+            "key": "settings.agents.desktopSessions.enabled.help",
+            "text": "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "desktop",
+            "claude desktop",
+            "codex desktop",
+            "external",
+            "sessions",
+            "chats",
+            "view only",
+            "bridge"
+          ]
+        },
+        {
           "key": "agents.defaults.claude.model",
           "name": "claudeDefaultModel",
           "note": "The model a new Claude Code chat starts on when the chat names none. acpmux reads it at each new chat (cmux-tui/crates/acpmux/src/model_settings.rs, hub/start_defaults.rs): above config.json defaults (a pick in a chat), below a per-chat pick, a preset, a folder profile or a profile's own model. Empty: today's chain (the last pick, the CLI's own config, the catalog default).",

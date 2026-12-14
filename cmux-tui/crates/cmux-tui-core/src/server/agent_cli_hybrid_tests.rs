@@ -48,7 +48,7 @@ fn viewer(mux: &Arc<Mux>, capability: bool) -> Viewer {
 
 fn declaring(mux: &Arc<Mux>, capabilities: &[&str]) -> Viewer {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     if !capabilities.is_empty() {
         handle_command(
             mux,
@@ -144,6 +144,26 @@ fn the_capability_is_advertised() {
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
     assert!(capabilities.iter().any(|value| value == "agent-cli-hybrid-v1"), "{identity}");
     assert!(capabilities.iter().any(|value| value == "agent-cli-hybrid-v2"), "{identity}");
+}
+
+/// `list-clients` shows what each client declared, so a running daemon tells whether a phone
+/// opted into the hybrid stream.
+#[test]
+fn list_clients_shows_declared_capabilities() {
+    let (mux, _surface) = terminal("hybrid-list-clients", None);
+    let hybrid =
+        declaring(&mux, &["agent-cli-hybrid-v2", "agent-cli-hybrid-v1", "not-a-capability"]);
+    let plain = viewer(&mux, false);
+    let listed = handle_command(&mux, plain.client, Command::ListClients, &plain._writer).unwrap();
+    let row = |client: u64| {
+        listed.as_array().unwrap().iter().find(|row| row["client"] == client).cloned().unwrap()
+    };
+    assert_eq!(
+        row(hybrid.client)["capabilities"],
+        json!(["agent-cli-hybrid-v1", "agent-cli-hybrid-v2"]),
+        "{listed}"
+    );
+    assert_eq!(row(plain.client)["capabilities"], json!([]), "{listed}");
 }
 
 /// The lean form (`agent-cli-hybrid-v2`): the same frames as `agent-cli-lean` events, read back
@@ -528,7 +548,7 @@ fn a_full_screen_shell_attaches_with_its_bytes() {
 }
 
 /// Every terminal is calculated, not only a shell's (Leo, 2026-11-17: "Surely we can just
-/// calculate a f***ing terminal and resize whatever needs exceptions when it comes Fall back if
+/// calculate a terminal and resize whatever needs exceptions when it comes Fall back if
 /// need be"): a program that is neither a shell nor an agent CLI reaches a lines viewer as lean
 /// frames, and only its full-screen part falls back to PTY bytes.
 #[test]

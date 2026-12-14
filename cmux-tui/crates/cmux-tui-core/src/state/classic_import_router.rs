@@ -149,13 +149,26 @@ impl Places {
     }
 
     /// Check known paths using metadata. Tagged palette plists have unknown names
-    /// and can only be discovered by the accepted import.
+    /// and can only be discovered by the accepted import. This app's own preferences
+    /// file is no sign of classic: cmux NEXT NIGHTLY shares classic nightly's bundle id
+    /// and writes `com.cmuxterm.app.nightly.plist` itself at its first launch, so a Mac
+    /// that never had classic was asked "Import from classic cmux?" (first-run findings).
+    /// A classic nightly whose only trace is that file goes unoffered: classic saves its
+    /// session, which the probe counts on its own.
     fn classic_settings_present(&self, bundle_id: &str) -> bool {
+        self.settings_files_present(bundle_id, false)
+    }
+
+    /// `classic_settings_present`, counting this app's own preferences file when
+    /// `count_own`: what the probe's `observed` stamp hashed before that file stopped
+    /// counting, so a ledger that recorded it still reads unchanged.
+    fn settings_files_present(&self, bundle_id: &str, count_own: bool) -> bool {
         let prefs = self.probe_home.join("Library/Preferences");
         self.config_home.join("cmux/cmux.json").is_file()
             || cmux_classic_import::ghostty::source_path(&self.support, bundle_id).is_some()
             || cmux_classic_import::source::CHANNELS
                 .iter()
+                .filter(|id| count_own || **id != bundle_id)
                 .any(|id| prefs.join(format!("{id}.plist")).is_file())
     }
 
@@ -287,6 +300,13 @@ pub(crate) struct Record {
     pub(crate) event: Event,
     observed: Option<String>,
     fingerprint: Value,
+    resumes: Vec<ClassicResume>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+struct ClassicResume {
+    surface: crate::SurfaceId,
+    agent: cmux_classic_import::model::Agent,
 }
 
 impl Record {
@@ -366,11 +386,23 @@ impl Record {
                 ));
             }
         };
+        let resumes = fields
+            .get("terminal_resumes")
+            .map(|value| serde_json::from_value::<Vec<ClassicResume>>(value.clone()))
+            .transpose()
+            .map_err(|_| {
+                ResourceError::validation_invalid(
+                    Some("terminal_resumes"),
+                    "invalid terminal resumes",
+                )
+            })?
+            .unwrap_or_default();
         let mut fingerprint = fields.clone();
         fingerprint.insert("operation".into(), json!("classic_import.record"));
         Ok(Self {
             bundle_id: required(fields, "bundle_id")?.to_string(),
             event,
+            resumes,
             observed: text(fields, "observed")?.map(str::to_owned),
             fingerprint: Value::Object(fingerprint),
         })
@@ -499,9 +531,11 @@ impl Mux {
         let settings = places.classic_settings_present(bundle_id);
         let available = !files.is_empty() || settings;
         // Include only settings presence. Changing a Classic preference after a
-        // one-time settings import must not cause another launch prompt.
+        // one-time settings import must not cause another launch prompt. The stamp
+        // counts this app's own preferences file as earlier builds did: a ledger
+        // stamped then must not read changed and ask again.
         let mut stamp = Sha256::new();
-        stamp.update([u8::from(settings)]);
+        stamp.update([u8::from(settings || places.settings_files_present(bundle_id, true))]);
         for (index, size, nanos) in files {
             stamp.update([index as u8]);
             stamp.update(size.to_le_bytes());
@@ -595,7 +629,18 @@ impl Mux {
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
             None => match read::read(&finder, None, &places.home) {
-                Ok(save) => (save, None),
+                Ok(save) => {
+                    if let Some(ref found) = save {
+                        for (path, err) in &found.skipped {
+                            self.report_internal_diagnostic(format!(
+                                "classic_import.plan: skipped unreadable candidate {} ({err}); fell back to {}",
+                                path.display(),
+                                found.source.path
+                            ));
+                        }
+                    }
+                    (save, None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
         };
@@ -643,6 +688,18 @@ impl Mux {
         let made = plan::plan(&save.snapshot, load.ledger().as_ref(), &live, &live_groups, mode);
         drop(save.snapshot);
         let mut made = if outline { made.outline() } else { made };
+        // While Classic owns the sessions, leave resume commands waiting for Return.
+        if running {
+            for window in &mut made.windows {
+                for workspace in window.workspaces.iter_mut().chain(window.dock.iter_mut()) {
+                    workspace.layout.for_each_tab(&mut |tab| {
+                        if let Some(agent) = &mut tab.agent {
+                            agent.auto_resume = false;
+                        }
+                    });
+                }
+            }
+        }
         // One reply carries the plan: past the control limit the connection closes.
         if let Err(too_large) = made.fit(PLAN_REPLY_BUDGET) {
             reply.insert("error".into(), json!(too_large.to_string()));
@@ -796,6 +853,15 @@ pub(crate) fn dispatch_in(
             let commit = mux
                 .classic_import_record(places.as_ref(), &mutation, &record)
                 .map_err(record_error)?;
+            if !commit.replayed
+                && let Event::Workspace { entry, .. } = &record.event
+                && entry.stage == Stage::Done
+                && let Some(workspace) = entry.next_workspace.as_deref()
+            {
+                for resume in &record.resumes {
+                    mux.resume_classic_terminal(workspace, resume.surface, &resume.agent);
+                }
+            }
             mutation_result(mux, commit.result, commit.revision, commit.replayed)
         }
         other => Err(ResourceError::validation_invalid(

@@ -437,7 +437,7 @@ fn read_grantors_for_write(root: &Path) -> Result<Grantors> {
     if !path.try_exists()? {
         return Ok(Grantors::default());
     }
-    Ok(serde_json::from_reader(crate::config::private_state_file(&path)?)?)
+    Ok(serde_json::from_reader(std::io::BufReader::new(crate::config::private_state_file(&path)?))?)
 }
 
 /// The grantor id of a key: `mac-` and the first 8 bytes of its SHA-256 as hex.
@@ -636,7 +636,7 @@ pub(crate) fn apply(
         }
     };
     let _lock = lock_waiting(authority)
-        .map_err(|_| Refusal::new(BUSY, "a consent change is in progress here; try again"))?;
+        .map_err(|_| Refusal::new(BUSY, "a consent change is in progress here"))?;
     let mut grantors = read_grantors_for_write(root).map_err(|_| store())?;
     if let Err(refusal) = verify(&grant, target, &grantors, now) {
         if refusal.reason == UNPINNED
@@ -1518,7 +1518,9 @@ fn read_text(path: &Path) -> String {
 
 /// A file of the authority as `T`; missing or unreadable reads as none, which pins nothing.
 fn read_json_opt<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    crate::config::private_state_file(path).ok().and_then(|file| serde_json::from_reader(file).ok())
+    crate::config::private_state_file(path)
+        .ok()
+        .and_then(|file| serde_json::from_reader(std::io::BufReader::new(file)).ok())
 }
 
 fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
@@ -1571,8 +1573,11 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// `acpmux machine grantors list|rm ID`: the account's pins, read or narrowed in place. No command
 /// adds a pin: only the person in the cmux app here does.
-pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool) -> Result<()> {
-    use super::command_host::GrantorsCmd;
+pub(crate) fn run_grantors(
+    cmd: crate::cli::command_host::GrantorsCmd,
+    json_out: bool,
+) -> Result<()> {
+    use crate::cli::command_host::GrantorsCmd;
     let authority = super::cloud_join::authority()?;
     let value = match cmd {
         GrantorsCmd::List => list(&authority),
@@ -1608,6 +1613,6 @@ pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "consent_grant_tests.rs"]
 mod tests;

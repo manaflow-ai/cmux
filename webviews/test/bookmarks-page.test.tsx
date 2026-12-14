@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
 
 const scope = globalThis as Record<string, unknown>;
 const names = [
@@ -60,16 +61,18 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { BookmarksPage } = await import("../src/pages/bookmarks/BookmarksPage");
-const { UiProvider } = await import("../src/ui/UiProvider");
-const { createStrings } = await import("../src/pages/shared/i18n");
+const { BookmarksPage } = await importWithDom(() => import("../src/pages/bookmarks/BookmarksPage"));
+const { UiProvider } = await importWithDom(() => import("../src/ui/UiProvider"));
+const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
 const table = (await import("../src/pages/bookmarks/generated/strings.json")).default as Record<
   string,
   Record<string, string>
 >;
-const { MockBookmarksProvider, longBookmarks } = await import("../src/pages/bookmarks/mockProvider");
-const { BookmarksStore } = await import("../src/pages/bookmarks/store");
-const { BookmarkOps, HostOps } = await import("../src/pages/bookmarks/types");
+const { MockBookmarksProvider, longBookmarks } = await importWithDom(
+  () => import("../src/pages/bookmarks/mockProvider"),
+);
+const { BookmarksStore } = await importWithDom(() => import("../src/pages/bookmarks/store"));
+const { BookmarkOps, HostOps } = await importWithDom(() => import("../src/pages/bookmarks/types"));
 
 async function mount(provider = new MockBookmarksProvider()) {
   const store = new BookmarksStore(provider, { newKey: () => "k" });
@@ -200,4 +203,27 @@ test("rows a scroll brings into view ask for their icons", async () => {
   } finally {
     Object.defineProperty(proto, "offsetHeight", offsetHeight);
   }
+});
+
+// Leo, 2026-12-11: "let's get middle clicking opening new tabs working in our built in browser. and i guess command
+// click or whatever as well." A middle click or a Cmd-double-click on a bookmark opens it in a new tab, decided by
+// the host as the bookmarks bar decides it; Cmd-click stays a multi-select.
+test("a middle click or Cmd-double-click on a bookmark opens it in a new tab", async () => {
+  const { provider } = await mount();
+  await key(search(), "ArrowDown");
+  await key(search(), "ArrowDown");
+  const row = activeRow()!;
+  expect(row.textContent).toContain("GitHub");
+  const opens = () => provider.calls.filter((call) => call.op === HostOps.open);
+  await act(async () => {
+    row.dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  });
+  expect(opens().at(-1)?.params).toMatchObject({ disposition: "click", button: 2, command: false });
+  await act(async () => {
+    row.dispatchEvent(
+      new dom.window.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, metaKey: true }),
+    );
+  });
+  expect(opens().at(-1)?.params).toMatchObject({ disposition: "click", button: 0, command: true });
+  expect(opens().length).toBe(2);
 });

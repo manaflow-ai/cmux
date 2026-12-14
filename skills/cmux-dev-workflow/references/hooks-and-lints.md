@@ -1,6 +1,6 @@
 # Hooks and lints before a push
 
-Moved here unchanged from CLAUDE.md on 2026-11-08; CLAUDE.md keeps each rule as one sentence and links here.
+The root [agent notes](../../../CLAUDE.md) link here for the local checks and hooks.
 
 ## Web lints
 
@@ -17,9 +17,14 @@ Moved here unchanged from CLAUDE.md on 2026-11-08; CLAUDE.md keeps each rule as 
 
 ### scripts/web-lint.sh
 
-Run `scripts/web-lint.sh` before you push web or webviews changes; the pre-push
-hook enforces it. It runs, on what you changed against `origin/feat-cmux-next`,
-the `bun run check` that CI runs for `webviews/` and `cmux-tui/frontends/web/`
+Run `scripts/web-lint.sh` from the repository root before pushing changes to
+`webviews/`, `web/`, or `cmux-tui/frontends/web/`. Fix the findings and retain the
+command's result for Testing. The installed pre-push hook also reports web lint
+results; inspect them and the routed CI results for the pushed head. A completed
+push alone is insufficient evidence of passing lint.
+
+The script checks changes against `origin/feat-cmux-next`, including working-tree
+edits. It runs the `bun run check` that CI runs for `webviews/` and `cmux-tui/frontends/web/`
 (Oxfmt, Oxlint with the type check, browser-lane and style checks) and ESLint on
 changed `web/` files. `scripts/web-lint.sh --fix` autofixes what the tools can;
 commit the result. The hook comes with `scripts/install-git-hooks.sh` (run by

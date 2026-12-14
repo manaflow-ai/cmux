@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! ACP's `session/list` on a daemon that mirrors a fleet: one daemon's list was 5241 rows with
 //! tools, 17 MB (2026-10-30), over the 15 MiB message limit, so the whole list came back as
 //! `message.too_large`. A list too large for one message goes in pages (ACP's `cursor` and
@@ -13,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// A hub mirroring `rows` chats from each of `peers` peers, each with a tool list of about 3.4 KB.
-async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
+pub(super) async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
@@ -145,7 +146,7 @@ async fn acp_list_page_cost() {
                         "updatedAt": 1_000_000 + id as u64,
                         "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
                     let notice = PeerNotice::SessionChanged {
-                        session: changed,
+                        session: std::sync::Arc::new(changed),
                         kind: "status".into(),
                         seq: id as u64,
                     };
@@ -247,7 +248,11 @@ async fn a_page_after_a_change_notice_shows_that_change() {
         "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
     let generation = hub.peers.lock().unwrap()[&peer].generation;
     let told = format!("{peer}/renamed");
-    let notice = PeerNotice::SessionChanged { session: renamed, kind: "name".into(), seq: 1 };
+    let notice = PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(renamed),
+        kind: "name".into(),
+        seq: 1,
+    };
     hub.peer_notices.send((peer, generation, notice)).await.unwrap();
     // The client has the notice of the rename before it asks for the next page.
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -379,8 +384,11 @@ async fn timed_read(hub: &Arc<crate::hub::Hub>, busy: bool) -> (Duration, usize)
                 "harness": "claude", "cwd": "/work", "status": "running",
                 "updatedAt": 1_000_000 + id,
                 "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
-            let notice =
-                PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq: id };
+            let notice = PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(changed),
+                kind: "status".into(),
+                seq: id,
+            };
             let generation = hub.peers.lock().unwrap()["peer-0"].generation;
             hub.peer_notices.send(("peer-0".into(), generation, notice)).await.unwrap();
         }

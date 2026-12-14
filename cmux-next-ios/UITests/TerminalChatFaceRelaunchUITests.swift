@@ -3,7 +3,7 @@ import XCTest
 /// Each terminal tab's Chat or Terminal face is kept across a real relaunch (Leo, 2026-11-17: "A tab
 /// reopens on Chat or Terminal, whichever you left it on."). Mock data with
 /// `CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists two workspaces whose terminal runs Claude Code
-/// (tab link 16) or Codex (tab link 32); Settings → Terminal → Terminal and Chat Toggle is on. The
+/// (tab link 16) or Codex (tab link 32); the Terminal and Chat toggle is on. The
 /// person shows Claude Code's chat and Codex's terminal (through its chat and back), the app is
 /// terminated and launched again, and each tab opens on the face it was left on. The faces go
 /// through the file a signed-in account keeps (`KeptTerminalChats`, under the mock account).
@@ -29,11 +29,13 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_TERMINAL_AGENTS"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore",
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.terminalChatToggle", "YES"]
+        // The address capsule this test drives (Settings › Horizontal tabs off).
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
+        app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
         return app
     }

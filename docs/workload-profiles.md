@@ -1,6 +1,6 @@
 # CMUX workload profiles
 
-CMUX workload profiles give CI, developers, Glaeda, machine acceptance, and fleet measurements one repository-owned name for the operations CMUX repeatedly asks a machine to perform.
+CMUX workload profiles give developers and CI runners one repository-owned name for the operations CMUX repeatedly asks a machine to perform.
 
 The profile registry lives at `scripts/ci/cmux-workload-profiles.json`. `scripts/ci/cmux_workload_profile.py` validates, plans, runs, and compares those profiles. Each profile delegates to checked-in CMUX entrypoints; the runner is a semantic dispatcher and receipt producer.
 
@@ -103,7 +103,7 @@ Every completed run emits `cmux-workload-result/v1` with:
 - benchmark state class and comparison keys;
 - cleanup/process-settlement state.
 
-CMUX owns this semantic result. Glaeda and other executors can wrap it with queue time, machine identity, placement evidence, resource accounting, transfer time, cache placement, lease/attempt identity, and physical cleanup evidence.
+CMUX owns this semantic result. Executors can wrap it with queue time, machine identity, placement evidence, resource accounting, transfer time, cache placement, lease/attempt identity, and physical cleanup evidence.
 
 A leaked child process makes the semantic result ambiguous even when the entrypoint exited zero.
 
@@ -130,7 +130,7 @@ The result contains two comparison identities:
 python3 scripts/ci/cmux_workload_profile.py compare left.json right.json
 ```
 
-Backend and hardware class stay outside that key so the same valid operation can compare GitHub-hosted, CMUX-owned, and Glaeda-dispatched machines while preserving source, tests, validator, cache class, and toolchain equivalence.
+Backend and hardware class stay outside that key so the same valid operation can compare GitHub-hosted, CMUX-owned, and other self-hosted machines while preserving source, tests, validator, cache class, and toolchain equivalence.
 
 ## Machine roles
 
@@ -152,9 +152,9 @@ cmux_macos_native_build:
 
 A node may claim a role only after the current exact acceptance profile succeeds for that role and current enrollment/toolchain generations.
 
-## Glaeda boundary
+## Runner responsibilities
 
-A Glaeda request for CMUX work should carry semantic identity only:
+A runner request for CMUX work should carry semantic identity only:
 
 ```json
 {
@@ -170,7 +170,7 @@ A Glaeda request for CMUX work should carry semantic identity only:
 }
 ```
 
-Glaeda may choose an eligible backend, allocate resources, restore admitted cache state, and execute the checked-in profile runner from the exact source tree. It should never reconstruct the profile's shell/Xcode command or maintain its own definition of CMUX pass/fail semantics.
+The runner may choose an eligible backend, allocate resources, restore admitted cache state, and execute the checked-in profile runner from the exact source tree. It should never reconstruct the profile's shell/Xcode command or maintain its own definition of CMUX pass/fail semantics.
 
 ## Benchmark corpus
 

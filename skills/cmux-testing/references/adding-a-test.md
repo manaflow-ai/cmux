@@ -1,10 +1,14 @@
 # Adding a test: what CI does with it
 
-Write the test next to the code it covers, the way you already do. The tests a pull request
-runs are worked out from the tree at its head, so no workflow needs a new job. Never add CI
-jobs, gates or CI-only tests (root [AGENTS.md](../../../AGENTS.md)). The one file you may need
-to touch is the Python lane registry (below). A test that sits where the map can see it runs
-on the pull requests that can break it.
+Write the test next to the code it covers. The affected-test map selects tests from the tree at
+the pull request's head; an ordinary new test belongs in an existing lane. Python tests also
+need a lane registry entry (below). Verify that the map selects the test for the change it guards.
+
+If a new job or check is genuinely necessary, follow [workflow instructions](../../../.github/AGENTS.md)
+and the [root CI rules](../../../AGENTS.md#ci-review-and-merge) in the same pull request.
+When a hosted run uses a different version of a CI-owned script than the checkout, compare the
+executed script and test versions. Make changes in the owning repository with their matching
+regressions, following its existing maintainer workflow.
 
 ## Where a test goes, and what picks it up
 
@@ -29,6 +33,34 @@ The map is `scripts/ci/focused_tests.py`, with the Rust crate graph in `scripts/
 Python test that covers a file it neither names nor imports stays invisible to the map. Name
 the path in the test, for example in the `SCRIPT = ROOT / "scripts/ci/x.py"` line it already
 needs. Use `scripts/ci/focused-tests-extra.json` only when the test truly cannot name the path.
+Every `web/` source path is mapped to the web app suite by `affected_tests.py`, including new API routes and
+helpers. Keep that mapping intact when adding a web test so a new path does not fall through to the planner's
+unmapped-path safety rule.
+
+## Run Python tests the way the changed-file gate runs them
+
+The **Changed test files** workflow executes each changed Python test as a file from
+the checkout root, rather than as an imported package. A test can pass with
+`python3 -m unittest` and still fail at import time in CI. For example, a Computer
+Use eval test that imports a sibling should support both entrypoints:
+
+```python
+if __package__:
+    from .routing_metrics import route_summary
+else:  # Changed test files CI invokes this file directly.
+    from routing_metrics import route_summary
+```
+
+For package-local eval tests, run both forms before pushing:
+
+```bash
+python3 evals/computer-use/cueval/routing_metrics_test.py
+(cd evals/computer-use && python3 -m unittest cueval.routing_metrics_test)
+```
+
+Use the equivalent paths for the test you changed. Keep tests discoverable and
+independent of an installed desktop for this gate. A direct-file import failure
+belongs to the changed test even when a separate module invocation passes.
 
 ## See the answer before you push
 

@@ -52,6 +52,12 @@ impl LinkFacts {
 }
 
 impl super::Peer {
+    /// The path this peer's link is on now (`ssh`, `hub`, `tailnet`, ...), when one is serving:
+    /// what a relayed open's line names (`server/peer_forward/relayed_open.rs`).
+    pub(crate) fn serving_via(&self) -> Option<&'static str> {
+        self.with_paths(|paths| paths.active()).map(crate::peer_paths::Via::as_str)
+    }
+
     /// The route went down for `why` (`downReason`). A failure with no type keeps the reason
     /// before it: it says nothing new about the route.
     pub(super) fn went_down(&self, why: Option<DialFail>) {
@@ -86,6 +92,9 @@ impl super::Peer {
             down_reason: facts.down_reason,
             since,
             next_retry_at: link.retry_at.filter(|_| !link.is_ready()),
+            // The ping bar only means something on an open link. `link` is locked here and
+            // `quality` after it, the order `_acpmux/peers` takes them in too.
+            quality: if link.is_ready() { self.with_quality(|q| q.tier()) } else { None },
             last_seen: link.last_seen,
             error,
         }
@@ -262,6 +271,6 @@ fn local(error: &str) -> bool {
     LOCAL.iter().any(|needle| error.contains(needle))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_carrier_tests.rs"]
 mod tests;

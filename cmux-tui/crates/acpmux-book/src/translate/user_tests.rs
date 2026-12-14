@@ -79,6 +79,32 @@ fn a_prompt_sent_now_carries_the_turn_it_ended_on() {
 }
 
 #[test]
+fn a_retry_that_failed_too_says_so_on_its_turn_end() {
+    let end = |seq: u64, id: &str, status: &str| {
+        mux(seq, "turn_result", &format!(r#"{{"turnId":"{id}","status":"{status}"}}"#))
+    };
+    let again = |id: &str, status: &str| {
+        let mut state = State::default();
+        let ops = run(&mut state, &[prompt(1, id), end(2, id, status)]);
+        turn_ends(&ops)[0].2.get("failedAgain").cloned()
+    };
+    assert_eq!(again("p~resume-1", "failed").as_deref(), Some("true"));
+    assert_eq!(again("p~resume-12", "error").as_deref(), Some("true"));
+    // The first attempt, a retry that worked, and ids that only look like an attempt's.
+    assert_eq!(again("p", "failed"), None);
+    assert_eq!(again("p~resume-1", "completed"), None);
+    assert_eq!(again("p~resume-1", "cancelled"), None);
+    assert_eq!(again("p~resume-", "failed"), None);
+    assert_eq!(again("p~resume-1x", "failed"), None);
+    // It is the turn's opening prompt that counts, and it holds across a restart.
+    let mut state = State::default();
+    run(&mut state, &[prompt(1, "p~resume-2")]);
+    let mut state = state.checkpoint().unwrap().restore().unwrap();
+    let ops = run(&mut state, &[end(2, "p~resume-2", "failed")]);
+    assert_eq!(turn_ends(&ops)[0].2["failedAgain"], "true");
+}
+
+#[test]
 fn the_continuation_holds_across_a_restart() {
     let mut state = State::default();
     let ops = run(&mut state, &sent_now("completed"));
@@ -459,6 +485,8 @@ fn incoming_names_the_sender_the_record_proves() {
     assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"unverified":true}}"#);
     // The hub's own: its message, its inbox notice, its bookkeeping.
     let (row, _) = said_by(r#"{"kind":"turn_cap"}"#, "");
+    assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
+    let (row, _) = said_by(r#"{"kind":"surge_digest","digestId":"d","promptIds":["a"]}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
     let (row, _) = said_by(r#"{"kind":"inbox_notice"}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"inbox"}"#);

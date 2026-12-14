@@ -12,6 +12,10 @@ struct Fake {
     leaves: StdMutex<Vec<Option<String>>>,
     /// Enrolls that answer `Unavailable` before the rest answer `AlreadyJoined`.
     unavailable: AtomicUsize,
+    /// The hub answers no enroll before this instant (tokio's clock, paused in the tests).
+    down_until: StdMutex<Option<tokio::time::Instant>>,
+    /// When each enroll went, and the token it minted with.
+    sent: StdMutex<Vec<(tokio::time::Instant, String)>>,
 }
 
 impl Fake {
@@ -36,12 +40,16 @@ impl Port for Fake {
         self.leaves.lock().unwrap().push(account);
         Box::pin(async {})
     }
-    fn enroll(&self, user: String, _access: Zeroizing<String>) -> Boxed<'_, EnrollOutcome> {
+    fn enroll(&self, user: String, access: Zeroizing<String>) -> Boxed<'_, EnrollOutcome> {
         self.calls.lock().unwrap().push(format!("enroll:{user}"));
-        let unavailable = self
-            .unavailable
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok();
+        let now = tokio::time::Instant::now();
+        self.sent.lock().unwrap().push((now, access.as_str().to_owned()));
+        let down = self.down_until.lock().unwrap().is_some_and(|until| now < until);
+        let unavailable = down
+            || self
+                .unavailable
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
         Box::pin(async move {
             if unavailable { EnrollOutcome::Unavailable } else { EnrollOutcome::AlreadyJoined }
         })
@@ -118,16 +126,22 @@ async fn an_account_switch_records_the_last_account_at_once() {
     assert_eq!(fake.calls(), ["enroll:user_a", "record:user_a", "leave", "enroll:user_b"]);
 }
 
-/// An enroll the hub did not answer goes once more after the wait while the person is still
-/// signed in; anything else, or a second miss, is final.
+/// An enroll the hub did not answer goes again while the person is still signed in, until one is
+/// answered or ENROLL_ATTEMPTS went; an answered one is final.
 #[tokio::test]
-async fn an_unanswered_enroll_is_retried_once() {
+async fn an_unanswered_enroll_is_retried_until_answered_within_a_bound() {
     let follow = Arc::new(Follow::new(Duration::ZERO));
     let fake = Arc::new(Fake::default());
     fake.unavailable.store(5, Ordering::SeqCst);
     change(&follow, &fake, signed_in("user_a")).await;
     follow.settled().await;
-    assert_eq!(fake.calls(), ["enroll:user_a", "enroll:user_a"]);
+    assert_eq!(fake.enrolls(), 6, "five misses, then the answer");
+    let follow = Arc::new(Follow::new(Duration::ZERO));
+    let fake = Arc::new(Fake::default());
+    fake.unavailable.store(1000, Ordering::SeqCst);
+    change(&follow, &fake, signed_in("user_a")).await;
+    follow.settled().await;
+    assert_eq!(fake.enrolls(), ENROLL_ATTEMPTS as usize, "a hub that never answers: bounded");
     let follow = Arc::new(Follow::new(Duration::ZERO));
     let fake = Arc::new(Fake::default());
     change(&follow, &fake, signed_in("user_a")).await;
@@ -261,22 +275,78 @@ async fn the_signed_in_person_sent_again_after_a_restart_still_enrolls() {
     assert_eq!(resent, Accepted { recorded: None, leave: false, enroll: true });
     restarted.settled().await;
     assert_eq!(fake.calls(), ["enroll:user_a", "enroll:user_a"], "the new daemon enrolls");
-    // A daemon that did not restart, whose enroll the hub did not answer twice: the resend
-    // enrolls again. One whose enroll was answered changes nothing.
+    // A daemon that did not restart, whose enroll the hub did not answer ENROLL_ATTEMPTS times:
+    // the resend enrolls again. One whose enroll was answered changes nothing.
     let follow = Arc::new(Follow::new(Duration::ZERO));
     let fake = Arc::new(Fake::default());
-    fake.unavailable.store(2, Ordering::SeqCst);
+    let attempts = ENROLL_ATTEMPTS as usize;
+    fake.unavailable.store(attempts, Ordering::SeqCst);
     change(&follow, &fake, signed_in("user_a")).await;
     follow.settled().await;
-    assert_eq!(fake.enrolls(), 2);
+    assert_eq!(fake.enrolls(), attempts);
     let resent = change(&follow, &fake, signed_in("user_a")).await;
     assert!(resent.enroll, "{resent:?}");
     follow.settled().await;
-    assert_eq!(fake.enrolls(), 3);
+    assert_eq!(fake.enrolls(), attempts + 1);
     let after = change(&follow, &fake, signed_in("user_a")).await;
     assert!(!after.enroll, "{after:?}");
     follow.settled().await;
-    assert_eq!(fake.enrolls(), 3);
+    assert_eq!(fake.enrolls(), attempts + 1);
+}
+
+/// pair-e2e run 48698467284 attempt 2 (cmux#79693 at 1c8c87a51f59): both Macs signed in, the hub
+/// did not answer their first enrolls, and neither joined in the 422 s the move leg waits, while
+/// the rerun joined in 15 s. With one retry 30 s later, a hub that answers nothing for the
+/// machine's first 200 s left it out until the app reconnected. Now the retries back off (30, 60,
+/// 120, 120 s ...): the enroll lands on the first one after the hub comes back, inside 422 s.
+#[tokio::test(start_paused = true)]
+async fn a_hub_that_answers_late_still_gets_the_enroll_inside_the_move_legs_wait() {
+    let follow = Arc::new(Follow::new(RETRY_WAIT));
+    let fake = Arc::new(Fake::default());
+    let start = tokio::time::Instant::now();
+    *fake.down_until.lock().unwrap() = Some(start + Duration::from_secs(200));
+    change(&follow, &fake, signed_in("user_a")).await;
+    follow.settled().await;
+    let at: Vec<u64> =
+        fake.sent.lock().unwrap().iter().map(|(at, _)| (*at - start).as_secs()).collect();
+    assert_eq!(at, [0, 30, 90, 210], "the enrolls' times, the last answered");
+    assert!(follow.enrolled(1));
+    assert!(at.last().is_some_and(|last| *last < 422));
+}
+
+/// The waits between one sign-in's enrolls: doubling from the first, held at 4 x it.
+#[test]
+fn the_retry_waits_double_up_to_four_times_the_first() {
+    let waits: Vec<u64> = (1..=5).map(|retry| retry_wait(RETRY_WAIT, retry).as_secs()).collect();
+    assert_eq!(waits, [30, 60, 120, 120, 120]);
+    assert_eq!(retry_wait(RETRY_WAIT, ENROLL_ATTEMPTS - 1), RETRY_WAIT_MAX);
+    let total: Duration = (1..ENROLL_ATTEMPTS).map(|retry| retry_wait(RETRY_WAIT, retry)).sum();
+    assert_eq!(total, Duration::from_secs(1650));
+}
+
+/// The app sends the person again (its acpmux connection came back) while the enroll waits to
+/// retry: the retry goes at once, with the new token, not the one the first enroll minted with.
+#[tokio::test(start_paused = true)]
+async fn a_resend_during_a_retry_wait_retries_now_with_its_token() {
+    let follow = Arc::new(Follow::new(RETRY_WAIT));
+    let fake = Arc::new(Fake::default());
+    fake.unavailable.store(1, Ordering::SeqCst);
+    let start = tokio::time::Instant::now();
+    change(&follow, &fake, signed_in("user_a")).await;
+    until("the first enroll", || fake.enrolls() == 1).await;
+    tokio::time::advance(Duration::from_secs(5)).await;
+    let fresh = Change { access: Some(Zeroizing::new("fresh".to_owned())), ..signed_in("user_a") };
+    let resent = change(&follow, &fake, fresh).await;
+    assert_eq!(resent, Accepted { recorded: None, leave: false, enroll: false });
+    follow.settled().await;
+    let sent: Vec<(u64, String)> = fake
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(at, token)| ((*at - start).as_secs(), token.clone()))
+        .collect();
+    assert_eq!(sent, [(0, "access".to_owned()), (5, "fresh".to_owned())]);
 }
 
 /// The RPC is the person's local line only: a connection that did not prove the person is

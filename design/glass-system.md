@@ -51,6 +51,10 @@ does. Native glass (the window, sidebar, native menus, the native tooltip) is no
    the composer placeholder and dim words, and a field's own placeholder) read inside `.ui-glass`.
    The page's secondary ink is fitted to an opaque page, so under dark glass on a white page it fell
    to 1.6-2.8:1 (the audit, cmux#48174); an alpha of the text moves with what the glass lets through.
+   68% is the share's floor, not a constant: WebTheme sends `--cmux-glass-ink-secondary`
+   (`GlassMenuMaterial.webSecondaryInk`), the least share from 68% up in 2% steps at which that ink
+   reads 4.5:1 on the theme's surface, since the controls that read it are text. The default themes
+   keep 68%; Rose Pine Dawn, whose text is ~7:1, read 3.3:1 at 68% and takes 86%.
    A status word on glass (red, amber, green, merged purple, the unread blue: `--agent-status-*`,
    `--agent-danger`, `--agent-warning` and the needs-you mark, the diff marks,
    `--ds-color-danger/attention/success`) is one ink too: the design scale's `glassInk.status` share
@@ -79,7 +83,7 @@ does. Native glass (the window, sidebar, native menus, the native tooltip) is no
 
 ## One material per surface (2026-11-21)
 
-Leo: "our shitty multi layer glass + web view. we need to properly do that once and for all." Every
+Leo: "our poor multi layer glass + web view. we need to properly do that once and for all." Every
 floating web surface (menu, popover, combobox, tooltip, hover card and hover preview, toast, dialog,
 floating composer) draws exactly one material.
 
@@ -278,7 +282,7 @@ shortcut recorder, `GlassMenu`, web popup host and declarative popups, native to
 chip, hover card panel and rows, native find pill, dialog card, toasts, agent cursor tag
 (`.hudWindow`), notifications panel, Downloads, Host Pressure, icon picker, native Session Info
 panel, agent-pane host glass under web popups, act-as-me card, permission panel, Quick Composer,
-Chief pet bubble, rail and reply, which-key overlay, dictation preview, browser prompt bar, page
+which-key overlay, dictation preview, browser prompt bar, page
 unresponsive, link status, cookie import, page info, Extensions menu, verification suggestion,
 bookmark edit, Home sheets and pills, Chief settings, update sheet, Share cmux, share invite, cookie
 consent, helper drag, add device, remote view surfaces, screen-share approval banner, sidebar
@@ -296,8 +300,7 @@ look people see daily:
 - Reply media glass, play glyphs, video tiles (bare `.ui-glass`): over media, where glass is the
   rule's exception (controls over rich media). No change.
 - Now `.ui-glass-content` (near-solid, no blur): permission ask card (`PermissionCard.tsx`), turn
-  error card arm (`TurnRows.tsx`), Settings Chief and Chief Pet cards (`ChiefsCard.tsx`,
-  `ChiefPetCard.tsx`), changelog media figures (`ReleaseParts.tsx`), cloud progress card
+  error card arm (`TurnRows.tsx`), Settings Chief card (`ChiefsCard.tsx`), changelog media figures (`ReleaseParts.tsx`), cloud progress card
   (`CloudProgressPage.tsx`).
 - Onboarding import list and options: the surface at a private 62% with the popover blur, now the
   chrome level (62% / 62%, its 20 px blur). It sits over the wallpaper, not over text, so it stays

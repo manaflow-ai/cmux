@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct RustSectionID: Codable, Equatable {
+nonisolated struct RustSectionID: Codable, Equatable, Sendable {
     var kind: String
     var id: String?
 

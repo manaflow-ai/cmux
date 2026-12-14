@@ -15,9 +15,12 @@ import unittest
 from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(ROOT, "scripts/cmux-next/perf-budgets.py"))
-pb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pb)
+pb = sys.modules.get("perf_budgets")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if pb is None:
+    spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(ROOT, "scripts/cmux-next/perf-budgets.py"))
+    pb = importlib.util.module_from_spec(spec)
+    sys.modules["perf_budgets"] = pb
+    spec.loader.exec_module(pb)
 
 
 class ScrollPlanTests(unittest.TestCase):
@@ -68,6 +71,21 @@ class BenchAppTests(unittest.TestCase):
                                    "--app", os.path.join(out, "none.app")], capture_output=True, text=True, timeout=30)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no app at", done.stderr + done.stdout)
+
+
+class RunBenchTests(unittest.TestCase):
+    def test_a_failed_bench_carries_its_fail_rows_and_tail_off_the_mac(self):
+        script = ("import sys\nprint('setup ok')\nprint('FAIL | terminal x10: setup | a focused terminal | null')\n"
+                  "for i in range(50): print(f'line {i}')\nsys.exit(1)\n")
+        with tempfile.TemporaryDirectory() as out:
+            run = pb.run_bench("tab_close", [sys.executable, "-c", script], out, 30)
+            self.assertEqual(run["exit"], 1)
+            self.assertEqual(run["tail"][0], "FAIL | terminal x10: setup | a focused terminal | null")
+            self.assertEqual(run["tail"][-1], "line 49")
+            self.assertNotIn("line 19", run["tail"])
+            self.assertEqual(len(run["tail"]), 31)
+            ok = pb.run_bench("tab_close", [sys.executable, "-c", "print('FAIL | old')"], out, 30)
+            self.assertNotIn("tail", ok)
 
 
 class GateTests(unittest.TestCase):

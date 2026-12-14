@@ -151,7 +151,13 @@ def run_bench(name, argv, log_dir, timeout):
         said += [t[:3500] for t in lines[:-6] if t.startswith("BENCH-LAUNCH ")][-1:]  # the report: exit, crash summary
         tail = said + tail
     print(f"--- {name}: exit {code} in {took}s", *("    " + t for t in tail), sep="\n", flush=True)
-    return {"exit": code, "seconds": took, "log": log}
+    run = {"exit": code, "seconds": took, "log": log}
+    if code != 0:
+        # The log stays on the Mac that ran it; the uploaded JSON is all a reader off that Mac gets. A failed bench
+        # carries its reason here: its FAIL rows (tab-switch-matrix, burst-bench) and its last lines.
+        failed = [t[:400] for t in lines if t.startswith("FAIL")][-12:]
+        run["tail"] = failed + [t[:400] for t in said + lines[-30:] if t not in failed]
+    return run
 
 
 # --load: the same benches under agent-like load (ask c-71825c54b5; Leo, 2026-10-29: "well somehow at "100% cpu" usage
@@ -234,7 +240,9 @@ def find_stage(table, stage, kind):
     holds other buckets too: `cold` (a tab whose surface was not alive: the pane empties now and the surface comes a
     frame later) or `?` (untagged). Reading the first bucket with the stage read `cold` as the terminal row from
     2026-11-15 (cmux#24569): the time to an empty pane, not to the terminal. A missing bucket is no value, so the
-    row is incomplete rather than another bucket's number."""
+    row is incomplete rather than another bucket's number. Since cmux#71519 a cold switch is timed to the frame its
+    content shows and filed under that kind with `cold_ms`, so the row holds warm and cold switches alike, as a person
+    feels them (the scenario's `warm` / `cold` sub-lines split them); `cold` is left only for a switch that showed nothing."""
     if not isinstance(table, dict):
         return None
     if stage in table:

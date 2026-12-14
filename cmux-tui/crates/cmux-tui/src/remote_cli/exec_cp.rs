@@ -26,6 +26,8 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio::signal::unix::{SignalKind, signal};
 
+use cmux_remote::phase_timing::mark;
+
 use super::{
     REMOTE_VALUE_OPTIONS, credential_free_route_hint, parse_connect_flags, start_connected,
     tokio_runtime,
@@ -363,14 +365,18 @@ fn exec(args: &[String]) -> anyhow::Result<i32> {
     let parsed = parse_exec_args(args)?;
     let flags = parse_connect_flags(&parsed.connect)?;
     let connected = start_connected(flags)?;
+    mark("connected");
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
         let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
+        mark("workspace-client");
         exec_on(client, parsed, None).await
     });
+    mark("exited");
     // The command's status is the answer; a slow or failed teardown after it
     // does not change what the command did.
     let _ = connected.runtime.shutdown();
+    mark("shutdown");
     result
 }
 
@@ -409,6 +415,7 @@ pub(super) async fn exec_on(
     first_output: Option<&std::sync::OnceLock<Instant>>,
 ) -> anyhow::Result<i32> {
     let workspace = open_root(&client).await?;
+    mark("root-open");
     let io = if parsed.tty {
         let (cols, rows) = local_terminal_size();
         ProcessIo::Pty {
@@ -438,6 +445,7 @@ pub(super) async fn exec_on(
         environment: ProcessEnvironment::Inherit,
     };
     let spawned = client.spawn_process_with_events(process, request).await?;
+    mark("spawned");
     let _raw = if parsed.tty { RawMode::enter() } else { None };
     // Input runs beside the output loop in this future (no task to own): the
     // command's status ends both, and an input side that finished waits.
@@ -490,7 +498,7 @@ fn spawn_stdin_reader() -> anyhow::Result<tokio::sync::mpsc::Receiver<StdinChunk
 const STDIN_WRITES_IN_FLIGHT: usize = 16;
 
 /// A write's acknowledgement: true when the daemon accepted it.
-type StdinAck<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = bool> + 'a>>;
+type StdinAck<'a> = std::pin::Pin<Box<dyn Future<Output = bool> + 'a>>;
 
 /// Sends local stdin to the process in order, with up to
 /// STDIN_WRITES_IN_FLIGHT writes unacknowledged, and EOF at local EOF. It runs
@@ -532,8 +540,7 @@ pub(super) async fn forward_stdin_chunks<'a, S>(
         u64,
         Vec<u8>,
         bool,
-    )
-        -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<StdinAck<'a>>> + 'a>>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Option<StdinAck<'a>>> + 'a>>,
 {
     let window = window.max(1);
     let mut in_flight: VecDeque<StdinAck<'a>> = VecDeque::new();
@@ -646,6 +653,8 @@ async fn stream_process(
                     ProcessEvent::Exit { code, signal, .. } => {
                         return final_status(exit_status_code(*code, *signal), lost);
                     }
+                    // An event a newer server added: this client skips it.
+                    ProcessEvent::Unknown => Ok(()),
                 };
                 if let Err(error) = written {
                     if error
@@ -749,6 +758,8 @@ pub(super) async fn run_remote(
                     String::from_utf8_lossy(&stderr).into(),
                 ));
             }
+            // An event a newer server added: this client skips it.
+            ProcessEvent::Unknown => {}
         }
     }
 }

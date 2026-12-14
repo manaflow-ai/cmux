@@ -22,6 +22,7 @@ use crate::conversation_store::scheduled::ScheduleRejected;
 use crate::conversation_store::{
     ConversationEvent, ConversationRejected, LOCAL_USER, MAX_PAGE_MESSAGES, OpOutcome,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// The local conversation owner: the `conversation-*` commands and the
 /// `conversation-changed` and `conversation-typing` events, on trusted local
@@ -348,7 +349,7 @@ pub(super) fn error_code(error: &anyhow::Error) -> Option<String> {
 /// the person, never an agent or another person, and never rewrites history.
 fn require_unix(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client),
+        mux.control_clients().is_unix(client),
         "this conversation command requires a local Unix socket connection"
     );
     Ok(())
@@ -356,7 +357,7 @@ fn require_unix(mux: &Mux, client: u64) -> anyhow::Result<()> {
 
 pub(super) fn require_local(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients.is_owner_client(client),
+        mux.control_clients().is_owner_client(client),
         "local conversations require a trusted local connection"
     );
     Ok(())

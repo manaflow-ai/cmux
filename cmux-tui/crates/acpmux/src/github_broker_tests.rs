@@ -122,6 +122,17 @@ fn every_github_token_is_cut_out_whole_or_cut_off() {
     assert_eq!(redact_github_tokens("(ghp_q)…"), "([redacted])…");
 }
 
+/// GitHub's newer installation tokens are about 390 bytes and carry `-` and `.` (cmux#66109):
+/// the whole token goes, not only its part before the first `-` or `.`; a full stop after it stays.
+#[test]
+fn a_newer_installation_token_with_dashes_and_dots_is_cut_out_whole() {
+    let tail = "AbC_12-xy.Z9-".repeat(29) + "end";
+    let text = format!("token=ghs_{tail}. next ghs_a-b.c\nok");
+    let got = redact_github_tokens(&text);
+    assert_eq!(got, "token=[redacted]. next [redacted]\nok");
+    assert!(!got.contains("xy.Z9") && !got.contains("end"), "no piece of the token stays");
+}
+
 /// The review of the lane part at 1ea8bb6: a request held up on a stalled or sleeping link
 /// reached the Mac after the machine stopped waiting, and ran.
 #[test]
@@ -218,4 +229,41 @@ fn reads_never_fill_the_slots_a_push_needs() {
     assert_eq!(slots.available_permits(), OWNER_SLOTS);
     assert!(is_read(&json!({"action": "merge"})));
     assert!(!is_read(&json!({"action": "draft_pr"})));
+}
+
+#[test]
+fn a_graphql_read_has_a_rest_form_on_the_core_pool_with_the_same_fields() {
+    use crate::github_pool::{Pool, pool_of};
+    let mut view = req(GithubAction::Read);
+    assert_eq!(pool_of(&gh_args(&view)), Pool::Graphql);
+    let rest = rest_read_args(&view).unwrap();
+    assert_eq!(rest[..2], ["api", "repos/o/r"]);
+    assert_eq!(pool_of(&rest), Pool::Core);
+    view.issue = Some(3);
+    assert_eq!(pool_of(&gh_args(&view)), Pool::Graphql);
+    let rest = rest_read_args(&view).unwrap();
+    assert_eq!(rest[..2], ["api", "repos/o/r/pulls/3"]);
+    assert_eq!(pool_of(&rest), Pool::Core);
+    // Every field the `--json` view prints, the REST form prints under the same name.
+    let fields = gh_args(&view).iter().find_map(|a| a.strip_prefix("--json=").map(String::from));
+    for field in fields.unwrap().split(',') {
+        assert!(rest[2].contains(field), "{field} missing from {}", rest[2]);
+    }
+    let mut write = req(GithubAction::Comment);
+    write.issue = Some(3);
+    write.body = Some("b".into());
+    assert_eq!(rest_read_args(&write), None, "only reads fall back");
+}
+
+#[test]
+fn only_a_whole_pool_refusal_falls_back() {
+    for whole in ["github.budget.pool", "github.budget.floor"] {
+        let e = RpcError::new(-32044, "x").with_data(json!({"reason": whole}));
+        assert!(pool_refusal(&e), "{whole}");
+    }
+    for other in ["github.budget.caller", "github.budget.pace", "github.command_failed"] {
+        let e = RpcError::new(-32044, "x").with_data(json!({"reason": other}));
+        assert!(!pool_refusal(&e), "{other}");
+    }
+    assert!(!pool_refusal(&RpcError::new(-32044, "x")));
 }

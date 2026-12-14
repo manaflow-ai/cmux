@@ -446,10 +446,14 @@ impl HostShared {
         client: u64,
         request_id: u64,
         target: &HostTap,
+        for_successor: bool,
     ) -> bool {
         let mut response = Frame::new(MessageKind::DetachAck, Vec::new());
         response.request_id = request_id;
         let _source_order = self.source_order_lock.lock().recover_poison();
+        if for_successor {
+            self.smart.successor_hold.hold();
+        }
         self.taps.lock().recover_poison().remove(&client);
         self.smart.remove(client);
         target.try_send(response)

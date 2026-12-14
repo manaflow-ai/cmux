@@ -27,6 +27,8 @@ extension PageInfoStrings {
         case .autoPictureInPicture: String(localized: "pageInfo.permission.autoPictureInPicture", defaultValue: "Auto picture-in-picture", table: "PageInfo", bundle: .localizedModule)
         case .thirdPartySignIn: String(localized: "pageInfo.permission.thirdPartySignIn", defaultValue: "Third-party sign-in", table: "PageInfo", bundle: .localizedModule)
         case .insecureContent: String(localized: "pageInfo.permission.insecureContent", defaultValue: "Insecure content", table: "PageInfo", bundle: .localizedModule)
+        case .localNetwork: String(localized: "pageInfo.permission.localNetwork", defaultValue: "Local network access", table: "PageInfo", bundle: .localizedModule)
+        case .loopbackNetwork: String(localized: "pageInfo.permission.loopbackNetwork", defaultValue: "Local device access", table: "PageInfo", bundle: .localizedModule)
         }
     }
 
@@ -48,6 +50,8 @@ extension PageInfoStrings {
         case .windowManagement: String(localized: "pageInfo.ask.windowManagement", defaultValue: "Can ask to manage windows on all your displays", table: "PageInfo", bundle: .localizedModule)
         case .localFonts: String(localized: "pageInfo.ask.localFonts", defaultValue: "Can ask to use fonts installed on your device", table: "PageInfo", bundle: .localizedModule)
         case .autoPictureInPicture: String(localized: "pageInfo.ask.autoPictureInPicture", defaultValue: "Can ask to enter picture-in-picture automatically", table: "PageInfo", bundle: .localizedModule)
+        case .localNetwork: String(localized: "pageInfo.ask.localNetwork", defaultValue: "Can ask to connect to devices on your local network", table: "PageInfo", bundle: .localizedModule)
+        case .loopbackNetwork: String(localized: "pageInfo.ask.loopbackNetwork", defaultValue: "Can ask to connect to services on this device", table: "PageInfo", bundle: .localizedModule)
         case .javascript, .images, .popups, .sound, .sensors, .backgroundSync, .thirdPartySignIn, .insecureContent: nil
         }
     }

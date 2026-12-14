@@ -115,7 +115,7 @@ pub(super) fn dispatch(
 pub(super) struct Names {
     place: SessionWorktrees,
     /// `worktrees.location`: None for `~/.cmux/worktrees`.
-    location: Option<serde_json::Value>,
+    location: Option<Value>,
     pub(super) branch_prefix: String,
 }
 

@@ -43,6 +43,35 @@ const output = (v: unknown): string | null => {
 };
 const parse = (s: string | null): Json => { try { return object(JSON.parse(s ?? "")); } catch { return {}; } };
 
+/**
+ * The step a failed update check stopped at, from the updater's own line
+ * (`state.last`, Outcome::line in cmux-host updater/role.rs and the reasons in
+ * updater/first_ready.rs). Only this fixed name is kept, never the line: it can
+ * carry paths and URLs. Without it a first-ready `on_image` says the guest stayed
+ * behind but not why (bench run 46260128612: image_behind, failed in 211 ms).
+ */
+export const UPDATE_FAILED_STEPS: [string, RegExp][] = [
+  ["disk-space", / bytes free; the update needs /],
+  ["download", /downloading |is \d+ bytes, not the channel's/],
+  ["channel-read", /the channel was not read in time/],
+  ["lock", /another update check runs/],
+  ["restart-gate", /the restart gate: /],
+  ["bound", /staged past the bound|armed the guard past the bound/],
+  ["profile", /building profile /],
+  ["record", /recording the update: /],
+  ["guard", /arming the guard: /],
+  ["flip", /flipping to profile /],
+];
+/** The step codes the guest itself writes (cmux-host updater/look.rs `failed_step`): `look.reason` of a failed look, `first_ready.reason`. */
+export const UPDATE_STEP_CODES = [...UPDATE_FAILED_STEPS.map(([step]) => step), "stopped", "pending", "download-dir", "older", "rolled-back", "other"];
+export function updateFailedStep(last: unknown): string | null {
+  if (typeof last !== "string") return null;
+  const at = last.indexOf("failed: ");
+  if (at < 0) return null;
+  const why = last.slice(at + "failed: ".length);
+  return UPDATE_FAILED_STEPS.find(([, re]) => re.test(why))?.[0] ?? "other";
+}
+
 /** Do not retain arbitrary argv, updater error text (state.last), environment, or unknown fields. */
 export function guestDiagnosticsFacts(raw: unknown) {
   const row = object(raw);
@@ -80,21 +109,28 @@ export function guestDiagnosticsFacts(raw: unknown) {
         typeof status.off === "string" && status.off.startsWith("/home/cmux/.cmux/bin/cmux-tui ") ? "work-link-replaced" : unavailable,
       current_generation: number(status.current), cmux_tui_sha256: hash(status.cmux_tui),
       applied_commit: hash(state.applied_commit), applied_committed_at: number(state.applied_committed_at),
-      last_at: number(state.last_at),
-      look: { outcome: choice(look.outcome, codes), reason: choice(look.reason, reasons), at: number(look.at),
+      last_at: number(state.last_at), last_failed_step: updateFailedStep(state.last),
+      look: { outcome: choice(look.outcome, codes), reason: choice(look.reason, look.outcome === "failed" ? UPDATE_STEP_CODES : reasons), at: number(look.at),
         seen_at: number(look.seen_at), waited: choice(look.waited, reasons.flatMap((r) => [`held:${r}`, `busy:${r}`])),
         swapped: swap(look.swapped), settled: swap(look.settled) },
       first_ready: { status: Object.keys(first).length ? "available" : unavailable,
         image_behind: typeof first.image_behind === "boolean" ? first.image_behind : unavailable,
         from_version: hash(first.from_version), to_version: hash(first.to_version), channel_commit: hash(first.channel_commit),
         started_at: number(first.started_at), finished_at: number(first.finished_at), check_ms: number(first.check_ms),
-        update_ms: number(first.update_ms), outcome: choice(first.outcome, ["updated", "current", "on_image"]) },
+        update_ms: number(first.update_ms), outcome: choice(first.outcome, ["updated", "current", "on_image"]),
+        reason: first.reason === undefined ? null : choice(first.reason, UPDATE_STEP_CODES) },
       pending: status.pending === null ? null : { commit: hash(object(status.pending).commit), started_at: number(object(status.pending).started_at) },
     },
   };
 }
 
 export type GuestDiagnostics = Awaited<ReturnType<typeof collectGuestDiagnostics>>;
+/** `(step)` for a failed look: the guest's own code (`look.reason`), else the one read from `state.last`; "" when none. */
+export function guestFailedStep(observation: { updater: { look: { outcome: string; reason: string }; last_failed_step: string | null } }): string {
+  const { look, last_failed_step } = observation.updater;
+  const step = look.outcome === "failed" && look.reason !== unavailable ? look.reason : last_failed_step;
+  return step ? `(${step})` : "";
+}
 export async function collectGuestDiagnostics(exec: Exec | null, phase: "journey-facts" | "before-cleanup", timeoutMs = 18_000, signal?: AbortSignal) {
   const started = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;

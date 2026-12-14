@@ -1,15 +1,13 @@
 // Another agent's message is one line whether or not cmux's Minimal Mode is on
 // (conversation/IncomingMessageCard.tsx; Leo 2026-10-24: "we could just have the first line be the
-// thing that's there, and then you can expand that", and 2026-10-29: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"): the sender's name, then
+// thing that's there, and then you can expand that", and 2026-10-29: "why did you guys
+// ellipsis everything with no way to expand what was said to see"): the sender's name, then
 // the message's first line, with no "Received message from" lead. The line opens the sender's chat;
 // its chevron, the shared DisclosureRow's toggle, opens the whole message in place and closes it again.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import { DEFAULT_CHAT_DISPLAY, MINIMAL_MODE_KEY, resolveChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -43,6 +41,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+const { DEFAULT_CHAT_DISPLAY, MINIMAL_MODE_KEY, resolveChatDisplay } =
+  await import("../src/agent-session/acpmux/chatDisplay");
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 

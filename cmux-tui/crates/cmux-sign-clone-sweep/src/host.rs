@@ -40,7 +40,7 @@ pub fn x_dir() -> Option<PathBuf> {
 pub fn process_start() -> Option<SystemTime> {
     // SAFETY: proc_bsdinfo is plain old data; all zeroes is a valid value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as c_int;
+    let size = size_of::<libc::proc_bsdinfo>() as c_int;
     // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
     let got = unsafe {
         libc::proc_pidinfo(

@@ -5,7 +5,7 @@
 // Every value was sampled from the pixels of the references in the README, at their 2x scale.
 {
   "name": "Basalt",
-  "description": "A near-black agent editor: #1a1a1a page, #1a1b1c sidebar, steel-blue Run, bordered prompt.",
+  "description": "Near-black with a blue button.",
 
   "appearance.theme": "Builtin Dark",
   // The window, sidebar and pages take this file's colors, over an App Theme of your own.
@@ -52,7 +52,7 @@
 
   // Layout: flat panes, a 1 pt line between the sidebar and the content, the title bar in the
   // content's own color, the focused pane marked by its tab, not a ring.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

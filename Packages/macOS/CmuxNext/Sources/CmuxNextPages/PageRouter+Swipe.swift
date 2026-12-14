@@ -21,6 +21,11 @@ public extension PageNativeOp {
     static let pageHeartbeat = "cmux.page.heartbeat"
     /// Host to page, `{}` → `{saved}`: the page saves its scroll and draft now; the host reloads it next.
     static let pageSaveState = "cmux.page.save_state"
+    /// Built in for every page, `{}` → `{inSight}`: whether the person can see this page now, or the
+    /// host keeps it drawn away for a pane to take back (``PageWebView/isShownForHealth``). A page asks
+    /// before it reloads itself (webviews/src/agent-session/acpmux/hiddenRebuild.ts): Chromium's
+    /// `visibilityState` flaps hidden and visible within milliseconds, so it alone is not the answer.
+    static let pageSight = "cmux.page.sight"
     /// The streams the router serves itself, for every page.
     static let builtInStreams: Set<String> = [pageCommand, pageConnection, pagePopup, pageSwipe]
 }
@@ -36,6 +41,10 @@ extension PageRouter {
             // No host feed: nothing times the page, so it may rest.
             let takesRest = heartbeat?(handled, params["edits"]?.boolValue == true, params["rest"]?.boolValue == true) ?? true
             return ["rest": .bool(takesRest)]
+        case PageNativeOp.pageSight:
+            guard !closed else { throw PageError.closed }
+            // No host feed (tests, a view not wired): in sight, so the page keeps its document.
+            return ["inSight": .bool(inSight?() ?? true)]
         case PageNativeOp.titleBarDoubleClick:
             guard !closed else { throw PageError.closed }
             titleBarDoubleClick?()
