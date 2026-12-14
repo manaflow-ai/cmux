@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AcpmuxApp } from "../acpmux/App";
 import { applyAgentTheme } from "../shared/theme";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../acpmux/model";
 import { previewFixtures, type PreviewFixture } from "./fixtures";
 import { rangeDrag } from "../../ui/rangeRelease";
+import { startPreviewFrameStats } from "./previewFrameStats";
 
 type BridgeMessage = { id?: string; method?: string; params?: Record<string, unknown> };
 
@@ -140,24 +141,8 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
   const [dark, setDark] = useState(true);
   const [width, setWidth] = useState(900);
   const [fps, setFps] = useState("—");
-  const frameTimes = useRef<number[]>([]);
-  const previousFrame = useRef(performance.now());
   const fixture = previewFixtures.find((candidate) => candidate.id === fixtureId) ?? previewFixtures[0];
-  useEffect(() => {
-    let frame = 0;
-    const tick = (now: number) => {
-      frameTimes.current.push(now - previousFrame.current);
-      previousFrame.current = now;
-      if (frame++ % 30 === 0) {
-        const values = frameTimes.current.slice(-60);
-        const average = values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
-        setFps(`${(1000 / average).toFixed(0)} FPS · ${average.toFixed(2)} ms`);
-      }
-      requestAnimationFrame(tick);
-    };
-    const id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
-  }, []);
+  useEffect(() => startPreviewFrameStats(setFps), []);
   const applyThemeFile = (css: string) => {
     let style = document.getElementById("acpmux-user-theme") as HTMLStyleElement | null;
     if (!style) {
