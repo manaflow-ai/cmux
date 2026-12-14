@@ -465,11 +465,17 @@ class RollupJobsRideALiveLabel(unittest.TestCase):
             self.assertTrue(line.rstrip().endswith("|| vars.CI_OVERFLOW_LINUX || \x27cmux-linux\x27 }}"), (fname, job, line))
 
     def test_no_runs_on_names_a_retired_label(self):
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if line.strip().startswith("runs-on:"):
-                    with self.subTest(workflow=path.name):
-                        self.assertIsNone(RETIRED_LABELS.search(line), line)
+        # The parsed runs-on value, not the raw line: a trailing comment naming the label a job left
+        # (ci-infra-overlay.yml's fetch-public: "off cmux-lane-host-linux as feat-cmux-next's") asks for no runner.
+        for path, name, value in jobs():
+            with self.subTest(workflow=path, job=name):
+                self.assertIsNone(RETIRED_LABELS.search(json.dumps(value)), value)
+
+    def test_a_comment_naming_a_retired_label_is_no_ask(self):
+        left = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-linux' }} # off cmux-lane-host-linux\n")["runs-on"]
+        self.assertIsNone(RETIRED_LABELS.search(json.dumps(left)))
+        asks = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-lane-host-rollup' }}\n")["runs-on"]
+        self.assertIsNotNone(RETIRED_LABELS.search(json.dumps(asks)))
 
 
 if __name__ == "__main__":
