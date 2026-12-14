@@ -39,7 +39,7 @@ final class CEFRuntime {
     let resizeFences = CEFResizeFences()
 
     // Routing tables (main thread).
-    var tabsByBrowser: [Int32: CEFTab] = [:]
+    var tabsByBrowser: [Int32: CEFTab] = [:]; var liveWebPageBrowsers: Set<Int32> = []; var linkClicksWired = false
     /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page
     /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
     var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
