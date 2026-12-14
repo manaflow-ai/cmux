@@ -190,9 +190,13 @@ import UIKit
             await chat.frames(20)
             let first = try #require(chat.layout.items.first?.id)
             let top = try #require(chat.layout.top(of: first))
-            #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over")
-            let note = try #require(chat.olderNote, "nothing says older messages exist")
+            let state = "asks \(chat.source.asks), needs the Mac \(chat.store.olderNeedsMac), status \(chat.store.summary.status), "
+                + "older \(chat.store.hasEarlierHistory), loading \(chat.store.isLoadingEarlier), on disk \(chat.store.turnsOnDisk), "
+                + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top))"
+            #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
+            let note = try #require(chat.olderNote, "nothing says older messages exist: \(state)")
             #expect(note.text == "Older messages load when m is reachable")
+            #expect(chat.scroll.contentOffset.y >= -chat.scroll.adjustedContentInset.top - 0.5, "the list rests above its top: \(state)")
             #expect(!chat.controller.edgeSpinners.isShowing(.top), "no spinner turns with no link")
             #expect(chat.controller.edgeSpinners.noteFrame == note.frame)
             #expect(note.frame.minY >= 0 && note.frame.maxY <= top, "the line \(note.frame) is over the rows (the first at \(top))")

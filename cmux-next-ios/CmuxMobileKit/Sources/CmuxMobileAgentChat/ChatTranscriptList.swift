@@ -1338,19 +1338,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let lowest = -collectionView.adjustedContentInset.top
                 room.before = min(ChatEdgeSpinners.block, max(0, lowest - (offset + top - held.top)).rounded(.up))
             }
-        } else if older, room.before < layout.room.before {
-            // The spinner's block gives way to the line's (the link dropped): as above, a reader
-            // looking at the block keeps as room what no offset can hold them by.
-            let was = layout.room.before
-            layout.room.before = room.before
-            if let held = anchors.first(where: { layout.top(of: $0.id) != nil }), let top = layout.top(of: held.id) {
-                let lowest = -collectionView.adjustedContentInset.top
-                room.before = min(was, room.before + max(0, lowest - (offset + top - held.top)).rounded(.up))
-            }
         }
+        // The spinner's block giving way to the line's (the link dropped) takes the room at once: a
+        // reader resting at the top has the block in sight (`topRest`), and their rows come up to
+        // the line. Lower down the reload holds their rows, as for any change above them.
+        if older, room.before < layout.room.before { blockGaveWay = true }
         layout.room = room
     }
 
+    /// The spinner's block shrank to the line's in this reload: the reload ends with the reader
+    /// no higher than the list's top rest.
+    private var blockGaveWay = false
     /// The line's room kept before the rows in the spinner's block's place (`keepEdgeBlocks`).
     private var quietTopRoom: CGFloat?
 
@@ -2305,6 +2303,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 ChatPerfSignal.count("chat.heldPt", Double(abs(top - held.top)))
             }
             break
+        }
+        if blockGaveWay {
+            blockGaveWay = false
+            // Held by their row, a reader near the top would rest above the list's top: there the
+            // rows come up to the line instead. Not under a finger or a fling, which may be past it.
+            let rest = topRest - collectionView.adjustedContentInset.top
+            if !collectionView.isDragging, !collectionView.isDecelerating, collectionView.contentOffset.y < rest {
+                collectionView.contentOffset.y = rest
+            }
         }
         #if DEBUG
         noteEdgeBlockChange()
