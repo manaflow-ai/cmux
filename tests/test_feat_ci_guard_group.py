@@ -306,12 +306,15 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
             "vars.CI_GUARD_GROUP_ON_FULL_CI == '1'",
         ):
             self.assertIn(required, condition)
-        self.assertEqual(
-            workflow_jobs.single_runs_on(self.job()),
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request'"
-            " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
-            " || 'cmux-linux' }}",
-        )
+        runs_on = workflow_jobs.single_runs_on(self.job())
+        forks = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request'"
+                 " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
+        self.assertTrue(runs_on.startswith(forks), runs_on)
+        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+        # Between them only the Linux overflow switch (ci: compound cmux-linux runs-on read the Linux overflow
+        # switch, 20f059ff): it moves the pool, never onto a Mac.
+        middle = runs_on[len(forks):-len("'cmux-linux' }}")]
+        self.assertEqual(re.sub(r"vars\.CI_OVERFLOW_LINUX\w*|&&|\|\||\s", "", middle), "", runs_on)
 
     def test_each_guard_pass_sizes_its_workers_by_memory_and_cores(self):
         run = "\n".join(str(step.get("run", "")) for step in self.job()["steps"])
