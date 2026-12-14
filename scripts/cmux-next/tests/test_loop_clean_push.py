@@ -14,6 +14,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -36,6 +37,7 @@ class ProjectChangeBuildsIncrementally(unittest.TestCase):
         names = ("git", "changed_files", "sync_submodules", "resolve_daemons", "app_build", "remake_side",
                  "wait_healthy", "host_idle", "swift_patch")
         self.saved = {k: getattr(loop, k) for k in names}
+        self.saved["require_disk_room"] = loop.require_disk_room
         self.builds: list[str] = []
         self.changed = [("M", "Packages/macOS/CmuxNext/Package.swift"), ("M", "Sources/App.swift")]
         loop.git = lambda p, *a, check=True: ""
@@ -52,6 +54,8 @@ class ProjectChangeBuildsIncrementally(unittest.TestCase):
         loop.wait_healthy = lambda *a, **k: {"ok": True}
         loop.host_idle = lambda state: False
         loop.swift_patch = lambda *a, **k: self.fail("a clean change is never live patched")
+        loop.require_disk_room = lambda p, state, phases, owner: {"free_gb": 100.0, "floor_gb": loop.DISK_FLOOR_GB,
+                                                                   "low": False, "trimmed": []}
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -97,6 +101,20 @@ class ProjectChangeBuildsIncrementally(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(out["mode"], "incremental")
         self.assertNotIn("clean_files", out)
+
+    def test_no_build_push_does_not_run_disk_admission(self):
+        self.changed = [("M", "docs/a.md")]
+        loop.start_stopped = lambda p, state, phases: None
+        admission = mock.Mock()
+        saved = loop.require_disk_room
+        loop.require_disk_room = admission
+        try:
+            code, out = self.apply()
+        finally:
+            loop.require_disk_room = saved
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["rung"], "none")
+        admission.assert_not_called()
 
 
 if __name__ == "__main__":

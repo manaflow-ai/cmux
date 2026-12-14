@@ -10,7 +10,7 @@ extension CmuxDialogView {
         var cutoff = limit
         for label in labels {
             // Paragraphs can wrap or use different fonts. Measure at the same width as the stack.
-            let height = label.metrics(width: label.preferredMaxLayoutWidth).size.height
+            let height = label.intrinsicContentSize.height
             let font = LabelText.WholePointLines.metrics(of: label.font ?? Typography.cardMessage)
             let lineHeight = font.ascent + font.descent + font.leading
             let available = min(height, limit - top)

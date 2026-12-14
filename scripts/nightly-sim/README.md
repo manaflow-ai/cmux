@@ -149,9 +149,12 @@ python3 scripts/nightly-sim/rc_dry.py -v --workflow /tmp/rc.yml                 
 python3 scripts/nightly-sim/rc_dry.py --workflow /tmp/rc.yml --baseline-rev HEAD^1  # only breaks new over HEAD^1
 ```
 
-- routes: each job's `if:` and the workflow_run name/branch filter for every event of the chain;
-- triggers: the workflow_run names are the dispatched files' `name:`; `gh workflow run` targets take a dispatch and
-  the `-f` inputs passed;
+- routes: each job's `if:` and the workflow_run name/branch filter for every event of the chain. Each workflow_run
+  event is what GitHub sends: `workflow_run.name` and `display_title` are the source run's rendered `run-name`
+  (its `name:` only when it has none), `workflow_run.path` is `.github/workflows/<file>`. So a job `if:` comparing
+  `workflow_run.name` to a workflow's `name:` fails here as it did live (run 49114865697); compare the path;
+- triggers: the `on.workflow_run.workflows` names are the dispatched files' `name:` (that filter, alone, matches
+  the workflow's `name:`); `gh workflow run` targets take a dispatch and the `-f` inputs passed;
 - tokens: `git push` of the branch needs a token with contents and workflows write (github.token never has
   workflows: run 48715017552), `gh workflow run` needs actions write;
 - the move step and both dispatch steps run under bash with `git`, `gh` and `sleep` stubbed from recorded answers

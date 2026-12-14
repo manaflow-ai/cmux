@@ -112,6 +112,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -343,6 +344,69 @@ def fetch_remotes(repo: Path) -> list[str]:
     return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
 
 
+# A person's own Mac, as the host registry names it (a PERSON_MAC_ROLES role in `roles` or `role_holders`; any of
+# its names, hostnames or aliases), never a list of host names here. A `--source pr:N` fetch of refs/pull/N/head into
+# a person's checkout ran for minutes at GBs of RSS on an already loaded laptop. There the fetch still runs (a
+# warning, never a refusal) but light: one pack thread, negotiation from feat-cmux-next's tip alone, no
+# auto-maintenance, no FETCH_HEAD, no submodules; `cmux-ci hot-verify N` plans it on a CI Mac instead.
+# CMUX_PERSON_MAC_ROLES (comma-separated) replaces the roles.
+PERSON_MAC_ROLES = tuple(r.strip() for r in (os.environ.get("CMUX_PERSON_MAC_ROLES") or "leo-mac,attended,leo-apps")
+                         .split(",") if r.strip())
+_PERSON_MAC: dict = {}
+
+
+def fleet_registry_paths() -> list[Path]:
+    """The host registry copies this host may have, first readable wins: $FLEET_REGISTRY, then ssh's copy."""
+    return [Path(p) for p in (os.environ.get("FLEET_REGISTRY"),
+                              Path.home() / ".ssh/config.d/fleet-registry.json") if p]
+
+
+def person_mac(host: str | None = None) -> str | None:
+    """Why HOST (default this one) is a person's own Mac (PERSON_MAC_ROLES in the first readable registry), else
+    None, also when no registry reads. Read once per process."""
+    short = (host or socket.gethostname()).split(".")[0].lower()
+    if "macs" not in _PERSON_MAC:
+        macs: dict[str, str] = {}
+        for path in fleet_registry_paths():
+            try:
+                reg = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            machines = reg.get("machines") if isinstance(reg, dict) else None
+            if not isinstance(machines, dict):
+                continue
+            roles = {name: set(entry.get("roles") or []) for name, entry in machines.items() if isinstance(entry, dict)}
+            for role, holders in (reg.get("role_holders") or {}).items():
+                for name in holders or []:
+                    roles.setdefault(name, set()).add(role)
+            for name, held in roles.items():
+                hit = sorted(held & set(PERSON_MAC_ROLES))
+                if hit:
+                    entry = machines.get(name) if isinstance(machines.get(name), dict) else {}
+                    for alias in [name, *(entry.get("hostnames") or []), *(entry.get("aliases") or [])]:
+                        macs[str(alias).split(".")[0].lower()] = f"{name}, registry role {'/'.join(hit)}"
+            break
+        _PERSON_MAC["macs"] = macs
+    return _PERSON_MAC["macs"].get(short)
+
+
+def light_fetch(repo: Path) -> tuple[list[str], list[str]]:
+    """(git options, fetch options) for a fetch into REPO: on a person's Mac (person_mac) the light ones, with one
+    warning line the first time; elsewhere none."""
+    why = person_mac()
+    if not why:
+        return [], []
+    if not _PERSON_MAC.get("warned"):
+        _PERSON_MAC["warned"] = True
+        log(f"warning: this is a person's Mac ({why}): fetching into {repo} light (one pack thread, negotiation "
+            f"from {BASE_BRANCH} alone); `cmux-ci hot-verify N` plans on a CI Mac and fetches nothing here")
+    tip = f"refs/remotes/origin/{BASE_BRANCH}"
+    has_tip = bool(git(repo, "rev-parse", "--verify", "-q", tip, check=False))
+    return (["-c", "pack.threads=1", "-c", "index.threads=1", "-c", "fetch.writeCommitGraph=false"],
+            ["--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no",
+             *([f"--negotiation-tip={tip}"] if has_tip else [])])
+
+
 def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
     """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
     (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
@@ -355,9 +419,11 @@ def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: b
     depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
                                                 check=False) == "true" else []
     errors = []
+    light_git, light_opts = light_fetch(repo)
     for remote in fetch_remotes(repo):
         try:
-            git(repo, "fetch", "-q", "--no-tags", *depth, remote, *refspecs, timeout=FETCH_SECONDS,
+            git(repo, *light_git, "fetch", "-q", "--no-tags", *light_opts, *depth, remote, *refspecs,
+                timeout=FETCH_SECONDS,
                 env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
             return
         except (Usage, subprocess.TimeoutExpired) as error:
@@ -2462,16 +2528,26 @@ def unshipped_edit_key(tree: Path) -> str | None:
     return pointed_web_key(tree, base)
 
 
-def tree_web_key(tree: Path) -> str | None:
+CHEAP_UNREAD = object()
+
+
+def published_tree_key(tree: Path) -> str | None:
+    """TREE's published key from CI's pointers alone (head_web_key, then unshipped_edit_key): a few git reads and
+    one bounded round of fetches, never a hash of the tree. None when neither pointer names it."""
+    return head_web_key(tree) or unshipped_edit_key(tree)
+
+
+def tree_web_key(tree: Path, cheap: object = CHEAP_UNREAD) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
     every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
     A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
     pointer is written only after the bundles are. A tree that differs from its last published bundle-input commit
-    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key)."""
+    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key). CHEAP: what
+    published_tree_key already read for TREE (WebPrefetch), so it is not read twice."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
-    published = head_web_key(tree) or unshipped_edit_key(tree)
+    published = published_tree_key(tree) if cheap is CHEAP_UNREAD else cheap
     if published:
         return published
     key = tree_source_key(tree, script)
@@ -2480,18 +2556,158 @@ def tree_web_key(tree: Path) -> str | None:
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
+WEB_KEY = re.compile(r"[0-9a-f]{64}")
+WEB_ARCHIVE = re.compile(r"web-bundles-[0-9a-f]{64}\.tar\.gz")
+FETCH_TRIES = 3
+
+
+def bundle_archive_module():
+    """web-bundle-archive.py, loaded once: its unpack refuses a member outside the destination or not a file."""
+    spec = importlib.util.spec_from_file_location("web_bundle_archive", HERE / "web-bundle-archive.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def fetch_bundles(key: str) -> Path:
     """The published bundles of KEY, unpacked once into the cache: a key names its inputs' content, so a later
-    try of the same web takes them with no download."""
+    try of the same web takes them with no download. Fetched in this process, as fetch-web-bundles.sh does
+    (manifest, archive checked against its sha256, web-bundle-archive.py unpack), with no bash, curl, shasum or
+    python started: those spawns were about 1 s of the 1.85-5.1 s fetch-web-bundles.sh took for one 22 MB key on
+    a Mac (2026-12-13), whose archive itself downloads in 0.3-0.7 s (team-dev-build-swap row of probe run
+    49038764636: apply 3.4 s)."""
     bundles = cache_dir() / "web-bundles" / key
     if (bundles / ".manifest.json").is_file():
         return bundles
+    if not WEB_KEY.fullmatch(key):
+        raise LookError(f"fetch bundles: bad key {key[:80]!r}")
+    if bundles.exists():
+        raise LookError(f"fetch bundles: refusing to replace {bundles} (not a directory a fetch wrote)")
     bundles.parent.mkdir(parents=True, exist_ok=True)
-    done = subprocess.run([str(HERE / "fetch-web-bundles.sh"), "--key", key, "--out", str(bundles)],
-                          capture_output=True, text=True, timeout=APPLY_SECONDS)
-    if done.returncode != 0:
-        raise LookError(f"fetch-web-bundles.sh --key {key[:12]}: {why_failed(done.stderr, 300)}")
+    base = f"{WEB_BASE}/{key}"
+    manifest_bytes = fetch_bytes(f"{base}/manifest.json", key, timeout=60)
+    try:
+        manifest = json.loads(manifest_bytes)
+    except ValueError as error:
+        raise LookError(f"fetch bundles {key[:12]}: manifest is not JSON: {error}") from None
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        raise LookError(f"fetch bundles {key[:12]}: manifest schema is not 1")
+    archive, sha = manifest.get("archive"), manifest.get("sha256")
+    if manifest.get("key") != key:
+        raise LookError(f"fetch bundles: manifest names key {str(manifest.get('key'))[:80]}, not {key}")
+    if not (isinstance(archive, str) and WEB_ARCHIVE.fullmatch(archive) and isinstance(sha, str)
+            and WEB_KEY.fullmatch(sha)):
+        raise LookError(f"fetch bundles {key[:12]}: bad manifest entry {str(archive)[:100]} {str(sha)[:80]}")
+    stage = Path(tempfile.mkdtemp(prefix=".web-bundles.", dir=bundles.parent))
+    try:
+        packed = stage.parent / f"{stage.name}.tar.gz"
+        try:
+            actual = download_hashed(f"{base}/{archive}", packed)
+            if actual != sha:
+                raise LookError(f"fetch bundles: {archive} has sha256 {actual}, the manifest says {sha}")
+            try:
+                bundle_archive_module().unpack(str(packed), str(stage))
+            except SystemExit as refused:
+                raise LookError(f"fetch bundles {key[:12]}: {refused}") from None
+        finally:
+            packed.unlink(missing_ok=True)
+        (stage / ".manifest.json").write_bytes(manifest_bytes)
+        try:
+            stage.rename(bundles)
+        except OSError:
+            # Another try fetched the same key first: its bundles are these bytes (a key names its content).
+            if not (bundles / ".manifest.json").is_file():
+                raise
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     return bundles
+
+
+def fetch_bytes(url: str, key: str, timeout: float) -> bytes:
+    """URL's body, tried FETCH_TRIES times; a 404 says CI published no bundles for KEY."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise LookError(f"fetch bundles: no bundle published for key {key} ({url}: HTTP 404)") from None
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: {url} failed: {last}")
+
+
+def download_hashed(url: str, out: Path) -> str:
+    """URL streamed into OUT, hashed as it arrives (no second read of the archive): its sha256."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        digest = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=60) as answer, open(out, "wb") as sink:
+                for chunk in iter(lambda: answer.read(1 << 20), b""):
+                    digest.update(chunk)
+                    sink.write(chunk)
+            return digest.hexdigest()
+        except urllib.error.HTTPError as error:
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: archive download failed: {last}")
+
+
+class WebPrefetch:
+    """A run's web, looked up and fetched beside its plan and side phases: the checkout's published key from CI's
+    pointers (published_tree_key) and that key's bundles (fetch_bundles), in a thread started before the plan. The
+    apply then waits only for what is left. In the team-dev-build-swap row of probe run 49038764636 the apply
+    of a landed web-only commit took 3.4 s, the key and the fetch in turn after a 0.7 s plan (2026-12-12)."""
+
+    def __init__(self, tree: Path | None):
+        self.tree = tree
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.error: BaseException | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.thread = None
+        if tree is not None:
+            self.thread = threading.Thread(target=self._run, name="web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        began = time.monotonic()
+        try:
+            self.key = published_tree_key(self.tree)
+            self.steps_ms["key"] = round((time.monotonic() - began) * 1000)
+            if self.key:
+                fetched = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - fetched) * 1000)
+        except BaseException as error:  # noqa: BLE001 - kept for the apply, which fetches again
+            self.error = error
+
+    def take(self, tree: Path | None) -> "WebPrefetch | None":
+        """This prefetch, once done, when it read TREE; else None (the apply reads the key itself)."""
+        if self.thread is None or tree is None or Path(tree).resolve() != Path(self.tree).resolve():
+            return None
+        waited = time.monotonic()
+        self.thread.join(APPLY_SECONDS)
+        self.steps_ms["waited"] = round((time.monotonic() - waited) * 1000)
+        return None if self.thread.is_alive() else self
+
+
+def prefetch_source_tree(source: str) -> Path | None:
+    """The checkout a `dir:` source names, for WebPrefetch; None for any other source or a path git can't place."""
+    try:
+        return resolve_tree({}, source)
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
 
 
 def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
@@ -2539,7 +2755,8 @@ def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | No
 
 
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None,
+              prefetch: WebPrefetch | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -2556,14 +2773,32 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
         applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
+    # PREFETCH (a run's): the key and bundles a thread read beside the plan (WebPrefetch); steps_ms says where the
+    # apply's time went (key, fetch, install; waited: for the prefetch).
+    steps: dict[str, int] = {}
+    ready = prefetch.take(src_tree) if prefetch is not None and not settle else None
+    if ready is not None:
+        steps.update(ready.steps_ms)
+    clock = time.monotonic()
     if src_tree is None:
         key = published_web_key(repo, planned)
+    elif settle:
+        key = None
+    elif ready is not None and ready.error is None:
+        key = tree_web_key(src_tree, cheap=ready.key)
     else:
-        key = None if settle else tree_web_key(src_tree)
+        key = tree_web_key(src_tree)
+    if ready is None or ready.error is not None or key != ready.key:
+        steps["key"] = round((time.monotonic() - clock) * 1000)
     if not settle and src_tree is not None:
         side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
-        bundles = fetch_bundles(key)
+        clock = time.monotonic()
+        if ready is not None and ready.key == key and ready.bundles is not None:
+            bundles = ready.bundles
+        else:
+            bundles = fetch_bundles(key)
+            steps["fetch"] = round((time.monotonic() - clock) * 1000)
         if page_log is not None:
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
@@ -2573,11 +2808,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             if served.returncode != 0:
                 raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
             bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
+        clock = time.monotonic()
         done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
-        applied = {"how": "published bundles", "key": key}
+        steps["install"] = round((time.monotonic() - clock) * 1000)
+        applied = {"how": "published bundles", "key": key, "steps_ms": steps}
         if page_log is not None:
             applied["page_log"] = page_log.url
         if not settle and src_tree is not None and tree:
@@ -2868,21 +3105,28 @@ def daemon_logs(side) -> list[str]:
     return [path for _, path in sorted(found, reverse=True)[:DAEMON_LOG_FILES]]
 
 
-def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
-    """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
-    theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
+def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[str]:
+    """The copy in light or dark: its own appearance where the build serves debug.appearance, MODE's terminal theme
+    in appearance.theme's MODE slot, and appearance.mode pinned to MODE, which picks the slot the window shows.
+    Never the Mac's appearance. Returns the read-backs it could not make (the caller records them in the receipt).
+
+    appearance.theme alone is not a switch: cmux-config's theme_sides.rs stores `light:<Light>,dark:<Dark>` and a
+    write of one name fills only its own slot, so with appearance.mode at system the window kept the Mac's side
+    (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
+    same pixels)."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    call = lambda method, params: rpc(sock, method, params, timeout=30)  # noqa: E731
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
-    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
-                                           "appearance.theme", THEMES[mode])
+    answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
     if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
             and "error" not in appearance:
         # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
         # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
         # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
         # which must not cost the look its shots.
-        log(f"theme {mode}: by debug.appearance only; {control_settings.failure('settings.set appearance.theme', answer)}")
-        return
+        said = control_settings.failure("settings.set appearance.theme", answer)
+        log(f"theme {mode}: by debug.appearance only; {said}")
+        return [f"by debug.appearance only, no settings read-back: {said}"]
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
@@ -2891,6 +3135,97 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
         if side is not None and pid is not None:
             said += "; " + launch_failure(pid, side.logs() + daemon_logs(side))
         raise LookError(said)
+    pinned = control_settings.settings_set(call, "appearance.mode", mode)
+    if "error" in pinned:
+        # The writer took appearance.theme a moment ago, so this is the setting itself: a build from before
+        # appearance.mode (schemas/settings/source/appearance.json), whose bare theme name may still switch the
+        # window. Recorded, and the read-back and theme_frames_differ judge the shots.
+        said = control_settings.failure(f"settings.set appearance.mode {mode!r}", pinned)
+        log(f"theme {mode}: {said}")
+        return [f"appearance.mode not pinned: {said}"] + verify_theme(sock, mode, paths=("appearance.theme",))
+    return verify_theme(sock, mode)
+
+
+def theme_slots(stored) -> dict | None:
+    """appearance.theme as stored, as {"light": name, "dark": name}: a pair `light:<Light>,dark:<Dark>` (either
+    order, cmux-config theme_sides.rs Slots::spec) by its slots, a bare name in both; None for a non-string."""
+    if not isinstance(stored, str):
+        return None
+    parts = {}
+    for part in stored.split(","):
+        side, colon, name = part.partition(":")
+        if not colon or side.strip() not in ("light", "dark"):
+            return {"light": stored.strip(), "dark": stored.strip()}
+        parts[side.strip()] = name.strip()
+    if set(parts) != {"light", "dark"}:
+        return {"light": stored.strip(), "dark": stored.strip()}
+    return parts
+
+
+def verify_theme(sock: str, mode: str, paths=("appearance.mode", "appearance.theme")) -> list[str]:
+    """LookError theme-not-applied when the copy does not read back as MODE after set_theme: appearance.mode is not
+    MODE, or appearance.theme's MODE slot (a bare name: the name) is not MODE's theme. cmux#81349's look (2026-12-13)
+    posted after/dark.png and after/light.png as the same bytes, dark rendered light, and nothing checked
+    (docs/handbook/look-shows-nothing-new.md in cmuxterm-hq). Returns a note per read-back the copy could not
+    answer (an error or a reply with no value); theme_frames_differ still checks those shots' pixels."""
+    skipped = []
+    for path, want, read in (("appearance.mode", mode, lambda value: value),
+                             ("appearance.theme", THEMES[mode], lambda value: (theme_slots(value) or {}).get(mode))):
+        if path not in paths:
+            continue
+        got = rpc(sock, "settings.get", {"path": path}, timeout=10)
+        if not isinstance(got, dict) or "error" in got or "value" not in got:
+            note = f"{path} read-back skipped: settings.get answered {str(got)[:200]}"
+            log(f"theme {mode}: {note}; the light/dark pixel check still runs")
+            skipped.append(note)
+            continue
+        if read(got["value"]) != want:
+            raise LookError(f"theme-not-applied: set {path} for {mode} to {want!r}, but settings.get reads "
+                            f"{got['value']!r}")
+    return skipped
+
+
+def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, receipt: dict, *, side=None,
+               first_changed: bool = False, tolerate: bool = False, on_first=None) -> bool:
+    """STAGE's light and dark shots, out/STAGE/{light,dark}.png, each after set_theme and its repaint, then
+    theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
+    TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
+    stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    try:
+        for index, mode in enumerate(("light", "dark")):
+            for note in set_theme(sock, mode, side, pid) or ():
+                receipt.setdefault("theme_readback_skipped", []).append(f"{stage} {mode}: {note}")
+            # The first theme may be the one the copy has: only a later switch must show a change.
+            repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or first_changed)
+            shot = out / stage / f"{mode}.png"
+            shoot(pid, shot)
+            repaint.saw(shot)
+            if index == 0 and on_first is not None:
+                on_first()
+        theme_frames_differ(stage, out / stage / "light.png", out / stage / "dark.png")
+        return True
+    except LookError as error:
+        if not str(error).startswith("theme-not-applied"):
+            raise
+        # A pair showing one theme twice is never posted, whichever check found it.
+        for mode in ("light", "dark"):
+            (out / stage / f"{mode}.png").unlink(missing_ok=True)
+        if not tolerate:
+            raise
+        receipt["errors"].append(f"LookError: {error}")
+        return False
+
+
+def theme_frames_differ(stage: str, light: Path, dark: Path) -> None:
+    """LookError theme-not-applied when STAGE's light and dark shots are the same pixels (png_pixels): the theme
+    switch never reached the window, so the pair shows one theme twice (cmux#81349, 2026-12-13). Both shots are
+    removed first: a pair that shows one theme twice is never posted, and the look never counts as looked."""
+    digest = png_pixels(dark)
+    if png_pixels(light) == digest:
+        light.unlink(missing_ok=True)
+        dark.unlink(missing_ok=True)
+        raise LookError(f"theme-not-applied: the {stage} light and dark shots are the same pixels "
+                        f"({digest[:12]}); the copy did not switch theme")
 
 
 def png_pixels(path: Path) -> str:
@@ -3231,12 +3566,17 @@ def still_running(said: str) -> bool:
     return all(p.search(said or "") for p in IN_PROGRESS)
 
 
-def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict) -> bool:
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
     """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
     fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
-    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest."""
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest.
+
+    ENV is the environment the copy was launched with (a kit look's prepare_kit_home env), else the side's. The
+    daemon's socket directory is scoped by HOME (cmux-daemon-launch-core runtime_scope): a kit copy runs on
+    capture/home, so a route step under the look's own HOME dialed another scope's socket and answered "no cmux
+    session is running" (cmux#74932 and about 15 other PRs, 2026-12-12: the look shot Chief Home)."""
     cli = side.app() / "Contents/Resources/bin/cmux"
-    env = {**os.environ, **side.env()}
+    env = dict(env) if env is not None else {**os.environ, **side.env()}
     done = []
     for step in steps:
         started = time.monotonic()
@@ -3417,13 +3757,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("before"):
             try:
                 if route_steps:
-                    arrive("before", route_steps, sock, side, receipt["route"])
-                for index, mode in enumerate(("light", "dark")):
-                    set_theme(sock, mode, side, pid)
-                    # The first theme may be the one the copy has: only a later switch must show a change.
-                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
-                    shoot(pid, out / "before" / f"{mode}.png")
-                    repaint.saw(out / "before" / f"{mode}.png")
+                    arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
             except LookError as error:
                 if built_app is None:
                     raise
@@ -3431,6 +3766,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
                 # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
                 before_ok = False
+                # A pair showing one theme twice is gone already (theme_pair): never posted as before.
                 receipt["before_skipped"] = str(error)[:600]
                 receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
                 log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
@@ -3462,7 +3798,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 pid, sock, repaint = copy_of(built_app)
                 if route_steps:
                     # A new copy launched on Chief Home again.
-                    arrive("after", route_steps, sock, side, receipt["route"])
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})
@@ -3484,17 +3820,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
         receipt["applied"] = applied
         with phases("after"):
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # A new copy's first theme may be the one it launched in, as before's was.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
-                shoot(pid, out / "after" / f"{mode}.png")
-                repaint.saw(out / "after" / f"{mode}.png")
-                if index == 0:
-                    receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
-                    pushed = commit_time(repo, planned["head"])
-                    if pushed is not None:
-                        receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            def first_shot() -> None:
+                receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
+                pushed = commit_time(repo, planned["head"])
+                if pushed is not None:
+                    receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
+            # twice is removed and the look is not looked; the steps below still run, so their shots come back.
+            theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
+                       first_changed=built_app is None, tolerate=True, on_first=first_shot)
         if video is not None and video.recorder is not None and (flow is not None
                                                                  or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
@@ -4156,6 +4490,8 @@ def command_run(args) -> int:
               "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
     scratch = None
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
+    # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
+    prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
     try:
         with phases("plan"):
             if args.pick:
@@ -4262,7 +4598,7 @@ def command_run(args) -> int:
                 if built_app is None and "web" in planned["layers"]:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
-                                                         kept=kept)
+                                                         kept=kept, prefetch=prefetch)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)

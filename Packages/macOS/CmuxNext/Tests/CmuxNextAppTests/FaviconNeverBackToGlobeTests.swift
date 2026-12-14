@@ -57,7 +57,7 @@ import Testing
         let known = Self.icon()
         _ = Self.face(known, Self.github, keeper)
         let fresh = store.image(for: "https://github.githubassets.com/favicons/favicon.svg", profile: .default)
-        await Self.until { !store.isFetching("https://github.githubassets.com/favicons/favicon.svg", profile: .default) }
+        await Self.until { store.pendingFetch("https://github.githubassets.com/favicons/favicon.svg", profile: .default) == nil }
         #expect(fresh == nil)
         #expect(Self.face(store.image(for: "https://github.githubassets.com/favicons/favicon.svg", profile: .default), Self.github, keeper) === known)
     }

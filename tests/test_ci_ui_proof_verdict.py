@@ -74,8 +74,9 @@ def png(w: int, h: int, pixel=lambda x, y: (10, 20, 30), alpha: bool = False, fi
 def record(suite="gui-flows", verdict="pass", diffed=True, captures=4, head=HEAD) -> dict:
     return {"kind": proof_record.KIND, "version": 1, "suite": suite, "repo": "o/r", "pr": 7, "head_sha": head,
             "selection": {"flows": []}, "runs": [{"name": "look", "result": "pass" if verdict == "pass" else "fail"}],
-            "captures": [{"name": f"after/{i}.png", "verdict": "same"} for i in range(captures)],
-            "visual": {"screens": captures, "baselined": 2, "changed": 1, "video": True, "diffed": diffed},
+            "captures": [{"name": f"after/{i}.png", "verdict": "changed" if diffed else "new"} for i in range(captures)],
+            "visual": {"screens": captures, "baselined": captures if diffed else 0, "changed": captures if diffed else 0,
+                       "video": True, "diffed": diffed},
             "verdict": verdict, "timing": {"push_to_proof_s": 240}, "tool": "t"}
 
 
@@ -95,6 +96,20 @@ class PathsTest(unittest.TestCase):
                      "release-notes/next/x.md", "Resources/Info.plist", "Packages/macOS/CmuxNext/app-ffi-pin.json"):
             with self.subTest(path=path):
                 self.assertEqual(u.affects([path]), "")
+
+    def test_optchat_and_cmux_tui_sources_do_not_queue_a_ui_proof(self) -> None:
+        # cmux#80580 changed helper and CLI Rust only; Native/ is broad for bundled app assets, so keep its helper
+        # source tree explicitly nonvisual instead of sending backend-only changes to the CI fleet Mac queue.
+        paths = [
+            "Native/OptChat/optchat-chief/src/session_dir.rs",
+            "cmux-tui/crates/acpmux/src/agent_tools.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/agents.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/agents/chat_control.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/docs.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/mcp/agent_tools.rs",
+        ]
+        self.assertEqual(u.affects(paths), "")
 
     def test_new_ui_is_a_new_view_or_component(self) -> None:
         views = {"Packages/macOS/Sources/A/TouchBar.swift": "struct CmuxTouchBar: View { var body: some View {} }",
@@ -212,16 +227,20 @@ class PixelDiffTest(unittest.TestCase):
         self.assertEqual(u.diff_ratio(png(4, 4), png(4, 4, lambda x, y: (13, 22, 33))), 0.0)
 
 
+def write_changed_frames(out: Path) -> None:
+    """Both themes show the change and each pair shows the theme switch."""
+    for stage, light, dark in (("before", 220, 20), ("after", 255, 55)):
+        (out / stage).mkdir()
+        for mode, shade in (("light", light), ("dark", dark)):
+            (out / stage / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (shade,) * 3))
+
+
 class RecordTest(unittest.TestCase):
     def test_a_look_dir_becomes_a_valid_record_the_gate_reads(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            for sub in ("before", "after", "steps"):
-                (out / sub).mkdir()
-            (out / "before" / "light.png").write_bytes(png(8, 8))
-            (out / "after" / "light.png").write_bytes(png(8, 8, lambda x, y: (255, 255, 255)))
-            (out / "before" / "dark.png").write_bytes(png(8, 8))
-            (out / "after" / "dark.png").write_bytes(png(8, 8))
+            write_changed_frames(out)
+            (out / "steps").mkdir()
             (out / "steps" / "settings.png").write_bytes(png(8, 8))
             (out / "video.mp4").write_bytes(b"v")
             (out / "receipt.json").write_text(json.dumps({
@@ -230,7 +249,7 @@ class RecordTest(unittest.TestCase):
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, pushed_at=1000.0, now=1240.0)
             self.assertEqual(proof_record.problems(rec), [])
             self.assertEqual(rec["suite"], "gui-flows")
-            self.assertEqual(rec["visual"], {"screens": 3, "baselined": 2, "changed": 1, "video": True, "diffed": True})
+            self.assertEqual(rec["visual"], {"screens": 3, "baselined": 2, "changed": 2, "video": True, "diffed": True})
             self.assertEqual(rec["timing"]["push_to_proof_s"], 240.0)
             self.assertEqual(rec["verdict"], "pass")
             comment = {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
@@ -283,10 +302,7 @@ class LoadFailureTest(unittest.TestCase):
                "Click outside, press Esc key, or fix the code to dismiss."]
 
     def look(self, out: Path, texts) -> None:
-        for sub in ("before", "after"):
-            (out / sub).mkdir()
-            for mode in ("light", "dark"):
-                (out / sub / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (255, 0, 0) if sub == "after" else (9, 9, 9)))
+        write_changed_frames(out)
         (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": [], "phases": {"total": 5}}))
         if texts is not None:
             (out / "text.json").write_text(json.dumps(texts))
@@ -1367,7 +1383,7 @@ python3() {
         self.assertEqual(job["permissions"].get("statuses"), "write")
         step = next(s for s in job["steps"] if s.get("name") == "Post cmux/ui-proof for a look that could not run")
         self.assertIn("always()", step["if"])
-        for out in ("tar == 'false'", "again == 'true'", "nothing == 'true'", "needs_build == 'true'"):
+        for out in ("tar == 'false'", "again == 'true'", "needs_build == 'true'"):
             self.assertIn(out, step["if"])
         self.assertIn("ui_proof_verdict.py look-failed", step["run"])
         # 2026-11-28: github.token alone was refused (403) on every failure post, so the status stayed pending for
@@ -1383,6 +1399,20 @@ python3() {
         sj = sw["jobs"]["sweep"]
         self.assertEqual(sj["permissions"].get("statuses"), "write")
         self.assertIn("ui_proof_verdict.py sweep", sj["steps"][-1]["run"])
+
+    def test_nothing_to_look_at_is_terminal_and_does_not_publish_empty_proof(self) -> None:
+        import yaml
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        steps = wf["jobs"]["publish"]["steps"]
+        stage = next(s for s in steps if s.get("name") == "Unpack and stage")
+        self.assertIn('echo "needs_build=false" >> "$GITHUB_OUTPUT"', stage["run"])
+        for step in steps:
+            if step.get("name") in {"Is the gallery advisory also on this head", "Install ffmpeg",
+                                     "Check, upload and comment", "Mint the proof record's posting token",
+                                     "Post the proof record"}:
+                self.assertIn("steps.stage.outputs.nothing != 'true'", step["if"], step["name"])
+        failed = next(s for s in steps if s.get("name") == "Post cmux/ui-proof for a look that could not run")
+        self.assertNotIn("steps.stage.outputs.nothing == 'true'", failed["if"])
 
 
 

@@ -907,7 +907,13 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
                 if helper is None:
                     helper_path = getattr(peer, "LAN_FETCH_HELPER", None)
                     detail = f"no trusted LAN helper at {helper_path}" if helper_path else "no trusted LAN helper on this runner"
-                    print(f"::notice title=nightly prebuild::direct LAN handoff skipped ({detail})")
+                    # A warning, not a notice, on an owned Mac: there the helper is expected, and without it the
+                    # signer silently reads the hand-off from GitHub's artifact service, minutes slower than the LAN.
+                    owned = cache.OWNED_RUNNER.fullmatch(os.environ.get("RUNNER_NAME", "").strip())
+                    level = "warning" if owned else "notice"
+                    fix = (" (install it: glaeda scripts/glaeda-seed-lan helper-install HOST --apply, then fleet-sudo)"
+                           if owned else "")
+                    print(f"::{level} title=nightly prebuild::direct LAN handoff skipped ({detail}){fix}")
                     return None
                 result = peer.lan_fetch_exact(identity, destination, helper)
                 if not result.get("hit"):

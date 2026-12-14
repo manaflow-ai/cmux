@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Read the build's DMG from R2",
+  "plumbing": true,
+  "note": "downloads the build's DMG; continue-on-error"
+}
