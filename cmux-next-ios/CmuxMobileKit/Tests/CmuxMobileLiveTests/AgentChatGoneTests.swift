@@ -300,7 +300,12 @@ import Testing
         // Four waits between five reads (250 ms doubling): under 4 s. Bounded here so a tab that
         // never stops fails with what it did, not with the suite's time limit.
         let deadline = ContinuousClock.now + .seconds(30)
-        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty || ContinuousClock.now > deadline }
+        // The tab hears the chat's events on its own task: the report alone can come a turn before
+        // the last word and the end of loading are heard (seen once in a whole-target run).
+        await ReattachCatchUpLiveTests.waitUntil {
+            !heard.reported.isEmpty && heard.said.last == "This chat is no longer on Studio." && heard.loading == false
+                || ContinuousClock.now > deadline
+        }
         let infos = seen.acpmuxCalls.filter { $0.0 == "_acpmux/info" && $0.1["sessionId"] as? String == "sess-gone" }.count
         #expect(heard.reported.map(\.0) == ["sess-gone"], "attaches \(Self.attaches(seen, "sess-gone")), infos \(infos), said \(heard.said)")
         #expect(heard.said.last == "This chat is no longer on Studio.")
