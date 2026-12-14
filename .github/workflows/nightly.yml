@@ -650,7 +650,7 @@ jobs:
       scan_failed: ${{ steps.decide.outputs.scan_failed }}
     steps:
       - &hold-the-whole-mac
-        name: Hold the whole Mac before any credential
+        name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -708,7 +708,7 @@ jobs:
           script: return await require('./.github/scripts/nightly/promote-decide.cjs')({require, github, context, core, getOctokit, process})
 
       - &claim-root-checkout-mac
-        name: Claim the whole Mac for the release App key
+        name: Claim the signing slot for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
 
       - name: Mint release App token
@@ -3462,7 +3462,7 @@ jobs:
             scripts
             .github/workflows
 
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
 
       - name: Refuse stray processes before the manual signing reservation
@@ -4393,7 +4393,7 @@ jobs:
 
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
       - &nightly-step-dup-8
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       # Why: 2026-11-26-recover-nightly-next-notarization-1.md
@@ -6408,7 +6408,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - &claim-publication-mac
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       - *gh-app-token-read
@@ -7007,7 +7007,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
-      - name: Claim the whole Mac for signing (before the publication tooling)
+      - name: Claim the signing slot (before the publication tooling)
         shell: bash
         run: |
           if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
@@ -7837,7 +7837,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: 2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           # Why: 2026-12-13-nightly-next-prebuild-l7859.md
           NIGHTLY_NEXT_PREBUILD: *off-signer-prebuild
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7899,7 +7899,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         env:
           # Why: 2026-12-11-build-clean-env.md
-          CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
+          CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       # Why: 2026-12-11-signer-digest.md (checked here, off the signer)
       - name: Expect this job's digest
@@ -7909,7 +7909,7 @@ jobs:
         run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly build::the digest is not a sha256"; exit 1; }'
       # Why: 2026-12-12-nightly-next-prebuild.md
       - name: Seed the direct LAN handoff
-        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        if: &packed ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
         continue-on-error: true
         env:
           ARTIFACT_ID: '1'
@@ -7920,10 +7920,9 @@ jobs:
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
           CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
-      # Upload and retry read the packed handoff, so the next build can use DerivedData now.
       - name: Release the prebuild tree before upload
         id: release-prebuild-tree
-        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        if: *packed
         continue-on-error: true
         timeout-minutes: 1
         run: if [ -n "${RUNNER_TRACKING_ID:-}" ]; then python3 -I "$PUBLISH_TOOLING/ci/nightly_build_state.py" release; fi
@@ -7952,7 +7951,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
-          CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
+          CMUX_BUILD_CLEAN_ENV: *build-clean
           PREBUILT_MANIFEST: prebuilt-app-handoff/cmux-prebuilt-app.json
           PRODUCT_ARTIFACT: cmux-nightly-prebuilt-app-${{ github.run_id }}
           PRODUCER_JOB: ${{ github.job }}
@@ -8231,7 +8230,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
