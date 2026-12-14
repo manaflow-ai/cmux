@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49289408075",
+  "recorded_at": "2026-12-14T12:50:09Z",
+  "reason": "cmux-tui e704442c000e changes the image's cmux-tui (pinned 20d455e267f6)",
+  "dry_run": false,
+  "cmux_tui": "e704442c000ee23743378856c67460f3ccc76162",
+  "fixes": [
+    {
+      "sha": "502cc354e23b888a5b9d124be70c110fd5bded19",
+      "mergedAt": "2026-12-14T12:19:28Z",
+      "subject": "fix(acpmux): keep a wanted peer on the fast reconnect cap through a 150 s drop (#83163)"
+    },
+    {
+      "sha": "5a7f2655693c4843d00c8500d007671e4f3d72d8",
+      "mergedAt": "2026-12-14T12:19:21Z",
+      "subject": "acpmux: calls lane punches, bulk shares its direct connection (#83046)"
+    },
+    {
+      "sha": "0ca86188067a73f6623cf3a91c1f653705ab211f",
+      "mergedAt": "2026-12-14T12:18:32Z",
+      "subject": "perf(markdown): scan nested quote prefixes without repeated allocations (#83066)"
+    },
+    {
+      "sha": "4ddb45c1ec171bccdfc20202baf9b9774d59341d",
+      "mergedAt": "2026-12-14T12:14:13Z",
+      "subject": "fix(cmux-remote): release loss-burst test tasks after every transfer (#83056)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T12:50:09Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49289408075#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
