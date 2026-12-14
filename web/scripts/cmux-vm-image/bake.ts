@@ -987,6 +987,7 @@ async function configureSystem(ctx: Ctx): Promise<void> {
   ].join(" && "));
   await writeGuestFile(vm, DNS_CHECK_PATH, dnsCheckScript(), 0o755);
   await writeGuestFile(vm, DNS_SCOPE_PATH, dnsScopeScript(), 0o755);
+  await L.step(vm, "resolver-dirs", "install -d -m 0755 /etc/systemd/system/systemd-resolved.service.d /etc/systemd/resolved.conf.d && echo ok");
   for (const [unitPath, text] of Object.entries(dnsScopeUnits())) await writeGuestFile(vm, unitPath, text, 0o644);
   ctx.result.resolver = (await L.step(vm, "resolver", resolverBakeCommand(), 120_000)).trim();
   // The fleet's network baseline (net-baseline.ts): IPv6 first, BBR where the kernel has it, the first SYN resent after 200 ms.

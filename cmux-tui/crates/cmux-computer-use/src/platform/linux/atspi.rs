@@ -294,7 +294,7 @@ impl Atspi {
         options: TreeOptions,
     ) -> DResult<UiTree> {
         let mut walk = Walk { issued: HashSet::new(), count: 0, truncated: false, options, coords };
-        let root = self.node(frame, 0, &mut walk)?;
+        let root = walk.node(self, frame, 0, self.states(frame));
         self.issued
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -302,12 +302,9 @@ impl Atspi {
         Ok(UiTree { window_id: window_id.to_string(), root, truncated: walk.truncated })
     }
 
-    fn node(&self, obj: &Obj, depth: usize, walk: &mut Walk) -> DResult<Element> {
-        walk.count += 1;
-        walk.issued.insert(obj.id());
+    fn describe_node(&self, obj: &Obj, coords: Coords) -> Element {
         let ifaces = self.interfaces(obj);
         let has = |i: &str| ifaces.iter().any(|x| x == i);
-        let st = self.states(obj);
         let role = self.role(obj);
         let mut actions: Vec<String> = Vec::new();
         if has(ACTION) {
@@ -320,41 +317,20 @@ impl Atspi {
         if has(EDITABLE) || has(VALUE) {
             actions.push("set_value".into());
         }
-        if bit(st, ST_FOCUSABLE) {
-            actions.push("focus".into());
-        }
         let value = self.value_text(obj, &role, has(TEXT), has(VALUE));
-        let mut el = Element {
-            id: obj.id(),
+        let id = obj.id();
+        let identity = Some(crate::observe::hash_identity(&id));
+        Element {
+            id,
             role,
             name: self.prop_string(obj, ACC, "Name"),
             value,
-            frame: if has(COMPONENT) { self.extents(obj, walk.coords) } else { None },
+            frame: if has(COMPONENT) { self.extents(obj, coords) } else { None },
             actions,
-            focused: bit(st, ST_FOCUSED),
-            disabled: !bit(st, ST_ENABLED) && !bit(st, ST_SENSITIVE),
             // The object path names the same object across walks.
-            identity: Some(crate::observe::hash_identity(&obj.id())),
+            identity,
             ..Element::default()
-        };
-        if depth + 1 >= walk.options.max_depth {
-            walk.truncated |= self.prop_i32(obj, ACC, "ChildCount").unwrap_or(0) > 0;
-            return Ok(el);
         }
-        for kid in self.children(obj).unwrap_or_default() {
-            if walk.count >= walk.options.max_nodes {
-                walk.truncated = true;
-                break;
-            }
-            // Closed menus and hidden pages are not on screen; skip them.
-            if !bit(self.states(&kid), ST_SHOWING) {
-                continue;
-            }
-            if let Ok(child) = self.node(&kid, depth + 1, walk) {
-                el.children.push(child);
-            }
-        }
-        Ok(el)
     }
 
     fn value_text(&self, obj: &Obj, role: &str, text: bool, value: bool) -> String {
@@ -575,12 +551,70 @@ impl Atspi {
     }
 }
 
+/// Reads a single traversal; the real source performs D-Bus calls, while
+/// fixtures can count the same calls without a display or accessibility bus.
+trait TreeSource {
+    fn states(&self, obj: &Obj) -> u64;
+    fn describe(&self, obj: &Obj, coords: Coords) -> Element;
+    fn children(&self, obj: &Obj) -> DResult<Vec<Obj>>;
+    fn child_count(&self, obj: &Obj) -> i32;
+}
+
+impl TreeSource for Atspi {
+    fn states(&self, obj: &Obj) -> u64 {
+        Atspi::states(self, obj)
+    }
+
+    fn describe(&self, obj: &Obj, coords: Coords) -> Element {
+        self.describe_node(obj, coords)
+    }
+
+    fn children(&self, obj: &Obj) -> DResult<Vec<Obj>> {
+        Atspi::children(self, obj)
+    }
+
+    fn child_count(&self, obj: &Obj) -> i32 {
+        self.prop_i32(obj, ACC, "ChildCount").unwrap_or(0)
+    }
+}
+
 struct Walk {
     issued: HashSet<String>,
     count: usize,
     truncated: bool,
     options: TreeOptions,
     coords: Coords,
+}
+
+impl Walk {
+    fn node(&mut self, source: &impl TreeSource, obj: &Obj, depth: usize, states: u64) -> Element {
+        self.count += 1;
+        let mut el = source.describe(obj, self.coords);
+        self.issued.insert(el.id.clone());
+        // Visibility, focus and enabled state all come from the same fresh
+        // GetState reply. No state survives this traversal.
+        el.focused = bit(states, ST_FOCUSED);
+        el.disabled = !bit(states, ST_ENABLED) && !bit(states, ST_SENSITIVE);
+        if bit(states, ST_FOCUSABLE) {
+            el.actions.push("focus".into());
+        }
+        if depth + 1 >= self.options.max_depth {
+            self.truncated |= source.child_count(obj) > 0;
+            return el;
+        }
+        for kid in source.children(obj).unwrap_or_default() {
+            if self.count >= self.options.max_nodes {
+                self.truncated = true;
+                break;
+            }
+            // Closed menus and hidden pages are not on screen; skip them.
+            let states = source.states(&kid);
+            if bit(states, ST_SHOWING) {
+                el.children.push(self.node(source, &kid, depth + 1, states));
+            }
+        }
+        el
+    }
 }
 
 fn bit(states: u64, n: u32) -> bool {
@@ -616,3 +650,7 @@ pub fn pick_frame(mut mine: Vec<Frame>, title: &str, frame: Option<Rect>) -> Opt
     }
     None
 }
+
+#[cfg(test)]
+#[path = "atspi_tests.rs"]
+mod tests;

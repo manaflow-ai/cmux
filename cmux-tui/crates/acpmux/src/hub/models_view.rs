@@ -419,6 +419,7 @@ impl Hub {
             }
             if let Some(acp) = &acp {
                 add_variant_efforts(&mut models, &acp.efforts);
+                super::meta_fast::add_fast(&mut models, &acp.fast);
             }
             if super::muse_effort::native(&profile.argv) {
                 super::muse_effort::catalog(&mut models);

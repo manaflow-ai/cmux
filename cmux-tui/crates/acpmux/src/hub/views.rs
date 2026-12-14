@@ -1223,7 +1223,7 @@ impl Hub {
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
         let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
-        super::muse_effort::options(&m, &mut options);
+        super::meta_effort::synthetic_options(&m, &mut options);
         v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));

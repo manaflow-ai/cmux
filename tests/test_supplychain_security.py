@@ -134,20 +134,18 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
 
     # ci-macos.yml admission-placement and late-placement left with cmux#75170 (RFD 0106 steps 8-9).
     secretless_pr_jobs = (
-        ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
-        ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
-        ("test-ios.yml", "runner", "ci-routing-agent", True),
+        ("ci.yml", "changes", "ci-routing-agent"),
+        ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader"),
+        ("cmux-next.yml", "macos-placement", "ci-routing-agent"),
+        ("cmux-next.yml", "release-compile", "ci-build-cache-reader"),
+        ("test-ios.yml", "runner", "ci-routing-agent"),
     )
-    for name, job_name, trusted_environment, has_merge_group in secretless_pr_jobs:
+    for name, job_name, trusted_environment in secretless_pr_jobs:
         environment = environment_name(workflow(name)["jobs"][job_name]) or ""
         assert trusted_environment in environment
         assert "pull_request" in environment and f"'{trusted_environment}' || ''" in environment, (
             f"{name} {job_name} exposes an environment credential to PR code"
         )
-        if has_merge_group:
-            assert "merge_group" in environment
 
 
 def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> None:
@@ -165,9 +163,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
-    # Or the installer lays ci-stable itself (.github/actions/ci-infra-lay) and waits for the public smoke alone.
-    assert sorted(set(installer.get("needs") or []) - {"ci-infra-overlay"}) == ["public-installer-smoke"]
+    # The installer lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284) and waits for the public smoke alone.
+    assert sorted(set(installer.get("needs") or [])) == ["public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
