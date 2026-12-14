@@ -14,6 +14,9 @@ mod adoption_unlogged_tail;
 mod ancestor_answer;
 #[path = "durable_agents/answer_link_down.rs"]
 mod answer_link_down;
+#[cfg(debug_assertions)]
+#[path = "durable_agents/attach_hold.rs"]
+mod attach_hold;
 #[path = "durable_agents/bg_caller_restart.rs"]
 mod bg_caller_restart;
 #[path = "durable_agents/bg_cli_stop.rs"]

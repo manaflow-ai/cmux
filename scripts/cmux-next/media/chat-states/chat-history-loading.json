@@ -1,0 +1,53 @@
+{
+ "title": "A chat with 40 turns of history: loading, loaded, then reopened loading and loaded",
+ "history": {
+  "turns": 40
+ },
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Open the saved chat while its history is held: loading",
+   "hold": true,
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "link.open",
+     "url": "{history_link}"
+    }
+   },
+   "wait": 2,
+   "shot": {
+    "name": "loading"
+   }
+  },
+  {
+   "title": "Its history arrives: loaded",
+   "hold": false,
+   "wait": 4,
+   "shot": {
+    "name": "loaded"
+   }
+  },
+  {
+   "title": "Quit and reopen with its history held: the reopened chat before it loads",
+   "hold": true,
+   "relaunch": true,
+   "wait": 2,
+   "shot": {
+    "name": "reopened-loading"
+   }
+  },
+  {
+   "title": "The reopened chat's history arrives: loaded",
+   "hold": false,
+   "wait": 4,
+   "shot": {
+    "name": "reopened-loaded"
+   }
+  }
+ ]
+}
