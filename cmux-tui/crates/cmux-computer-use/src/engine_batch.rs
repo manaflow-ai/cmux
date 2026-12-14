@@ -152,10 +152,11 @@ impl Match {
                 Some(_) => Err(format!("target {k} must be a non-empty string")),
             }
         };
+        let role = get("role")?;
         let label = get("label")?;
         let text = get("text")?;
         let m = Match {
-            role: get("role")?,
+            role,
             label_lower: label.as_deref().map(lower),
             text_lower: text.as_deref().map(lower),
             label,
