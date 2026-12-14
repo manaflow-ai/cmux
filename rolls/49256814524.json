@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49256814524",
+  "recorded_at": "2026-12-14T09:57:13Z",
+  "reason": "cmux-tui cc8ed0c32aab changes the image's cmux-tui (pinned ec0aec73aba2)",
+  "dry_run": false,
+  "cmux_tui": "cc8ed0c32aab64b68c8e16cdf98c9ce1d176a051",
+  "fixes": [
+    {
+      "sha": "99f0d0bd6f727b9c7415f394d66689ac81b30999",
+      "mergedAt": "2026-12-14T09:13:24Z",
+      "subject": "ssvp: failure text keeps its head and tail; a missing device names a bounded list (#83055)"
+    },
+    {
+      "sha": "5bf8f7e453568840e7b25936bdc3321f1b01dc13",
+      "mergedAt": "2026-12-14T08:44:39Z",
+      "subject": "acpmux: keep on-screen chats at normal idle period under host overload (#82897)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T09:57:13Z",
+    "snapshot_id": "sh-9b750a6799ee4276b08507a8ea4ee190",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49256814524): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e1653584bffb64e766df86a6e43c072481369be4",
+    "image": "cloud-native-auto-cc8ed0c3-49256814524-1",
+    "revision": "ci-49256814524-1",
+    "at": "2026-12-14T09:57:13Z"
+  },
+  "rolled_back": false
+}
