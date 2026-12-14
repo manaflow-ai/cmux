@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 pub(super) const NAME: &str = "render";
 /// The largest page the tool takes, in UTF-8 bytes.
@@ -178,6 +179,8 @@ pub(super) fn receipt(
     receipt.insert("bytes".into(), json!(html.len()));
     receipt.insert("title".into(), json!(title));
     if let Some(path) = resolved_path {
+        // A mutable file path and a card update id are not content version identities.
+        receipt.insert("content_id".into(), json!(format!("{:x}", Sha256::digest(html.as_bytes()))));
         receipt.insert("path".into(), json!(path));
     }
     receipt.insert("message".into(), json!(message));
@@ -201,6 +204,11 @@ pub(super) fn shown(arguments: &Map<String, Value>, receipt: Option<&Value>) -> 
         arguments.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     if let Some(path) = receipt_path.or(arg_path) {
         out.insert("path".into(), json!(path));
+        if let Some(content_id) =
+            receipt.and_then(|value| value.get("content_id")).and_then(Value::as_str)
+        {
+            out.insert("contentId".into(), json!(content_id));
+        }
     } else if let Some(html) =
         arguments.get("html").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
     {
@@ -344,6 +352,35 @@ mod tests {
             let err = receipt(&args(bad.clone()), &mut renders, None);
             assert!(err.is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn path_render_content_identity_tracks_bytes_independently_of_card_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preview.html");
+        let path = file.to_string_lossy();
+        let first = "<p>Version A</p>";
+        let second = "<p>Version B</p>";
+        std::fs::write(&file, first).unwrap();
+        let mut renders = HashSet::new();
+        let initial_args = args(json!({"path": path}));
+        let initial = receipt(&initial_args, &mut renders, None).unwrap();
+        assert_eq!(initial["content_id"], format!("{:x}", Sha256::digest(first.as_bytes())));
+
+        std::fs::write(&file, second).unwrap();
+        let update_args = args(json!({"path": path, "id": initial["id"]}));
+        let update = receipt(&update_args, &mut renders, None).unwrap();
+        assert_eq!(update["id"], initial["id"]);
+        assert_eq!(update["path"], initial["path"]);
+        assert_ne!(update["content_id"], initial["content_id"]);
+        assert_eq!(update["content_id"], format!("{:x}", Sha256::digest(second.as_bytes())));
+        let meta = shown(&update_args, Some(&update)).unwrap();
+        assert_eq!(meta["contentId"], update["content_id"]);
+        assert_eq!(meta["id"], initial["id"]);
+        assert!(meta.get("html").is_none());
+
+        let repeated = receipt(&update_args, &mut renders, None).unwrap();
+        assert_eq!(repeated["content_id"], update["content_id"]);
     }
 
     #[test]

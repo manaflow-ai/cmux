@@ -17,7 +17,7 @@ import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
 import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
-import { RenderPages, renderCall, type RenderCall } from "./renderCall";
+import { RenderPages, renderCall, renderContentKey, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
@@ -28,7 +28,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const endpoint = renderFrameURL();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
+  const contentKey = renderContentKey(call);
   const runKey = renderRunKey(sessionId, contentKey);
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
@@ -172,6 +172,6 @@ export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["too
   if (page && page.first !== tool.id) return null;
   const shown = page?.calls.at(-1) ?? renderCall(tool);
   return shown ? (
-    <RenderCard key={`${sessionId ?? ""}:${shown.path ?? shown.html}`} call={shown} card={page?.first} />
+    <RenderCard key={`${sessionId ?? ""}:${renderContentKey(shown)}`} call={shown} card={page?.first} />
   ) : null;
 }
