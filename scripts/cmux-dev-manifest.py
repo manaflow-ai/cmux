@@ -16,7 +16,6 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import plistlib
@@ -27,6 +26,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+# Also support tools and tests that load this script by its file path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dev_build_identity import compute_checkout_identity
+
 
 MANIFEST_REL_PATH = Path("Contents/Resources/cmux-build-manifest.json")
 INFO_PLIST_REL_PATH = Path("Contents/Info.plist")
@@ -118,55 +122,6 @@ def _infer_branch_pr(branch: str) -> Optional[int]:
     return None
 
 
-def compute_dirty_fingerprint(repo: Path) -> Tuple[bool, str]:
-    """Return (is_dirty, 16-hex fingerprint) purely locally.
-
-    Fingerprints staged + unstaged tracked diffs plus untracked non-ignored files
-    (path + content hash for small/regular files, else size + mtime_ns) so two
-    builds with identical working-tree edits yield the exact same dedup_key.
-    """
-    status = _git(repo, "status", "--porcelain=v1", "-uall")
-    if status is None:
-        return False, ""
-    lines = [ln for ln in status.splitlines() if ln.strip()]
-    if not lines:
-        return False, ""
-
-    h = hashlib.sha256()
-    diff_head = _git_bytes(repo, "diff", "--no-ext-diff", "HEAD")
-    if diff_head is not None:
-        h.update(b"DIFF_HEAD\0")
-        h.update(diff_head)
-    else:
-        diff_wt = _git_bytes(repo, "diff", "--no-ext-diff") or b""
-        diff_idx = _git_bytes(repo, "diff", "--cached", "--no-ext-diff") or b""
-        h.update(b"DIFF_WT\0" + diff_wt + b"\0DIFF_IDX\0" + diff_idx)
-
-    untracked: List[str] = []
-    for ln in lines:
-        if ln.startswith("?? "):
-            untracked.append(ln[3:])
-    if untracked:
-        h.update(b"\0UNTRACKED\0")
-        for rel in sorted(untracked):
-            h.update(rel.encode("utf-8", errors="surrogateescape") + b"\0")
-            p = repo / rel
-            try:
-                st = os.lstat(p)
-                if p.is_symlink():
-                    h.update(b"L:" + os.readlink(p).encode("utf-8", errors="surrogateescape") + b"\0")
-                elif p.is_file() and st.st_size <= 8 * 1024 * 1024:
-                    h.update(f"F:{st.st_size}:".encode())
-                    h.update(p.read_bytes())
-                    h.update(b"\0")
-                else:
-                    h.update(f"M:{st.st_size}:{st.st_mtime_ns}\0".encode())
-            except OSError:
-                h.update(b"MISSING\0")
-
-    return True, h.hexdigest()[:16]
-
-
 def _extract_commits(repo: Path, rev_range: str, max_count: int) -> List[Tuple[str, str]]:
     out = _git(repo, "log", f"-n{max_count}", "--format=%H%x1f%s", rev_range)
     if not out:
@@ -194,9 +149,10 @@ def build_manifest(
 ) -> Dict[str, Any]:
     """Compute a self-describing dev-build manifest from local git state (zero network)."""
     repo = repo.resolve()
-    head_sha = (_git(repo, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
+    identity = compute_checkout_identity(repo, configuration, git=_git, git_bytes=_git_bytes)
+    head_sha = identity["head_sha"]
     short_sha = head_sha[:7] if head_sha else ""
-    tree_sha = (_git(repo, "rev-parse", "--verify", "-q", "HEAD^{tree}") or "").strip()
+    tree_sha = identity["tree_sha"]
 
     resolved_branch = (
         (branch or "").strip()
@@ -257,12 +213,12 @@ def build_manifest(
                 })
                 seen_prs.add(parsed[0])
 
-    dirty, dirty_fp = compute_dirty_fingerprint(repo)
+    dirty, dirty_fp = identity["dirty"], identity["dirty_fingerprint"]
     ts = built_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     host = built_on or socket.gethostname().split(".")[0]
-    cfg = (configuration or "Debug").strip()
+    cfg = identity["configuration"]
 
-    dedup_key = f"{tree_sha[:16] if tree_sha else 'unknown'}:{dirty_fp or 'clean'}:{cfg.lower()}"
+    dedup_key = identity["dedup_key"]
     if inferred_pr is not None:
         supersede_key = f"pr:{inferred_pr}"
     elif resolved_branch not in ("", "detached", base_name):
@@ -281,7 +237,7 @@ def build_manifest(
         summary_parts.append(f"at {base_name}")
     if pr_tags:
         summary_parts.append("PRs " + ", ".join(pr_tags))
-    summary_parts.append("dirty" if dirty else "clean")
+    summary_parts.append(("dirty" if dirty else "clean") if dedup_key else "identity unavailable")
     summary = f"{summary_parts[0]} ({', '.join(summary_parts[1:])}) — built {ts}"
 
     manifest: Dict[str, Any] = {
@@ -396,14 +352,14 @@ def read_bundle_manifest(app_path: Path) -> Optional[Dict[str, Any]]:
     }
 
 
-def _running_ps_text() -> str:
+def _running_ps_text() -> Optional[str]:
     try:
         return subprocess.run(
             ["/bin/ps", "-axww", "-o", "command="],
             capture_output=True, text=True, check=True, timeout=5,
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
 
 
 def discover_dev_apps(home: Path, include_derived: bool = True, include_system_dev: bool = True) -> List[Path]:
@@ -462,8 +418,10 @@ def list_dev_builds(
     include_system_dev: bool = True,
     ps_text: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Fast inventory (<50ms typical) of all local dev `.app` bundles with dedup & supersede annotations."""
+    """Inventory dev bundles; running is None when process observation failed."""
     apps = discover_dev_apps(home, include_derived=include_derived, include_system_dev=include_system_dev)
+    if not apps:
+        return []
     running_str = _running_ps_text() if ps_text is None else ps_text
 
     records: List[Dict[str, Any]] = []
@@ -476,7 +434,8 @@ def list_dev_builds(
             res_prefix = str(app.resolve()).rstrip("/") + "/"
         except OSError:
             res_prefix = raw_prefix
-        is_running = (raw_prefix in running_str) or (res_prefix in running_str)
+        is_running = (None if running_str is None else
+                      raw_prefix in running_str or res_prefix in running_str)
         records.append({
             "app_path": str(app),
             "app_name": app.name,
@@ -561,7 +520,9 @@ def format_list(records: Sequence[Dict[str, Any]]) -> str:
     for rec in records:
         m = rec["manifest"]
         name = rec["app_name"][:38]
-        if rec["running"]:
+        if rec["running"] is None:
+            state = "UNKNOWN"
+        elif rec["running"]:
             state = "RUNNING"
         elif rec["duplicate_of"]:
             state = "DUP-TREE"

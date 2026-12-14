@@ -2,6 +2,8 @@
 //! `status` and `conversation`,
 //! kept out of `cli.rs` for its line budget.
 
+use super::{Surface, UsageError, completion, internal, listed_scope, suggestion};
+
 pub(super) const BROWSER_HELP: &str = "\
 USAGE
   cmux browser open <url> [--workspace <selector>] [--screen <selector>]
@@ -414,3 +416,55 @@ send writes as you; Home shows it at once. events streams the conversation:
 a snapshot, then each commit, typing and the Chief's live reply drafts, one
 JSON line each with --jsonl. `cmux chief` is the chat on top of these.
 ";
+
+pub(super) fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
+    // A scope the root help lists whose own dispatcher did not take these
+    // words (`cmux identify zzz`, `cmux device zzz`): the scope is real, the
+    // words are not; name its help (docs/cli-conventions.md in cmuxterm-hq).
+    if surface == Surface::Cmux
+        && listed_scope(crate::localization::catalog().local_server.cmux_root_help, scope)
+    {
+        return UsageError::new(format!(
+            "unknown or incomplete {scope} command; run `cmux {scope} --help` for its commands"
+        ));
+    }
+    // The resource parser owns only part of the public CLI. Its typo hints
+    // should include the same visible scopes as root help (and completion),
+    // including scopes handled by earlier dispatchers. Keep this advisory:
+    // adding a suggestion does not change the command's execution path.
+    let root_scopes = if surface == Surface::Cmux {
+        completion::rows(crate::localization::catalog().local_server.cmux_root_help)
+    } else {
+        Vec::new()
+    };
+    let candidates: Vec<&str> = if root_scopes.is_empty() {
+        surface.scopes().to_vec()
+    } else {
+        root_scopes.iter().map(String::as_str).collect()
+    };
+    let suggestion = internal::classic_verbs::resource_command(scope)
+        .or_else(|| suggestion(scope, &candidates));
+    UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
+}
+
+#[cfg(test)]
+mod scope_suggestion_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_scope_suggests_public_scopes_owned_by_early_dispatchers() {
+        for (typo, expected) in [
+            ("comptuer-use", "computer-use"),
+            ("customzie", "customize"),
+            ("workfow", "workflow"),
+            ("wrkspace", "workspace"),
+        ] {
+            let error = unknown_scope(typo, Surface::Cmux);
+            assert!(error.0.contains(&format!("`{expected}`")), "{error}");
+        }
+        let error = unknown_scope("projecton", Surface::Cmux);
+        assert!(!error.0.contains("`projection`"), "{error}");
+        let error = unknown_scope("projecton", Surface::CmuxTui);
+        assert!(error.0.contains("`projection`"), "{error}");
+    }
+}
