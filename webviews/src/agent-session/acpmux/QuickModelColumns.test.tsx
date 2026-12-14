@@ -1087,7 +1087,6 @@ test("another model, then a level, then Fast each land at once, the level kept w
   await click(fastSwitch());
   expect(levels()).toEqual([
     { name: "Low", checked: false },
-    { name: "Medium", checked: false },
     { name: "High", checked: true },
   ]);
   expect(calls.picks.map((pick) => [pick.id, pick.effort, !!pick.fast])).toEqual([

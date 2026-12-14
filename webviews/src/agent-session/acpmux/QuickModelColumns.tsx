@@ -59,7 +59,7 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
+import { heldRanks, inHeldOrder } from "./pickerHeldOrder";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -1050,17 +1050,10 @@ function Columns({
     (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
   const ownLadder = focus ? levelsOf(focus) : [];
-  // Every level of the tab's rows, the shown model's own enabled and the rest disabled, so the column
-  // keeps its rows as the highlight or a pick moves between models (Max and Ultra came and went). A
-  // search mixes harnesses' ladders and keeps the shown model's own.
-  const ownLevelIds = new Set(ownLadder.map((choice) => choice.id));
-  const ladder =
-    ownLadder.length > 0 && !groups
-      ? mergedLadder([ownLadder, ...rows.map(levelsOf)]).map(
-          (choice) => ownLadder.find((own) => own.id === choice.id) ?? choice,
-        )
-      : ownLadder;
-  const levelOff = (id: string) => !ownLevelIds.has(id);
+  // Only the shown model's own levels (the person, 2026-12-14, on Grok's Opus 5.5 drawn with other models'
+  // Minimal, None and Extra High dimmed: "we should just not show it in the reasoning, if it is not an
+  // available effort to pick"). The column's fixed default height keeps its size as the highlight moves.
+  const ladder = ownLadder;
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
@@ -1360,7 +1353,7 @@ function Columns({
   const runTune = (index: number) => {
     const row = tuneRows[index];
     if (!row) return;
-    if (row.kind === "level") return levelOff(row.choice.id) ? undefined : pickLevel(row.choice.id);
+    if (row.kind === "level") return pickLevel(row.choice.id);
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
@@ -2838,7 +2831,7 @@ function Columns({
                           tuneRow(
                             choice.id,
                             levelChosen && choice.id === level,
-                            focusOff || !canLandEffort || levelOff(choice.id),
+                            focusOff || !canLandEffort,
                             () => pickLevel(choice.id),
                             <>
                               <span className="acpmux-cols-name">{choice.name}</span>
