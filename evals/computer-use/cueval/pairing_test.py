@@ -3,7 +3,10 @@
 
 import unittest
 
-from .pairing import matched_trials
+if __package__:
+    from .pairing import matched_trials
+else:  # Changed test files CI discovers this module directly.
+    from pairing import matched_trials
 
 
 class PairingTests(unittest.TestCase):
