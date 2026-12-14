@@ -2533,6 +2533,7 @@ jobs:
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
