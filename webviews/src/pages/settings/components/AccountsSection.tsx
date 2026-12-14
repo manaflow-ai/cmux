@@ -1,4 +1,5 @@
-// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), and Teams (one list; the active team is the checked row).
+// Settings > Accounts: cmux Account, Teams (one list; the active team is the checked row) right under it,
+// then the unified GitHub card (App + CLI).
 // AI model providers (ChatGPT/Codex, Claude, Anthropic, Other providers, Local Models) are
 // intentionally excluded from Accounts so this page stays focused on personal & workspace accounts.
 import { memo, useCallback, useEffect, useState } from "react";
@@ -109,10 +110,11 @@ function AccountsBody() {
           <CmuxAccountRow cmux={accounts.cmux} />
         </div>
       </section>
-      <GitHubAccountsCard signIn={signIn} />
+      {/* The active-team choice sits directly under the personal profile, before GitHub. */}
       {(accounts.teamList || accounts.teams) && (
         <TeamsGroup list={accounts.teamList ?? null} teams={accounts.teams ?? null} />
       )}
+      <GitHubAccountsCard signIn={signIn} />
     </>
   );
 }

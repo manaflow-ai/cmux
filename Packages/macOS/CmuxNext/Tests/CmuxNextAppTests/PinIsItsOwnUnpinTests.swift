@@ -86,7 +86,7 @@ import Testing
         let row = try fixture.harness.item(pin.id)
         PinnedLikeRegularTests.hover(row, in: fixture.harness)
         defer { PointerHover.setDebugPointer(nil, in: fixture.harness.window) }
-        let unpin = try #require(SidebarHoverPinTests.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: row).first,
+        let unpin = try #require(SidebarHoverPinTests.soleUnpin(of: row),
                                  "a hovered tile in Pinned offers no Unpin when the predicate reads it unpinned")
         _ = unpin.accessibilityPerformPress()
         #expect(fixture.set.last?.1 == false, "its hover Unpin ran \(fixture.set)")

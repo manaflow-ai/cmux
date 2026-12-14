@@ -44,6 +44,19 @@ test("one Teams list: each team with your role, the active one the checked radio
   page.unmount();
 });
 
+test("the Teams list (the active-team choice) sits directly under the personal profile's Account card, before GitHub", async () => {
+  const page = await renderPage({ path: "/settings/accounts" });
+  const accountCard = page.container.querySelector<HTMLElement>('[data-card="cmux-account"]')!;
+  const githubCard = page.container.querySelector<HTMLElement>('[data-card="github-connection"]');
+  expect(accountCard.nextElementSibling).toBe(group(page));
+  if (githubCard) {
+    expect(Boolean(group(page).compareDocumentPosition(githubCard) & window.Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true,
+    );
+  }
+  page.unmount();
+});
+
 test("picking another team runs selectTeam and moves the check", async () => {
   const page = await renderPage({ path: "/settings/accounts" });
   expect(pick(page, "team-acme").disabled).toBe(false);
