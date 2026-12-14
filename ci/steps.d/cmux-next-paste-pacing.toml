@@ -2,6 +2,7 @@
 job = "linux"
 tier = "push"
 land_gate = true
+alone = true
 timeout = 300
 title = "Terminal paste pacing unit tests"
 about = "execute the relocated fake-clock tests without compiling the daemon"

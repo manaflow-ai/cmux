@@ -734,7 +734,7 @@ class NightlyGateTest(unittest.TestCase):
     def test_paste_pacing_leaf_routes_its_own_tests(self) -> None:
         table = ci_steps.load()
         name = "cmux-next-paste-pacing"
-        self.assertTrue(table.steps[name].land_gate)
+        self.assertTrue(table.steps[name].land_gate and table.steps[name].alone)
         self.assertIn("cargo test --locked -p cmux-paste-pacing --lib", table.steps[name].run)
         for path in ("cmux-tui/crates/cmux-paste-pacing/Cargo.toml",
                      "cmux-tui/crates/cmux-paste-pacing/src/lib.rs",
