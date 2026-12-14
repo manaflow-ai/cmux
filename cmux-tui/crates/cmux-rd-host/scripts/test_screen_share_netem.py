@@ -47,6 +47,26 @@ class ScreenShareNetemCliTests(unittest.TestCase):
             with self.subTest(report=report):
                 self.assertIsNone(netem.input_latencies_ms(report))
 
+    def test_input_latencies_retain_verified_all_lost_attempt(self):
+        report = {"g2g_ms": None, "input_sent": 3, "lost": 3, "sample_times": []}
+        self.assertEqual(netem.input_latencies_ms(report), [])
+        for change in ({"input_sent": 4}, {"input_sent": 0, "lost": 0},
+                       {"lost": True, "input_sent": 1}, {"sample_times": None}):
+            with self.subTest(change=change):
+                self.assertIsNone(netem.input_latencies_ms(dict(report, **change)))
+        self.assertIsNone(netem.input_latencies_ms({"sample_times": []}))
+
+    def test_retains_timeout_accounting_without_raw_timestamps(self):
+        report = {"g2g_ms": None, "input_sent": 3, "lost": 3, "sample_times": [],
+                  "g2g_with_lost_ms": {"n": 3, "lost": 3, "bound_ms": 1000}}
+        rec = {}
+        netem.retain_input_evidence(rec, report)
+        self.assertEqual(rec, {"g2g_ms": None, "input_sent": 3, "lost": 3,
+                               "g2g_samples_ms": [], "g2g_with_lost_ms": report["g2g_with_lost_ms"]})
+        rec = {}
+        netem.retain_input_evidence(rec, {"g2g_ms": None})
+        self.assertEqual(rec, {"g2g_ms": None, "lost": None})
+
     def test_probe_runs_a_baseline_three_drops_and_a_switch_at_50ms_and_1pct(self):
         args = self._args(probe=True, rtt=0.0)
         rows = netem.plan(args, self._error)
@@ -324,13 +344,51 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
         return [[cell.strip() for cell in line.strip("|").split("|")]
                 for line in output.splitlines()[2:]]
 
+    @staticmethod
+    def timeout_record(samples, lost, bound=1000):
+        n = len(samples) + lost
+        return dict(g2g_ms=dict(n=len(samples), p50=20, p95=20) if samples else None,
+                    g2g_samples_ms=samples, lost=lost, input_sent=n,
+                    g2g_with_lost_ms=dict(n=n, lost=lost, bound_ms=bound))
+
+    def test_summary_timeout_inclusive_tail(self):
+        row = self.summary_rows([self.timeout_record([20] * 90, 10)])[0]
+        self.assertEqual(row[4], "90/100")
+        self.assertEqual(row[7], "20/20")
+        self.assertEqual(row[10], "20/1000/1000 (1/1 complete; bound 1000)")
+
+    def test_summary_timeout_all_lost(self):
+        row = self.summary_rows([self.timeout_record([], 3)])[0]
+        self.assertEqual(row[4], "0/3")
+        self.assertEqual(row[10], "1000/1000/1000 (1/1 complete; bound 1000)")
+
+    def test_summary_timeout_incomplete_evidence(self):
+        for other in ({"ok": False},
+                      {"g2g_ms": {"n": 1, "p50": 10, "p95": 10}, "lost": 0},
+                      dict(self.timeout_record([20], 1), input_sent=3),
+                      dict(self.timeout_record([20], 1), g2g_samples_ms=[float("nan")])):
+            with self.subTest(other=other):
+                row = self.summary_rows([self.timeout_record([20], 0), other])[0]
+                self.assertEqual(row[10], "-/-/- (1/2 complete)")
+
+    def test_summary_timeout_mixed_bounds(self):
+        row = self.summary_rows([self.timeout_record([20], 1),
+                                 self.timeout_record([20], 1, 2000)])[0]
+        self.assertEqual(row[10], "-/-/- (2/2 complete; mixed bounds)")
+
+    def test_summary_timeout_rank_after_bound_and_ties(self):
+        row = self.summary_rows([self.timeout_record([5, 1500], 1)])[0]
+        self.assertEqual(row[10], "1000/1500/1500 (1/1 complete; bound 1000)")
+        row = self.summary_rows([self.timeout_record([20], 1)])[0]
+        self.assertEqual(row[10], "1000/1000/1000 (1/1 complete; bound 1000)")
+
     def test_summary_keeps_failed_rows_without_bandwidth(self):
         rows = self.summary_rows([
             {"attempt": 1, "row": "drop-10s", "ok": False, "error": "refused"},
             {"attempt": 2, "row": "drop-10s", "ok": False, "connect_ms": 50},
         ])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(len(rows[0]), 13)
         self.assertEqual(rows[0][1:4], ["drop-10s", "1/2", "0/2"])
         self.assertEqual(rows[0][-1], "-")
 
