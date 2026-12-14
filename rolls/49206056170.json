@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49206056170",
+  "recorded_at": "2026-12-14T03:58:08Z",
+  "reason": "cmux-tui bc9af5c3204c changes the image's cmux-tui (pinned 280b3ded9ae3)",
+  "dry_run": false,
+  "cmux_tui": "bc9af5c3204c35d8e401f18e8847a06266c27b69",
+  "fixes": [
+    {
+      "sha": "bc9af5c3204c35d8e401f18e8847a06266c27b69",
+      "mergedAt": "2026-12-13T19:13:32-08:00",
+      "subject": "cmux NEXT: hide every Particle harness and connection behind its release gate (#82849)"
+    },
+    {
+      "sha": "1576ee68f079f5695b939b00be1eaca83ea30510",
+      "mergedAt": "2026-12-14T03:10:26Z",
+      "subject": "screen-share-vs: the app viewer's Mac Screen tab is opened selected, so its pane has a window (#82835)"
+    },
+    {
+      "sha": "cd1ff6c28f65c4c79286ffcd38e18d853ff12c52",
+      "mergedAt": "2026-12-14T03:09:01Z",
+      "subject": "acpmux: a lane-gh broker call lives through the broker host updating (#82686)"
+    },
+    {
+      "sha": "65c35150f1dba1378c2cba464bba8f3bdad079c6",
+      "mergedAt": "2026-12-14T03:08:26Z",
+      "subject": "fix(acpmux): support detached-HEAD round-trip session moves and multi-hop/seeded follow stitching (#82773)"
+    },
+    {
+      "sha": "06b76f7a2516234f587803219aea98ac9e26e508",
+      "mergedAt": "2026-12-13T18:54:24-08:00",
+      "subject": "acpmux: no silent model switch on capacity (retry the same model, say so); queue a Codex prompt mid-turn (#79114)"
+    },
+    {
+      "sha": "2e72b221f55acf2f640490212d72b3d978e4eecf",
+      "mergedAt": "2026-12-13T18:51:16-08:00",
+      "subject": "iOS agent chat: the open chat's older pages are read ahead to disk, bottom to top (#81164)"
+    },
+    {
+      "sha": "a266bd59018d3d413223ed906bff1a46cffbce3b",
+      "mergedAt": "2026-12-14T02:48:30Z",
+      "subject": "acpmux: a prompt the agent refuses as a turn already running is waited out, not final (#82376)"
+    },
+    {
+      "sha": "2592a69174799bbb07a42faac023839257a4ccf1",
+      "mergedAt": "2026-12-14T02:46:33Z",
+      "subject": "acpmux: a prompt while the agent waits on an answer answers it or waits, never errors (#82687)"
+    },
+    {
+      "sha": "e7da60418894ff26f1e9387ca078efb09e8d71c9",
+      "mergedAt": "2026-12-14T02:39:44Z",
+      "subject": "acpmux: the bounded-logs test waits for an evicted log to close (#77493)"
+    },
+    {
+      "sha": "c7d02fa984055220a7389cdc72f6c72b1ce6fd52",
+      "mergedAt": "2026-12-13T18:30:35-08:00",
+      "subject": "acpmux: a stalled turn ends as stalled even when its agent answers the cancel first (#82736)"
+    },
+    {
+      "sha": "45570735a5f9ec8f34d0c6b54b3951a2e093fcfe",
+      "mergedAt": "2026-12-14T02:27:42Z",
+      "subject": "perf(acpmux): reuse zstd compressor/decompressor contexts across cold segment chunks (#82669)"
+    },
+    {
+      "sha": "9d950a62e6b7e60472dc47939db1ac323b524450",
+      "mergedAt": "2026-12-14T02:26:06Z",
+      "subject": "ci: guard tests and path filters catch up with their code (guards groups D and E) (#79046)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T03:58:08Z",
+    "snapshot_id": "sh-2db7ae6f528a48d58404629f45cd4f05",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49206056170): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1c23cff880b833845f8b91a7b5ad6a2121808d44",
+    "image": "cloud-native-auto-bc9af5c3-49206056170-1",
+    "revision": "ci-49206056170-1",
+    "at": "2026-12-14T03:58:08Z"
+  },
+  "rolled_back": false
+}
