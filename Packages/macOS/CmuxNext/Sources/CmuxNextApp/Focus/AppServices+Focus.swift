@@ -81,4 +81,11 @@ extension AppServices {
     func windowController(showing pane: PaneController) -> WindowController? {
         windows.controllers.first { $0.content === pane.workspace }
     }
+
+    /// Whether workspace `id` is a window's dock (shown, hidden or being made): its last tab closing keeps it on the
+    /// empty Dock page, and empty-workspace repair neither closes nor fills it. One rule for both (cmux#83826): a dock
+    /// beside the stage is not its window's `content`, so ``windowController(showing:)`` does not find it.
+    func holdsDock(_ id: String) -> Bool {
+        windows.controllers.contains { $0.holdsDock(id) }
+    }
 }
