@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49224466015",
+  "recorded_at": "2026-12-14T06:27:09Z",
+  "reason": "cmux-tui 69585c66b3aa changes the image's cmux-tui (pinned c28848f9bc97)",
+  "dry_run": false,
+  "cmux_tui": "69585c66b3aa45ea57271b6962c064ec048a00ef",
+  "fixes": [
+    {
+      "sha": "69585c66b3aa45ea57271b6962c064ec048a00ef",
+      "mergedAt": "2026-12-13T21:41:27-08:00",
+      "subject": "fix(acpmux): prefetch never attaches secret files or secret-shaped text (#79105)"
+    },
+    {
+      "sha": "164bc0314551bed3d749acce9ee77b0addbb02b5",
+      "mergedAt": "2026-12-13T21:41:06-08:00",
+      "subject": "cmux-tui: fix the clippy errors on feat-cmux-next (#82618)"
+    },
+    {
+      "sha": "b1b5095b731c6b19c5a2c888b051a02c21eea0e9",
+      "mergedAt": "2026-12-14T05:39:12Z",
+      "subject": "screen-share-vs: fill the screen with the app viewer window before the measured connect (#82904)"
+    },
+    {
+      "sha": "45eb4be46d8c406f7c6629162dfd803b6ee49629",
+      "mergedAt": "2026-12-13T21:33:12-08:00",
+      "subject": "acpmux: follow a daemon off a pinned port; doctor --fix repoints the peer (#82799)"
+    },
+    {
+      "sha": "85ea5a1e127ad9fbed3996f55fad29ae8157cccf",
+      "mergedAt": "2026-12-13T21:28:14-08:00",
+      "subject": "acpmux: pace chat watch passes by their cost (#82876)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T06:27:09Z",
+    "snapshot_id": "sh-d7396b505c1140bdaa8ffefea71896c1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49224466015): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1a08a381a1935695932e31fdcbb501ff23965824",
+    "image": "cloud-native-auto-69585c66-49224466015-1",
+    "revision": "ci-49224466015-1",
+    "at": "2026-12-14T06:27:09Z"
+  },
+  "rolled_back": false
+}
