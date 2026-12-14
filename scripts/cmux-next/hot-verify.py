@@ -1215,7 +1215,21 @@ class Side:
 
     def remember(self, **fields) -> None:
         data = {**self.state(), **fields}
-        (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
+        target = self.dir() / STATE_FILE
+        # The lifecycle reader can run while a try changes its record. Publish the
+        # complete JSON in one rename so a reader never sees a truncated record.
+        partial = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=target.parent,
+                prefix=f".{STATE_FILE}.", delete=False,
+            ) as out:
+                partial = Path(out.name)
+                out.write(json.dumps(data, indent=2) + "\n")
+            os.replace(partial, target)
+        finally:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
 
     def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
