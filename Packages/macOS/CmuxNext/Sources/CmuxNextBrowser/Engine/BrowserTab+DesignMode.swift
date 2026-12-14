@@ -106,23 +106,14 @@ extension BrowserTab {
 
 /// `text` as a JavaScript string literal (JSON's quoting, which JavaScript reads the same way).
 private nonisolated func jsString(_ text: String) -> String {
-    DesignModeJSON.string(text)
+    String(DesignModeJSON.text([text], fallback: "[\"\"]").dropFirst().dropLast())
 }
 
-/// The JSON design mode hands the page: a pick's numbers, a thread's state, a selector list, a quoted
-/// string. Pure value work, kept out of main-actor code.
+/// The JSON design mode hands the page (a pick's numbers, a thread's state, a selector list), kept out of
+/// main-actor code.
 private nonisolated enum DesignModeJSON {
-    /// `object` as JSON text, or `fallback` when it is not JSON.
     static func text(_ object: Any, sorted: Bool = false, fallback: String) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: sorted ? [.sortedKeys] : []) else {
-            return fallback
-        }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// `text` as a JSON string literal.
-    static func string(_ text: String) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
-        return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+        (try? JSONSerialization.data(withJSONObject: object, options: sorted ? [.sortedKeys] : []))
+            .map { String(decoding: $0, as: UTF8.self) } ?? fallback
     }
 }
