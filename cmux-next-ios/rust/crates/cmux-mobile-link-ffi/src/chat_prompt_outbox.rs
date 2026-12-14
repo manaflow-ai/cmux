@@ -751,14 +751,14 @@ impl ChatPromptOutbox {
 
 /// How a chat send's mailbox tracker state settles it in the outbox: `Some(true)` the Mac applied
 /// it, `Some(false)` it ended unapplied (the link takes it back as a resend), `None` still under
-/// way (posting or queued for the Mac).
+/// way (posting or queued for the Mac). The state string is the value returned by the live API.
 #[uniffi::export]
-pub fn mailbox_send_settled(state: crate::mailbox_client::MailboxState) -> Option<bool> {
-    use crate::mailbox_client::MailboxState as S;
-    match state {
-        S::Posting | S::Queued => None,
-        S::Applied => Some(true),
-        S::Rejected { .. } | S::Expired | S::NotConfirmed | S::Full | S::Failed { .. } => Some(false),
+pub fn mailbox_send_settled(state: String) -> Option<bool> {
+    match state.as_str() {
+        "posting" | "queued" => None,
+        "applied" => Some(true),
+        "rejected" | "expired" | "not_confirmed" | "full" | "failed" => Some(false),
+        _ => Some(false),
     }
 }
 
@@ -804,7 +804,6 @@ mod tests {
 
     #[test]
     fn an_offline_send_goes_to_the_mailbox_once_and_applied_ends_it_as_sent() {
-        use crate::mailbox_client::MailboxState as S;
         let outbox = ChatPromptOutbox::new(30_000, 1);
         outbox.set_wait_offline(true);
         assert!(outbox.push("a".into(), "hi".into(), vec![], false, 1_000, 1_000));
@@ -815,9 +814,9 @@ mod tests {
         assert_eq!(outbox.in_mailbox(), vec!["a"]);
         outbox.set_link(true, 2_000);
         assert_eq!(outbox.next_request(2_000), None, "the link never writes it too");
-        assert_eq!(mailbox_send_settled(S::Queued), None);
-        assert_eq!(mailbox_send_settled(S::Expired), Some(false));
-        assert_eq!(mailbox_send_settled(S::Applied), Some(true));
+        assert_eq!(mailbox_send_settled("queued".into()), None);
+        assert_eq!(mailbox_send_settled("expired".into()), Some(false));
+        assert_eq!(mailbox_send_settled("applied".into()), Some(true));
         let sent = outbox.mailbox_settled("a".into(), true, 3_000).unwrap();
         assert_eq!(sent.outcome, ChatPromptOutcome::Sent);
         assert_eq!(outbox.mailbox_settled("a".into(), true, 3_001), None, "once");

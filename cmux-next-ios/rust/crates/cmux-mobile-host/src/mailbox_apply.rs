@@ -61,7 +61,7 @@ impl Applier for LiveApplier {
         Box::pin(async move {
             match reply.kind.as_str() {
                 "question" | "permission" => self.respond(reply).await,
-                "completed" | "failed" => self.prompt(reply).await,
+                "completed" | "failed" | "send" => self.prompt(reply).await,
                 "chief" => self.chief(reply).await,
                 "terminal" => self.terminal(reply).await,
                 _ => Err(Rejection::Refused("unknown kind".into())),

@@ -37,66 +37,28 @@ extension LiveCoordinator: HeldSendMailbox {
     }
 
     func holdsSends(macID: String) -> Bool {
-        mailboxAvailable(kind: "send", macListsSendV1: macListsMailboxSends(macID),
-                         hasTrustedBoxKey: heldSendBox(macID: macID) != nil)
+        macListsMailboxSends(macID) && heldSendBox(macID: macID) != nil
     }
 
     func holdSend(_ send: HeldSend) async -> Bool {
-        guard let pairing, let box = heldSendBox(macID: send.macID), UUID(uuidString: send.promptID) != nil else { return false }
-        let spec = MailboxItemSpec(
-            id: send.promptID, mac: send.macID, phone: pairing.phoneID, kind: "send",
-            target: MailboxTarget(sessionId: send.sessionID, permissionId: nil, conversationId: nil, tabId: nil, notificationId: nil),
-            action: .text(text: send.text, steer: send.steer), approvalJson: nil, nonce: nil,
-            issuedAt: UInt64(max(send.tappedAt.timeIntervalSince1970, 0)), lifetimeSecs: nil)
-        let item: MailboxSealedItem
-        do {
-            item = try mailboxBuild(spec: spec, boxKey: box.boxKey, signer: HeldSendSigner(keys: pairing.keys),
-                                    now: UInt64(max(Date().timeIntervalSince1970, 0)))
-        } catch {
-            log.error("held send: mailbox item not built: \(String(describing: error), privacy: .public)")
-            return false
-        }
-        let tracker = MailboxTracker(item: item, pinnedIdentity: box.pinned, hubKnownOld: false, nowMs: Self.wallMs())
+        guard let id = UUID(uuidString: send.promptID) else { return false }
+        let reply = PushReply(id: id, mac: send.macID, kind: .completed, sessionId: send.sessionID,
+                              action: .text(send.text, attachments: []), createdAt: send.tappedAt)
         while !Task.isCancelled {
-            switch tracker.next(nowMs: Self.wallMs()) {
-            case .post(let path, let body):
-                if let answer = await api.rawCall("POST", path, body: body) {
-                    tracker.onPost(status: answer.status, body: answer.body, nowMs: Self.wallMs())
-                } else {
-                    tracker.onTransportError(nowMs: Self.wallMs())
+            if let state = await mailboxState(of: reply) {
+                if let outcome = signedMailboxOutcome(reply, state: state) {
+                    log.notice("held send \(send.promptID, privacy: .public) mailbox: \(outcome.applied ? \"applied\" : \"rejected\")")
+                    return outcome.applied
                 }
-            case .poll(let path):
-                if let answer = await api.rawCall("GET", path, body: nil) {
-                    tracker.onPoll(status: answer.status, body: answer.body, nowMs: Self.wallMs())
-                } else {
-                    tracker.onTransportError(nowMs: Self.wallMs())
-                }
-            case .wait(let untilMs):
-                let wait = untilMs > Self.wallMs() ? untilMs - Self.wallMs() : 0
-                try? await Task.sleep(for: .milliseconds(Int64(clamping: min(max(wait, 250), 60_000))))
-            case .done:
-                let state = tracker.state()
-                log.notice("held send \(send.promptID, privacy: .public) mailbox: \(String(describing: state), privacy: .public)")
-                return mailboxSendSettled(state: state) ?? false
+                if state.state == "expired" { return false }
             }
+            if !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
         }
         return false
     }
 
     private static func wallMs() -> UInt64 {
         UInt64(max(Date().timeIntervalSince1970 * 1000, 0))
-    }
-}
-
-/// The phone identity key, signing a mailbox item (raw `r || s`, no prompt).
-private final class HeldSendSigner: MailboxSigner, @unchecked Sendable {
-    let keys: PhoneKeys
-    init(keys: PhoneKeys) { self.keys = keys }
-
-    func sign(message: Data) throws -> Data {
-        do { return try keys.signIdentity(message) } catch {
-            throw MailboxSignError.Failed(message: String(describing: error))
-        }
     }
 }
 #endif
