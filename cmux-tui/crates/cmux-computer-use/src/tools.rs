@@ -44,12 +44,12 @@ pub const GUARDED: &[&str] = &["click", "type_text", "scroll", "set_value", "per
 
 /// `format`: how a look comes back.
 fn format_arg() -> Value {
-    json!({"type": "string", "enum": ["outline", "json"], "description": "outline (default): one line per element, [id] role \"name\" = value, flags. json: the tree as JSON, every look whole (for scripts)."})
+    json!({"type": "string", "enum": ["outline", "json"], "description": "outline (default): compact element lines. json: whole tree for scripts."})
 }
 
 /// `full`: the whole outline instead of the changes.
 fn full_arg() -> Value {
-    json!({"type": "boolean", "description": "After your first look at a window, a look shows only what changed since your last one; true shows the whole tree, elements scrolled out of view included (read a long list or page this way, not by scrolling)."})
+    json!({"type": "boolean", "description": "true: whole tree, including offscreen elements; use for long lists/pages. Default: changes since last look."})
 }
 
 /// One tool.
@@ -74,11 +74,11 @@ impl Tool {
             if OBSERVES.contains(&self.name) {
                 props.insert(
                     "settle".into(),
-                    json!({"type": "string", "enum": ["adaptive", "anthropic", "openai"], "description": "How to wait before the state is captured. openai (default): capture at once, no wait; an effect that lands a moment later may not show yet, so ask for adaptive or follow with wait_for or a screenshot when you need to see it. adaptive: up to ~120 ms (less once the app signals a change), then until the window changes, at most 1 s; an app that signals nothing and shows nothing new returns after the first look; only with it is an outcome confirmed or no_effect. anthropic: a fixed 2 s (none after typing; typing goes 12 ms per key)."}),
+                    json!({"type": "string", "enum": ["adaptive", "anthropic", "openai"], "description": "openai (default): immediate; late effects may need adaptive, wait_for or a screenshot. adaptive: up to ~120 ms then until change, max 1 s; only mode yielding confirmed/no_effect after settling. anthropic: 2 s (typing: 12 ms/key, no wait)."}),
                 );
                 props.insert(
                     "observe".into(),
-                    json!({"type": "boolean", "description": "Default true: the result carries the window after acting (state: its screenshot once it changed, and its elements: what changed since your last look, or that nothing did). false: skip it."}),
+                    json!({"type": "boolean", "description": "Default true: changed elements and screenshot if changed. false: skip state."}),
                 );
                 props.insert("full".into(), full_arg());
                 props.insert("format".into(), format_arg());
@@ -86,17 +86,17 @@ impl Tool {
             if GUARDED.contains(&self.name) {
                 props.insert(
                     "force".into(),
-                    json!({"type": "boolean", "description": "Skip the checks that refuse an action that would do nothing (disabled element, title bar, no text focus, element out of view). Only when you are sure."}),
+                    json!({"type": "boolean", "description": "Skip no-op guards (disabled, title bar, no text focus, offscreen); only when sure."}),
                 );
             }
             props.insert(
                 "machine".into(),
-                json!({"type": "string", "description": "Run on another of your machines (a name or id from list_machines). Omit for this machine."}),
+                json!({"type": "string", "description": "Another of your machines (name/id from list_machines); omit for local."}),
             );
             if self.acts() {
                 props.insert(
                     CURSOR_TAG_ARG.into(),
-                    json!({"type": "string", "description": "Optional: a short tag the person sees on your blue cursor (at most 60 characters), such as your task. It stays until you set another; by default the tag is your cmux workspace's name."}),
+                    json!({"type": "string", "description": "Visible cursor tag, <=60 characters; persists until changed; default workspace name."}),
                 );
             }
         }
@@ -123,47 +123,47 @@ fn obj(props: Value, required: &[&str]) -> Value {
 }
 
 fn delivery() -> Value {
-    json!({"type": "string", "enum": ["background", "foreground"], "description": "background (default): never takes focus or moves your pointer. foreground: raises the window and uses system-wide input; only when background fails and the person allowed it."})
+    json!({"type": "string", "enum": ["background", "foreground"], "description": "background (default): preserves focus and pointer. foreground: raises window, system-wide input; only if needed and person allowed it."})
 }
 
 fn window_id() -> Value {
-    json!({"type": "string", "description": "The window: its id from list_windows or a screenshot, or its title or app name (no list_windows needed; several matches are refused with the matches)."})
+    json!({"type": "string", "description": "Window id (list_windows/screenshot), title or app name; multiple matches refused."})
 }
 
 pub static TOOLS: &[Tool] = &[
     Tool {
         name: "status",
         access: Access::Discover,
-        description: "cmux Computer Use on this machine: platform, display server, permissions, mode (fullAccess, approvedApps, askEveryTime, lookOnly, off) and denied apps. Call first when something is refused.",
+        description: "Platform, display server, permissions, mode (fullAccess, approvedApps, askEveryTime, lookOnly, off), denied apps. Call when refused.",
         schema: || obj(json!({}), &[]),
     },
     Tool {
         name: "list_machines",
         access: Access::Discover,
-        description: "Your other machines running cmux that this agent can use (signed in as you, Computer Use on). Pass a name as `machine` to any tool.",
+        description: "Your other signed-in machines with Computer Use enabled; use name/id as machine.",
         schema: || obj(json!({}), &[]),
     },
     Tool {
         name: "list_apps",
         access: Access::Discover,
-        description: "Running apps: id (bundle id, executable or desktop id), name, pid, frontmost. Denied apps are listed with denied: true and cannot be used.",
+        description: "Running apps: id (bundle/executable/desktop id), name, pid, frontmost. denied: true apps cannot be used.",
         schema: || obj(json!({}), &[]),
     },
     Tool {
         name: "list_windows",
         access: Access::Discover,
-        description: "Top-level windows, front to back: window_id, app_id, title, frame (points), on_screen, minimized. Filter with app_id.",
+        description: "Windows front to back: window_id, app_id, title, frame (points), on_screen, minimized. Filter by app_id.",
         schema: || obj(json!({"app_id": {"type": "string"}}), &[]),
     },
     Tool {
         name: "screenshot",
         access: Access::Observe,
-        description: "A screenshot of one window (window_id, works when covered) or of a display (no window_id). Coordinates you pass to click, scroll and drag are pixels of the latest screenshot of that window or display. Returns unchanged: true and no image when nothing changed since your last screenshot of it (pass force to get it anyway).",
+        description: "Window (works when covered) or display (omit window_id). Click, scroll and drag coordinates use latest screenshot pixels. unchanged: true omits image; force retrieves it.",
         schema: || {
             obj(
                 json!({
                     "window_id": window_id(),
-                    "display": {"type": "string", "description": "A display id; omit for the main display."},
+                    "display": {"type": "string", "description": "Display id; omit for main."},
                     "force": {"type": "boolean"}
                 }),
                 &[],
@@ -173,7 +173,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "get_ui_tree",
         access: Access::Observe,
-        description: "Only when you cannot name the control you need (an action's reply already shows what changed, so never call this to check one): the window's elements, one line each: [id] role \"name\" = value, then flags (focused, disabled, checked, a menu item's shortcut, extra actions). Ids stay the same for the same element across looks and actions; use them as element_id (best: works in the background). After your first look, a look shows only the changes since your last one (+ added, ~ changed with what it was, - removed), or says nothing changed. Elements scrolled out of view are counted on their container (out of view: 12 below). To read or find one (a row far down a long list or page), look with full: true instead of scrolling: it lists them all, with ids to act on; when the task names something to find in a long list, pass full: true on your first look, so one look finds it. Any element takes perform_action show_menu (its context menu). The menu bar lists its menus: click a menu's id to list its items (it stays closed), then click an item's id to run it.",
+        description: "Look when controls are unknown or outcome needs verification. [id] role \"name\" = value, flags (focus, disabled, checked, shortcuts, actions). Stable ids: prefer element_id for background actions. Later looks show deltas (+ added, ~ changed, - removed). Offscreen counts appear on containers; full: true finds offscreen rows with ids, use first for long lists. perform_action show_menu opens context menus. Click a menu bar menu id to list items without opening it; click item id to run.",
         schema: || {
             obj(
                 json!({
@@ -181,8 +181,8 @@ pub static TOOLS: &[Tool] = &[
                     "max_nodes": {"type": "integer", "minimum": 1, "maximum": 5000},
                     "full": full_arg(),
                     "format": format_arg(),
-                    "frames": {"type": "boolean", "description": "End each line with its frame in screenshot pixels (@x,y wxh)."},
-                    "menus": {"type": "boolean", "description": "List every menu bar menu's items too."}
+                    "frames": {"type": "boolean", "description": "Append frame @x,y wxh in screenshot pixels."},
+                    "menus": {"type": "boolean", "description": "Include all menu bar items."}
                 }),
                 &["window_id"],
             )
@@ -191,7 +191,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "click",
         access: Access::Act,
-        description: "Click an element (element_id) or a point (x, y in screenshot pixels) in a window, in the background. With no window_id, x and y are pixels of your latest display screenshot. A click on a pop-up or menu button, or a right click or control-click, opens its menu and leaves it open: the result shows only that menu, its items with ids, and the next call clicks one. With menu_item, the menu opens, that item is pressed and the menu closes in this one call (a context menu too; use it when the menu would hide items or hold the person's keyboard). To choose a pop-up item in one call, set_value also works. A menu bar menu's id lists its items without opening it. Refused, with what to do instead, when the click would do nothing: a disabled element, a pixel on the title bar, an element scrolled out of view.",
+        description: "Click element_id or x,y (latest window/display screenshot pixels). Popup/menu button, right or control-click opens menu and lists item ids. menu_item selects and closes in one call; set_value also selects popup items. Menu bar menu id lists items without opening. Refused with guidance for disabled, title bar or offscreen targets.",
         schema: || {
             obj(
                 json!({
@@ -201,7 +201,7 @@ pub static TOOLS: &[Tool] = &[
                     "button": {"type": "string", "enum": ["left", "right", "middle"]},
                     "count": {"type": "integer", "minimum": 1, "maximum": 3},
                     "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, ctrl, alt/option, cmd/meta"},
-                    "menu_item": {"type": "string", "description": "For a click that opens a menu (right click, control-click, a pop-up or menu button): the title of the item to choose (exact, any case, or a unique prefix), or a path for an item in a submenu (\"Sort By > Name\"); the menu opens, the item is pressed and the menu closes in one call."},
+                    "menu_item": {"type": "string", "description": "Select and close the opened menu in one call: title (case-insensitive or unique prefix) or path (\"Sort By > Name\")."},
                     "delivery": delivery()
                 }),
                 &[],
@@ -211,7 +211,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "move_pointer",
         access: Access::Act,
-        description: "Move the pointer onto an element (element_id) or a point (x, y in screenshot pixels) of a window and press nothing: a hover, to show a tooltip, a hover card, a row's hover controls or a menu that opens on hover. Targets exactly as click does (with no window_id, x and y are pixels of your latest display screenshot). The result shows the window after the move. background (default): the move is sent to the app only; nothing takes focus, no window is raised and the person's pointer stays where it is, so hover effects the app draws from its own mouse-moved events show (web pages, most custom views), while some native tooltips and hover highlights that follow the real pointer may not. foreground: raises the window and brings its app to the front, then sends the move to the app (the person's pointer still stays where it is); only when background shows nothing and the person allowed it.",
+        description: "Hover over element_id or x,y (latest window/display screenshot pixels), without clicking. Shows tooltip/card/hover controls or menus. Background preserves focus, window order and person's pointer; some native tooltips may need foreground. Foreground raises app but preserves person's pointer; only if background shows nothing and person allowed it.",
         schema: || {
             obj(
                 json!({
@@ -227,7 +227,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "type_text",
         access: Access::Act,
-        description: "Type text into element_id (a text field, focused first through accessibility), or into the window's focused field. Refused when element_id is a control that takes no text, or when the focus is on a native checkbox, slider or pop-up that would take the keys as commands. Check the result: the field's new value shows as a change; no change means the text did not land.",
+        description: "Type into element_id (focus first via accessibility) or focused field. Refuses non-text controls, checkbox, slider or popup focus. Verify the new value; uncertain or unchanged alone does not prove failure.",
         schema: || {
             obj(
                 json!({"window_id": window_id(), "text": {"type": "string"}, "element_id": {"type": "string"}, "delivery": delivery()}),
@@ -238,7 +238,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "press_key",
         access: Access::Act,
-        description: "Press a key combo in a window: \"Return\", \"cmd+s\", \"ctrl+shift+Tab\", \"F5\".",
+        description: "Press a key combo: \"Return\", \"cmd+s\", \"ctrl+shift+Tab\", \"F5\".",
         schema: || {
             obj(
                 json!({"window_id": window_id(), "keys": {"type": "string"}, "delivery": delivery()}),
@@ -249,7 +249,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "scroll",
         access: Access::Act,
-        description: "Scroll at a point (x, y in screenshot pixels) or over element_id. dy > 0 scrolls down, dx > 0 right, in lines.",
+        description: "Scroll over element_id or x,y (screenshot pixels), in lines: dy > 0 down, dx > 0 right.",
         schema: || {
             obj(
                 json!({
@@ -264,7 +264,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "drag",
         access: Access::Act,
-        description: "Drag from one point to another in a window (screenshot pixels).",
+        description: "Drag between two points (window screenshot pixels).",
         schema: || {
             obj(
                 json!({
@@ -281,7 +281,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "set_value",
         access: Access::Act,
-        description: "Set an element's value directly (text fields, sliders, checkboxes), with no typing. On a pop-up or menu button, the value is the title of the item to choose (exact, any case, or a unique prefix): it is picked without opening the menu when the pop-up lists its items while closed, else its menu opens, the item is pressed and the menu closes in this one call. An item that is not there closes the menu again and the error lists the items. On macOS a slider or stepper whose value is read-only (volume, brightness) is stepped to the value; give a number in its own range or a percentage such as \"25%\".",
+        description: "Set text, slider or checkbox directly. For popup/menu button: select title (case-insensitive or unique prefix) in one call; opens/closes menu if needed, missing item closes and lists options. macOS read-only sliders/steppers are stepped to number or percent (\"25%\").",
         schema: || {
             obj(
                 json!({"window_id": window_id(), "element_id": {"type": "string"}, "value": {"type": "string"}}),
@@ -292,7 +292,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "perform_action",
         access: Access::Act,
-        description: "Perform one of an element's accessibility actions (from get_ui_tree): press, confirm, increment, decrement, expand, collapse, select, focus. show_menu (a context menu) or press on a pop-up opens the menu and leaves it open with its items in the result; set_value with an item title picks and closes in one call.",
+        description: "Accessibility action from tree: press, confirm, increment, decrement, expand, collapse, select, focus, show_menu. show_menu or popup press opens menu with items; set_value selects and closes in one call.",
         schema: || {
             obj(
                 json!({"window_id": window_id(), "element_id": {"type": "string"}, "action": {"type": "string"}}),
@@ -303,7 +303,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "wait",
         access: Access::Observe,
-        description: "Wait for slow work (a page load, a build, an animation), then return the window's state: what changed since your last look (or a display screenshot without window_id). ms defaults to 2000, at most 100000; duration in seconds also works.",
+        description: "Wait for slow work then return window delta (without window_id: display screenshot). ms default 2000, max 100000; or duration in seconds.",
         schema: || {
             obj(
                 json!({
@@ -320,15 +320,15 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "batch",
         access: Access::Act,
-        description: "Run up to 20 steps on one window in order, in one call, and get one state at the end. A step is {\"action\": \"click\" | \"type_text\" | \"press_key\" | \"scroll\" | \"drag\" | \"set_value\" | \"perform_action\", ...that tool's arguments without window_id}, {\"action\": \"wait\", \"ms\": N}, or {\"action\": \"wait_for\", ...}. Every acting step is checked and run like its own call (settings, deny list, guards, never the person's focus) and gets its own outcome. A step captures the window at once, with no wait; only a step with \"require\": \"confirmed\" or \"not_no_effect\" (or \"settle\": \"adaptive\") settles first, because confirmed and no_effect need a settle to read back and compare, so put a wait_for step after an action whose effect lands a moment later. Steps: \"require\": \"confirmed\" stops the batch unless that step's outcome is confirmed (read back); \"not_no_effect\" stops it when the step did nothing; by default only an error stops it. \"target\": {\"role\", \"label\", \"text\"} instead of element_id names an element by what it is (label: the whole name, any case; text: part of the name or value), found when the step runs, so a step can act on what an earlier step opened; a target with role \"menu_item\" is found in the app's menu bar too, so a menu command (File > Save) is one click step with no look first; two matches are refused (ambiguous_element), never guessed. wait_for waits until an element (element_id or target) appears (default), disappears (\"until\": \"disappears\"), or its value equals (\"value_equals\") or contains (\"value_contains\") a text, reading the window again on every change the app reports, for at most timeout_ms (default 10000, at most 100000); a timeout stops the batch. The waits of one batch add up to at most 120 s. The reply's results lists every step: done (outcome, outcome_reason, read_back, changes: what changed in the window during that step), failed (code, message), or not_run; stopped_at names the step that stopped the batch and why. Nothing is checked or run when any step is malformed. No loops or conditions: for those, call the tools one at a time. A perform_action step names its accessibility action as \"perform\" (\"action\" is the step's). Example: [{\"action\": \"press_key\", \"keys\": \"cmd+s\"}, {\"action\": \"wait_for\", \"target\": {\"role\": \"sheet\"}}, {\"action\": \"set_value\", \"target\": {\"role\": \"text_field\", \"label\": \"Save As\"}, \"value\": \"notes\", \"require\": \"confirmed\"}, {\"action\": \"click\", \"target\": {\"role\": \"button\", \"label\": \"Save\"}}].",
+        description: "Run 1–20 ordered steps on one window, one final state. Each acting step uses its tool name as action and arguments except window_id; perform_action uses perform for accessibility action. Each action keeps normal permission/guard checks and outcome. Steps capture immediately unless require: confirmed/not_no_effect or settle: adaptive; use wait_for for delayed effects. target {role,label,text} resolves at execution (label whole name, text name/value substring, case-insensitive); menu_item role searches menu bar. Ambiguous targets refused. wait_for checks element_id/target for appearance, disappearance or value_equals/value_contains, rereads on app events, timeout stops batch (default 10000ms, max 100000ms). Total waits <=120 s. require: confirmed stops unless read back; not_no_effect stops on no_effect; default stops on error. results: done (outcome, outcome_reason, read_back, changes), failed (code,message), not_run; stopped_at explains stop. Any malformed step prevents all execution. No loops/conditions. Example: [{\"action\":\"press_key\",\"keys\":\"cmd+s\"},{\"action\":\"wait_for\",\"target\":{\"role\":\"sheet\"}},{\"action\":\"set_value\",\"target\":{\"role\":\"text_field\",\"label\":\"Save As\"},\"value\":\"notes\",\"require\":\"confirmed\"},{\"action\":\"click\",\"target\":{\"role\":\"button\",\"label\":\"Save\"}}].",
         schema: || {
             let target = json!({
                 "type": "object",
-                "description": "An element by what it is, instead of element_id: found when the step runs, refused when none or several match.",
+                "description": "Alternative to element_id; resolved at execution; zero or multiple matches refused.",
                 "properties": {
                     "role": {"type": "string", "description": "As get_ui_tree shows it: button, text_field, sheet, ..."},
-                    "label": {"type": "string", "description": "The element's whole name, any case."},
-                    "text": {"type": "string", "description": "Part of its name or value, any case."}
+                    "label": {"type": "string", "description": "Whole name, any case."},
+                    "text": {"type": "string", "description": "Name/value substring, any case."}
                 },
                 "additionalProperties": false
             });
@@ -343,14 +343,14 @@ pub static TOOLS: &[Tool] = &[
                             "type": "object",
                             "properties": {
                                 "action": {"type": "string", "enum": ["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait", "wait_for"]},
-                                "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "Acting steps: when this step stops the batch. confirmed: unless its outcome is confirmed. not_no_effect: when its outcome is no_effect. no_error (default): only on an error."},
+                                "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "Stop unless confirmed (read back), on no_effect, or on error only (no_error, default)."},
                                 "target": target,
                                 "element_id": {"type": "string"},
-                                "perform": {"type": "string", "description": "perform_action: the accessibility action (press, confirm, ...), since action names the step."},
+                                "perform": {"type": "string", "description": "perform_action's accessibility action (action names the step)."},
                                 "until": {"type": "string", "enum": ["appears", "disappears"], "description": "wait_for: appears (default) or disappears."},
-                                "value_equals": {"type": "string", "description": "wait_for: until the element's value is exactly this."},
-                                "value_contains": {"type": "string", "description": "wait_for: until the element's value contains this."},
-                                "timeout_ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait_for: the longest it waits (default 10000); a timeout stops the batch."},
+                                "value_equals": {"type": "string", "description": "wait_for: exact value."},
+                                "value_contains": {"type": "string", "description": "wait_for: value substring."},
+                                "timeout_ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait_for: timeout (default 10000); stops batch."},
                                 "ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait: how long."}
                             },
                             "required": ["action"]
@@ -364,13 +364,13 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "launch_app",
         access: Access::Act,
-        description: "Start an app by id (bundle id, executable or desktop id; on macOS also its name, such as Notes) without bringing it to the front where the platform allows. Returns its pid and its windows (window_id, title, frame, as list_windows gives them), so act on one next without listing; the list is empty while a cold start's window has not mapped. When the task needs the app in front (shown to the person, frontmost) and the person allowed foreground input, act on one of its windows with delivery foreground, which raises it.",
+        description: "Start app by bundle/executable/desktop id (macOS also name), in background where possible. Returns pid and windows (id,title,frame); cold starts may have none yet. Use returned window without listing. To show app to person, use allowed foreground action.",
         schema: || obj(json!({"app_id": {"type": "string"}}), &["app_id"]),
     },
     Tool {
         name: "request_permission",
         access: Access::Discover,
-        description: "Ask the person for a missing OS permission (accessibility, screen_capture): shows the OS prompt or opens the right settings pane.",
+        description: "Ask person for missing OS accessibility/screen_capture permission; opens prompt or settings.",
         schema: || {
             obj(
                 json!({"permission": {"type": "string", "enum": ["accessibility", "screen_capture"]}}),
@@ -414,7 +414,7 @@ pub static TOOLS: &[Tool] = &[
                     "action": {"type": "string", "enum": ["record", "start", "stop", "read"], "description": "record (the default): record for seconds and return the file. start, stop: a recording that runs between two calls. read: bytes of a finished recording."},
                     "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::record::MAX_SECONDS, "description": "How long to record (action record)."},
                     "max_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::record::MAX_SECONDS, "description": "action start: the recording ends by itself after this long (default 300)."},
-                    "display": {"type": "string", "description": "A display id; omit for the main display."},
+                    "display": {"type": "string", "description": "Display id; omit for main."},
                     "fps": {"type": "integer", "minimum": 1, "maximum": crate::record::MAX_FPS, "description": "Frames per second to aim for (default 10)."},
                     "max_edge": {"type": "integer", "minimum": crate::record::MIN_MAX_EDGE, "maximum": crate::record::MAX_MAX_EDGE, "description": "The picture's long edge in pixels at most (default 1920)."},
                     "recording_id": {"type": "string", "description": "stop: the recording to stop (default: this session's). read: the finished recording to read."},
@@ -452,16 +452,15 @@ pub fn mcp_list() -> Value {
 }
 
 /// The instructions an agent gets with the server (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` reaches \
-your other machines). Tool names here are short: call the listed tool ending in that name. Each call \
-is a model turn: use the fewest. A window_id can be a window title or app name; each action returns \
-what changed and a screenshot: never look to check one. When the task names a window and its \
-controls, first call one batch whose steps name elements by target {role, label}, not get_ui_tree; \
-look first only if you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" \
-means it did nothing: try another way. Act in the background; use delivery foreground only when \
-status says the person allowed it, for a system-wide shortcut or to show them a window. If refused, \
-take the setup step it names, else call status and tell the person which Settings > Computer Use \
-setting allows it; never change it yourself.";
+pub const INSTRUCTIONS: &str = "cmux Computer Use is built in; machine reaches \
+your other machines. Tool names here are short: call the listed tool ending in that name. Minimize \
+model turns: window_id accepts a title or app name; use action results before another look. When \
+the task names a window and its controls, prefer one batch with target {role, label}; look first \
+if controls are unknown. Menu commands are in the tree's menu bar. confirmed means read back; \
+no_effect means no observed effect after settling; uncertain or unchanged alone requires checking \
+before retrying. Act in the background; foreground only when the person allowed it and needed \
+for a system-wide shortcut or to show a window. If refused, follow its setup guidance or call \
+status and tell the person the Settings > Computer Use option; never change it yourself.";
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]
