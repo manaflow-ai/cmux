@@ -1,7 +1,26 @@
 /// Serialize account mutations that touch the same chat or family default.
 type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean; failedScope?: string };
 
+type PickLocks = {
+  request(name: string, run: () => Promise<boolean>): Promise<boolean>;
+};
+
+function paneLocks(): PickLocks | undefined {
+  try {
+    return typeof navigator === "undefined" ? undefined : navigator.locks;
+  } catch {
+    // A page without storage access still orders its own picks.
+    return undefined;
+  }
+}
+
 export class AccountPickOrder {
+  private readonly locks: PickLocks | undefined;
+
+  constructor(locks: PickLocks | undefined = paneLocks()) {
+    this.locks = locks;
+  }
+
   private next = 0;
   private readonly latest = new Map<string, AccountPick>();
 
@@ -40,16 +59,22 @@ export class AccountPickOrder {
       run(() => {
         if (sharedScope) pick.failedScope = sharedScope;
       });
-    const result = previous.size
-      ? Promise.all(
-          [...previous].map((pick) =>
-            pick.result.then(
-              () => undefined,
-              () => undefined,
+    const whenReady = () =>
+      previous.size
+        ? Promise.all(
+            [...previous].map((pick) =>
+              pick.result.then(
+                () => undefined,
+                () => undefined,
+              ),
             ),
-          ),
-        ).then(choose)
-      : Promise.resolve().then(choose);
+          ).then(choose)
+        : Promise.resolve().then(choose);
+    // Other panes have their own module and maps. Reserve the family now,
+    // before waiting on this pane's earlier picks, and hold it across both
+    // the chat move and its default write. Never put chat or route IDs in a lock.
+    const family = sharedScope ?? scope;
+    const result = this.locks && family.startsWith("f:") ? this.withFamily(this.locks, family, whenReady) : whenReady();
     const pick: AccountPick = { revision: ++this.next, result, pending: true };
     for (const key of scopes) this.latest.set(key, pick);
     const settle = () => {
@@ -57,6 +82,21 @@ export class AccountPickOrder {
     };
     void result.then(settle, settle);
     return pick;
+  }
+
+  private async withFamily(locks: PickLocks, family: string, run: () => Promise<boolean>): Promise<boolean> {
+    let entered = false;
+    try {
+      return await locks.request(`cmux.account-pick.${family}`, () => {
+        entered = true;
+        return run();
+      });
+    } catch (error) {
+      // Fall back only if the host declined the lock. Never repeat a write
+      // whose callback already ran, even if the browser lost its reply.
+      if (entered) throw error;
+      return run();
+    }
   }
 
   /// A fork waits for pending account choices on its source and, for a retarget,
