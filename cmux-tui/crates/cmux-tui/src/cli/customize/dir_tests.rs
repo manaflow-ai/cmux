@@ -194,7 +194,7 @@ fn a_failed_build_names_its_error_line_when_warnings_fill_the_tail() {
             "▲ [WARNING] No matching export in \"src/agent-session/acpmux/layoutWatch.ts\"\n",
         );
     }
-    let said = super::why_failed("build.sh", &text);
+    let said = why_failed("build.sh", &text);
     assert!(said.starts_with("build.sh failed: error TS2304"), "{said}");
     assert!(said.ends_with("layoutWatch.ts\""), "{said}");
     assert!(!said.contains("vite v7"), "{said}");
@@ -202,6 +202,6 @@ fn a_failed_build_names_its_error_line_when_warnings_fill_the_tail() {
 
 #[test]
 fn a_failed_build_with_its_error_in_the_tail_is_the_tail() {
-    let said = super::why_failed("build.sh", "a\nb\nerror: boom\n");
+    let said = why_failed("build.sh", "a\nb\nerror: boom\n");
     assert_eq!(said, "build.sh failed:\na\nb\nerror: boom");
 }

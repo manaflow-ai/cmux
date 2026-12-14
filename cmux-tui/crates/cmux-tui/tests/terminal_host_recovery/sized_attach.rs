@@ -850,12 +850,12 @@ fn every_way_a_phone_leaves_gives_the_mac_its_grid_back_within_the_lease() {
             }
             KeepsRefreshingUntilTheMacTypes => {
                 // Refreshes every 300 ms until told to stop.
-                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let flag = stop.clone();
                 let (mut writer, mut reader) = phone.take().unwrap();
                 let thread = std::thread::spawn(move || {
                     let mut id = 100;
-                    while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    while !flag.load(Ordering::Relaxed) {
                         id += 1;
                         stream_request(
                             &mut writer,
@@ -895,7 +895,7 @@ fn every_way_a_phone_leaves_gives_the_mac_its_grid_back_within_the_lease() {
                     Duration::from_millis(2500),
                     "a same-size refresh took the grid back from the Mac",
                 );
-                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
                 phone = Some(thread.join().unwrap());
             }
         }

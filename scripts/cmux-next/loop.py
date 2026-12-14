@@ -47,6 +47,17 @@ Verbs (stable; the dev-build router calls them):
         move an unleased slot to latest-ish feat-cmux-next now (the newest commit whose cmux-tui is published,
         nightly's rule; --exact-tip: the tip itself, its daemons built here when unpublished); exit 5 when leased
   loop shot [--host H] [--slot S] --out FILE   a PNG of the slot's side instance window, copied here
+  loop history (--slot HOST/NAME | --lease ID) [--json]
+        the builds the slot's side instance ran, newest first (side-instance.sh history: each rebuild keeps the
+        one it replaces, the newest 5)
+  loop rollback (--slot HOST/NAME | --lease ID) [--to N|COMMIT] [--holder NAME] [--json]
+        put an earlier build back in seconds (default the one before; two renames and a relaunch, same data and
+        sign-in); run it again to go back. The next push first puts the slot's own build back, then takes its rung
+  loop clone (--slot HOST/NAME | --lease ID) NEW [--launch] [--json]
+        fork the slot's side instance with its data (APFS clone) as side instance NEW on that Mac, its own bundle
+        id, socket and data from then on (side-instance.sh clone); the slot keeps going
+  Leo (2026-12-10): "you can roll back and clone and whatever the thing really quickly. we want it to feel as
+  ergonomic as an electron app".
 
 A push to a leased slot needs that lease (--lease ID) or its holder (--holder NAME); exit 5 otherwise.
 
@@ -59,7 +70,9 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 (LOOP_PR_ONTO_BASE=0: the bare head).
 
 `--json` prints one object; push's is
-  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error"}
+  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error",
+   "edit_to_running_s", "edit_to_running_target_s", "edit_to_running_target_met",
+   "receipt_schema", "harness", "owner"}
 """
 
 from __future__ import annotations
@@ -84,6 +97,26 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# The dev-build measurement is part of the loop's JSON contract. Existing `total_s` and phase fields
+# remain unchanged for older callers.
+DEV_BUILD_RECEIPT_SCHEMA = "cmux-next.dev-build/v1"
+DEV_BUILD_RECEIPT_HARNESS = "cmux-next-loop"
+DEV_BUILD_RECEIPT_OWNER = "Prism"
+DEV_BUILD_TARGET_S = 300.0
+
+
+def annotate_dev_build_receipt(out: dict) -> dict:
+    """Add stable edit-to-running fields to a completed loop result."""
+    out["receipt_schema"] = DEV_BUILD_RECEIPT_SCHEMA
+    out["harness"] = DEV_BUILD_RECEIPT_HARNESS
+    out["owner"] = DEV_BUILD_RECEIPT_OWNER
+    total = out.get("total_s")
+    if isinstance(total, (int, float)) and not isinstance(total, bool):
+        out["edit_to_running_s"] = total
+        out["edit_to_running_target_s"] = DEV_BUILD_TARGET_S
+        out["edit_to_running_target_met"] = bool(out.get("ok")) and total <= DEV_BUILD_TARGET_S
+    return out
 
 # A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
 # (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
@@ -828,6 +861,7 @@ def cmd_push(args) -> int:
     out["phases"] = {**phases, **out.get("phases", {})}
     out["total_s"] = out["seconds"] = round(time.monotonic() - t0, 2)
     out["host"] = host
+    annotate_dev_build_receipt(out)
     if args.json:
         print(json.dumps(out))
     else:
@@ -1065,6 +1099,36 @@ def cmd_shot(args) -> int:
     return 0 if out.get("ok") and Path(args.out).is_file() else 1
 
 
+def cmd_side(args) -> int:
+    """history, rollback and clone of a slot's side instance, run on the slot's Mac (remote_side)."""
+    if getattr(args, "lease", None) and not getattr(args, "slot", None):
+        host, slot, _ = split_lease(args.lease)
+    elif getattr(args, "slot", None):
+        host, slot = resolve_slot(args)
+    else:
+        raise SystemExit(f"loop {args.verb}: name the slot (--slot HOST/NAME or --lease ID)")
+    op = [args.verb, "--slot", slot]
+    if args.verb == "rollback":
+        op += ["--to", args.to] + (["--lease", args.lease] if args.lease else []) + (
+            ["--holder", args.holder] if args.holder else [])
+    elif args.verb == "clone":
+        op += ["--new", args.new] + (["--launch"] if args.launch else [])
+    res = remote(host, op, check=False, timeout=900)
+    out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or res.stdout or "").strip()[-400:]}
+    out.setdefault("host", host)
+    if args.json:
+        print(json.dumps(out))
+    elif args.verb == "history":
+        for b in out.get("builds") or []:
+            print(f"{b.get('n'):<3} {str(b.get('commit') or '(no commit)')[:12]:<12}  built {b.get('built', ''):<20}  "
+                  f"{b.get('state', '')}")
+        if out.get("error"):
+            print(out["error"], file=sys.stderr)
+    else:
+        print(out.get("detail") or out.get("error") or json.dumps(out))
+    return 0 if out.get("ok", True) and not out.get("error") else (res.returncode or 1)
+
+
 # ============================================================ remote side (the slot's Mac)
 
 
@@ -1241,6 +1305,10 @@ def build_env(p, state) -> dict:
     # own ~420 MB copy into its checkout's cmux-tui/target, which disk hygiene removes, at 7 MB/s from files.cmux.com
     # on the office Macs (cmuxs-mac-mini-6:b 2026-12-11: 530 s of a 734 s one-line Swift push).
     env.setdefault("CMUX_TUI_TREE_STORE", str(TREE_STORE))
+    # The slot builds a detached commit: the branch or PR it stands for names the build (reload.sh CMUXBranch, the DEV
+    # window's DevBuildMark).
+    if state.get("branch"):
+        env["CMUX_BUILD_BRANCH"] = str(state["branch"])
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
     # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
     env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
@@ -2031,9 +2099,12 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     """The slot's side instance made anew from APP and launched; with launch=False (keep-warm's rebuild of a slot
     whose app quit while unleased, IDLE_RELEASE_S) made and left stopped, so a lease launches the new build."""
     name = side_name(state["slot"])
+    # The slot's own build goes back in place: an earlier rollback is over (the build it put back stays in history).
+    state.pop("rolled_back", None)
     side(p, "stop", name, check=False, timeout=120)
     live = ["--live-code"] if state.get("build") == "live" else []
-    side(p, "make", name, "--from", app, *live, "--label", f"cmux warm {state['slot']}", timeout=600)
+    # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
+    side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
     if not launch:
         return
     side(p, "launch", name, f"--{placement}", timeout=300)
@@ -2088,10 +2159,32 @@ def patch_name(line: str) -> str:
     return Path(m.group(1)).stem if m else Path(line.split()[1]).stem
 
 
+def read_live_log_since(log_path: Path, before_stat: os.stat_result | None) -> str:
+    """Read UTF-8 text appended to live-code.log since before_stat using binary byte offsets.
+    Handles multi-byte UTF-8 prefixes, partial writes, truncation, and log rotation."""
+    try:
+        with log_path.open("rb") as fh:
+            cur = os.fstat(fh.fileno())
+            if before_stat is not None:
+                same_file = (cur.st_dev == before_stat.st_dev and cur.st_ino == before_stat.st_ino)
+                offset = before_stat.st_size if (same_file and cur.st_size >= before_stat.st_size) else 0
+            else:
+                offset = 0
+            if offset:
+                fh.seek(offset)
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
 def swift_patch(p, state, files: list[str]) -> dict:
     live = side_live_dir(p, state)
     log_path = live / "live-code.log"
-    before = log_path.stat().st_size if log_path.is_file() else 0
+    try:
+        before_stat = log_path.stat()
+    except OSError:
+        before_stat = None
     res = run(["python3", str(p["checkout"] / "scripts/live-code/patch.py"), "--log", str(p["build"] / "xcodebuild.log"),
                "--live", str(live), "--jobs", str(state.get("cores") or 6),
                *[str(p["checkout"] / f) for f in files]], check=False, timeout=600, cwd=p["checkout"])
@@ -2101,7 +2194,7 @@ def swift_patch(p, state, files: list[str]) -> dict:
     name = patch_name(line)
     end = time.monotonic() + 30
     while time.monotonic() < end:
-        text = log_path.read_text(errors="replace")[before:] if log_path.is_file() else ""
+        text = read_live_log_since(log_path, before_stat)
         for l in text.splitlines():
             if name in l and "applied" in l:
                 return {"ok": True, "patch": name, "detail": line}
@@ -2827,20 +2920,24 @@ class DiskAdmissionRefused(Exception):
 
 
 def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
-    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below its floor.
+    keep-warm already warns under DISK_FLOOR_GB and builds down to DISK_STOP_GB (monitored by its stop watchdog), so
+    admitting keep-warm above DISK_STOP_GB prevents lean 228 GiB minis at 30-39.9 GiB free from staying unhealthy."""
     t = time.monotonic()
     report: list = []
     trim_slot(p, report)
     trim_shared([p], report)
     free = free_gb()
+    refuse_below = DISK_STOP_GB if owner == KEEP_WARM_OWNER else DISK_FLOOR_GB
     result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
               "trimmed": report}
     phases["disk"] = round(time.monotonic() - t, 2)
     state["disk"] = result
     if result["low"]:
         disk_alarm(free, report)
+    if free < refuse_below:
         raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
-                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+                                   f"under the {refuse_below:g} GiB floor after trimming")
     return result
 
 
@@ -2979,6 +3076,12 @@ def remote_apply(args) -> int:
             web_after = rung == "swift-web-live"
             if web_after:
                 rung = "swift-live"
+            if state.get("rolled_back") and rung != "rebuild":
+                # `loop rollback` put an earlier build in place, while the slot's build (and every rung's base) is still
+                # built_sha: that build goes back first, a relaunch and no build, then the rung applies on it.
+                t = time.monotonic()
+                remake_side(p, state, state["app"], state.get("placement") or "parked")
+                phases["unroll"] = round(time.monotonic() - t, 2)
             if rung == "swift-live":
                 require_disk_room(p, state, phases, owner=owner)
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
@@ -3056,6 +3159,7 @@ def remote_apply(args) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
+        annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
@@ -3284,19 +3388,33 @@ def trim_stale_deps(deps: Path, report: list) -> None:
 PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
 
 
-def entry_bytes(path: Path) -> int:
-    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+def inode_blocks(st: os.stat_result, seen: set | None) -> int:
+    """st's allocated bytes, or 0 when another hard link to the same inode was already counted in SEEN."""
+    if seen is not None and st.st_nlink > 1:
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return 0
+        seen.add(key)
+    return st.st_blocks * 512
+
+
+def entry_bytes(path: Path, seen: set | None = None) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry. With SEEN, a
+    file with more than one hard link counts once across every call that shares SEEN, as du counts it: rustc links
+    an object of incremental/ into deps/ and the fleet's dedupe links identical files, so a try/ that du put at 13.2
+    GiB summed to 46.5 GiB per link (a slot Mac, 2026-12-14: 485029 linked files in deps/), every keep-warm pass
+    logged \"34.8 GiB after the trim, over 12 GiB\" and dropped 11.7 GiB of units the next build compiled again."""
     try:
         st = path.lstat()
     except OSError:
         return 0
     if not path.is_dir() or path.is_symlink():
-        return st.st_blocks * 512
+        return inode_blocks(st, seen)
     total = 0
     for root, dirs, files in os.walk(path):
         for name in files + dirs:
             try:
-                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+                total += inode_blocks(os.lstat(os.path.join(root, name)), seen)
             except OSError:
                 pass
     return total
@@ -3396,9 +3514,10 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
             except OSError:
                 continue
             entries.append((mtime, Path(e.path)))
-    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    seen: set = set()  # one inode counts once: a hard link in deps/ and incremental/ is one file's blocks, not two
+    sized = [(m, path, entry_bytes(path, seen)) for m, path in entries]
     total = sum(b for _, _, b in sized) + sum(
-        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+        inode_blocks(f.lstat(), seen) for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
         return freed_objects
     goal = cap * 0.8
@@ -4032,6 +4151,49 @@ def app_commit(p, slot: str) -> str | None:
     return res.stdout.strip() or None
 
 
+def remote_side(args) -> int:
+    p = slot_paths(args.slot)
+    state = load_state(p)
+    name = side_name(args.slot)
+    if args.op == "history":
+        res = side(p, "history", name, "--json", check=False, timeout=60)
+        out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or "").strip()[-400:]}
+        out.update(slot=args.slot, ok=res.returncode == 0)
+        print(json.dumps(out), flush=True)
+        return res.returncode
+    out: dict = {"slot": args.slot, "side": name, "ok": False}
+    if args.op == "rollback":
+        lease = live_lease(p)
+        if not lease_allows(lease, args.lease, args.holder):
+            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; roll back with --lease ID", lease=lease)
+            print(json.dumps(out), flush=True)
+            return 5
+    t = time.monotonic()
+    with Busy(p, state, owner=f"{args.op} {name}", slot=args.slot):
+        if args.op == "rollback":
+            res = side(p, "rollback", name, args.to or "1", check=False, timeout=600)
+            if res.returncode == 0:
+                state["rolled_back"] = app_commit(p, args.slot) or "unknown"
+        else:
+            res = side(p, "clone", name, args.new, *(["--launch", "--parked"] if args.launch else []), check=False,
+                       timeout=600)
+            out["clone"] = args.new
+            out["path"] = side(p, "path", args.new, check=False).stdout.strip() or None
+    out["seconds"] = round(time.monotonic() - t, 2)
+    out["ok"] = res.returncode == 0
+    lines = [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
+    out["detail"] = "\n".join(ln for ln in lines if "rolled back" in ln or "cloned" in ln or "goes back" in ln) or (
+        lines[-1] if lines else "")
+    if args.op == "rollback":
+        out["app_commit"] = app_commit(p, args.slot)
+        if out["ok"]:
+            out["health"] = health(p, args.slot)
+    if not out["ok"]:
+        out["error"] = ((res.stderr or "") + (res.stdout or "")).strip()[-600:]
+    print(json.dumps(out), flush=True)
+    return 0 if out["ok"] else 1
+
+
 def remote_shot(args) -> int:
     p = slot_paths(args.slot)
     # With no explicit output, keep a private staging directory until the client copies the shot.
@@ -4604,6 +4766,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_shot)
 
+    for verb in ("history", "rollback", "clone"):
+        s = sub.add_parser(verb)
+        s.add_argument("--host")
+        s.add_argument("--slot", help="HOST/NAME")
+        s.add_argument("--lease", help="the lease's slot (and, for rollback, the right to change it)")
+        s.add_argument("--json", action="store_true")
+        if verb == "rollback":
+            s.add_argument("--to", default="1", help="N (1: the build before) or a commit's hex prefix")
+            s.add_argument("--holder")
+        if verb == "clone":
+            s.add_argument("new", help="the clone's side instance name")
+            s.add_argument("--launch", action="store_true")
+        s.set_defaults(fn=cmd_side, verb=verb, to="1", holder=None, new=None, launch=False)
+
     r = sub.add_parser("remote", help=argparse.SUPPRESS)
     rsub = r.add_subparsers(dest="op", required=True)
     s = rsub.add_parser("setup")
@@ -4692,6 +4868,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
+    for verb in ("history", "rollback", "clone"):
+        s = rsub.add_parser(verb)
+        s.add_argument("--slot", default="a")
+        s.add_argument("--json", action="store_true")
+        s.add_argument("--to", default="1")
+        s.add_argument("--lease")
+        s.add_argument("--holder")
+        s.add_argument("--new")
+        s.add_argument("--launch", action="store_true")
+        s.set_defaults(fn=remote_side)
     return ap
 
 

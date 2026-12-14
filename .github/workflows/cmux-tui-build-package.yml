@@ -447,6 +447,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -464,6 +465,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2053,7 +2055,12 @@ jobs:
           export BUILD_RESULT_COMMIT
           paths=(dist)
           shopt -s nullglob
-          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do paths+=("$dsym"); done
+          # A release/<bin>.dSYM link whose deps/ target is gone is a leftover of an earlier build in a kept
+          # target dir, not this build's symbols (upload-artifact skips it too): it failed the x86_64 pack with
+          # "acpmux-standalone.dSYM does not exist" (cmux run 49114832138), so no Mac leg stored a result.
+          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do
+            if [[ -e "$dsym" ]]; then paths+=("$dsym"); else echo "::notice::not stored: $dsym is a link to nothing"; fi
+          done
           python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" "${paths[@]}"
 
       - name: Save the build result to the store
@@ -2117,6 +2124,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2134,6 +2142,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2626,6 +2635,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2643,6 +2653,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2757,6 +2768,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2774,6 +2786,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -3070,6 +3083,7 @@ jobs:
     steps:
       - name: Checkout caller or requested ref
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false

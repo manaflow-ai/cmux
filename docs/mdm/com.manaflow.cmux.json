@@ -3992,22 +3992,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
@@ -5052,6 +5046,12 @@
       "default" : false,
       "description" : "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
       "title" : "Intro Walk",
+      "type" : "boolean"
+    },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
       "type" : "boolean"
     },
     "experiments.lookDescriptions" : {

@@ -55,7 +55,17 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      - name: Restore the base comment source
+        id: red-checks-cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .red-checks-src
+          # The source is the PR base commit. Do not use a prefix fallback: a nearby base has different workflow
+          # filters and would write the wrong `ran` line for this head.
+          key: pr-red-checks-src-${{ github.event.pull_request.base.sha }}
+
       - name: Checkout the comment script from the base commit
+        if: steps.red-checks-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -74,6 +84,7 @@ jobs:
             scripts/ci/gh_expressions.py
             .github/workflows/
             .gitmodules
+            .github/actions/ci-infra-lay
           # .gitmodules is listed because checkout's post-checkout `git submodule foreach` reads it: left out of the
           # sparse set it was fetched lazily from the promisor remote after auth was removed, stalled 60 s and failed
           # the job with no comment written (run 45648850755). That stall was most of this job's ~1.2 minutes per call
@@ -81,11 +92,16 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.red-checks-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .red-checks-src/scripts/ci
+          path: ".red-checks-src/scripts/ci"
+      - name: Save the base comment source
+        if: ${{ !cancelled() && steps.red-checks-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .red-checks-src
+          key: pr-red-checks-src-${{ github.event.pull_request.base.sha }}
+
       - name: Update the red checks line
         env:
           GITHUB_TOKEN: ${{ github.token }}

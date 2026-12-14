@@ -6,7 +6,8 @@
 // - a session that reports running the pinned release (`summary.model`) with no model option keeps
 //   that release's row, so the running model is listed and checked.
 import { expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 
 /** A Claude Code profile the catalog does not map (Leo's claude-sr2), listing `opus` and the release. */
@@ -337,3 +338,37 @@ for (const [harness, probe] of [
       expect({ fast: running!.fast, efforts: running!.efforts }).toEqual({ fast: false, efforts: [] });
       expect(running!.own).toEqual({ efforts: true, fast: true });
     });
+
+test("live reasoning choices stay with the running model and respect model limits", () => {
+  const joined = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      {
+        id: "test-agent",
+        name: "Test agent",
+        models: [
+          { id: "small", name: "Small" },
+          { id: "other", name: "Other" },
+        ],
+      },
+    ] as AcpmuxSnapshot["catalog"],
+    user: { overrides: { "test-agent/small": { efforts: ["low"], defaultEffort: "low" } } },
+    session: {
+      harness: "test-agent",
+      model: "small",
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          currentValue: "high",
+          options: [{ value: "high", name: "High" }],
+        },
+      ],
+    },
+  });
+  const models = joined.harnesses.find((entry) => entry.id === "test-agent")!.models;
+  expect(models.find((m) => m.id === "small")?.efforts).toEqual([]);
+  expect(models.find((m) => m.id === "small")?.defaultEffort).toBeUndefined();
+  expect(models.find((m) => m.id === "other")?.efforts).toEqual([]);
+});

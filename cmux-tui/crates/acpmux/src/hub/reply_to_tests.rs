@@ -44,3 +44,16 @@ fn a_resting_tagged_session_and_a_gone_name_resolve_to_the_answerer() {
     plain.edit_meta_for_test(|m| m.status = SessionStatus::Idle);
     assert_eq!(id_of(hub.resolve("plain")), "plain-id", "an untagged idle session is itself");
 }
+
+/// A kill, export or info by a resting turn session's own id reaches that session, not its
+/// answerer: Chief's `_acpmux/kill` of its kept turn session by id closed `chief` instead.
+#[test]
+fn a_resting_tagged_session_resolves_to_itself_by_its_own_id() {
+    let hub = hub();
+    chat(&hub, "boss-id", "boss");
+    let turn = chat(&hub, "turn-id", "turn-1");
+    tag(&hub, &turn, "boss");
+    turn.edit_meta_for_test(|m| m.status = SessionStatus::Idle);
+    assert_eq!(id_of(hub.resolve("turn-id")), "turn-id", "its own id is itself");
+    assert_eq!(id_of(hub.resolve("turn-1")), "boss-id", "its name still answers as the answerer");
+}

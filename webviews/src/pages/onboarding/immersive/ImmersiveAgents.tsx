@@ -1,19 +1,11 @@
-// Immersive Agents stage list: restores the original curated agent indexing and dark-glass rows
-// (Connected / Ready first, then Installed, then Available to install) while wiring both in-place
-// OAuth/device-code account sign-in (`cmux.onboarding.accounts.run` + `DeviceSignInCard`) and
-// terminal sign-in (`agentSignIn`) through onboarding's hand-off route.
-import { useEffect, useMemo, useRef } from "react";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { Button } from "../../../ui/Button";
-import { Tooltip } from "../../../ui/Tooltip";
+import { useEffect, useMemo, type MouseEvent } from "react";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
-import { tr } from "./immStrings";
-import type { AccountFamily, AccountRunParams, AccountRunResult } from "../../shared/signIn/accountSignIn";
-import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
-import { agentFamily } from "../../shared/signIn/ProviderReadiness";
-import { useAccountSignIn, type AccountSignInTransport } from "../../shared/signIn/useAccountSignIn";
-import { OPS, type OnboardingOps, type OnboardingState } from "../ops";
+import { AgentsStep } from "../AgentsStep";
+import { OPS, type AgentRow, type AgentsState, type OnboardingState } from "../ops";
+import { OnboardingContext } from "../parts";
+import { useOnboardingReadiness } from "../signInReadiness";
+import { OnboardingStore } from "../store";
 
 export interface ImmersiveAgentItem {
   id: string;
@@ -27,8 +19,8 @@ export interface ImmersiveAgentItem {
 }
 
 export interface ImmersiveAgentsState {
-  agentsLoaded: boolean;
-  agents: ImmersiveAgentItem[];
+  agents: AgentsState | ImmersiveAgentItem[] | null;
+  agentsLoaded?: boolean;
   signInAccounts?: OnboardingState["signInAccounts"];
   signInReadiness?: OnboardingState["signInReadiness"];
 }
@@ -59,7 +51,12 @@ const AGENT_PRIORITY: Record<string, number> = {
   antigravity: 4,
 };
 
-function curateAgents(agents: ImmersiveAgentItem[]): ImmersiveAgentItem[] {
+function statusRank(row: AgentRow): number {
+  if (row.install && row.install.state !== "installed") return 2;
+  return row.auth === "signedIn" ? 0 : 1;
+}
+
+function curateAgents(agents: AgentRow[]): AgentRow[] {
   const allIds = new Set(agents.map((a) => a.id.toLowerCase()));
   const seen = new Set<string>();
   const filtered = agents.filter((agent) => {
@@ -80,8 +77,8 @@ function curateAgents(agents: ImmersiveAgentItem[]): ImmersiveAgentItem[] {
     }))
     .sort((a, b) => {
       // 1. Ready / Connected first, then Installed, then Available to install
-      const aReady = a.installed && a.signedIn ? 0 : a.installed ? 1 : 2;
-      const bReady = b.installed && b.signedIn ? 0 : b.installed ? 1 : 2;
+      const aReady = statusRank(a);
+      const bReady = statusRank(b);
       if (aReady !== bReady) return aReady - bReady;
       // 2. Priority agents (Claude Code, Codex, ...)
       const aPrio = AGENT_PRIORITY[a.id.toLowerCase()] ?? 50;
@@ -91,181 +88,73 @@ function curateAgents(agents: ImmersiveAgentItem[]): ImmersiveAgentItem[] {
     });
 }
 
+// A live web reload can still be paired with the previous native payload.
+function legacyState(agents: ImmersiveAgentItem[], loaded: boolean): AgentsState {
+  return {
+    rows: agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      auth: agent.signedIn ? "signedIn" : "signedOut",
+      offersSignIn: agent.installed && !agent.signedIn,
+      icon: agent.icon ? { src: agent.icon, template: false } : null,
+      install: agent.installed ? undefined : { state: agent.installState ?? "idle", message: agent.installMessage },
+    })),
+    loaded,
+    signingIn: null,
+    signInFailed: false,
+  };
+}
+
 export function ImmersiveAgentsList({
   client,
   state,
-  send,
   strings,
   onInlineSignInChange,
 }: {
-  client: PageClient | null;
+  client: PageClient;
   state: ImmersiveAgentsState;
-  send: (action: string, extra?: Record<string, unknown>) => void;
-  strings?: Strings;
-  onInlineSignInChange?: (active: boolean) => void;
+  strings: Strings;
+  onInlineSignInChange: (active: boolean) => void;
 }) {
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  const onInlineChangeRef = useRef(onInlineSignInChange);
-  onInlineChangeRef.current = onInlineSignInChange;
-
-  const transport = useMemo<AccountSignInTransport>(
-    () => ({
-      run: async (params: AccountRunParams): Promise<AccountRunResult> => {
-        if (!client) return { ok: false, error: { code: "cmux.onboarding.no_host" } };
-        try {
-          return {
-            ok: true,
-            value: await client.call<OnboardingOps["cmux.onboarding.accounts.run"][1]>(OPS.accountsRun, params),
-          };
-        } catch (error) {
-          return { ok: false, error };
-        }
-      },
-      fallback: (family) => {
-        sendRef.current("agentSignIn", { id: family });
-      },
-    }),
-    [client],
+  const { agents: input, agentsLoaded, signInAccounts, signInReadiness } = state;
+  const agents = useMemo(() => {
+    const snapshot = Array.isArray(input) ? legacyState(input, agentsLoaded === true) : input;
+    return snapshot ? { ...snapshot, rows: curateAgents(snapshot.rows) } : null;
+  }, [input, agentsLoaded]);
+  const store = useMemo(() => new OnboardingStore(client), [client]);
+  const readiness = useOnboardingReadiness(
+    store,
+    { agents, signInAccounts, signInReadiness },
+    {
+      onInlineSignInChange,
+      preferAgentAuth: true,
+    },
   );
-
-  const signIn = useAccountSignIn(transport);
-  const inlineActive = signIn.running != null;
+  const context = useMemo(() => ({ strings, store }), [strings, store]);
 
   useEffect(() => {
-    onInlineChangeRef.current?.(inlineActive);
-  }, [inlineActive]);
-
-  useEffect(() => {
-    return () => {
-      onInlineChangeRef.current?.(false);
-    };
-  }, []);
-
-  // Re-check agents and account sign-ins whenever the stage regains focus after browser/terminal login.
-  useEffect(() => {
-    const focused = () => void client?.call(OPS.focused, {}).catch(() => {});
+    const focused = () => void client.call(OPS.focused, {}).catch(() => {});
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [client]);
 
-  const providers = Array.isArray(state.signInReadiness?.providers) ? state.signInReadiness.providers : null;
-  const accounts = state.signInAccounts ?? [];
-  const accountFor = (family: AccountFamily): string | null => {
-    const account = providers?.find((p) => p.family === family)?.account;
-    return account && accounts.some((row) => row.id === account) ? account : null;
+  // The native handoff clears the immersive overlay before the browser opens.
+  const openLink = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const href = target.closest("a[href]")?.getAttribute("href");
+    if (!href) return;
+    event.preventDefault();
+    void client.call("cmux.onboarding.agents.openPage", { url: href }).catch((error: unknown) => {
+      console.warn("onboarding: could not open agent setup link", error);
+    });
   };
-
-  const handleSignIn = (agent: ImmersiveAgentItem) => {
-    const family = agentFamily(agent.id.toLowerCase());
-    if (family && providers) {
-      signIn.start(family, accountFor(family), undefined, () => send("agentSignIn", { id: agent.id }));
-      return;
-    }
-    send("agentSignIn", { id: agent.id });
-  };
-
-  const visibleAgents = curateAgents(state.agents ?? []);
 
   return (
-    <div className="imm-row-list imm-agents-list">
-      {!state.agentsLoaded && visibleAgents.length === 0 ? (
-        <div className="imm-row" style={{ justifyContent: "center", padding: "24px 16px" }}>
-          <span className="imm-row-detail">
-            {tr(strings, "onboarding.imm.agents.checking", "Checking installed coding agents…")}
-          </span>
-        </div>
-      ) : visibleAgents.length === 0 ? (
-        <div className="imm-row" style={{ flexDirection: "column", padding: "16px", textAlign: "center" }}>
-          <span className="imm-row-title">
-            {tr(strings, "onboarding.imm.agents.noneTitle", "No local agent CLIs detected yet")}
-          </span>
-          <span className="imm-row-detail">
-            {tr(
-              strings,
-              "onboarding.imm.agents.noneDetail",
-              "You can use Cloud agents or install Claude Code and Codex anytime.",
-            )}
-          </span>
-        </div>
-      ) : (
-        visibleAgents.map((agent) => {
-          const family = agentFamily(agent.id.toLowerCase());
-          const activeSignIn = family && signIn.running?.family === family ? signIn.running : null;
-          const isSignedIn = agent.signedIn || (activeSignIn?.view.state === "signedIn" && agent.installed);
-          const showInlineCard = activeSignIn != null && activeSignIn.view.state !== "signedIn";
-          const detailText =
-            agent.installState === "installing"
-              ? tr(strings, "onboarding.agents.installing", "Installing…")
-              : agent.installState === "failed"
-                ? tr(strings, "onboarding.imm.agents.status.failed", "Install failed")
-                : !agent.installed
-                  ? tr(strings, "onboarding.imm.agents.status.available", "Available to install")
-                  : isSignedIn
-                    ? tr(strings, "onboarding.imm.agents.status.connected", "Connected")
-                    : tr(strings, "onboarding.imm.agents.status.installed", "Installed");
-
-          return (
-            <div
-              key={agent.id}
-              className="imm-row"
-              data-agent={agent.id}
-              data-signing={showInlineCard ? "true" : undefined}
-            >
-              <div className="imm-row-main">
-                <div className="imm-row-left">
-                  {agent.icon ? (
-                    <img className="imm-agent-icon" src={agent.icon} alt="" />
-                  ) : (
-                    <span className="imm-agent-icon imm-agent-icon--mark" aria-hidden="true">
-                      <AgentMark agent={agent.id} size={22} />
-                    </span>
-                  )}
-                  <div className="imm-row-copy">
-                    <div className="imm-row-title">{agent.name}</div>
-                    {agent.installState === "failed" && agent.installMessage ? (
-                      <Tooltip /* tooltip-allow: surfaces installer failure reason */ label={agent.installMessage}>
-                        <div className="imm-row-detail" data-ok={isSignedIn ? "true" : undefined}>
-                          {detailText}
-                        </div>
-                      </Tooltip>
-                    ) : (
-                      <div className="imm-row-detail" data-ok={isSignedIn ? "true" : undefined}>
-                        {detailText}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {agent.installState === "installing" ? (
-                  <span className="imm-row-detail">{tr(strings, "onboarding.agents.installing", "Installing…")}</span>
-                ) : !agent.installed ? (
-                  <Button
-                    bare
-                    type="button"
-                    className="imm-subtle-capsule"
-                    onClick={() => send("agentInstall", { id: agent.id })}
-                  >
-                    {tr(strings, "onboarding.agents.install", "Install")}
-                  </Button>
-                ) : isSignedIn ? (
-                  <span className="imm-status-ok">✓ {tr(strings, "signIn.ready.ready", "Ready")}</span>
-                ) : showInlineCard ? null : (
-                  <Button bare type="button" className="imm-subtle-capsule" onClick={() => handleSignIn(agent)}>
-                    {tr(strings, "onboarding.agents.signIn", "Sign In")}
-                  </Button>
-                )}
-              </div>
-
-              {showInlineCard && family && (
-                <div className="imm-row-signin">
-                  <DeviceSignInCard family={family} view={activeSignIn.view} look="inline" {...signIn.card} />
-                </div>
-              )}
-            </div>
-          );
-        })
-      )}
-    </div>
+    <OnboardingContext.Provider value={context}>
+      <div className="imm-agents" onClickCapture={openLink}>
+        <AgentsStep agents={agents} look="compact" readiness={readiness} />
+      </div>
+    </OnboardingContext.Provider>
   );
 }

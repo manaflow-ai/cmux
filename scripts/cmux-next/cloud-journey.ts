@@ -145,7 +145,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2PhasesText, v2Prewarm, v2Reply, v2Serves, v2StartPhases, v2WaitThread, v2ClaimReady, v2WriteFile, type V2StartPhases } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -4326,7 +4326,7 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
-  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string } | null;
+  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; phases?: V2StartPhases; fallback?: string } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
   claimed_spare?: boolean | null;
@@ -6378,6 +6378,38 @@ export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = ST
 }
 
 /**
+ * Every live placement-named machine (PLACEMENT_NAME) in the sweep's list, one line each, with what the platform says
+ * made it: its workspace (`cv2-*` is a Cloud v2 chat's or standby's machine, workspaceOf in cmux-platform's v2 driver;
+ * null is a placement spare or fill), its create's `origin`, kind, keep and automatic delete. The capacity preflight's
+ * holder list names only id, name, state, age and idle, so 2026-12-14's misses (quota_machines 19/20, most of it
+ * `cmux-<40 hex>` machines 1.7-4.8 h old reading "idle 0 min") could not say which path made them. Ids and fixed
+ * fields only: never a key or a token.
+ */
+export function placementCensus(rows: any[], nowMs: number): string[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const mins = (ms: number) => (Number.isFinite(ms) ? `${Math.round(ms / 60_000)}m` : "?");
+  const out: string[] = [];
+  const by = new Map<string, number>();
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const workspace = typeof r.workspace === "string" && r.workspace ? r.workspace : null;
+    const source = workspace ? (workspace.startsWith("cv2-") ? "v2" : "workspace") : r.origin ? "origin" : "spare";
+    by.set(source, (by.get(source) ?? 0) + 1);
+    const origin = r.origin == null ? "none" : JSON.stringify(r.origin).slice(0, 160);
+    out.push(
+      `placement: ${String(r.id ?? r.machine_id ?? "?")} ${name} ${String(r.status ?? "?")} age ${mins(nowMs - at(r.created_at))}` +
+        ` idle ${mins(nowMs - at(r.last_active_at))} source ${source} workspace ${workspace ?? "none"} origin ${origin}` +
+        ` kind ${String(r.kind ?? "?")} keep ${r.keep === true} evict ${r.evict_at == null ? "none" : new Date(at(r.evict_at)).toISOString()}` +
+        `${r.delete_reason ? ` reason ${String(r.delete_reason)}` : ""}${r.idle_kept?.why ? ` kept ${String(r.idle_kept.why)}` : ""}`,
+    );
+  }
+  if (out.length) out.push(`placement: ${out.length} live by source: ${[...by].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(", ")}`);
+  return out;
+}
+
+/**
  * The installs earlier journey runs registered and never revoked: kind cli, named `cloud journey jr-<tag>` (the
  * name only the journey's install token step gives), not revoked, whose tag is more than `maxAgeMs` old. A run
  * revokes its own at cleanup; one killed first leaves it live, and a user's live installs are never pruned (only
@@ -8024,6 +8056,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         sweptRows = rows;
         // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
         const now = Date.now();
+        // Which path made each placement-named machine, before any is taken (placementCensus).
+        if (backend.name === "prod") for (const line of placementCensus(rows, now)) console.log(line);
         const scope = { backend: backend.name, signIn, team: api.team, workflow: process.env.GITHUB_WORKFLOW_REF, user };
         const paused = stalePausedProbeMachines(rows, now, scope);
         // And its own "Environment setup" machines no running leg holds (staleProbeSetupMachines), in any state.
@@ -8289,11 +8323,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
         // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback };
+        const phases = v2StartPhases(firstText.marks as Record<string, unknown>);
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback, phases };
         probeExtra.claimed_spare = tookStandby;
         pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
         pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });
-        pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start)` });
+        pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start; server: ${v2PhasesText(phases)})` });
         pending.push({ step: "reply", status: "pass", ms: replyAt - startAnswered, detail: reply.text.slice(0, 280) });
         return { marks };
       }, async (why) => {

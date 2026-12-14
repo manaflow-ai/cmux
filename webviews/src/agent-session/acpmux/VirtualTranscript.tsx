@@ -217,6 +217,7 @@ import { transcriptRangeText } from "./conversation/transcriptCopy";
 import { chatColumnOf, useChatSizing } from "./chatWidth";
 import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsToTop } from "./chatDisplay";
 import { useComposerSettings } from "./composerSettings";
+import { OLDER_WINDOW_TURNS } from "./direct/turnWindow";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
 import { sinceDone } from "./conversation/unreadState";
@@ -239,6 +240,7 @@ import {
 } from "./jumpUp";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { experimentArm } from "../../experiments/experiment";
+import { useExperimentArm } from "../../experiments/useExperimentArm";
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../motion/scale.generated";
 import { motionToken, warmMotionTokens } from "../../ui/motion/motionTokens";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../scrollers";
@@ -811,6 +813,7 @@ function TranscriptView({
   rehearsal = false,
   canLoadOlder = false,
   noOlderTurns = false,
+  turnWindowHistory = false,
   historyFrom,
   canLoadNewer = false,
   historyThrough,
@@ -876,6 +879,9 @@ function TranscriptView({
   loadThrough?: (seq: number) => Promise<boolean>;
   /// Asks for the chat's prompt index (hover or click on a pending tick): true once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Holds the record a kept place (`openAt.seq`) was made by, read before a reopened chat draws so
+  /// it opens at the place (direct.ts `openAround`); true once held.
+  openAround?: (seq: number) => Promise<boolean>;
   /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
   loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
@@ -947,6 +953,9 @@ function TranscriptView({
   canLoadOlder?: boolean;
   /// True when `canLoadOlder` reflects only pre-turn metadata with zero older user turns left.
   noOlderTurns?: boolean;
+  /// Older history pages in as whole-turn windows (AcpmuxSnapshot.turnWindowHistory): the room above the rows
+  /// covers the next window only, so the scrollbar is sized to the loaded window, not the whole chat.
+  turnWindowHistory?: boolean;
   /// Oldest event seq held (AcpmuxSnapshot.historyFrom): a read that drew no row still moves it.
   historyFrom?: number;
   /// Pages older history in (canLoadOlder): asked once per loaded page near the top.
@@ -1236,8 +1245,6 @@ function TranscriptView({
   const [idle] = useState(() => new IdleTracker());
   /// The same tracker for scroll handlers (a ref keeps them free of render values).
   const idleKept = useRef(idle);
-  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
-  idle.open(sessionId, jumpButton);
 
   const jumpBack = useRef<JumpBack | undefined>(undefined);
   const [jumpBackHeld, setJumpBackHeld] = useState(false);
@@ -1275,9 +1282,12 @@ function TranscriptView({
   /// (`experiments.chat_render_pipeline`): `off` (default) changes no row.
   const [pipelineArm] = useState(() => experimentArm(chatRenderPipeline));
   const skipSettledRows = useChatRenderPipeline() || pipelineArm === "on";
-  /// Jump up's arm (jumpUp.experiment.ts), read once: `off` (default) draws no Jump up and keeps no
-  /// place on scroll.
-  const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on");
+  /// Jump up's arm (jumpUp.experiment.ts), following its Settings switch so an open chat updates
+  /// without a remount. `off` (default) draws no Jump up and keeps no place on scroll.
+  const jumpUpOn = useExperimentArm(jumpUpButton) === "on";
+  const jumpUpEnabled = jumpButton && jumpUpOn;
+  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
+  idle.open(sessionId, jumpUpEnabled);
   const chasing = followArm !== "eased";
   /// The `send` arm (the product's): only a send's rise chases; a streaming reply, arriving row and
   /// turn end move rows at once, as Claude Code's transcript only appends (Leo, 2026-11-09: "these
@@ -4198,10 +4208,13 @@ function TranscriptView({
           promptCount,
           rose: roomRose,
           dragging: draggedHeight !== undefined,
-          // Exact where this chat was held whole before at this width (transcriptHeights.ts).
-          knownAbove: hasPromptTops(sessionId, rowWidth)
-            ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
-            : undefined,
+          // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
+          // window holds room for its next window only, never the whole chat's.
+          knownAbove:
+            !turnWindowHistory && hasPromptTops(sessionId, rowWidth)
+              ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
+              : undefined,
+          ...(turnWindowHistory ? { windowPrompts: OLDER_WINDOW_TURNS } : {}),
         });
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
@@ -4254,6 +4267,7 @@ function TranscriptView({
     roomRose,
     canLoadNewer,
     draggedHeight,
+    turnWindowHistory,
   ]);
   // Decide whether a short cut chat waits out of sight for its fill read before painting (transcript/openHold.ts).
   const nextOpenHold = openHoldNext(restHold, {
@@ -6507,8 +6521,8 @@ function TranscriptView({
     renderRate.sent(performance.now());
     // The reader acted: the pinned Jump up mark goes, an idle stretch starts at the prompt's row once it
     // comes, and a Jump up way back goes with the ride to the latest (jumpUp.ts).
-    if (jumpButton) dropJumpBack();
-    if (jumpButton) idle.sent(promptScan.current.found);
+    if (jumpUpEnabled) dropJumpBack();
+    if (jumpUpEnabled) idle.sent(promptScan.current.found);
     const node = ref.current;
     if (!node) return;
     if (!didOpenAtLatest.current) {
@@ -7051,10 +7065,10 @@ function TranscriptView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpBackHeld]);
-  // Another chat: its own places (idle stretch loads with it); nothing held from this one.
+  // Another chat or a disabled setting: its own places load, and nothing stays held from this one.
   useLayoutEffect(() => {
     if (jumpBack.current || jumpBackHeldRef.current) dropJumpBack();
-  }, [sessionId, dropJumpBack]);
+  }, [sessionId, jumpUpEnabled, dropJumpBack]);
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -7888,7 +7902,7 @@ function TranscriptView({
     noteUnreadNews(sinceKey, sinceHasNews);
     noteUnreadCount(sinceKey, sinceMessages);
   }, [sinceKey, sinceRow, sinceHasNews, sinceMessages]);
-  const jumpUp = jumpButton && jumpUpOn;
+  const jumpUp = jumpUpEnabled;
   const ownPrompt = jumpUp ? lastOwnPrompt(rows, promptScan, promptAuthor) : undefined;
   // The stretch's place row is read each render: its hint keeps the lookup O(1) while rows append.
   const idleNow = idle.settle({
