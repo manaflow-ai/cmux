@@ -33,12 +33,12 @@ test("Appearance opens on the Text Size card with all five densities", async () 
 
 test("a size writes the chrome text size in points over the density's own, and Default removes it", async () => {
   page = await renderPage({ path: "/settings/appearance", mock: { values: { [DENSITY_KEY]: "cozy" } } });
-  // Default density draws 14 pt chrome text: Larger is two points over it, Largest four.
+  // Default density draws 16 pt chrome text: Larger is two points over it, Largest four.
   await click(size("larger"));
-  expect(value(TEXT_SIZE_KEY)).toBe(16);
+  expect(value(TEXT_SIZE_KEY)).toBe(18);
   expect(size("larger").checked).toBe(true);
   await click(size("largest"));
-  expect(value(TEXT_SIZE_KEY)).toBe(18);
+  expect(value(TEXT_SIZE_KEY)).toBe(20);
   await click(size("default"));
   expect(value(TEXT_SIZE_KEY)).toBeNull();
 });
@@ -47,7 +47,7 @@ test("the density choice writes appearance.density, and sizes follow the new den
   page = await renderPage({ path: "/settings/appearance", mock: { values: { [DENSITY_KEY]: "cozy" } } });
   await click(density("compact"));
   expect(value(DENSITY_KEY)).toBe("compact");
-  // Compact draws 12.6 pt: Large is a whole point over it, rounded.
+  // Compact draws 14.4 pt: Large is a whole point over it, rounded.
   await click(size("large"));
-  expect(value(TEXT_SIZE_KEY)).toBe(14);
+  expect(value(TEXT_SIZE_KEY)).toBe(15);
 });

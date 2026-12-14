@@ -1836,7 +1836,7 @@
             "max": 20,
             "step": 1,
             "unit": "points",
-            "placeholder": 12
+            "placeholder": 16
           },
           "default": null,
           "default_label": {

@@ -26,13 +26,13 @@ export type PickerDensity = (typeof PICKER_DENSITIES)[number];
 export const ALL_PICKER_DENSITIES = ["ultraCompact", "compact", "cozy", "comfortable", "spacious"] as const;
 export type AllPickerDensity = (typeof ALL_PICKER_DENSITIES)[number];
 
-/** Each built-in density's chrome body text in points (Swift `DensityPreset`: Default's 14 times its factor). */
+/** Each built-in density's chrome body text in points (Swift `DensityPreset`: Default's 16 times its factor). */
 export const DENSITY_BODY_POINTS: Readonly<Record<string, number>> = {
-  ultraCompact: 11.2,
-  compact: 12.6,
-  cozy: 14,
-  comfortable: 15.4,
-  spacious: 16.8,
+  ultraCompact: 12.8,
+  compact: 14.4,
+  cozy: 16,
+  comfortable: 17.6,
+  spacious: 19.2,
 };
 
 export type TextSizeChoice = { step: TextSizeStep; points: number | null };
