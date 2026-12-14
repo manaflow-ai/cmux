@@ -80,14 +80,13 @@ extension CloudHandlers {
 }
 
 extension CloudHandlers {
-    /// Opens moved chat `session` as a tab at `tab`'s index in its pane, selected if `tab` was shown; false without that pane.
+    /// Opens moved chat `session` as a tab at `tab`'s index in its pane, selected if `tab` is shown once it opens; false without that pane.
     @MainActor static func openMovedInPlace(_ session: String, replacing tab: TabModel, services: AppServices) async -> Bool {
         let daemon = services.machines.daemon(forTab: tab)
         guard let pane = daemon.store.pane(holding: tab), let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return false }
-        let shown = pane.defaultTabIndex == index
         guard let pending = try? services.agentTabs.open(in: pane.handle, of: daemon, session: session), let created = try? await pending.value() else { return false }
         _ = try? await daemon.connection?.moveTab(created.surface, to: pane.handle, index: pane.tabs.firstIndex(where: { $0 === tab }) ?? index) // read again: tabs may have moved meanwhile
-        if shown { services.agentTabs.selectInPaneScoped(AgentTabKey(machine: daemon.machineID, key: created.key)) }
+        if let now = pane.tabs.firstIndex(where: { $0 === tab }), pane.defaultTabIndex == now { services.agentTabs.selectInPaneScoped(AgentTabKey(machine: daemon.machineID, key: created.key)) }
         return true
     }
 }
