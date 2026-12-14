@@ -35,6 +35,7 @@ public final class AgentLaneStore {
                 stepNotice.cancel()
             }
             withMutation(keyPath: \.lanes) { storage = newValue }
+            peerCopies = newValue.reduce(into: [:]) { copies, entry in if let peer = entry.value.peer { copies[entry.key] = [peer] } }
             waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
             if waitingSessions != waiting { waitingSessions = waiting }
             working = Set(newValue.compactMap { $0.value.state == .working ? $0.key : nil })
@@ -64,6 +65,12 @@ public final class AgentLaneStore {
     /// menu bar's Unread list. The person's read marks (`AgentPriorityMarks`) still apply on top.
     @ObservationIgnored public private(set) var unread: Set<String> = []
 
+    /// The peers each session id was seen live on. ``lanes`` holds one lane per id, and this Mac's acpmux mirrors a
+    /// peer's chat under the chat's own id, so an id live on two peers keeps only the lane written last: this keeps
+    /// every machine, for `agent open`'s "live on more than one machine" refusal (cmux#77833). A session that ends
+    /// forgets them all. Not observed: read where it is used.
+    @ObservationIgnored public private(set) var peerCopies: [String: Set<String>] = [:]
+
     /// Writes one session's lane (nil: it ended), as ``lanes``' setter does for that session, but
     /// in place and keeping ``waiting``, ``working`` and ``unread`` by that session alone: the
     /// watch's per-session changes, many a second while an agent works, never copy or rescan the
@@ -80,6 +87,7 @@ public final class AgentLaneStore {
     }
 
     private func applySet(_ session: String, _ lane: AgentActivityLane?, before: AgentActivityLane?, changed: Bool?) {
+        if let peer = lane?.peer { peerCopies[session, default: []].insert(peer) } else if lane == nil { peerCopies[session] = nil }
         let ownedBefore = ChiefOwnership(before)
         let nameBefore = before?.name
         let startBefore = before?.createdAt

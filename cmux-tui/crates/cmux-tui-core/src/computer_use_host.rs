@@ -558,9 +558,7 @@ impl ComputerUseHost {
             lock(&self.inner.asks).remove(&id).ok_or("no such question (answered or expired)")?;
         let link = lock(&self.inner.link).clone().filter(|l| l.generation == ask.generation);
         let link = link.ok_or("the worker that asked has stopped")?;
-        if !link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer})) {
-            return Err("the Computer Use worker disconnected before accepting the answer".into());
-        }
+        link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer}));
         Ok(())
     }
 }

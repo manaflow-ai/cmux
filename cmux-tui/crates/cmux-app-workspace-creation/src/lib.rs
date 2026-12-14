@@ -17,6 +17,8 @@
 //! - [`request`]: the create's requests (`NewTerminalWorkspace.applied`, one request or two) and
 //!   what each creating request made (`createdObjects`).
 //! - [`session_tab`]: a first chat tab's refusals and key (`WorkspaceCreation.sessionTab`).
+//! - [`session_target`]: which chat an open of an existing session binds, on which machine
+//!   (`agent.openSessionTab`, `agent.openSessionWorkspace`), or why none, before anything is made.
 //! - [`half_created`]: what a failed step does to the workspace (`EmptyWorkspaceRepair.withTerminal`,
 //!   `WorkspaceCreation.closeHalfCreated`).
 //! - [`new_workspace`]: `newTab`'s decisions (`AppActions.newWorkspace`, `NewWorkspaceFocus`).
@@ -31,5 +33,6 @@ pub mod path;
 pub mod placement;
 pub mod request;
 pub mod session_tab;
+pub mod session_target;
 pub mod spawn;
 pub mod spawner;

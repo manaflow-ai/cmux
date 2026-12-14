@@ -3475,6 +3475,399 @@
         }
       }
     },
+    "handlers.misc.failed.ambiguousSessionHosts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ runs on more than one machine (%2$@). Choose one with --host, or name it as HOST/%1$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل %1$@ على أكثر من جهاز (%2$@). اختر واحدًا باستخدام --host، أو سمّها HOST/%1$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ radi na više od jedne mašine (%2$@). Odaberite jednu pomoću --host ili je navedite kao HOST/%1$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kører på mere end én maskine (%2$@). Vælg en med --host, eller angiv den som HOST/%1$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ läuft auf mehr als einem Rechner (%2$@). Wähle einen mit --host oder gib ihn als HOST/%1$@ an."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ se ejecuta en más de una máquina (%2$@). Elige una con --host o indícalo como HOST/%1$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ s’exécute sur plusieurs machines (%2$@). Choisissez-en une avec --host, ou indiquez-la sous la forme HOST/%1$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ è in esecuzione su più di una macchina (%2$@). Scegline una con --host, oppure indicala come HOST/%1$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は複数のマシン (%2$@) で実行中です。--host で 1 つを選ぶか、HOST/%1$@ の形で指定してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ កំពុងដំណើរការលើម៉ាស៊ីនច្រើនជាងមួយ (%2$@)។ សូមជ្រើសរើសមួយដោយប្រើ --host ឬបញ្ជាក់ជា HOST/%1$@។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 여러 머신(%2$@)에서 실행 중입니다. --host로 하나를 고르거나 HOST/%1$@ 형식으로 지정하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kjører på mer enn én maskin (%2$@). Velg én med --host, eller oppgi den som HOST/%1$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ działa na więcej niż jednej maszynie (%2$@). Wybierz jedną za pomocą --host lub wskaż ją jako HOST/%1$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ está em execução em mais de uma máquina (%2$@). Escolha uma com --host ou indique-a como HOST/%1$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ работает на нескольких машинах (%2$@). Выберите одну с помощью --host или укажите её как HOST/%1$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ทำงานอยู่บนเครื่องมากกว่าหนึ่งเครื่อง (%2$@) เลือกหนึ่งเครื่องด้วย --host หรือระบุเป็น HOST/%1$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ birden fazla makinede çalışıyor (%2$@). --host ile birini seçin veya HOST/%1$@ olarak belirtin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ працює на кількох машинах (%2$@). Виберіть одну за допомогою --host або вкажіть її як HOST/%1$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ đang chạy trên nhiều máy (%2$@). Hãy chọn một máy bằng --host, hoặc chỉ định dưới dạng HOST/%1$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 在多台机器上运行（%2$@）。请用 --host 选择一台，或写成 HOST/%1$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 在多台機器上執行（%2$@）。請用 --host 選擇一台，或寫成 HOST/%1$@。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.unknownSessionHost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not a machine this Mac mirrors."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ليس جهازًا يعكسه هذا الـ Mac."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nije mašina koju ovaj Mac preslikava."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er ikke en maskine, som denne Mac spejler."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist kein Rechner, den dieser Mac spiegelt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no es una máquina que este Mac refleje."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ n’est pas une machine que ce Mac reflète."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ non è una macchina che questo Mac rispecchia."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ はこの Mac がミラーしているマシンではありません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ មិនមែនជាម៉ាស៊ីនដែល Mac នេះឆ្លុះបញ្ចាំងទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) 이 Mac이 미러링하는 머신이 아닙니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er ikke en maskin denne Mac-en speiler."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nie jest maszyną, którą ten Mac odzwierciedla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não é uma máquina que este Mac espelha."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — не машина, которую зеркалирует этот Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ไม่ใช่เครื่องที่ Mac เครื่องนี้มิเรอร์อยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, bu Mac'in yansıttığı bir makine değil."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — не машина, яку віддзеркалює цей Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ không phải là máy mà Mac này phản chiếu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是这台 Mac 镜像的机器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是這台 Mac 鏡像的機器。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.unknownSessionHostChoose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is not a machine this Mac mirrors. Choose one of: %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ليس جهازًا يعكسه هذا الـ Mac. اختر واحدًا من: %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nije mašina koju ovaj Mac preslikava. Odaberite jednu od: %2$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ er ikke en maskine, som denne Mac spejler. Vælg en af: %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist kein Rechner, den dieser Mac spiegelt. Wähle einen von: %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no es una máquina que este Mac refleje. Elige una de: %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ n’est pas une machine que ce Mac reflète. Choisissez parmi : %2$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non è una macchina che questo Mac rispecchia. Scegline una tra: %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はこの Mac がミラーしているマシンではありません。次から選んでください: %2$@。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនមែនជាម៉ាស៊ីនដែល Mac នេះឆ្លុះបញ្ចាំងទេ។ សូមជ្រើសរើសមួយក្នុងចំណោម៖ %2$@។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@은(는) 이 Mac이 미러링하는 머신이 아닙니다. 다음 중에서 고르세요: %2$@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ er ikke en maskin denne Mac-en speiler. Velg én av: %2$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie jest maszyną, którą ten Mac odzwierciedla. Wybierz jedną z: %2$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não é uma máquina que este Mac espelha. Escolha uma destas: %2$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — не машина, которую зеркалирует этот Mac. Выберите одну из: %2$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ไม่ใช่เครื่องที่ Mac เครื่องนี้มิเรอร์อยู่ เลือกหนึ่งเครื่องจาก: %2$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, bu Mac'in yansıttığı bir makine değil. Şunlardan birini seçin: %2$@."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — не машина, яку віддзеркалює цей Mac. Виберіть одну з: %2$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không phải là máy mà Mac này phản chiếu. Hãy chọn một trong: %2$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 不是这台 Mac 镜像的机器。请从以下选择：%2$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 不是這台 Mac 鏡像的機器。請從以下選擇：%2$@。"
+          }
+        }
+      }
+    },
     "handlers.misc.failed.ambiguousLocalSession": {
       "extractionState": "manual",
       "localizations": {
