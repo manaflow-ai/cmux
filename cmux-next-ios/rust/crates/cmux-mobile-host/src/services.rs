@@ -661,8 +661,9 @@ async fn daemon(
         (None, Some(socket)) => socket.clone(),
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
-    if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
+    let is_chief = |socket: &Path| path.to_string_lossy().eq_ignore_ascii_case(&socket.to_string_lossy());
+    if config.chief_socket.as_ref().is_some_and(|chief| is_chief(&chief.path))
+        || crate::chief_place::told().is_some_and(|told| is_chief(&told))
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
@@ -735,8 +736,9 @@ async fn chief(
     // Chief channel's lines are large and unlike.
     let framing =
         if crate::link_deflate::asked(args) { DaemonFraming::Envelopes } else { DaemonFraming::Text };
-    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, framing, None)
-        .await
+    // Where the app says the owner listens, once it does (`chief_place.rs`).
+    let path = crate::chief_place::socket(&owner.path).await;
+    splice(&path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, framing, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal

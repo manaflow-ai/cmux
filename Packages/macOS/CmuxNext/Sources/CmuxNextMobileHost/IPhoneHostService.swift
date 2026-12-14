@@ -220,6 +220,9 @@ public final class IPhoneHostService {
     @ObservationIgnored var hostSocket: String?
     /// Counts the reads of the daemon's state sent to hostd (``sendDaemonReadiness()``).
     @ObservationIgnored var daemonReadinessSerial: UInt64 = 0
+    /// Follows the Chief owner for hostd (``followChief(_:)``), and counts the reads sent to it.
+    @ObservationIgnored var followingChief: Task<Void, Never>?
+    @ObservationIgnored var chiefSerial: UInt64 = 0
     /// The next try at this Mac's identity key after the Keychain refused the read, and how many
     /// were refused in a row (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``).
     @ObservationIgnored private var identityRetry: Task<Void, Never>?
@@ -596,6 +599,7 @@ public final class IPhoneHostService {
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
         followingDaemon?.cancel()
+        followingChief?.cancel()
         approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
@@ -763,6 +767,7 @@ public final class IPhoneHostService {
                 guard !Task.isCancelled, self?.running == key else { return }
                 self?.hostSocket = cold.socket
                 await self?.sendDaemonReadiness()
+                await self?.sendChiefPlacement()
                 let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
                                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(

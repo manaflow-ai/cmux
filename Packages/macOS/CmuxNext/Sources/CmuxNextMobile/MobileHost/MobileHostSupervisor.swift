@@ -85,6 +85,9 @@ public actor MobileHostSupervisor {
     var daemonLine: Data?
     /// The serial of the read ``daemonLine`` came from (``setDaemonReadiness(_:serial:)``).
     var daemonSerial: UInt64 = 0
+    /// The last `chief` line and the serial of its read (``setChiefSocket(_:serial:)``): sent to each new hostd.
+    var chiefLine: Data?
+    var chiefSerial: UInt64 = 0
     /// The person's site-data switch and the reads in flight; never their cookies or storage.
     var siteDataReads = MobileHostSiteDataReads()
     /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
@@ -508,6 +511,7 @@ public actor MobileHostSupervisor {
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         // First: hostd registers only once it has a token below, so no phone's channel opens before it knows.
         if let daemonLine { child.send(daemonLine) }
+        if let chiefLine { child.send(chiefLine) }
         sendSiteDataHandoff(to: child, inputs: inputs)
         sendPhoneFolderAccess(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }

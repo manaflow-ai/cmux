@@ -69,9 +69,24 @@ impl Place {
     /// when the app said "not connected yet" and it is not there, after the app names one, or
     /// after `wait` (the dial then fails as it did before).
     pub async fn socket(&self, configured: &Path, wait: Duration) -> PathBuf {
-        // Red: as hostd is today, the socket it was started with, whatever the app says.
-        let _ = wait;
-        configured.to_path_buf()
+        let mut word = self.word.subscribe();
+        let now = word.borrow_and_update().clone();
+        match now {
+            Word::Known(path) => return path,
+            Word::Unsaid => return configured.to_path_buf(),
+            Word::Pending => {}
+        }
+        if tokio::fs::symlink_metadata(configured).await.is_ok() {
+            return configured.to_path_buf();
+        }
+        let named = word.wait_for(|word| matches!(word, Word::Known(_)));
+        match tokio::time::timeout(wait, named).await {
+            Ok(Ok(word)) => match &*word {
+                Word::Known(path) => path.clone(),
+                Word::Unsaid | Word::Pending => configured.to_path_buf(),
+            },
+            Ok(Err(_)) | Err(_) => configured.to_path_buf(),
+        }
     }
 }
 
