@@ -603,8 +603,11 @@ fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> Option<
         // The rest the last pass earned: what comes meanwhile joins this burst.
         while let Some(until) = rest_until.filter(|until| source.now() < *until) {
             match source.next(Some(until)) {
-                Next::Message(message) if !burst.take(message) => return,
-                Next::Message(_) => {}
+                Next::Message(message) => {
+                    if !burst.take(message) {
+                        return;
+                    }
+                }
                 Next::Timeout => break,
                 Next::Closed => return,
             }
