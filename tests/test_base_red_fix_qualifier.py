@@ -204,6 +204,43 @@ class ConditionalReads(unittest.TestCase):
                     os.environ["QUALIFIER_ETAG_DIR"] = old
         return calls
 
+    def test_a_changing_resource_is_read_plainly_and_nothing_of_it_is_kept(self):
+        """An ETag never comes back 304 for another job's token: each job's GITHUB_TOKEN gets its own ETag for the
+        same unchanged resource, and another job's ETag is answered 200 (probe run 49189523731, a pull request and
+        a check-run page: same token 304, next job's token 200 with a different ETag). Every judge pass since the
+        ETags were kept read not_modified=0. So a pull request, file list or check-run page is asked plainly and
+        no body or ETag of it is kept between passes."""
+        import os
+        import subprocess
+        import tempfile
+        calls: list[list[str]] = []
+
+        def fake(argv, **_):
+            calls.append(list(argv))
+            if any(a.startswith("If-None-Match:") for a in argv):
+                return subprocess.CompletedProcess(argv, 1, 'HTTP/2.0 304 Not Modified\r\nEtag: W/"e1"\r\n\r\n', "")
+            return subprocess.CompletedProcess(argv, 0, 'HTTP/2.0 200 OK\r\nEtag: W/"e1"\r\n\r\n{"n": 7}', "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for _ in range(2):
+                    q._CACHE.clear()
+                    self.assertEqual(q.gh_api("repos/o/r/pulls/1", 0), {"n": 7})
+                kept = sorted(p.name for p in Path(store).iterdir())
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(any(a.startswith("If-None-Match:") for c in calls for a in c), calls)
+        self.assertEqual(kept, [])
+
     def test_a_compare_of_two_commits_is_read_once_ever(self):
         """compare/A...B between two full shas never changes, yet each pass re-asked it (62 of run 49157430878's
         330 logged reads). A kept answer is used with no request at all."""
