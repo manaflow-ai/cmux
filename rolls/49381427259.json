@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49381427259",
+  "recorded_at": "2026-12-14T20:26:56Z",
+  "reason": "cmux-tui c0ac14991591 changes the image's cmux-tui (pinned d57ba7d8eafc)",
+  "dry_run": false,
+  "cmux_tui": "c0ac14991591a7874af0dcc19b14e1261ec67b10",
+  "fixes": [
+    {
+      "sha": "c0ac14991591a7874af0dcc19b14e1261ec67b10",
+      "mergedAt": "2026-12-14T19:37:46+00:00",
+      "subject": "Add a reproducible Computer Use scheduler concurrency benchmark (#83370)"
+    },
+    {
+      "sha": "b072bf4001238fa3b9dcc94e5008c4028bfd9faf",
+      "mergedAt": "2026-12-14T19:36:21+00:00",
+      "subject": "Computer Use: hide the visible cursor when its owning agent stops (#83301)"
+    },
+    {
+      "sha": "3e162008df2f9c2411be677f4ce2a46bb2c83f03",
+      "mergedAt": "2026-12-14T19:33:08+00:00",
+      "subject": "Computer Use: expire Linux cursor overlays by pointer owner (#83541)"
+    },
+    {
+      "sha": "4c9d55de7288e7f6d2b1e85bd66ef898030fe382",
+      "mergedAt": "2026-12-14T19:32:46+00:00",
+      "subject": "fix(acpmux): report bounded send status pages accurately (#83518)"
+    },
+    {
+      "sha": "59bc83aa0d6a79e7cf0521fc1fb02dcbacd17097",
+      "mergedAt": "2026-12-14T19:32:09+00:00",
+      "subject": "fix(acpmux): bound standalone send status reads (#83524)"
+    },
+    {
+      "sha": "4c34eb7eebc37786ca77218c93a59e4a28452d65",
+      "mergedAt": "2026-12-14T19:32:02+00:00",
+      "subject": "fix(acpmux): distinguish inbox acceptance in MCP send confirmations (#83470)"
+    },
+    {
+      "sha": "bf1a549b207e91ac7e3a77f5a5fbc70b8a41af8c",
+      "mergedAt": "2026-12-14T19:31:08+00:00",
+      "subject": "Computer Use: expire Windows cursors by owner and slow idle ticks (#83552)"
+    },
+    {
+      "sha": "771bc81fbd826c0181ea898a8596afa2541b85d1",
+      "mergedAt": "2026-12-14T11:27:55-08:00",
+      "subject": "fix(session-pack): ignore manifest raw size when reading (#83660)"
+    },
+    {
+      "sha": "2158ed7bea40afc57851f538dc8098c2596427f0",
+      "mergedAt": "2026-12-14T19:24:35+00:00",
+      "subject": "Computer Use: verify all planned scrollbar destinations (#83537)"
+    },
+    {
+      "sha": "e8ddce0da6f93dfce6a159b8ca1f118338ddb1fa",
+      "mergedAt": "2026-12-14T19:22:49+00:00",
+      "subject": "Reject malformed keyboard and drag steps during Computer Use preflight (#83551)"
+    },
+    {
+      "sha": "6a80cfb12d91edcb72676c9068cf622f9ca09b96",
+      "mergedAt": "2026-12-14T19:19:37+00:00",
+      "subject": "fix(acpmux): preserve queued receipts across slow CLI confirmation (#83544)"
+    },
+    {
+      "sha": "1880374922a79502afce1cc2f6441a20c7f6a1b3",
+      "mergedAt": "2026-12-14T19:18:39+00:00",
+      "subject": "perf(computer-use): short-circuit compound accessibility readbacks (#83481)"
+    },
+    {
+      "sha": "8e68977f9621b0da8929962bc6e18fb293c7526b",
+      "mergedAt": "2026-12-14T19:11:01+00:00",
+      "subject": "perf(message-preview): reuse folded single text pieces (#83067)"
+    },
+    {
+      "sha": "843ed93874736e6a238b9090c01d33d0628f895c",
+      "mergedAt": "2026-12-14T19:10:49+00:00",
+      "subject": "perf(computer-use): release pending-check lock before accessibility readback (#83479)"
+    },
+    {
+      "sha": "a6d955a0e58ffd3816ed8b6746caaadf6a150fd7",
+      "mergedAt": "2026-12-14T19:10:34+00:00",
+      "subject": "fix(computer-use): publish presence after matching attachment acknowledgment (#83480)"
+    },
+    {
+      "sha": "eb65f3bf6f7ceba1db394ce0ebf4bc15c60347fd",
+      "mergedAt": "2026-12-14T19:10:24+00:00",
+      "subject": "fix(computer-use): validate Windows GDI capture resources (#83564)"
+    },
+    {
+      "sha": "0385ff0e7c8314cdf9d0fecdf94dfb5ee953a238",
+      "mergedAt": "2026-12-14T19:06:17+00:00",
+      "subject": "motion: reject non-finite tween targets and exercise interrupted geometry (#83601)"
+    },
+    {
+      "sha": "91882ff9b22835cdc4962f73379a55471ea4c3ce",
+      "mergedAt": "2026-12-14T19:05:40+00:00",
+      "subject": "perf(view-rows): bypass position search for stable key order (#82962)"
+    },
+    {
+      "sha": "7f7585976e673a1a9d1d4cb7c464213e55b8c598",
+      "mergedAt": "2026-12-14T19:05:18+00:00",
+      "subject": "fix(acpmux): bound optional send status confirmation (#83493)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T20:26:56Z",
+    "snapshot_id": "sh-7b4ccf8722f04c48b32780a80fa95992",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49381427259): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "09f9ff2760bdbf8706835bc8889149a535f6eaed",
+    "image": "cloud-native-auto-c0ac1499-49381427259-1",
+    "revision": "ci-49381427259-1",
+    "at": "2026-12-14T20:26:56Z"
+  },
+  "rolled_back": false
+}
