@@ -192,12 +192,10 @@ export class ReservePlanner {
 
     const sizeAt = (index: number): number => {
       const row = rows[index]!;
+      const gapBelow = index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
       const override = measured?.get(row.id);
-      if (override !== undefined) return override;
-      return (
-        (index < estimateHeights.length ? estimateHeights[index]! : 56) +
-        (index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0)
-      );
+      if (override !== undefined) return override + gapBelow;
+      return (index < estimateHeights.length ? estimateHeights[index]! : 56) + gapBelow;
     };
 
     // Fast-path O(<=64): tail-only streamed tokens on a long chat do not alter `olderRoom` when row count,
@@ -364,13 +362,13 @@ export class ReservePlanner {
     for (const item of virtualItems) {
       const row = rows[item.index];
       if (!row) continue;
-      const est =
-        (item.index < estimateHeights.length ? estimateHeights[item.index]! : 56) +
-        (item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0);
+      const gapBelow = item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0;
+      const estBody = item.index < estimateHeights.length ? estimateHeights[item.index]! : 56;
+      const measuredBody = Math.max(0, item.size - gapBelow);
       const prevMeasured = this.measuredById.get(row.id);
-      if (Math.abs(item.size - est) > 0.5) {
-        if (prevMeasured === undefined || Math.abs(prevMeasured - item.size) > 0.5) {
-          this.measuredById.set(row.id, item.size);
+      if (Math.abs(measuredBody - estBody) > 0.5) {
+        if (prevMeasured === undefined || Math.abs(prevMeasured - measuredBody) > 0.5) {
+          this.measuredById.set(row.id, measuredBody);
           if (pinIdx >= 0 && item.index <= pinIdx) changedAbovePin = true;
         }
       } else if (prevMeasured !== undefined) {
