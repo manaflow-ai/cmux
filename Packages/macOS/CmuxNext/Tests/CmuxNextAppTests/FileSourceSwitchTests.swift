@@ -120,6 +120,12 @@ struct FileSourceSwitchTests {
             let source = try #require(Self.pageTab(showing: file, in: services.viewers.editorPages, services))
             #expect(!Self.hidden("file.openAsPage", onTab: source, services), "the source tab's menu has no Open as Page")
             #expect(Self.hidden("browser.editSource", onTab: source, services), "the source tab's menu offers Edit Source")
+            // The code editor tab shows in its strip before Edit Source's move to its split has landed in the daemon
+            // (`LinkOpener.turns`): until then no store pane holds it, `locateTab` finds nothing and an action aimed at it
+            // is refused "That tab is no longer open." (run 49320890615: three such refusals, no page). Act once it is there.
+            try await PasswordManagerRouteTests.until({ services.locateTab(source) != nil }, report: {
+                "the source tab never landed in a pane; " + Self.openState(source: source, page: page, refusals: [], services)
+            })
 
             // Back to the page: the browser tab showing it again (selected where it is, or a new one).
             let before = services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).count
