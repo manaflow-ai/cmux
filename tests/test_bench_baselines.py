@@ -512,6 +512,16 @@ class BaseWorktreeTests(unittest.TestCase):
         self.assertIn("base run error missing module", out.getvalue())
         self.assertIn("base run error missing module", err.getvalue())
 
+    def test_error_tail_skips_bun_version_footer(self):
+        stderr = (
+            "error: Cannot find module '../reactCompiler.mjs' from '/tmp/bench/run.ts'\n"
+            "\n"
+            "Bun v1.4.4 (Linux x64)\n"
+        )
+        got = rel._error_tail(stderr)
+        self.assertIn("Cannot find module", got)
+        self.assertNotIn("Bun v1.4.4", got)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
