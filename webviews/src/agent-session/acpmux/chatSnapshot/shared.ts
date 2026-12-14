@@ -259,3 +259,9 @@ export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
     ?.shadowRoot?.querySelector(SNAPSHOT_HTML_TAG)
     ?.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
 }
+
+/// A capture-only query parameter (milliseconds, at most 10 000, off by default) that keeps the copy on
+/// screen after the page is ready, long enough to film the loading state.
+export const SNAPSHOT_LOAD_HOLD_QUERY = "cmux-chat-load-hold";
+/// Marks a copy already scheduled for that hold, so it is held once.
+export const SNAPSHOT_LOAD_HOLD_ATTRIBUTE = "data-cmux-chat-load-hold";
