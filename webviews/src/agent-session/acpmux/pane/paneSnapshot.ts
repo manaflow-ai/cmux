@@ -319,7 +319,7 @@ export type PaneSnapshotArgs = {
   showCheckpoint: React.RefObject<() => void>;
   setContinuing: React.Dispatch<React.SetStateAction<boolean>>;
   transcriptInView: React.RefObject<(() => readonly string[] | null) | undefined>;
-  revealRef: React.RefObject<(value: string) => undefined>;
+  revealRef: React.RefObject<(value: string, chat?: string) => undefined>;
   startFolderRef: React.RefObject<string | undefined>;
   peerTrustStarted: React.RefObject<(() => void) | undefined>;
   trustRefused: React.RefObject<((error: unknown, again?: () => void, declined?: () => void) => boolean) | undefined>;
@@ -1343,7 +1343,7 @@ export function paneSnapshotEffect({
       if (subagentReveal !== undefined) {
         const agent = revealedSubagent(subagentReveal);
         if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
-        revealRef.current(subagentReveal);
+        revealRef.current(subagentReveal, host.sessionId || undefined);
       }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
@@ -3021,7 +3021,17 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture, expectedSessionId }) => {
+        "chat.switchModel": async ({
+          harness,
+          model,
+          effort,
+          fast,
+          mode,
+          text,
+          attachments,
+          gesture,
+          expectedSessionId,
+        }) => {
           // A held send may reach this action after reconnect or navigation.
           // Refuse it before taking a gesture or starting a fork of a different chat.
           if (
