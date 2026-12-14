@@ -5,8 +5,8 @@
 // (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why do you
 // guys keep doing this nonsense with the red after this turn?"). Its ⋯ menu is a message's,
 // not the person's queue row's: Deliver now, Copy, Dismiss (QueuedMessageCard.tsx). Once acpmux
-// starts it, the queue drops it and the prompt's own row is its card, delivered. The composer's queue, its fold and its count, are the person's own
-// prompts alone (ComposerQueue.tsx).
+// starts it, the queue drops it and the prompt's own row is its card, delivered. Pending prompts
+// the person can edit are drawn by ComposerQueue.tsx.
 // acpmux's inbox notice (provenance `inbox_notice`) is no prompt of the person's either (Leo,
 // 2026-11-03, on one drawn as a queued prompt with Steer, × and a trash can: "have it be rendered
 // differently than just a regular queued message. we don't really wanna be cancelling agent back and
@@ -16,7 +16,8 @@
 // draws here as a message from that person, held with Approve and Decline while it waits for the
 // owner (acpmux `awaitingOwner`), then with the queue's label once approved.
 import { TRANSIENT_SHOW_MS, useSettledItems } from "../afterDelay";
-import type { ComposerAttachment } from "../attachments";
+import { inlineToken, withoutAttachedFileNotes, type ComposerAttachment } from "../attachments";
+import { attachmentPath } from "../fileAttachmentModel";
 import { isGuest } from "../multiplayer/participants";
 import { inboxText } from "./inboxNotice";
 import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPromptImage } from "../model";
@@ -28,11 +29,11 @@ type QueuedEntry = AcpmuxSnapshot["queue"][number];
 export const isAgentEntry = (entry: QueuedEntry) => entry.message !== undefined || entry.inbox !== undefined;
 
 /// Whether a queue entry is a guest's prompt: held for the owner, or a guest's the owner approved.
-/// A teammate's prompt stays a composer-queue row under their name (ComposerQueue.tsx).
+/// A teammate's prompt stays a pending prompt under their name (ComposerQueue.tsx).
 export const isHeldEntry = (entry: QueuedEntry) => entry.awaitingOwner === true || isGuest(entry.author);
 
-/// Whether a queue entry draws in the transcript rather than as a composer-queue row.
-const inTranscript = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(entry);
+/// Whether a queue entry draws as a received message.
+const isReceivedEntry = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(entry);
 
 /// Whether a queue entry is acpmux's own prompt to the chat's agent (a surge digest, a subagent's
 /// resume, a cut turn's continuation: model.ts `system`, acpmux hub/queue_origin.rs). Leo,
@@ -41,16 +42,16 @@ const inTranscript = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(
 /// steer rows, with none of the person's actions (ComposerQueue.tsx `SystemNotes`).
 export const isSystemEntry = (entry: QueuedEntry) => entry.system !== undefined || entry.retry !== undefined;
 
-const notOwn = (entry: QueuedEntry) => inTranscript(entry) || isSystemEntry(entry);
+const notOwn = (entry: QueuedEntry) => isReceivedEntry(entry) || isSystemEntry(entry);
 
-/// The person's own queued prompts, in the queue's order: the composer's queue rows.
+/// The person's own queued prompts, in the queue's order.
 export function ownQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
   return queue.some(notOwn) ? queue.filter((entry) => !notOwn(entry)) : queue;
 }
 
 /// acpmux's own prompts waiting in the queue, in its order: the notes apart from the steer rows.
 export function systemQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
-  return queue.filter((entry) => !inTranscript(entry) && isSystemEntry(entry));
+  return queue.filter((entry) => !isReceivedEntry(entry) && isSystemEntry(entry));
 }
 
 /// Whether a queue entry shows at once. A person's prompt does: one the person just sent is a whole
@@ -159,4 +160,124 @@ export function queuedAttachments(
 /// the prompt into the composer then would lose it, so Edit message leaves it in the queue.
 export function lacksImageBytes(attachments: readonly ComposerAttachment[]): boolean {
   return attachments.some((attachment) => attachment.kind === "image" && !attachment.data);
+}
+
+/// Restores a queued prompt's text and attachments (both inline base64 images and linked images /
+/// file attachments from `inlineParts`) for Edit (cancel-edit) and ArrowUp (pull-all).
+export async function queuedPromptRestore(
+  entry: Pick<QueuedEntry, "id" | "prompt" | "images" | "inlineParts">,
+  readImage?: (id: string) => Promise<string | undefined>,
+): Promise<{ text: string; attachments: ComposerAttachment[]; unavailable?: string }> {
+  const parts = entry.inlineParts;
+  if (!parts?.length) {
+    return {
+      text: withoutAttachedFileNotes(entry.prompt),
+      attachments: await queuedAttachments(entry.images, readImage),
+    };
+  }
+  const byId = new Map((entry.images ?? []).map((image) => [image.id, image]));
+  const usedImageIds = new Set<string>();
+  const attachments: ComposerAttachment[] = [];
+  let text = "";
+  let sawTextPart = false;
+  let sawPlaced = false;
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "text") {
+      sawTextPart = true;
+      text += withoutAttachedFileNotes(part.text);
+      continue;
+    }
+    if (part.kind === "file" && part.text && !part.uri) {
+      // A strip-mode attachment summary can contain a file's text but no typed text.
+      // The queue's prompt already holds the question and the file in this case.
+      sawPlaced ||= part.placed === true;
+      text += part.text;
+      continue;
+    }
+    if (
+      part.kind === "file" &&
+      part.companionOf !== undefined &&
+      parts.some((image) => image.kind === "image" && image.blockIndex === part.companionOf)
+    ) {
+      continue;
+    }
+    if (part.kind === "image") {
+      usedImageIds.add(part.id);
+      const known = byId.get(part.id);
+      const src = part.src ?? known?.src ?? (readImage ? await readImage(part.id) : undefined);
+      const companion =
+        part.blockIndex === undefined
+          ? undefined
+          : parts.find((file) => file.kind === "file" && file.companionOf === part.blockIndex);
+      const id = part.attachmentId ?? part.id;
+      const placed = part.placed === true;
+      const companionPath = companion?.kind === "file" && companion.uri ? attachmentPath(companion.uri) : undefined;
+      const companionName = companion?.kind === "file" ? companion.name : undefined;
+      attachments.push({
+        id,
+        kind: "image",
+        ...(placed ? { inline: true } : {}),
+        name: part.name ?? known?.name ?? "image",
+        mimeType: part.mimeType,
+        size: 0,
+        ...(src?.startsWith("data:") ? { data: src.slice(src.indexOf(",") + 1) } : {}),
+        ...(companionPath ? { originalPath: companionPath, originalName: companionName } : {}),
+        ...((part.source ?? known?.source) ? { source: part.source ?? known?.source } : {}),
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    if (part.kind === "file" && part.uri) {
+      const path = attachmentPath(part.uri);
+      if (!path) return { text: entry.prompt, attachments: [], unavailable: part.name };
+      const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
+      const placed = part.placed === true;
+      attachments.push({
+        id,
+        kind: "link",
+        ...(placed ? { inline: true } : {}),
+        name: part.name,
+        mimeType: part.mimeType ?? "",
+        size: part.size ?? 0,
+        path,
+        ...(part.video ? { video: part.video } : {}),
+        ...(part.source ? { source: part.source } : {}),
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    if (part.kind === "pasted" && part.text) {
+      const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
+      const placed = part.placed === true;
+      attachments.push({
+        id,
+        kind: "pasted",
+        ...(placed ? { inline: true } : {}),
+        name: part.name,
+        mimeType: "text/plain",
+        size: part.text.length,
+        text: part.text,
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    // A summary of a document or audio block contains no original bytes. Never
+    // report a partial draft as safe to dequeue (also covers unknown file parts).
+    return { text: entry.prompt, attachments: [], unavailable: part.name };
+  }
+  const extraImages = (entry.images ?? []).filter((image) => !usedImageIds.has(image.id));
+  if (extraImages.length) {
+    attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
+  }
+  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt) || text;
+  return { text: finalText, attachments };
 }

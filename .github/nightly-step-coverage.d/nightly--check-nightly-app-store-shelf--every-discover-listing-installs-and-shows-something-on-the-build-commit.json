@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Every Discover listing installs and shows something, on the build commit",
+  "pr": "cmux-next-guards.yml:app-store-shelf-pr:Every Discover listing installs and shows something",
+  "note": "the same check on every pull request head that touches a shelf input, landing heads included (cmux#61435; cmux#46903's red was found here); a red here reds the run and files report-nightly-shelf-red, it holds no publish"
+}

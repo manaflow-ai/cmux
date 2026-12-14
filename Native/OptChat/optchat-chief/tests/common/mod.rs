@@ -41,6 +41,17 @@ impl CompactModel for Model {
     }
 }
 
+/// The compactor's slots for a test: never over budget. `Slots::new` reads
+/// the machine's own load, so on a busy test runner no warm session started
+/// and the warm assertions failed (rust workspaces at 77ceb142, cmux#77196).
+pub fn slots() -> Arc<optchat_chief::compactor::Slots> {
+    optchat_chief::compactor::Slots::with_budget(
+        optchat_chief::compactor::COMPACTOR_SESSIONS,
+        optchat_chief::compactor::WARM_SESSIONS,
+        Box::new(|| false),
+    )
+}
+
 pub fn open_chat(dir: &Path) -> Arc<OptChat> {
     let config = Config {
         reporter: Arc::new(|_| {}),
@@ -703,6 +714,9 @@ pub struct Agents {
     pub backgrounded: Vec<String>,
     /// The running call moved to the background: waiting steers are read.
     pub moved: bool,
+    /// `background_work` answers this long after it moved the call, as
+    /// acpmux's answer can come after the turn it moved has ended.
+    pub background_answer_after: Option<std::time::Duration>,
     /// Turns whose prompt was answered.
     pub answered_turns: usize,
     /// Each prompt's session id, in prompt order.
@@ -1283,8 +1297,12 @@ impl AgentPort for FakeAgents {
         inner.backgrounded.push(session.to_owned());
         let moved = inner.backgrounds;
         inner.moved |= moved;
+        let late = inner.background_answer_after;
         drop(inner);
         self.changed.notify_all();
+        if let Some(late) = late {
+            std::thread::sleep(late);
+        }
         Ok(moved)
     }
 

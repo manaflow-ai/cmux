@@ -94,6 +94,28 @@ struct BookmarksBarNativeTests {
         #expect(host.openedFrom == ["tab-1", "tab-1"])
     }
 
+    /// Out of #80302's scope (Leo's ask names Back/Forward, their menus, chat links and the Bookmarks and History
+    /// pages): a middle click or Cmd-click on a bar folder does as on base, showing its menu and opening nothing.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aMiddleOrCommandClickOnABarFolderOpensNothing(middle: Bool) throws {
+        let folder = BookmarkNode.folder("Work", in: BookmarkRoot.bar.rawValue)
+        let first = try Self.link("Docs", in: folder.id), second = try Self.link("Board", in: folder.id)
+        let host = try Self.host([folder, first, second])
+        let (bar, window) = Self.bar(host, width: 800)
+        defer { window.close() }
+        let item = try #require(bar.subviews.lazy.compactMap { $0 as? BookmarkBarItemView }.first { $0.node.id == folder.id })
+        let event = try #require(NSEvent.mouseEvent(with: middle ? .otherMouseUp : .leftMouseUp, location: .zero,
+                                                    modifierFlags: middle ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        // The folder's menu pops up as on base; end its tracking at once so the test goes on.
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        item.onClick?(item, event)
+        #expect(host.opened.isEmpty)
+    }
+
     @Test func aMoveAndADropOnTheBarAreTheAppsWrite() throws {
         let one = try Self.link("One")
         let host = try Self.host([one, try Self.link("Two")])

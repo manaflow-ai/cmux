@@ -138,6 +138,7 @@ extension ActionRegistry {
                 guard childItems.contains(where: { !$0.isSeparatorItem }) else { continue }
                 let item = NSMenuItem(title: folder.title, action: nil, keyEquivalent: "")
                 item.image = rowIcon(folder.symbol)
+                item.identifier = NSUserInterfaceItemIdentifier(ContextMenuLayout.folderKey(folder))
                 let submenu = NSMenu(title: folder.title)
                 childItems.forEach(submenu.addItem)
                 item.submenu = submenu
@@ -170,6 +171,22 @@ extension ActionRegistry {
 }
 
 extension ActionRegistry {
+    /// `items` with the catalog's folders moved to the end, after a separator, and no separator left
+    /// doubled or at either end: a page menu ends on Developer Tools, below the rows the host adds
+    /// after the catalog's (Share…), as Safari ends its page menu on Inspect Element (Lucas 2026-12-08).
+    public static func foldersLast(_ items: [NSMenuItem]) -> [NSMenuItem] {
+        let isFolder = { (item: NSMenuItem) in item.identifier?.rawValue.hasPrefix(ContextMenuLayout.folderKeyPrefix) == true }
+        let folders = items.filter(isFolder)
+        guard !folders.isEmpty else { return items }
+        var rows: [NSMenuItem] = []
+        for item in items where !isFolder(item) {
+            if item.isSeparatorItem, rows.last?.isSeparatorItem ?? true { continue }
+            rows.append(item)
+        }
+        if rows.last?.isSeparatorItem == true { rows.removeLast() }
+        return rows.isEmpty ? folders : rows + [.separator()] + folders
+    }
+
     /// `experiments.menuStyleV2`'s content rules for a right-click menu (the NSMenu stays native;
     /// Lawrence 2026-10-23: nothing custom besides the icons). Per separator group, icons are all or
     /// none: a group that mixes drops its icons, since a row without an icon has no symbol to fill

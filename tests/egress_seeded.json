@@ -8,6 +8,9 @@
   "acpmux::happy_dial::http_client": {
    "test": "cmux-tui/crates/acpmux/src/happy_dial_tests.rs::seeded_keys_ride_only_in_the_providers_auth_header"
   },
+  "acpmux::hook_providers": {
+   "none": "POSTs Claude Code's hook input to an endpoint the person registered (acpmux hooks provider add), with only the headers they named for it (their own value, if they named one): no acpmux token, cookie or other secret of ours"
+  },
   "acpmux::hub::forum_hosted": {
    "test": "cmux-tui/crates/acpmux/src/hub/forum_hosted_tests.rs::seeded_secrets_ride_only_where_the_forum_needs_them"
   },

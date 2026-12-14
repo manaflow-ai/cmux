@@ -106,8 +106,10 @@ lead=$((cores > share ? cores : share))
 rm -rf "$td"; : > "$FAKE_LOG"
 # The script counts fewer cores under a cgroup memory cap (#63969) or a low MemAvailable; a pool runner has
 # either, so this case reads no cgroup and no meminfo and expects the CPU count
-# (scripts/ci/tests/cargo-groups-memory.test.sh covers both).
-out="$(env -u CARGO_BUILD_JOBS CARGO_GROUPS_PROC_CGROUP=/nonexistent CARGO_GROUPS_MEMINFO=/nonexistent "$script" "$td" "$t" \
+# (scripts/ci/tests/cargo-groups-memory.test.sh covers both). Nor the runner's CPU affinity: a slot pinned to 4 of a
+# 96-thread host's CPUs gave group 1 4 jobs, not getconf's 96 (cmux-infra#3871); CARGO_GROUPS_NPROC=false keeps
+# getconf's count, and the memory test covers the affinity cap.
+out="$(env -u CARGO_BUILD_JOBS CARGO_GROUPS_NPROC=false CARGO_GROUPS_PROC_CGROUP=/nonexistent CARGO_GROUPS_MEMINFO=/nonexistent "$script" "$td" "$t" \
   "cmux-tui" "cargo build --bin cmux-tui --target $t" \
   "acpmux" "cargo build --bin acpmux --target $t" \
   "cmux-relay" "cargo build --bin cmux-relay --target $t" 2>&1)" || fail "job split run failed: $out"

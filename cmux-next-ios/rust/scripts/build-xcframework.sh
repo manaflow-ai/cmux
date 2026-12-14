@@ -45,7 +45,7 @@ cmux_mobile_dir="$(cd "$rust_dir/.." && pwd)"
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   xcode_apps="${xcode_apps:-/Applications}"
   pins="$cmux_mobile_dir/../scripts/ci/xcode-pins.txt"
-  major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)" || major=""
   pin="$( [[ -f "$pins" && -n "$major" ]] && awk -v m="$major" '$1 == m { print $2 }' "$pins" )" || pin=""
   selected="$(xcode-select -p 2>/dev/null)" || selected=""
   if [[ -n "$pin" && -d "$xcode_apps/Xcode_$pin.app/Contents/Developer" ]]; then

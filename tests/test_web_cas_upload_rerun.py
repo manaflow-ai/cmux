@@ -80,7 +80,7 @@ def main() -> None:
                    GITHUB_STEP_SUMMARY=str(t / "summary"), KEY=key, R2_ENDPOINT="https://r2.invalid")
         env.pop("BASH_ENV", None)
         run = subprocess.run(["bash", "-e", "-c", step_script()], cwd=ROOT, env=env,
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         keys = log.read_text().split() if log.exists() else []
         assert run.returncode == 0, (run.returncode, run.stderr, keys)
         assert f"cmux-next-web/cas/m/{manifest}" in keys, keys

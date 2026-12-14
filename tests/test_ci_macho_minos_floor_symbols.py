@@ -68,7 +68,7 @@ class FloorSymbolsTest(unittest.TestCase):
             floor.mkdir()
             (floor / "swift-exports-14.bin").write_bytes(b"".join(sorted(macho_minos.symbol_hash(s) for s in floor_symbols)))
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "scan", str(app), "--exports-dir", str(floor)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_strong_import_the_floor_lacks_fails_and_names_it(self):
         run = self.scan(macho(LOGGER_IS_ENABLED), [LOGGER_INIT])
@@ -90,7 +90,7 @@ class FloorSymbolsTest(unittest.TestCase):
         app = tmp / "Probe.app"
         (app / "Contents").mkdir(parents=True)
         run = subprocess.run([sys.executable, "-I", str(SCRIPT), "scan", str(app), "--floor", "13.0",
-                              "--exports-dir", str(tmp)], capture_output=True, text=True)
+                              "--exports-dir", str(tmp)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
 
     def test_the_checked_in_list_lacks_logger_is_enabled(self):

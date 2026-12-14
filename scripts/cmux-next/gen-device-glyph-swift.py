@@ -43,7 +43,9 @@ def main() -> int:
     if not isinstance(kinds, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in kinds.items()):
         raise SystemExit(f"{args.input}: expected a JSON object of string kind names to symbols")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render(kinds))
+    generated = render(kinds).encode("utf-8")
+    if not args.output.is_file() or args.output.read_bytes() != generated:
+        args.output.write_bytes(generated)
     return 0
 
 

@@ -263,6 +263,15 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
   ].join("\n");
   return `${cmuxTuiLayoutSelector()} && { ${script}\n} 2>&1`;
 }
+/**
+ * Right after clean: remove the bake's own scratch, then fail on anything left under /tmp or /var/tmp, naming it and
+ * its writer (tmpWritersCommand). The verdict and the names come from one read of the directories: roll 49071227164
+ * listed them with one find and tested a second, so a file that appeared between the two failed the step with no
+ * name at all. `dirs` and `scratch` are for tests.
+ */
+export function tmpEmptyCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"], scratch: readonly string[] = ["/tmp/cmux-out", "/tmp/cmux-out-syft", "/root/.cache"]): string {
+  return `${scratch.length ? `rm -rf ${scratch.map(sq).join(" ")} 2>&1 && ` : ""}${tmpWritersCommand(dirs)}`;
+}
 // The gh shim (github-auth.ts) comes first so plain `gh` gets a repo-scoped token.
 const STORE_PATH = `${GITHUB_SHIM_DIR}:${CURRENT_BIN}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
@@ -688,7 +697,7 @@ export function snapshotReadyCommand(root = ""): string {
 }
 
 /** Agent CLIs a first session starts; their entry files are read back into the snapshot's page cache. */
-const WARM_AGENT_BINS = ["claude", "codex", "opencode", "pi", "cursor-agent", "gh", "git"] as const;
+const WARM_AGENT_BINS = ["claude", "codex", "opencode", "pi", "pi-acp", "cursor-agent", "gh", "git"] as const;
 
 /** Drop the page cache, then read back what a clone's bind path touches first, then the agent CLIs. */
 function warmBindPathCommand(): string {
@@ -758,6 +767,13 @@ export const APT_BATCH_BYTES = 20_000_000;
 
 /** The base image's apt index: the dated snapshot, else the public archive (aptUpdateCommand). Only pgdg's install reads an index. */
 export const APT_UPDATE_COMMAND = aptUpdateCommand({ log: "/tmp/apt-update.log", sources: "/etc/apt/sources.list.d/ubuntu.sources", saved: "/tmp/ubuntu.sources.snapshot" });
+/** Where the graduated fallback keeps the snapshot sources while it reads the archive; restored after the step. */
+export const GRADUATED_SAVED_SOURCES = "/tmp/ubuntu.sources.graduated";
+/**
+ * The graduated fallback's index: the public archive only. The base takes Ubuntu's updates, so its versions can be
+ * newer than the lock's dated snapshot, which then has no version of a sibling package that matches them.
+ */
+export const GRADUATED_ARCHIVE_UPDATE_COMMAND = aptUpdateCommand({ log: "/tmp/apt-update.log", sources: "/etc/apt/sources.list.d/ubuntu.sources", saved: GRADUATED_SAVED_SOURCES, archiveOnly: true });
 
 /** Where the bake fetches locked Ubuntu .debs (clean.py empties it before the snapshot). */
 export const APT_DEB_DIR = "/var/cache/apt/archives";
@@ -843,6 +859,15 @@ async function stepAgain(L: Pick<StepLog, "step" | "log">, vm: Vm, label: string
  * fetch runs in batches of about APT_BATCH_BYTES, each its own step.
  */
 async function installUbuntuDebs(ctx: Ctx, prefix: string, packages: Readonly<Record<string, string>>, log: string): Promise<void> {
+  await fetchUbuntuDebs(ctx, prefix, packages);
+  await ctx.L.step(ctx.vm, `${prefix}-install`, ubuntuDebsInstallCommand(ctx.lock, packages, log));
+}
+
+function ubuntuDebsInstallCommand(lock: InputsLock, packages: Readonly<Record<string, string>>, log: string): string {
+  return `${aptLocalInstallCommand(lock.apt.ubuntu.debs, aptPins(packages), APT_DEB_DIR, log)}; grep -c '^Setting up' ${log}`;
+}
+
+async function fetchUbuntuDebs(ctx: Ctx, prefix: string, packages: Readonly<Record<string, string>>): Promise<void> {
   const { vm, L } = ctx;
   const { ubuntu } = ctx.lock.apt;
   const batches = aptDownloadBatches(packages, ubuntu.debs);
@@ -850,7 +875,6 @@ async function installUbuntuDebs(ctx: Ctx, prefix: string, packages: Readonly<Re
   for (const [i, batch] of batches.entries()) {
     await fetchAptBatch(L, vm, `${prefix}-download-${i + 1}-of-${batches.length}`, aptDebFetchCommand(ubuntu.debs, batch.pins, ubuntu.uri, APT_DEB_DIR));
   }
-  await L.step(vm, `${prefix}-install`, `${aptLocalInstallCommand(ubuntu.debs, aptPins(packages), APT_DEB_DIR, log)}; grep -c '^Setting up' ${log}`);
 }
 
 async function installApt(ctx: Ctx): Promise<void> {
@@ -963,6 +987,7 @@ async function configureSystem(ctx: Ctx): Promise<void> {
   ].join(" && "));
   await writeGuestFile(vm, DNS_CHECK_PATH, dnsCheckScript(), 0o755);
   await writeGuestFile(vm, DNS_SCOPE_PATH, dnsScopeScript(), 0o755);
+  await L.step(vm, "resolver-dirs", "install -d -m 0755 /etc/systemd/system/systemd-resolved.service.d /etc/systemd/resolved.conf.d && echo ok");
   for (const [unitPath, text] of Object.entries(dnsScopeUnits())) await writeGuestFile(vm, unitPath, text, 0o644);
   ctx.result.resolver = (await L.step(vm, "resolver", resolverBakeCommand(), 120_000)).trim();
   // The fleet's network baseline (net-baseline.ts): IPv6 first, BBR where the kernel has it, the first SYN resent after 200 ms.
@@ -1117,10 +1142,42 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
 async function installGraduated(ctx: Ctx): Promise<void> {
   const g = readGraduated();
   if (g.apt.length + g.npm.length === 0) return;
+  const { vm, L } = ctx;
   const closure = graduatedClosure(ctx.lock, g);
-  if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
-  const pinned = graduatedPinnedNames(ctx.lock, g);
-  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
+  let pinned = graduatedPinnedNames(ctx.lock, g);
+  let aptUpdate = APT_UPDATE_COMMAND;
+  let fellBack = false;
+  if (Object.keys(closure).length > 0) {
+    await fetchUbuntuDebs(ctx, "graduated-apt", closure);
+    try {
+      await L.step(vm, "graduated-apt-install", ubuntuDebsInstallCommand(ctx.lock, closure, "/tmp/graduated-apt.log"));
+    } catch (error) {
+      // The base moved past the lock (cmux#81838's base relock: gcc-14-base 14.2.0-4ubuntu2~24.04.2 on the base,
+      // libgfortran5 locked at ~24.04.1 with Depends gcc-14-base (= ~24.04.1); image roll 49038679203). apt refuses
+      // the closure before it changes anything. The names then install live from the archive, whose versions match
+      // the base, and the warning asks for the relock; a graduated name was live before the closure was locked.
+      L.log(`::warning title=Graduated apt closure::the locked apt.ubuntu.graduated closure did not install on this base (${error instanceof Error ? error.message : String(error)}; its apt error is above, under STEP FAILED [graduated-apt-install]); the graduated names install live from the archive instead. Relock apt.ubuntu.graduated against the current base.`);
+      ctx.result.graduatedFallback = "archive";
+      pinned = graduatedFallbackPinnedNames(ctx.lock, g);
+      aptUpdate = GRADUATED_ARCHIVE_UPDATE_COMMAND;
+      fellBack = true;
+    }
+  }
+  try {
+    ctx.result.graduated = (await L.step(vm, "graduated", graduatedInstallCommand(g, aptUpdate, pinned), 540_000)).trim().split("\n").at(-1);
+  } finally {
+    if (fellBack) await L.step(vm, "graduated-sources-restore", graduatedSourcesRestoreCommand());
+  }
+}
+
+/** The graduated names already on the image when the locked closure did not install: only those apt.ubuntu.packages bakes. */
+export function graduatedFallbackPinnedNames(lock: InputsLock, g: Graduated): ReadonlySet<string> {
+  return new Set(g.apt.filter((n) => n in lock.apt.ubuntu.packages));
+}
+
+/** Put the snapshot sources back after the graduated fallback read the archive (later steps and layers expect them). */
+export function graduatedSourcesRestoreCommand(): string {
+  return `if [ -f ${GRADUATED_SAVED_SOURCES} ]; then mv -f ${GRADUATED_SAVED_SOURCES} /etc/apt/sources.list.d/ubuntu.sources; fi`;
 }
 
 /**
@@ -1381,7 +1438,7 @@ async function finalizeAndCollect(ctx: Ctx): Promise<void> {
   result.npmCacheMb = Number((await L.step(vm, "npm-cache-size", npmCacheSizeCommand())).trim());
   // The SBOM and file manifest: here, or after the snapshot on the same builder (--defer-inventory).
   if (!options.deferInventory) await collectInventory(vm, L, options, lock, result, name);
-  await L.step(vm, "tmp-empty", `rm -rf /tmp/cmux-out /tmp/cmux-out-syft /root/.cache && ${TMP_LEFTOVERS} | head -5; test -z "$(${TMP_LEFTOVERS})"`);
+  await L.step(vm, "tmp-empty", tmpEmptyCommand());
   result.dfAfterClean = (await L.step(vm, "df-after-clean", "df -B1 --output=used,iused / | tail -1")).trim();
   await recordDisk(ctx);
   result.fstrim = (await L.step(vm, "fstrim", "fstrim -v / 2>&1 || true")).trim();

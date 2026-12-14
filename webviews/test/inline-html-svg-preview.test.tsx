@@ -192,6 +192,19 @@ test("a page with no frame to draw in (the dev server) shows the source", async 
   expect(host.querySelector(".cv-codeblock")).not.toBeNull();
 });
 
+test("gallery replay previews static render output but never runs the page", async () => {
+  await show("```cmux-render\n<title>Build times</title><p>Build report</p>\n```\n", false, GALLERY);
+  const preview = frame()!;
+  expect(host.querySelector(".acpmux-render-card-title")?.textContent).toBe("Build times");
+  expect(preview.getAttribute("srcdoc")).toContain("<p>Build report</p>");
+  expect(preview.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(button("Run")).toBeUndefined();
+
+  await show("```cmux-render\n<script>draw()</script>\n```\n", false, GALLERY);
+  expect(host.querySelector("iframe")).toBeNull();
+  expect(button("Run")).toBeUndefined();
+});
+
 test("in the gallery the document is srcdoc behind the policy, with only the nonce'd frame script", async () => {
   await show("```svg\n" + SVG + "\n```\n", false, GALLERY);
   const iframe = frame()!;

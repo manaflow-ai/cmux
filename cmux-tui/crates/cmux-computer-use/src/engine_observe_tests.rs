@@ -13,6 +13,7 @@ fn ctx() -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -669,6 +670,48 @@ fn pixels_map_against_where_the_window_is_now_and_a_resize_is_refused() {
         vec![("1".into(), Rect { x: 150.0, y: 100.0, width: 640.0, height: 600.0 })];
     let out = e.call(&ctx(), "click", &json!({"window_id": "1", "x": 200.0, "y": 400.0}));
     assert_eq!(out.code.as_deref(), Some("window_resized"), "{}", out.body);
+}
+
+#[test]
+fn fresh_capture_tracks_simulated_window_movement_and_resize() {
+    let (d, e) = rig();
+    let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!first.is_error, "{}", first.body);
+    let moved = Rect { x: -320.5, y: 80.5, width: 320.0, height: 240.0 };
+    *d.reframed.lock().unwrap() = vec![("1".into(), moved)];
+
+    // The old observation cannot be used after a resize.
+    let stale = e.call(
+        &ctx(),
+        "move_pointer",
+        &json!({"window_id": "1", "x": 100.0, "y": 100.0, "observe": false}),
+    );
+    assert_eq!(stale.code.as_deref(), Some("window_resized"), "{}", stale.body);
+    assert!(d.events().is_empty());
+
+    // The fake must return pixels of the current window, not its initial frame.
+    let raw = d.capture(&CaptureTarget::Window("1".into())).unwrap();
+    assert_eq!((raw.width, raw.height), (640, 480));
+    assert_eq!(raw.origin, Point { x: moved.x, y: moved.y });
+    let fresh = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!fresh.is_error, "{}", fresh.body);
+    assert_eq!(fresh.body["width"], json!(640));
+    assert_eq!(fresh.body["height"], json!(480));
+    assert!(fresh.png_base64.is_some());
+
+    // The refreshed screenshot has two pixels per desktop point.
+    let out = e.call(
+        &ctx(),
+        "move_pointer",
+        &json!({"window_id": "1", "x": 100.0, "y": 100.0, "observe": false}),
+    );
+    assert!(!out.is_error, "{}", out.body);
+    let events = d.events();
+    let [Event::Move { window, point: Some(p), .. }] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(window, "1");
+    assert_eq!(*p, Point { x: moved.x + 50.0, y: moved.y + 50.0 });
 }
 
 #[test]

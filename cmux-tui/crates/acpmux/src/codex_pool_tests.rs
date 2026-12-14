@@ -354,6 +354,36 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
     assert_eq!(take_seat(&home, 501, "k", Some("new")).unwrap().shard, 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let first = shard_socket(&home, 501, "capacity", 0);
+    let seat_dir = first.parent().unwrap();
+    private_dir(seat_dir).unwrap();
+    let total = MAX_SHARDS * SHARD_CHATS;
+    let mut locks = Vec::with_capacity(total - 1);
+    for shard in 0..MAX_SHARDS {
+        for slot in 0..SHARD_CHATS {
+            if shard == MAX_SHARDS - 1 && slot == SHARD_CHATS - 1 {
+                continue;
+            }
+            let path = seat_dir.join(format!("capacity-{shard}.seat{slot}"));
+            locks.push(try_lock(&path).unwrap().unwrap());
+        }
+    }
+
+    let last = take_seat(&home, 501, "capacity", Some("last")).unwrap();
+    assert_eq!(last.shard, MAX_SHARDS - 1);
+    let refused = match take_seat(&home, 501, "capacity", Some("overflow")) {
+        Ok(_) => panic!("the pool admitted a chat past its capacity"),
+        Err(error) => error,
+    };
+    assert!(refused.to_string().contains("all 128 shared Codex app-servers"), "{refused}");
+}
+
 #[test]
 fn an_upgraded_codex_is_another_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -391,6 +421,101 @@ fn a_resume_refused_while_another_server_holds_the_thread_is_sent_again() {
     rejoin.from_client(&mut list);
     let (pass, _, _) = server(&mut rejoin, json!({"id": 8, "error": {"message": "active writer"}}));
     assert!(pass);
+}
+
+/// Leo: "synthetically just ... break it fast and repeatedly". A chat woken while its turn is
+/// busy resumes the thread; the server refuses (`active writer`) until the turn ends. However
+/// often the retry clock fires during the turn, and whether the server announced the turn
+/// (`turn/started`) before or after the refusal, the resume reaches the server exactly once,
+/// after the turn's `turn/completed`, and the chat never sees the refusal.
+#[test]
+fn a_wake_during_a_busy_turn_resumes_once_after_the_turn_completes() {
+    use super::rejoin::{BUSY_EVERY, BUSY_WAIT};
+    use std::time::{Duration, Instant};
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for round in 0..2_000 {
+        let mut rejoin = Rejoin::default();
+        let own_turn = next() % 2 == 0;
+        let announced_first = next() % 2 == 0;
+        if own_turn {
+            running(&mut rejoin, &[]);
+        }
+        let started = json!({"method": "turn/started",
+                             "params": {"threadId": "t", "turn": {"id": "turn-1"}}});
+        if !own_turn && announced_first {
+            server(&mut rejoin, started.clone());
+        }
+        let mut resume = json!({"id": 70 + round, "method": "thread/resume",
+                                "params": {"threadId": "t"}});
+        rejoin.from_client(&mut resume);
+        let refused = json!({"id": 70 + round, "error": {"code": -32600,
+                             "message": "thread t already has an active writer"}});
+        let (pass, _, told) = server(&mut rejoin, refused.clone());
+        assert!(!pass && told.is_empty(), "round {round}: the chat saw the refusal");
+        if !own_turn && !announced_first {
+            server(&mut rejoin, started.clone());
+        }
+        // The clock fires, again and again, while the turn runs: nothing goes to the server.
+        let mut now = Instant::now();
+        for _ in 0..(1 + next() % 40) {
+            now += BUSY_EVERY + Duration::from_millis(next() % 500);
+            let early = rejoin.due(now);
+            assert!(
+                early.is_empty(),
+                "round {round}: resume sent into the running turn: {early:?}"
+            );
+        }
+        // Past BUSY_WAIT the turn still runs: the chat still is not told of an error.
+        now += BUSY_WAIT;
+        assert!(rejoin.due(now).is_empty(), "round {round}: resume sent past BUSY_WAIT");
+        let done = json!({"method": "turn/completed",
+                          "params": {"threadId": "t", "turn": {"id": "turn-1", "status": "completed"}}});
+        let (pass, _, _) = server(&mut rejoin, done.clone());
+        assert!(pass);
+        let due = rejoin.next_due().expect("the turn's end makes the resume due");
+        assert!(due <= Instant::now(), "round {round}: due at once, not on a clock");
+        let mut sent = rejoin.due(Instant::now());
+        // A duplicate completion or more clock fires send nothing more.
+        server(&mut rejoin, done);
+        sent.extend(rejoin.due(Instant::now() + BUSY_WAIT));
+        assert_eq!(sent, vec![resume.clone()], "round {round}: exactly once, after completion");
+        assert!(rejoin.next_due().is_none());
+        let (pass, _, _) =
+            server(&mut rejoin, json!({"id": 70 + round, "result": {"thread": {"id": "t"}}}));
+        assert!(pass, "round {round}: the chat gets the resume's answer");
+    }
+}
+
+/// A resume held for its thread's running turn when the server ends is the chat's unanswered
+/// request: the new server gets it once (with the cut turn's retry), and nothing stays held
+/// to fire again later.
+#[test]
+fn a_resume_held_for_a_busy_turn_goes_once_to_the_next_server() {
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &[]);
+    let mut resume = json!({"id": 50, "method": "thread/resume", "params": {"threadId": "t"}});
+    rejoin.from_client(&mut resume);
+    let refused = json!({"id": 50, "error": {"message": "thread t already has an active writer"}});
+    let (pass, _, _) = server(&mut rejoin, refused);
+    assert!(!pass);
+    assert!(rejoin.next_due().is_none(), "held for the turn, not on a clock");
+    let (to_server, _) = rejoin.server_ended(true);
+    let resumes: Vec<_> =
+        to_server.iter().filter(|m| m["method"] == "thread/resume").cloned().collect();
+    assert_eq!(resumes, vec![resume], "sent once to the new server");
+    // The old turn's end, should it still arrive, releases nothing more.
+    server(
+        &mut rejoin,
+        json!({"method": "turn/completed",
+                               "params": {"threadId": "t", "turn": {"id": "turn-1"}}}),
+    );
+    assert!(rejoin.next_due().is_none());
 }
 
 #[test]
@@ -500,7 +625,7 @@ fn a_chats_marks_are_its_own_whatever_the_list_says() {
         ("CMUX_WORKSPACE_ID", "ws"),
     ]));
     assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
-    for mark in crate::daemon::STARTER_SESSION_MARKS {
+    for mark in crate::starter_session_marks::STARTER_SESSION_MARKS {
         assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
     }
     assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));

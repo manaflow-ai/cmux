@@ -191,8 +191,8 @@ pub fn wanted(
 fn filling(cwd: &Path) -> bool {
     #[cfg(unix)]
     {
-        use cmux_git::sync_barrier::{Probe, probe};
-        matches!(probe(cwd), Ok(Probe::HeadReady | Probe::Syncing))
+        use cmux_git::sync_barrier::{BarrierState, observe};
+        matches!(observe(cwd), Ok(BarrierState::HeadReady | BarrierState::Syncing))
     }
     #[cfg(not(unix))]
     {

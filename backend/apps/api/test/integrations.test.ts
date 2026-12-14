@@ -491,9 +491,6 @@ describe("connections end to end (workerd)", () => {
     const url = new URL(started.json.value.authorize_url)
     const state = url.searchParams.get("state")!
     expect(claims(state).ret).toBe(back)
-    // cmux NEXT's own scheme is kept too: without it the console had no app to hand back to and asked for a web sign-in.
-    const next = await op(token, "integration.connect", { provider: "github", return_to: "cmux-next://integration/complete" })
-    expect(claims(new URL(next.json.value.authorize_url).searchParams.get("state")!).ret).toBe("cmux-next://integration/complete")
     // GitHub redirects to the dashboard callback, which sends the browser on to the app with everything it needs.
     const handoff = integrationAppHandoff({ state, code: "c", installation_id: "55", setup_action: "install" })
     expect(handoff).toBe(`${back}?${new URLSearchParams({ state, code: "c", installation_id: "55", setup_action: "install" }).toString()}`)
@@ -501,6 +498,9 @@ describe("connections end to end (workerd)", () => {
     const done = await op(token, "integration.complete", { state, code: "c", installation_id: "55" })
     expect(done.json).toMatchObject({ ok: true, value: { status: "active" } })
     expect(done.json.value.return_to).toBeUndefined()
+    // cmux NEXT's own scheme is kept too (asked after the completion: a new connect ends the person's earlier pending one): without it the console had no app to hand back to and asked for a web sign-in.
+    const next = await op(token, "integration.connect", { provider: "github", return_to: "cmux-next://integration/complete" })
+    expect(claims(new URL(next.json.value.authorize_url).searchParams.get("state")!).ret).toBe("cmux-next://integration/complete")
     // Someone else's session cannot finish it.
     const other = await signedIn("conn-gh-app-complete-other")
     const again = await op(token, "integration.connect", { provider: "github", return_to: back })
