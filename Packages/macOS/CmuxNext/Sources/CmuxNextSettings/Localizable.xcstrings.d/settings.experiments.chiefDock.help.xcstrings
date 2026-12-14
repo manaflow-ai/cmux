@@ -5,10 +5,130 @@
       "comment" : "Settings > Advanced > Experiments row help: what the Chief Dock switch turns on.",
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرض الرصيف الرئيسي، مع إجراءات البطاقة عند تمرير المؤشر أو التركيز بلوحة المفاتيح أو فتح القوائم."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži glavni dok, uključujući radnje kartice pri prelasku pokazivača, fokusu tastature i otvorenim menijima."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis hoveddokken med korthandlinger ved markørsvævning, tastaturfokus og åbne menuer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt das Haupt-Dock mit Kartenaktionen bei Zeiger-Hover, Tastaturfokus und geöffneten Menüs."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show the Chief Dock, including card actions on hover, keyboard focus, and open menus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra el dock principal, incluidas las acciones de las tarjetas al pasar el cursor, enfocar con el teclado y abrir menús."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche le dock principal, avec les actions des cartes au survol, au focus clavier et lorsque les menus sont ouverts."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra il dock principale, incluse le azioni delle schede al passaggio del puntatore, con il focus da tastiera e nei menu aperti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チーフドックを表示し、ポインターホバー、キーボードフォーカス、メニューを開いた状態でカード操作を表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញចតសំខាន់ រួមទាំងសកម្មភាពកាតពេលដាក់ព្រួញលើ ពេលផ្តោតដោយក្តារចុច និងពេលម៉ឺនុយបើក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주요 도크를 표시하고 포인터를 올리거나 키보드 포커스를 두거나 메뉴를 열었을 때 카드 작업을 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis hoveddokken med korthandlinger ved pekerhold, tastaturfokus og åpne menyer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokaż główny dok, w tym działania kart po najechaniu wskaźnikiem, uzyskaniu fokusu klawiatury i otwarciu menu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra o dock principal, incluindo ações dos cartões ao passar o cursor, ao receber foco do teclado e com menus abertos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать главную панель, включая действия карточек при наведении указателя, фокусе клавиатуры и открытых меню."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงด็อกหลัก รวมถึงการทำงานของการ์ดเมื่อวางตัวชี้ เมื่อโฟกัสด้วยแป้นพิมพ์ และเมื่อเปิดเมนู"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana dock'u gösterir; işaretçi üzerine geldiğinde, klavye odağında ve menüler açıkken kart eylemleri görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показувати головну панель, зокрема дії карток під час наведення вказівника, фокуса клавіатури та відкритих меню."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị dock chính, gồm các thao tác trên thẻ khi rê con trỏ, khi lấy tiêu điểm bàn phím và khi mở menu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示主 Dock，包括指针悬停、键盘聚焦和菜单打开时的卡片操作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示主 Dock，包括指標懸停、鍵盤聚焦和選單開啟時的卡片操作。"
           }
         }
       }
