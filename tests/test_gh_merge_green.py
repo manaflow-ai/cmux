@@ -407,7 +407,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",)):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",), waiter_exit=0):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
@@ -577,7 +577,8 @@ class InstalledHelperRegression(unittest.TestCase):
         # The full gate's one event-driven wait (cmux-gh wait pr ... --until landable --sha): logged, and the
         # check-runs reads after it return checks_after.
         waiter = Path(directory) / "waiter"
-        waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n")
+        waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n"
+                          f"exit {waiter_exit}\n")
         waiter.chmod(0o755)
         argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), *ref_args, *extra_args, "--squash"]
         env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0",
@@ -1619,6 +1620,26 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(len(summary), 1, result.stderr)
             self.assertIn("--wait 1s ran out with", summary[0])
 
+    def test_a_wait_the_waiter_ends_early_says_how_long_it_waited_not_the_whole_wait(self):
+        """2026-12-13: cmuxterm-hq#56754 under --wait 2400 refused after 37 s, saying "(after waiting
+        2400s, --wait)": `cmux-gh wait --until landable` had ended on a failed check (a sibling job, since
+        rerun), and the final pass named the check still in progress as if the whole wait had run out."""
+        name = "cmux-next swift test"  # hq#56754 named "Tooling tests"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
+                                     checks_after=[(name, "in_progress", "")],
+                                     extra_args=("--wait", "2400"), waiter_exit=1)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertNotIn("after waiting 2400s", result.stderr)
+            self.assertRegex(result.stderr, rf"not green: '{name}' is in_progress/ on {HEAD} "
+                                            r"\(the wait ended after \d+s of --wait 2400s: the waiter exited 1\)")
+            summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+            self.assertEqual(len(summary), 1, result.stderr)
+            self.assertNotIn("--wait 2400s ran out", summary[0])
+            self.assertRegex(summary[0], r"the wait ended after \d+s of --wait 2400s with ")
+
     def test_a_pr_already_merged_at_the_pinned_head_ends_merged_before_any_gate(self):
         """2026-12-13: cmuxterm-hq#55887 merged at 00:15:36Z; gh-merge-green then ran the full gate on
         it and ended "refused" on a check still in progress (cmux-infra#6644, cmux#81865 the same)."""
@@ -1989,6 +2010,24 @@ class WorkflowPresenceRegression(unittest.TestCase):
         self.assertIn('ref=main', queries)
         self.assertIn('/commits/' + HEAD + '/check-runs', queries)
 
+    def test_no_ci_workflow_a_newer_skipped_run_passes_an_older_cancelled_one(self):
+        """cmuxterm-hq#56878, #56882, #56940 (2026-12-13): a PR's body edit, label and ready event each started the
+        same workflow at the head. Its concurrency group cancelled the middle run, and the newest run concluded
+        success with 'Agent guard tests' skipped. The skip ranked under the older cancelled run of that name, so the
+        gate refused a head whose newest run of every workflow had passed. Neither a cancel nor a skip is a verdict:
+        the newer of the two stands, and a completed success or failure of the name still outranks both."""
+        def run(i, conclusion):
+            return {"id": i, "name": "Agent guard tests", "status": "completed", "conclusion": conclusion}
+        for checks, merges in (([run(1, "cancelled"), run(2, "skipped")], True),
+                               ([run(1, "skipped"), run(2, "cancelled")], False),
+                               ([run(1, "cancelled")], False),
+                               ([run(1, "failure"), run(2, "cancelled"), run(3, "skipped")], False),
+                               ([run(1, "success"), run(2, "cancelled"), run(3, "skipped")], True)):
+            with self.subTest(checks=[c["conclusion"] for c in checks]):
+                result, merged, _ = self.run_case(checks=checks)
+                self.assertEqual(merged, merges, result.stderr)
+                self.assertEqual(result.returncode == 0, merges, result.stderr)
+
     def test_no_ci_workflow_accepts_neutral_and_skipped_checks(self):
         for conclusion in ("neutral", "skipped"):
             with self.subTest(conclusion=conclusion):
@@ -2004,6 +2043,26 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(merged)
                 self.assertIn('REPAIR.md#merging', result.stderr)
+
+    def test_no_ci_workflow_refusal_names_the_failed_check_before_a_pending_one(self):
+        """cmuxterm-hq#56795 (2026-12-13): 'Unbounded calls' failed and the waiter ended on it ("1 check(s) failed"),
+        but the refusal named the still-running 'Skill test scope', listed first, so the red read as a wait that
+        gave up early. A completed red is the verdict: it is named whatever order the checks come in."""
+        pending = {"id": 1, "name": "Skill test scope", "status": "in_progress"}
+        red = {"id": 2, "name": "Unbounded calls", "status": "completed", "conclusion": "failure"}
+        for checks in ([pending, red], [red, pending]):
+            with self.subTest(first=checks[0]["name"]):
+                result, merged, _ = self.run_case(checks=checks)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(merged)
+                self.assertIn("not green: 'Unbounded calls' is completed/failure", result.stderr)
+                self.assertNotIn("'Skill test scope' is in_progress", result.stderr)
+
+    def test_no_ci_workflow_with_only_a_pending_check_still_names_it(self):
+        result, merged, _ = self.run_case(checks=[{"id": 1, "name": "Skill test scope", "status": "in_progress"}])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(merged)
+        self.assertIn("not green: 'Skill test scope' is in_progress", result.stderr)
 
     def test_no_ci_workflow_with_an_advisory_red_vercel_check_merges(self):
         # bash 3.2 (macOS /bin/bash) treats an empty array as unset under set -u: the
@@ -3187,7 +3246,8 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None):
+                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None,
+                 extra_env=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             # The land status a handoff reads (LAND_ROW_WHY): this fixture's, never the host's real cmux-gh.
@@ -3233,7 +3293,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
                      "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                      "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0",
-                     "GH_MERGE_GREEN_LINT_NAP_S": "0"},
+                     "GH_MERGE_GREEN_LINT_NAP_S": "0", **(extra_env or {})},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3470,7 +3530,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                                 merge_error=self.LINT_RUNNING)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(merged)
-        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertEqual(self.merge_calls(queries), 8, queries)  # lint_tries_max
         self.assertIn("checks still running", self.refusal_line(result))
 
     # cmuxterm-hq#56454 at 853a6e92 (2026-12-13 13:24Z, 13:36Z, 13:46Z): `cmux-gh wait --until landable` passed, then the
@@ -3496,7 +3556,95 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                                 merge_error=self.JUDGE_LINT_RUN)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(merged)
-        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertEqual(self.merge_calls(queries), 8, queries)  # lint_tries_max
+
+    # cmuxterm-hq#56610 at da8fd214 (2026-12-13 16:57-17:32Z): every try was refused on the judge's own detached lint
+    # run, because the verdict is kept by (head, base) and main moved between tries, so each try started a new run
+    # (verdict-by-merge/35f1fef1...json came back clean at 17:20Z; that run started at 17:17Z). gh-merge-green
+    # stopped after its third try, 1241 s in; the same head merged on the next run's second try. A running judge lint
+    # is waited out on every try within --wait, not only on the first two.
+    def test_a_judge_lint_run_refused_on_three_tries_as_the_base_moves_still_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN, merge_error_times=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 4, queries)
+
+    def test_a_kept_verdict_file_ends_the_lint_nap_at_once(self):
+        # The refusal names its verdict file (elided); once the judge keeps it on this host, the retry need not sleep
+        # out the whole nap (here 120 s).
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            # The judge keeps the verdict after it refused: a background writer keeps it again each second (review F1 on
+            # cmux#82475: one write at a fixed 4 s raced the first refusal, which only a verdict newer than it ends).
+            writer = subprocess.Popen(["sh", "-c", f"while :; do echo '{{\"refusal\": null}}' > '{verdict}'; sleep 1; done"])
+            try:
+                started = time.monotonic()
+                result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                        merge_error=refusal, merge_error_times=1,
+                                                        extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "120"})
+                took = time.monotonic() - started
+            finally:
+                writer.kill()
+                writer.wait()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("kept its lint verdict", result.stderr)
+        self.assertLess(took, 60, result.stderr)
+
+    def test_a_verdict_kept_before_the_refusal_does_not_end_the_nap(self):
+        # review F1 on cmux#82475: a verdict file the judge already had when it refused is not a new verdict, so the
+        # retry still waits its nap instead of running back to back.
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
+            verdict.write_text('{"refusal": null}')
+            os.utime(verdict, (time.time() - 600, time.time() - 600))
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "6"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("kept its lint verdict", result.stderr)
+        self.assertGreaterEqual(took, 5, result.stderr)
+
+    def test_an_unusable_verdict_prefix_falls_back_to_the_plain_nap(self):
+        # review F3 on cmux#82475: a refusal whose verdict file is in no directory on this host waits its plain nap,
+        # then retries; it neither fails nor retries at once.
+        import time
+        with tempfile.TemporaryDirectory() as gone:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge",
+                                                  str(Path(gone) / "no-such-dir"))
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "6"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertNotIn("kept its lint verdict", result.stderr)
+        self.assertGreaterEqual(took, 5, result.stderr)
+
+    def test_a_short_lint_nap_is_not_rounded_up_to_the_poll_step(self):
+        # review F2 on cmux#82475: the nap polled in 5 s sleeps, so a 1 s nap slept 5 s on each try.
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=3,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "1"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.merge_calls(queries), 4, queries)
+        # three 1 s naps: about 3 s of sleep, never three 5 s steps (15 s)
+        self.assertLess(took, 12, result.stderr)
 
     def test_checks_running_for_a_github_check_tries_the_merge_once(self):
         result, merged, queries = self.run_case(

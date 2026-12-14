@@ -1074,7 +1074,12 @@ def fleet_gates(raw: str | None) -> tuple[dict[str, Any] | None, str | None]:
                       "held_offline": {key: held[key] for key in FLEET_GATES_HELD},
                       **{key: row[key] for key in FLEET_GATES_COUNTS[2:]},
                       "as_of": stamp(row.get("as_of")) or as_of}
-    return {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}, None
+    reading = {"version": FLEET_GATES_VERSION, "as_of": as_of, "labels": dict(sorted(out.items()))}
+    # Whether the dashboard read GitHub's runner listing fresh this pass: only then does a row of zeros mean that no
+    # runner carries the label (starved_labels.carriers()); anything but true is left out, which reads unread.
+    if data.get("runners_listed") is True:
+        reading["runners_listed"] = True
+    return reading, None
 
 
 def _runner_state_moment(value: Any) -> dt.datetime:
