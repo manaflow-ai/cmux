@@ -107,14 +107,21 @@ public struct HorizontalScroll<Content: View>: View {
 
     public var body: some View {
         if still != nil {
-            StillHorizontalScroll(fillsWidth: fillsWidth, fade: fade ?? 0) {
-                content
-                // The live fade is a mask from opaque to clear; this erases the same way.
-                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup()
-            .clipped()
+            StillHorizontalScroll(fillsWidth: fillsWidth, fade: 0) { content }
+                .clipped()
+                // The live fade's mask (`TrailingOverflowFade`): opaque, then opaque to clear over the
+                // trailing `fade` when the content runs past the edge. An erase drawn over the content
+                // (a `.destinationOut` gradient in a `.compositingGroup()`) also erased what lay under
+                // the scroll view in some of `ImageRenderer`'s pictures: a diff card's background, so
+                // `AgentCardPictureMatchesLiveTests` read 21720 of 876762 px of the edit row off
+                // (cmux#83676's kit run, 2026-12-14). A mask changes only this view's pixels.
+                .mask {
+                    StillHorizontalScroll(fillsWidth: fillsWidth, fade: fade ?? 0) {
+                        content.hidden()
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    }
+                }
         } else {
             ScrollView(.horizontal) { content }
         }
@@ -122,9 +129,10 @@ public struct HorizontalScroll<Content: View>: View {
 }
 
 /// A still's horizontal scroll view at its start: the content at the leading edge, offered the
-/// width when it fills it and its ideal width otherwise (as a scroll view offers it), and the
-/// fade (the second subview) on the trailing edge when the content runs past it, as the live
-/// view decides (`TrailingOverflowFade`: content more than 1 pt wider than the scroll view).
+/// width when it fills it and its ideal width otherwise (as a scroll view offers it). Its mask
+/// adds two subviews: the opaque part (the second) and the fade (the third) on the trailing edge
+/// when the content runs past it, as the live view decides (`TrailingOverflowFade`: content more
+/// than 1 pt wider than the scroll view).
 struct StillHorizontalScroll: Layout {
     let fillsWidth: Bool
     let fade: CGFloat
@@ -143,10 +151,12 @@ struct StillHorizontalScroll: Layout {
         guard let content = subviews.first else { return }
         let offered = offer(bounds.width, proposal.height)
         content.place(at: bounds.origin, anchor: .topLeading, proposal: offered)
-        guard subviews.count > 1 else { return }
+        guard subviews.count > 2 else { return }
         let overflows = content.sizeThatFits(offered).width > bounds.width + 1
         let width = overflows ? min(fade, bounds.width) : 0
-        subviews[1].place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), anchor: .topLeading,
+        subviews[1].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width - width, height: bounds.height))
+        subviews[2].place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), anchor: .topLeading,
                           proposal: ProposedViewSize(width: width, height: bounds.height))
     }
 }
