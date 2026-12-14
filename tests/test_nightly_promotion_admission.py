@@ -459,9 +459,23 @@ def test_a_commit_without_a_golden_compile_promotes_the_golden_ref_instead() -> 
     assert any("newest commit known to compile" in note for note in out["notices"]), out["notices"]
 
 
+def test_a_commit_still_compiling_is_promoted_itself_without_waiting() -> None:
+    # RFD 0217: its nightly's own Release compile is the compile check; a red one publishes nothing.
+    for statuses in ({SHA: "pending"}, {}):
+        out = run(scenario(goldenRef=MID, goldenStatuses=statuses))
+        assert out["decision"]["action"] == "promote", out
+        assert out["decision"]["sha"] == SHA, out
+        assert any("without waiting" in note for note in out["notices"]), out["notices"]
+
+
+def test_an_errored_golden_compile_promotes_the_golden_ref_instead() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "error"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
 def test_a_commit_the_golden_ref_is_not_under_is_refused() -> None:
     other = "9" * 40
-    case = scenario(goldenRef=other, goldenStatuses={})
+    case = scenario(goldenRef=other, goldenStatuses={SHA: "failure"})
     case["commits"].append({"sha": other, "parents": [{"sha": CURRENT}], "author": {"login": "x"},
                             "committer": {"login": "x"}, "files": []})
     out = run(case)
@@ -1039,6 +1053,63 @@ def test_an_evicted_request_without_a_green_compile_falls_back_to_the_request() 
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
 
 
+def test_red_evicted_request_cannot_hide_a_newer_admissible_request() -> None:
+    # The newer request's golden fallback may be the current target (skip)
+    # or an older unpromoted commit (promote). Neither is the newest viable
+    # source when the original request has its own green compile.
+    for golden in (CURRENT, MID):
+        case = with_evicted(NEWER)
+        case.update(requireApproval=False, goldenRef=golden,
+                    goldenStatuses={NEWER: "failure", SHA: "success"})
+        out = run(case)
+        assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+        assert out["calls"]["markerReads"] == [golden, SHA], out["calls"]
+
+
+def test_red_evicted_request_checks_the_next_newest_candidate() -> None:
+    case, sha2 = two_evicted()
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", sha2: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == sha2, out
+    assert out["calls"]["markerReads"] == [MID, sha2], out["calls"]
+
+
+def test_red_evicted_request_keeps_a_valid_fallback_when_candidates_are_red() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_red_evicted_request_cannot_bypass_the_original_candidates_marker_gate() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "success"},
+                treeMarkers={SHA: {"status": 200, "body": {"commit": CURRENT}}})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+    assert out["calls"]["markerReads"] == [MID, SHA], out["calls"]
+
+
+def test_a_green_evicted_request_needs_no_extra_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+    assert out["calls"]["markerReads"] == [NEWER], out["calls"]
+
+
+def test_evicted_fallback_at_the_requested_sha_reuses_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=SHA, goldenStatuses={NEWER: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+    assert out["calls"]["markerReads"] == [SHA], out["calls"]
+
+
 def test_a_request_a_person_cancelled_is_not_recovered() -> None:
     out = run(with_evicted(NEWER, message="The run was canceled by @lawrencecchen."))
     assert out["decision"]["sha"] == SHA, out["decision"]
@@ -1092,18 +1163,21 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         runner = str(jobs[name]["runs-on"])
         # Owned labels since Blacksmith retired (Leo, 2026-11-29): a key-holding one-job JIT VM (the nightly's own
         # label or the secret one) or the Linux fleet.
-        assert ("cmux-gcp-nightly-jit-x64" in runner or "cmux-gcp-secret-jit-x64" in runner
+        assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
                 or "cmux-linux" in runner), name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
     # The probe holds a write token, so it runs on the secret JIT label.
-    assert "cmux-gcp-secret-jit-x64" in str(probe["jobs"]["probe"]["runs-on"])
+    assert "cmux-need-secret" in str(probe["jobs"]["probe"]["runs-on"])
     for workflow in ("nightly-next-tick.yml", "nightly-next-feed-watch.yml"):
         document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
+                # The owned JIT VM stays the first choice; Blacksmith or Namespace only as overflow (Leo, 2026-12-08:
+                # "why cant we just use more blacksmith and namepsace to unstuck these NOW").
+                assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
+                        or "cmux-linux" in runner), f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:

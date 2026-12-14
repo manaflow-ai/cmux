@@ -308,6 +308,7 @@ export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
 // G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
 // sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// Only a red verdict holds a commit back; one still compiling or never compiled is promoted (RFD 0217).
 // The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
 // to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
 // a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
@@ -843,7 +844,14 @@ export async function decide({
       } catch (error) {
         return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
       }
-      if (state !== 'success') {
+      // RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): a commit whose golden compile
+      // has not finished (pending, or never ran because a newer push superseded it) is promoted itself, at once.
+      // Its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost a
+      // Mac queue plus a second 10-18 min compile of the same commit before every NIGHTLY. Only a red golden
+      // verdict (failure, error) still falls back to refs/golden/compile.
+      if (state !== 'success' && state !== 'failure' && state !== 'error') {
+        core?.notice?.(`${sha} has no ${GOLDEN_STATUS} verdict yet (${state || 'none'}); promoting it without waiting: its nightly's own Release compile is the compile check and a red one publishes nothing.`);
+      } else if (state !== 'success') {
         let relation;
         try {
           relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;
@@ -1205,13 +1213,46 @@ export async function decideNewest({ github, core, owner, repo, sha, runId, ...r
     core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
     return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
   }
+  // A successful decision can still be a fallback to an older SHA (e.g.
+  // a red golden compile). Keep that already-admitted decision as a floor,
+  // but give newer requests a chance before returning it. A no-op covers
+  // the current target, not merely the older SHA that led to the no-op.
+  let fallback = null;
+  const result = (decision) => ({ decision, requested: sha, scanFailed: false });
+  const covered = (decision) => decision.action === 'skip' && decision.current ? decision.current : decision.sha;
+  const advances = async (candidate) => {
+    const previous = covered(fallback);
+    if (!candidate || candidate === previous) return false;
+    try {
+      return (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${previous}...${candidate}` })).data.status === 'ahead';
+    } catch (error) {
+      core?.warning?.(`Could not compare admitted fallback ${previous} with ${candidate} (${error.status || error.message}); keeping the admitted fallback.`);
+      return false;
+    }
+  };
   for (const target of candidates.containing) {
+    if (fallback && !(await advances(target))) return result(fallback);
     core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
     const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
+    if (attempt.action !== 'refuse') {
+      // An exact decision, or a global debounce, retains its existing priority.
+      if (!attempt.sha || attempt.sha === target || (attempt.action === 'skip' && !attempt.current)) return result(attempt);
+      if (!fallback || await advances(covered(attempt))) fallback = attempt;
+      core?.notice?.(`${target} fell back to ${attempt.sha}; checking whether a later candidate can advance beyond ${covered(fallback)}.`);
+      continue;
+    }
     core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
   }
+  if (fallback && !(await advances(sha))) return result(fallback);
   const decision = await decide({ github, core, owner, repo, sha, ...rest });
+  if (fallback) {
+    if (decision.action === 'refuse') {
+      core?.notice?.(`${sha} is refused (${decision.reason}); keeping the admitted fallback ${fallback.sha}.`);
+      return result(fallback);
+    }
+    if (decision.sha === sha || (decision.action === 'skip' && !decision.current) || await advances(covered(decision))) return result(decision);
+    return result(fallback);
+  }
   if (decision.action === 'refuse') {
     for (const target of candidates.diverged) {
       core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);

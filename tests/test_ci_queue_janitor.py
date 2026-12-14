@@ -236,6 +236,30 @@ class OwnedIdleTests(unittest.TestCase):
         self.assertEqual(snapshot["pools"][self.LABEL]["online"], 700)
         self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 200)
 
+    def test_skips_the_runner_groups_blacksmith_manages(self) -> None:
+        # 2026-12-14: 33 of the 48 group pages a sweep read (1,708 of 2,811 runners) were Blacksmith scale sets, whose
+        # runners carry only their scale set's label and never an owned one: about 50 reads a sweep on the routing
+        # App's 5,000-an-hour budget, 46 of the 66 logged on it in one window.
+        owned = [self.runner(busy=False) for _ in range(3)]
+        read: list[str] = []
+
+        def fetch(path: str):
+            read.append(path)
+            if "runner-groups?" in path:
+                return {"runner_groups": [{"id": 7, "name": "Blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404"},
+                                          {"id": 4, "name": "Blacksmith runners 01KS"},
+                                          {"id": 31, "name": "cmux-fleet-linux"}]}
+            if "runner-groups/31/runners" in path:
+                return {"runners": owned}
+            if "runner-groups/" in path:
+                return {"runners": [self.runner(busy=False, labels=("blacksmith-4vcpu-ubuntu-2404",))] * 100}
+            return {"runners": []}
+
+        snapshot = {"pools": {self.LABEL: {"queued": 1, "running": 0, "oldest_queued_minutes": 1}}}
+        janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
+        self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 3)
+        self.assertEqual([p for p in read if "runner-groups/" in p], [p for p in read if "runner-groups/31/" in p])
+
     def test_an_unread_roster_leaves_no_idle_reading(self) -> None:
         for token, fetch in ((None, None), ("t", mock.Mock(side_effect=RuntimeError("HTTP 500")))):
             with self.subTest(token=token):
@@ -899,7 +923,8 @@ class WorkflowShapeTests(unittest.TestCase):
         steps = workflow["jobs"]["sweep"]["steps"]
         # Retry tooling is prepared before API work; its order is checked by
         # test_scheduled_workflow_gh_retry.py.
-        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job"}
+        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
+                   "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
         # Only the glaeda-route App mint comes first (it spends the App's budget, not
         # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
@@ -975,7 +1000,7 @@ class WorkflowShapeTests(unittest.TestCase):
         # It mints GLAEDA_ROUTE_APP_KEY and CMUX_BOT_APP_KEY, so it runs on an ephemeral label the expression
         # names (tests/test_ci_fork_runner_routing.py). It runs off every pool it judges or moves: GitHub-hosted
         # the one-job repair VM, or the fleet label for a dispatch with on_fleet (2026-11-20: a sweep waited 77 min).
-        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}", text)
+        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}", text)
         self.assertNotIn("blacksmith", yaml.safe_load(text)["jobs"]["sweep"]["runs-on"])
         self.assertIn("concurrency:\n  group: ${{ (github.event_name == 'workflow_run'", text)
         self.assertIn("vars.CI_JANITOR_QUEUE_THRESHOLD", text)
@@ -1077,19 +1102,19 @@ class SweepRunnerTests(unittest.TestCase):
 
     def test_the_sweep_runs_on_the_repair_jit_label_off_the_pools_it_judges(self):
         # Not GitHub-hosted: on 2026-11-20 the hosted pool served none of our jobs for 15 hours.
-        self.assertEqual(self.runner({}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({}), "cmux-need-secret-repair")
         # The variables that moved it before move it no more.
         for stale in ({"LINUX_RUNNER": "blacksmith-32vcpu-ubuntu-2404"}, {"CI_REPAIR_SKIP_FLEET": "0"},
                       {"CI_REPAIR_SKIP_FLEET": "1"},
                       {"RUNNER_POOLS": json.dumps({"linux": "blacksmith-16vcpu-ubuntu-2404"})}):
             with self.subTest(variables=stale):
-                self.assertEqual(self.runner(stale), "cmux-gcp-repair-jit-x64")
+                self.assertEqual(self.runner(stale), "cmux-need-secret-repair")
 
     def test_the_on_fleet_input_moves_the_sweep_to_the_fleet_label(self):
         self.assertEqual(self.runner({}, {"on_fleet": True}), "cmux-fleet-linux-x64")
-        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-need-secret-repair")
         # The retired variable moves it no more (goal linux-pickers-gone: no Linux runs-on reads a variable).
-        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-need-secret-repair")
 
     def test_a_fleet_dispatch_has_a_concurrency_group_of_its_own(self):
         # In the shared group it would wait behind the sweep stuck queued on the repair label.
@@ -3994,6 +4019,25 @@ class LostAssignmentSweepTests(unittest.TestCase):
             code, text = self.sweep(fake, temp)
             self.assertNotIn([str(stuck["id"]), "rerun-failed-jobs"], fake.posts())
             self.assertEqual(fake.snapshots[-1]["lost_reruns"], [])
+
+    def test_a_403_rerun_refusal_stays_pending_without_failing_the_sweep(self):
+        stuck, other, jobs = lost_world(age=85, event="push", branch="feature")
+        fake = FakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other)}, jobs)
+        fake.prs["feature"] = []
+        fake.branches["feature"] = "aaa"
+        with tempfile.TemporaryDirectory() as temp:
+            code, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0)
+            fake.runs[stuck["id"]]["conclusion"] = "cancelled"
+            fake.refuse_rerun.add(stuck["id"])
+            fake.log.clear()
+
+            code, text = self.sweep(fake, temp)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "rerun-failed-jobs"]])
+        self.assertEqual([entry["run_id"] for entry in fake.snapshots[-1]["lost_reruns"]], [stuck["id"]])
+        self.assertIn("refused", text)
 
     def test_a_newer_run_at_the_head_before_the_re_run_gets_none(self):
         stuck, other, jobs = lost_world(age=85, event="pull_request", branch="feature")

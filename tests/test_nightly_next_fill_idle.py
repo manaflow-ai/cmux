@@ -31,6 +31,34 @@ class FillIdleTest(unittest.TestCase):
         go, why = self.decide([run(1)])
         self.assertTrue(go, why)
 
+    def test_a_run_of_the_head_younger_than_15_min_starts_no_second_one(self):
+        # Leo, 2026-12-08: "id rather we just deduplicate by like 15 minutes". 48042129390 of 3fc62c3a got two
+        # more runs at 11:05Z and 11:15Z.
+        go, why = self.decide([run(1, event="push", minutes_ago=14)])
+        self.assertFalse(go)
+        self.assertIn("dedupe 15", why)
+
+    def test_after_15_min_a_parallel_run_is_allowed_again(self):
+        go, why = self.decide([run(1, event="push", minutes_ago=16)])
+        self.assertTrue(go, why)
+
+    def test_a_young_run_of_another_commit_does_not_hold_the_head(self):
+        go, why = self.decide([run(1, minutes_ago=30), run(2, sha="b" * 40, minutes_ago=6)])
+        self.assertTrue(go, why)
+
+    def test_a_run_of_the_head_that_is_notarizing_starts_no_candidate(self):
+        # Leo, 2026-12-08: "OVERLAP NOW". 48042129390 of 3fc62c3a was notarizing when two more runs of it started.
+        def jobs(run_id, step_status="in_progress"):
+            return [{"name": "nightly-next-one", "status": "in_progress",
+                     "steps": [{"name": "Notarize app ticket through final DMG", "status": step_status}]}] if run_id == 1 else []
+        go, why = self.decide([run(1, event="push", minutes_ago=25)], jobs=jobs)
+        self.assertFalse(go)
+        self.assertIn("is notarizing", why)
+        go, why = self.decide([run(1, event="push", minutes_ago=25)], jobs=lambda rid: jobs(rid, "queued"))
+        self.assertTrue(go, why)
+        go, why = self.decide([run(1, event="push", minutes_ago=25, status="completed", conclusion="failure")], jobs=jobs)
+        self.assertTrue(go, why)
+
     def test_full_slots_start_nothing(self):
         go, _ = self.decide([run(1), run(2, sha="b" * 40), run(3)])
         self.assertFalse(go)
@@ -46,7 +74,7 @@ class FillIdleTest(unittest.TestCase):
         self.assertIn("cap", why)
 
     def test_a_young_start_waits_for_the_spacing(self):
-        go, why = self.decide([run(1, minutes_ago=2)])
+        go, why = self.decide([run(1, sha="b" * 40, minutes_ago=2)])
         self.assertFalse(go)
         self.assertIn("spacing", why)
 
