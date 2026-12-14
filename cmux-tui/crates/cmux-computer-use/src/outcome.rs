@@ -100,14 +100,16 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
         if c.get("pixels").and_then(Value::as_str) == Some("changed") {
             seen.push("the window's pixels changed".to_string());
         }
-        let elements = count(c, "added") + count(c, "changed") + count(c, "removed");
+        let elements = count(c, "added")
+            .saturating_add(count(c, "changed"))
+            .saturating_add(count(c, "removed"));
         if elements > 0 {
             seen.push(format!("{elements} of its elements changed"));
         }
         if count(c, "focus_moved") > 0 {
             seen.push("its keyboard focus moved".into());
         }
-        let windows = count(c, "windows_opened") + count(c, "windows_closed");
+        let windows = count(c, "windows_opened").saturating_add(count(c, "windows_closed"));
         if windows > 0 {
             seen.push(format!("{windows} window(s) over it opened or closed"));
         }
@@ -138,6 +140,9 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
 /// What kept the engine from knowing that nothing happened.
 fn unknowns(f: &Facts) -> Vec<&'static str> {
     let mut unknown = Vec::new();
+    if f.evidence != "delivered" {
+        unknown.push("the input route did not report delivery");
+    }
     if f.shows.is_none() {
         unknown.push(
             "this action's effect may not show anywhere the engine can look (a button, a menu item, a key chord or a click on drawn content can act invisibly)",
@@ -157,9 +162,20 @@ fn unknowns(f: &Facts) -> Vec<&'static str> {
             }
             // A first look has nothing to compare its elements with.
             if c.get("first_look") == Some(&Value::Bool(true))
-                || ["added", "changed", "removed"].iter().any(|k| c.get(*k).is_none())
+                || ["added", "changed", "removed"]
+                    .iter()
+                    .any(|k| c.get(*k).and_then(Value::as_u64).is_none())
             {
-                unknown.push("there was no earlier look at the window's elements to compare with");
+                unknown.push("there was no complete element comparison");
+            }
+            if c.get("focus_moved").and_then(Value::as_bool).is_none() {
+                unknown.push("keyboard focus was not compared");
+            }
+            if ["windows_opened", "windows_closed"]
+                .iter()
+                .any(|k| c.get(*k).and_then(Value::as_u64).is_none())
+            {
+                unknown.push("windows over the target were not compared");
             }
         }
     }
