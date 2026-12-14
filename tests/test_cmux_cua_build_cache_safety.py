@@ -391,7 +391,7 @@ exit 42
 
 
 def test_cargo_runs_inside_the_build_source(sha: str) -> None:
-    # PR run 49416418171 (2026-12-14, compile admission on cmux21): cargo was
+    # PR run 49416418171 (2026-12-14, compile admission): cargo was
     # fetching crates for ~12 minutes when the CI fleet's pressure reclaim
     # removed build-src-<sha>-<digest> under it ("manifest path .../Cargo.toml
     # does not exist"). The .cmux-last-used stamp is one write at the start, so
