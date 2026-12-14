@@ -133,6 +133,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
     /// from the right once it is active.
     @State private var newTabPickedFrom: TabsKitTab.ID?
+    /// The view identity of the active tab as last seen (`TabSwitchKeyboard.takesOverViews`).
+    @State private var activeViewID: TabsKitTab.ID?
     /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
     @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
     /// How many of the pages beside the active one are mounted while the strip rests
@@ -529,6 +531,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onChange(of: activeID) { old, new in
             // A tab the New Tab menu just made (its own field may already hold the keyboard).
             let madeByNewTab = old != nil && old == newTabPickedFrom
+            // The same tab under another id (its backend renumbered it): not a tab switch.
+            let newViewID = new.map { id in tabs.first { $0.id == id }?.viewID ?? id }
+            let sameViews = TabSwitchKeyboard.takesOverViews(old: old, oldViewID: activeViewID, new: new, newViewID: newViewID)
+            activeViewID = newViewID
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
                 StripProbe.note { log, now in
@@ -554,7 +560,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // page that is no longer the active one).
             if TabSwitchKeyboard.leavingPageLetsGo(hadActive: old != nil, onPage: zoomState.phase == .page,
                                                    editingAddress: chrome.editing, opensAddress: opensAddress,
-                                                   madeByNewTab: madeByNewTab) {
+                                                   madeByNewTab: madeByNewTab, sameViews: sameViews) {
                 endPageEditing()
             }
             if opensAddress { beginEditing() }
