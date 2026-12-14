@@ -544,6 +544,7 @@ mod transfer_hub_precopy;
 mod transfer_in;
 pub mod transfer_move_out;
 mod transfer_out;
+mod transfer_own_login;
 pub mod transfer_park;
 pub mod transfer_pull;
 mod transfer_secrets;
@@ -1112,6 +1113,9 @@ pub struct Hub {
     /// Closed rows built anew because their cached bytes were missing or stale (tests).
     #[cfg(test)]
     pub(super) closed_summary_builds: AtomicU64,
+    /// Tests that model a cmux Cloud VM receiving a moved chat (`Hub::cloud_target`).
+    #[cfg(test)]
+    pub(super) cloud_vm_for_test: std::sync::atomic::AtomicBool,
     /// Closed rows parsed back from their cached bytes (tests).
     #[cfg(test)]
     pub(super) closed_summary_parses: AtomicU64,

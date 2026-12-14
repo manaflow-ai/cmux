@@ -3,6 +3,7 @@ import { useContext, useLayoutEffect, useState, useSyncExternalStore, type React
 import { useT } from "../i18n";
 import type { AcpmuxRow, QueueEdit } from "../model";
 import { Close } from "./icons";
+import { Tooltip } from "../../../ui/Tooltip";
 import { MessageCopy, MessageFooterRow } from "./MessageActions";
 import { ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions, type TakeBack } from "./turnActions";
@@ -130,25 +131,26 @@ export function PendingSteer({
       }
       action={
         offersSendNow && (
-          <button
-            type="button"
-            className="cv-user__send-now"
-            // tooltip-allow: says Send now stops only the current step, not the turn; shown nowhere else
-            title={t("steer.sendNowHelp")}
-            disabled={busy || !sendNow}
-            data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
-            onClick={() => {
-              if (!sendNow) return;
-              setSending(true);
-              void sendNow()
-                .then((sent) => {
-                  if (sent && promptId) markSentNow(promptId);
-                })
-                .finally(() => setSending(false));
-            }}
-          >
-            {t("steer.sendNow")}
-          </button>
+          // tooltip-allow: the explanation distinguishes stopping a step from ending the turn.
+          <Tooltip className="ui-card" label={t("steer.sendNow")} detail={t("steer.sendNowHelp")} side="top">
+            <button
+              type="button"
+              className="cv-user__send-now"
+              disabled={busy || !sendNow}
+              data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
+              onClick={() => {
+                if (!sendNow) return;
+                setSending(true);
+                void sendNow()
+                  .then((sent) => {
+                    if (sent && promptId) markSentNow(promptId);
+                  })
+                  .finally(() => setSending(false));
+              }}
+            >
+              {t("steer.sendNow")}
+            </button>
+          </Tooltip>
         )
       }
     />

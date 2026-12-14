@@ -72,10 +72,17 @@ def store_row(path) -> dict:
         return {"store": f"unreadable {type(e).__name__}"}
     if not isinstance(data, dict):
         return {"store": "not an object"}
-    return {"store": "refreshed" if data.get("accessToken") else "refresh token only"}
+    if data.get("accessToken"):
+        return {"store": "refreshed"}
+    # The SDK deletes the refresh token only when Stack definitively rejects it: "no tokens" is a rejected
+    # session, "refresh token only" one the copy never traded (its launch restore failed or never ran).
+    return {"store": "refresh token only" if data.get("refreshToken") else "no tokens"}
 
 
 LOG_CATEGORIES = ("device-hub", "share-host-device")
+# The auth runtime's own lines (CmuxAuthRuntime: launch restore, validation, sign-out reasons), in their own field
+# (`auth_log`) so they never crowd out the hub's. Their account and error text is logged private and reads <private>.
+AUTH_SUBSYSTEM, AUTH_CATEGORY = "ai.manaflow.cmux", "auth"
 
 
 def app_log(app: str, minutes: float) -> dict:
@@ -89,14 +96,15 @@ def app_log(app: str, minutes: float) -> dict:
     if not pids:
         return {"hub_log": "the copy is not running"}
     categories = ", ".join(json.dumps(c) for c in LOG_CATEGORIES)
-    predicate = (f'subsystem == "com.cmuxterm.app.next" AND category IN {{{categories}}} '
+    predicate = (f'((subsystem == "com.cmuxterm.app.next" AND category IN {{{categories}}}) '
+                 f'OR (subsystem == "{AUTH_SUBSYSTEM}" AND category == "{AUTH_CATEGORY}")) '
                  f'AND processIdentifier IN {{{", ".join(pids)}}}')
     try:
         out = subprocess.run(["log", "show", "--info", "--style", "ndjson", "--last", f"{int(minutes)}m",
                               "--predicate", predicate], capture_output=True, text=True, timeout=90).stdout
     except Exception as e:  # noqa: BLE001 - reported in the row
         return {"hub_log": f"log show {type(e).__name__}"}
-    lines, last_list = [], None
+    lines, auth, last_list = [], [], None
     for raw in out.splitlines():
         try:
             event = json.loads(raw)
@@ -105,12 +113,15 @@ def app_log(app: str, minutes: float) -> dict:
         if isinstance(event, dict) and isinstance(event.get("eventMessage"), str):
             text = f"{event.get('category', '')}: {event['eventMessage']}"[:240]
             # The device list is read every few seconds: only its latest read, so it never crowds out why the hub stopped.
-            if "device hub list read" in text:
+            if event.get("subsystem") == AUTH_SUBSYSTEM:
+                auth.append(text)
+            elif "device hub list read" in text:
                 last_list = text
             else:
                 lines.append(text)
     lines = lines[-8:] + ([last_list] if last_list else [])
-    return {"hub_log": lines or "no device-hub lines (info lines may have left the log's memory)"}
+    return {"hub_log": lines or "no device-hub lines (info lines may have left the log's memory)",
+            "auth_log": auth[-6:] or "no auth lines"}
 
 
 def ready(row: dict) -> bool:

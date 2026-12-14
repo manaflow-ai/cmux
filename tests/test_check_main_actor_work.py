@@ -105,6 +105,19 @@ class BlockingRuleTests(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertEqual(hits(f"func f() {{\n    {call}\n}}\n"), [(2, rule)])
 
+    def test_scan_after_a_closed_one_line_loop_is_not_in_the_loop(self):
+        # ActionRegistry.foldersLast (2026-12-14): its `hasPrefix` sat 8 lines under the `while` that closed the
+        # function above it, and read as a scan inside that loop.
+        source = ("func trim(_ items: inout [Int]) {\n    while items.last == 0 { items.removeLast() }\n}\n"
+                  "func folders(_ names: [String]) -> [String] {\n    names.filter { $0.hasPrefix(\"folder.\") }\n}\n")
+        self.assertEqual(hits(source), [])
+
+    def test_scan_in_an_open_loop_body_is_flagged_and_the_window_ends_with_the_body(self):
+        source = ("func f(_ s: String) {\n    var i = s.startIndex\n    while i < s.endIndex {\n"
+                  "        if s[i...].hasPrefix(\"x\") { break }\n        i = s.index(after: i)\n    }\n"
+                  "    _ = s.hasPrefix(\"y\")\n}\n")
+        self.assertEqual(hits(source), [(4, check.LOOP_RULE)])
+
     def test_menu_remove_item_is_not_a_file_change(self):
         self.assertEqual(hits("func f(menu: NSMenu, item: NSMenuItem) {\n    menu.removeItem(item)\n    menu.removeItem(at: 0)\n}\n"), [])
 
