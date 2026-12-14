@@ -2,6 +2,7 @@
 """split-scale-bench.py's diagnostic arms: each arm measures one cell in its own app, and its rows stay out of the
 matrix (cells, verdicts, headline), so benches.split_scale.score never reads them."""
 import importlib.util
+import json
 import os
 import sys
 import types
@@ -36,6 +37,17 @@ class DiagArms(unittest.TestCase):
         bench = load("--diag-arm=fence1:CMUX_CEF_RESIZE_FENCE=1", "--diag-arm=both:A=1;B=2")
         self.assertEqual(bench.DIAG_ARMS, [("fence1", {"CMUX_CEF_RESIZE_FENCE": "1"}), ("both", {"A": "1", "B": "2"})])
         self.assertEqual(bench.DIAG_TRANSITIONS, ["close_right", "close_down", "bottom_close"])
+
+    def test_tunable_pairs_go_to_the_arms_own_tunables_file(self):
+        bench = load("--diag-arm=snapclose:tunable.motion.pane.variant=snap;tunable.motion.spring.split=0.1;A=1",
+                     "--diag-arm=fence1:CMUX_CEF_RESIZE_FENCE=1")
+        (name, env), (_, plain) = bench.DIAG_ARMS
+        self.assertEqual(name, "snapclose")
+        self.assertEqual(plain, {"CMUX_CEF_RESIZE_FENCE": "1"})
+        path = env.pop("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+        self.assertEqual(env, {"A": "1"})
+        with open(path) as f:
+            self.assertEqual(json.load(f), {"version": 1, "values": {"motion.pane.variant": "snap", "motion.spring.split": 0.1}})
 
     def test_bad_specs_refuse(self):
         for spec in ("fence1", "control:A=1", "x y:A=1", "f:=1"):
