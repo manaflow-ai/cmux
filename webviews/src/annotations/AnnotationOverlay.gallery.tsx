@@ -84,19 +84,20 @@ function OverlayStage({ editing, comment, scroll, above }: Props) {
         overflowY: scroll ? "auto" : undefined,
         boxSizing: "border-box",
         height: scroll ? "100vh" : "100%",
-        padding: above ? "96px 32px 32px" : "32px",
+        // `above`: the first line starts 88px down (32 padding + 56 margin), room for the editor over it.
+        padding: "32px",
         font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
         color: "var(--agent-text)",
       }}
     >
       {scroll
         ? EARLIER.map((line) => (
-            <p key={line} style={{ margin: "0 0 14px", maxWidth: 520, flexShrink: 0 }}>
+            <p key={line} style={{ margin: "0 0 16px", maxWidth: 520, flexShrink: 0 }}>
               {line}
             </p>
           ))
         : null}
-      <p ref={root} style={{ margin: 0, maxWidth: 520, flexShrink: 0 }}>
+      <p ref={root} style={{ margin: above ? "56px 0 0" : 0, maxWidth: 520, flexShrink: 0 }}>
         {TEXT}
       </p>
       {scroll ? <div style={{ height: 520, flexShrink: 0 }} /> : null}
