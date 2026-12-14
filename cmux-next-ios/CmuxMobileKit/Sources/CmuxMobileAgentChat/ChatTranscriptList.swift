@@ -1322,7 +1322,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let older = store.hasEarlierHistory || waitingAbove
         let newer = store.hasNewerHistory || waitingBelow
         let first = layout.items.first?.gap ?? 0
-        let before = older ? ChatEdgeSpinners.block - first : 0
+        // Older turns the Mac cannot be asked for now: their line's room, not a spinner's.
+        quietTopRoom = older && !waitingAbove ? olderNote.map { edgeSpinners.noteRoom($0, width: collectionView.bounds.width) } : nil
+        let before = older ? quietTopRoom ?? ChatEdgeSpinners.block - first : 0
         let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
         if length != nil {
             // As long as the whole chat: the room for the turns not held is the block, and more.
@@ -1336,8 +1338,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let lowest = -collectionView.adjustedContentInset.top
                 room.before = min(ChatEdgeSpinners.block, max(0, lowest - (offset + top - held.top)).rounded(.up))
             }
+        } else if older, room.before < layout.room.before {
+            // The spinner's block gives way to the line's (the link dropped): as above, a reader
+            // looking at the block keeps as room what no offset can hold them by.
+            let was = layout.room.before
+            layout.room.before = room.before
+            if let held = anchors.first(where: { layout.top(of: $0.id) != nil }), let top = layout.top(of: held.id) {
+                let lowest = -collectionView.adjustedContentInset.top
+                room.before = min(was, room.before + max(0, lowest - (offset + top - held.top)).rounded(.up))
+            }
         }
         layout.room = room
+    }
+
+    /// The line's room kept before the rows in the spinner's block's place (`keepEdgeBlocks`).
+    private var quietTopRoom: CGFloat?
+
+    /// What the top edge says while older turns are on a Mac that cannot be reached
+    /// (`AgentChatStore.olderNeedsMac`), in the list that keeps a block there.
+    private var olderNote: String? {
+        guard steady != nil, source.pagesHistory, store.olderNeedsMac else { return nil }
+        return ChatRow.olderNeedsMacLine(macName: store.summary.macName)
     }
 
     #if DEBUG
@@ -1358,6 +1379,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     var topRest: CGFloat {
         let before = layout.room.before
         guard steady != nil, source.pagesHistory, store.hasEarlierHistory || steadyWaitingTurns > 0 else { return before }
+        if let quietTopRoom { return max(0, before - quietTopRoom) }
         return max(0, before - ChatEdgeSpinners.block + (layout.items.first?.gap ?? 0))
     }
 
@@ -1371,6 +1393,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard source.pagesHistory, loaded, !surface.holdsTranscript, !shownIDs.isEmpty else {
             edgeSpinners.set(.top, wait: .none, center: nil, in: list)
             edgeSpinners.set(.bottom, wait: .none, center: nil, in: list)
+            edgeSpinners.setNote(nil, rowsTop: 0, in: list)
             edgeWaits = false
             return
         }
@@ -1385,7 +1408,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
         var top = ChatEdgeSpinners.Wait.none
         if store.isLoadingEarlierFromMac {
-            top = .mac
+            // With no link the Mac reads nothing: an ask is answered off this phone, or with
+            // nothing, in a moment. No spinner blinks for it.
+            top = store.summary.status == .disconnected ? .phone : .mac
         } else if store.isLoadingEarlier || steadyWaitingTurns > 0 || (store.isSeeking && overBefore) {
             top = .phone
         }
@@ -1419,6 +1444,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if let center = bottomCenter, !near.contains(center) { bottomCenter = nil }
         edgeSpinners.set(.top, wait: top, center: topCenter, in: list)
         edgeSpinners.set(.bottom, wait: bottom, center: bottomCenter, in: list)
+        // Where the top spinner would turn, while the Mac that holds the older turns is out of reach.
+        var note: String?
+        var rowsTop: CGFloat = 0
+        if steadyWaitingTurns == 0, !edgeSpinners.isShowing(.top), let line = olderNote, let first = layout.items.first,
+           let firstTop = layout.top(of: first.id) {
+            note = line
+            rowsTop = firstTop - first.gap
+        }
+        edgeSpinners.setNote(note, rowsTop: rowsTop, in: list)
         edgeWaits = top != .none || bottom != .none
     }
 
@@ -1665,6 +1699,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
+            _ = store.olderNeedsMac
             _ = store.newerOnDisk
             _ = store.onFirstPage
             _ = store.startLabels

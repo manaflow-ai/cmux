@@ -55,6 +55,49 @@ final class ChatEdgeSpinners {
 
     private let top = State()
     private let bottom = State()
+
+    /// Space over the top edge's line and under it: the session line's own (`ChatNativeLayout`),
+    /// whose place over the first row it takes.
+    static let noteAbove: CGFloat = 8
+    static let noteBelow: CGFloat = 20
+    /// Space left and right of the line.
+    static let noteMargin: CGFloat = 24
+    /// The top edge's line while older turns are on a Mac that cannot be reached
+    /// (`AgentChatStore.olderNeedsMac`): the session line's type and colour, no spinner. A plain
+    /// view over the list's content, as the spinners are.
+    private let note = UILabel()
+
+    /// The room the line `text` takes over the first row's gap in a list `width` wide:
+    /// ``noteAbove``, its lines, ``noteBelow``.
+    func noteRoom(_ text: String, width: CGFloat) -> CGFloat {
+        Self.noteAbove + noteHeight(text, width: width) + Self.noteBelow
+    }
+
+    private func noteHeight(_ text: String, width: CGFloat) -> CGFloat {
+        if note.text != text { note.text = text }
+        return note.sizeThatFits(CGSize(width: max(0, width - 2 * Self.noteMargin), height: .greatestFiniteMagnitude)).height.rounded(.up)
+    }
+
+    /// The line's frame in the list's content, when drawn.
+    var noteFrame: CGRect? { note.isHidden ? nil : note.frame }
+
+    /// Draws `text` ending ``noteBelow`` over `rowsTop` (where the first row's gap starts), or
+    /// nothing (nil).
+    func setNote(_ text: String?, rowsTop: CGFloat, in list: UIScrollView) {
+        guard let text else {
+            if !note.isHidden { note.isHidden = true }
+            return
+        }
+        let width = list.bounds.width
+        let height = noteHeight(text, width: width)
+        if note.superview !== list { list.addSubview(note) }
+        let frame = CGRect(x: Self.noteMargin, y: (rowsTop - Self.noteBelow - height).rounded(),
+                           width: max(0, width - 2 * Self.noteMargin), height: height)
+        UIView.performWithoutAnimation {
+            if note.frame != frame { note.frame = frame }
+            if note.isHidden { note.isHidden = false }
+        }
+    }
     /// Called when a wait on this phone reaches ``diskDelay``: the list places the spinners again.
     var onDelay: (() -> Void)?
 
@@ -64,6 +107,14 @@ final class ChatEdgeSpinners {
             state.view.color = .tertiaryLabel
             state.view.layer.zPosition = 1
         }
+        note.font = .preferredFont(forTextStyle: .footnote)
+        note.adjustsFontForContentSizeCategory = true
+        note.textColor = .tertiaryLabel
+        note.textAlignment = .center
+        note.numberOfLines = 0
+        note.isUserInteractionEnabled = false
+        note.isHidden = true
+        note.accessibilityIdentifier = "agentChat.olderNeedsMac"
     }
 
     /// Whether either spinner is drawn.

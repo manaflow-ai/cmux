@@ -240,6 +240,12 @@ public final class AgentChatStore {
     public private(set) var hasEarlierHistory = false
     /// The Mac holds older records than the oldest it sent (``AgentSessionEvent/earlierHistory(_:)``).
     @ObservationIgnored private var sourceHasEarlier = false
+    /// Older turns exist but none can go in now: they are on the Mac alone (none on this phone's
+    /// disk), the link is down, and an ask for the page before the oldest turn held came back
+    /// with nothing. The transcript says so where they would load, instead of keeping a
+    /// spinner's room empty (`ChatTranscriptList.keepEdgeBlocks`). Over when the link is back or
+    /// a page goes in.
+    public private(set) var olderNeedsMac = false
     /// An older page is being read (``loadEarlier()``).
     public private(set) var isLoadingEarlier = false
     /// That page comes off this phone's disk. A page the Mac reads goes in before every turn held,
@@ -1403,6 +1409,7 @@ public final class AgentChatStore {
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
+            if !earlier { assign(\.olderNeedsMac, false) }
             // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
             // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
             if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
@@ -1418,6 +1425,7 @@ public final class AgentChatStore {
             sourceHasEarlier = hasEarlier
             if !hasEarlier { dropFirstPage() }
             refreshEarlierHistory()
+            assign(\.olderNeedsMac, events.isEmpty && macEarlier && turnsOnDisk == 0 && summary.status == .disconnected)
             // On the first page (or once its turns met the ones held) nothing older is left to
             // go in: a page asked before then is not this window's.
             if !onFirstPage, !startJoined { prependEarlier(events) }
@@ -1432,6 +1440,7 @@ public final class AgentChatStore {
             fillGap(events, done: done)
         case .status(let status):
             summary.status = status
+            if status != .disconnected { assign(\.olderNeedsMac, false) }
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.

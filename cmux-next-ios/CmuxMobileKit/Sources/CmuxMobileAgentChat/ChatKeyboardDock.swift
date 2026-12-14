@@ -89,6 +89,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
+    /// The list's paging spinners and its top edge's line (tests).
+    var edgeSpinners: ChatEdgeSpinners { list.edgeSpinners }
     private var scrollView: ChatTranscriptCollectionView { list.collectionView }
     /// Workspace chats have no navigation bar to provide a native top edge: TabsKit's top bar is
     /// drawn over the page, and this strip under it shapes the system's edge to the bar

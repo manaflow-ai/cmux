@@ -72,6 +72,12 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         return earlier ? "Showing messages since \(when)" : "Session started \(when)"
     }
 
+    /// What stands where older turns would load while they are on a Mac that cannot be reached
+    /// (``AgentChatStore/olderNeedsMac``).
+    static func olderNeedsMacLine(macName: String) -> String {
+        "Older messages load when \(macName.isEmpty ? "your Mac" : macName) is reachable"
+    }
+
     /// A background command's end's line (the Mac's `BackgroundTurnLine`): its words, and whether
     /// it holds the turn's rows (an acknowledgement, or a turn still running) and is open.
     struct BackgroundLine: Equatable, Sendable {

@@ -191,6 +191,8 @@ import UIKit
             #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over")
             let note = try #require(chat.olderNote, "nothing says older messages exist")
             #expect(note.text == "Older messages load when m is reachable")
+            #expect(!chat.controller.edgeSpinners.isShowing(.top), "no spinner turns with no link")
+            #expect(chat.controller.edgeSpinners.noteFrame == note.frame)
             #expect(note.frame.minY >= 0 && note.frame.maxY <= top, "the line \(note.frame) is over the rows (the first at \(top))")
         } else if linkReturns {
             // The link was down while the reader went up, and is back.
