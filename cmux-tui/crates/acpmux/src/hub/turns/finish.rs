@@ -123,6 +123,21 @@ impl Hub {
             return result;
         }
         // acpmux ended a turn whose model said nothing for `stalledTurnEndMs`: it failed.
+        // Its agent's own `cancelled` answer to the stall's cancel ends it the same way, whichever
+        // of the two came first (`Session::stalled_cut`).
+        let cut = {
+            let mut cut = session.stalled_cut.lock().unwrap_or_else(|e| e.into_inner());
+            if cut.as_ref().is_some_and(|(t, _)| t == turn_id) { cut.take() } else { None }
+        };
+        if let (Some((_, ms)), Ok(answer)) = (cut, result.as_mut())
+            && answer["stopReason"] == "cancelled"
+            && answer.pointer("/_meta/acpmux/stalledMs").is_none()
+            && let Some(fields) = answer.as_object_mut()
+            && let Some(meta) = fields.entry("_meta").or_insert_with(|| json!({})).as_object_mut()
+            && let Some(acpmux) = meta.entry("acpmux").or_insert_with(|| json!({})).as_object_mut()
+        {
+            acpmux.insert("stalledMs".into(), json!(ms));
+        }
         let stalled = result.as_ref().ok().and_then(Self::stalled_error);
         if let Some(e) = stalled {
             result = Err(e);
