@@ -73,6 +73,46 @@ def census(path: Path, broad: int = 200, few: int = 4) -> Path:
     return path
 
 
+class PublicationOracleInterleavings(unittest.TestCase):
+    def test_unlocked_publishers_race_in_workflow_replay(self):
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        scenario = {"name": "unlocked-publishers", "commits": ["a" * 40, "b" * 40],
+                    "runs": [
+                        {"id": "first", "event": "push", "sha": "a" * 40, "at": 0},
+                        {"id": "second", "event": "push", "sha": "b" * 40, "at": 1}],
+                    "jobs": {"nightly-next-one": {"result": "success", "duration": 3,
+                                                   "outputs": {"feed_written": "true"}}}}
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        report = replay.report()
+        self.assertEqual(len(report["publishes"]), 2, report)
+        self.assertEqual([p["group"] for p in report["publishes"]], ["", ""])
+        self.assertEqual([v["rule"] for v in report["violations"]], ["racing-publish"])
+
+    def test_publication_protection_and_overlap_matrix(self):
+        from itertools import product
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+        groups = ("", "signer-a", "signer-b")
+        protected = {("signer-a", "signer-a"), ("signer-b", "signer-b")}
+        for a, b, la, lb, offset in product(groups, groups, (False, True),
+                                               (False, True), (1, 3, 4)):
+            with self.subTest(group=(a, b), lease=(la, lb), offset=offset):
+                publishes = [
+                    {"run": "first", "sha": "a" * 40, "start": 0, "end": 3,
+                     "group": a, "lease": la, "feed_before": ""},
+                    {"run": "second", "sha": "b" * 40, "start": offset, "end": offset + 3,
+                     "group": b, "lease": lb, "feed_before": ""}]
+                expected = (["racing-publish"]
+                            if offset == 1 and (a, b) not in protected
+                            and (la, lb) != (True, True) else [])
+                result = sim.invariants({"runs": [], "publishes": publishes}, replay)
+                self.assertEqual([v["rule"] for v in result], expected)
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -188,6 +228,27 @@ class RoutingSimTest(unittest.TestCase):
         out = routing_sim.replay(jobs, runners, {}, 20.0, 2.0)
         self.assertEqual(out["cmux-need-secret-deploy"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
         self.assertEqual(out["cmux-need-secret-deploy"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
+    def test_cmux78472_lane_host_lhr_jit_label_is_elastic(self):
+        # LHR_JIT_ELASTIC: cmux#78472's land-judge replay (2026-12-14 00:12Z) read cmux-lane-host-linux, served by
+        # lane-host-runners' per-job JIT runners (HOST-lhr-<8 hex>), as a fixed pool: p95 wait 12449 s, 222 jobs
+        # backlog, while the live queue held 1 job with p90 wait 2 s
+        def runner(name, status, busy=False):
+            return {"name": name, "status": status, "busy": busy, "labels": [{"name": "cmux-lane-host-linux"}]}
+        path = self.dir / "lhr.json"
+        path.write_text(json.dumps({"runners": [
+            runner("host-1-lhr-54967527", "online", busy=True),
+            runner("host-2-lhr-0670352e", "online"),
+            runner("host-2-lhr-85712932", "offline"),
+            {"name": "cmux-mini-glaeda-2", "status": "online", "busy": False, "labels": [{"name": "mac-nightly"}]}]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("ci-guards.yml", f"guard-status{i}", ("cmux-lane-host-linux",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 40.0, 4.0)
+        self.assertEqual(out["cmux-lane-host-linux"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-lane-host-linux"]["backlog_end"], 0)
         self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
                            "a fixed runner, not a JIT one, still queues")
 

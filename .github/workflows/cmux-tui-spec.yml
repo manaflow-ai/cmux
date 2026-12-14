@@ -23,6 +23,7 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
+      - "scripts/ci/gh_expressions.py"
       - "scripts/ci/cmux_tui_lib_changed_tests.py"
       - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"
@@ -88,6 +89,7 @@ on:
       - "webviews/src/pages/shared/generated/pageRouter.ts"
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
+      - ".github/actions/ci-infra-lay/**"
       - "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentChatStream/**"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentListStream/**"
@@ -148,6 +150,7 @@ on:
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -195,7 +198,7 @@ concurrency:
   group: cmux-tui-spec-${{ github.workflow }}-${{ github.ref }}-${{ inputs.commit }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A newer push to a pull request supersedes its run; base-branch pushes each finish
   # (the clippy job saves its cargo cache from them).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 permissions:
   contents: read

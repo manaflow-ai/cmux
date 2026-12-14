@@ -2437,6 +2437,7 @@ jobs:
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
@@ -2487,6 +2488,7 @@ jobs:
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_mac_fallback_row.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
@@ -3344,6 +3346,10 @@ jobs:
       - name: Validate the cmux-tui tree hand-off cap
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_handoff.py
+
+      - name: Validate a pull request head's darwin-only tree publishes under its own variant key
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_darwin_only_variant.py
 
       - name: Validate the cmux-tui tree request waits out the API limit
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

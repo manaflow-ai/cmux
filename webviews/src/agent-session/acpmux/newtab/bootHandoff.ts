@@ -144,6 +144,20 @@ export function handOffNewTabBoot(
 }
 
 /**
+ * Whether the prerendered `#nt-boot` composer must go now. A page loading a chat drops it at once,
+ * so its hidden text area and caret cannot keep focus while the transcript loads. Other pages keep
+ * the boot until something besides the minimal New Tab is showing.
+ */
+export function newTabBootOutlivesPage(page: {
+  showsWhatItIs: boolean;
+  rendersMinimalNewTab: boolean;
+  loadsChat: boolean;
+}): boolean {
+  if (page.loadsChat) return true;
+  return page.showsWhatItIs && !page.rendersMinimalNewTab;
+}
+
+/**
  * Records in `sessionStorage` that this page document transitioned from New Tab to an actual chat
  * session (`__cmuxBecameChat`), matching `AgentPanePageHost.swift`'s document-start injection guard
  * so reloading an untouched New Tab keeps synchronous `window.__cmuxNewTabContext` injection while

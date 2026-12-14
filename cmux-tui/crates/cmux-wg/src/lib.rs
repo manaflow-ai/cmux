@@ -88,7 +88,9 @@ pub use single_path::MIN_SEND_BUFFER;
 pub use stream::WgStream;
 pub use tcp_stack::{LINK_PORTS, STREAM_WINDOW_ENV, SYN_DATA_ENV, is_link_port};
 pub use timers::TimerSchedule;
-pub use ultra::{UltraMode, UltraStats, is_parity as is_ultra_parity};
+pub use ultra::{
+    RepairState, RepairWatch, RepairWhy, UltraMode, UltraStats, is_parity as is_ultra_parity,
+};
 pub use ultra_auto::UltraChoice;
 pub use underlay::{
     DatagramSocket, DueProbes, Origin, RECEIVE_BUFFER, ReceiveBatch, Received, SendBatch,
