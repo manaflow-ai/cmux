@@ -1,60 +1,66 @@
-"""Protocol IR routing compares actual Git blobs, including removed schemas."""
-import importlib.util
+"""Exercise the installed protocol IR gate through its public --list entry point."""
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("acpmux_protocol_ir_gate", ROOT / "scripts/ci/acpmux_protocol_ir_gate.py")
-assert spec and spec.loader
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+GATE = Path("scripts/ci/acpmux_protocol_ir_gate.py")
 
 
 class SchemaRoutingTest(unittest.TestCase):
-    def test_batch_routes_added_removed_and_retired_schemas_in_path_order(self):
-        with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q")
+        # The CI overlay supplies the gate. Copy it alone to the fixture, without product modules.
+        (self.root / GATE).parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / GATE, self.root / GATE)
+        self.src = "cmux-tui/crates/acpmux/src/"
 
-            def git(*args):
-                return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True)
 
-            def write(path, content):
-                target = repo / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+    def write(self, name, content):
+        target = self.root / self.src / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
 
-            def commit():
-                git("add", ".")
-                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
-                return git("rev-parse", "HEAD")
+    def commit(self):
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
 
-            git("init", "-q")
-            prefix = "cmux-tui/crates/acpmux/src/"
-            plain, removed, retired, added, protocol = [
-                prefix + name for name in ("plain.rs", "deleted schema.rs", "retired.rs", "added.rs", "protocol/mod.rs")
-            ]
-            write(plain, "fn before() {}")
-            write(removed, "#[derive(JsonSchema)]")
-            write(retired, "impl schemars::JsonSchema for T {}")
-            base = commit()
-            (repo / removed).unlink()
-            write(plain, "fn after() {}")
-            write(retired, "struct T;")
-            write(added, "#[derive(JsonSchema)]")
-            write(protocol, "const RULE: &str = \"policy\";")
-            commit()
-            with patch.object(gate, "ROOT", repo):
-                self.assertEqual(gate.changed_ir_inputs([plain, removed, protocol, retired, added], base),
-                                 [removed, protocol, retired, added])
+    def inputs(self, *args, expected_code=0):
+        result = subprocess.run([sys.executable, "-I", str(self.root / GATE), "--list", *args],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+        self.assertFalse(result.stderr, result.stderr)
+        return [line[2:] for line in result.stdout.splitlines() if line.startswith("  ")]
 
-    def test_unconditional_paths_do_not_read_blobs(self):
-        paths = [gate.ALWAYS[0], gate.SPEC + "acpmux-protocol.json", "docs/intro.md"]
-        with patch.object(gate.git_batch, "cat_file", return_value={}) as reads:
-            self.assertEqual(gate.changed_ir_inputs(paths, "BASE"), paths[:2])
-        reads.assert_called_once_with(gate.ROOT, [])
+    def test_real_diff_includes_added_deleted_and_retired_schemas(self):
+        self.write("plain.rs", "fn before() {}")
+        self.write("deleted schema.rs", "#[derive(JsonSchema)]")
+        self.write("retired.rs", "impl schemars::JsonSchema for T {}")
+        self.commit()
+        (self.root / self.src / "deleted schema.rs").unlink()
+        self.write("plain.rs", "fn after() {}")
+        self.write("retired.rs", "struct T;")
+        self.write("added.rs", "#[derive(JsonSchema)]")
+        self.write("protocol/mod.rs", 'const RULE: &str = "policy";')
+        self.commit()
+        self.write("plain.rs", "#[derive(JsonSchema)]")  # the worktree is not a revision
+        self.assertEqual(self.inputs(), [self.src + p for p in (
+            "added.rs", "deleted schema.rs", "protocol/mod.rs", "retired.rs")])
+
+    def test_changed_file_selects_unconditional_inputs_and_skips_unrelated_paths(self):
+        changed = self.root / "changed.txt"
+        paths = [str(GATE), "cmux-tui/crates/acpmux/spec/acpmux-protocol.json", "docs/intro.md"]
+        changed.write_text("\n".join(paths), encoding="utf-8")
+        self.assertEqual(self.inputs("--changed", str(changed)), paths[:2])
+        changed.write_text(paths[-1], encoding="utf-8")
+        self.assertEqual(self.inputs("--changed", str(changed), expected_code=1), [])
 
 
 if __name__ == "__main__":
