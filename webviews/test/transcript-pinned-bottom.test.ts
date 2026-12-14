@@ -348,6 +348,15 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
           rows,
         );
       const tailSelector = `.acpmux-row[data-row-id="${tail.id}"]`;
+      const rendererSelector = (extra: Row) =>
+        extra.kind === SINCE_DIVIDER ? ".cv-since" : ".cv-date-line";
+      const assertRenderer = async (extra: Row) => {
+        const renderer = page.locator(
+          `.acpmux-row[data-row-id="${extra.id}"] ${rendererSelector(extra)}`,
+        );
+        expect(await renderer.count()).toBe(1);
+        if (extra.kind === "date") expect((await renderer.textContent())?.trim()).not.toBe("");
+      };
 
       await showRaw(opened);
       await painted(page, 20);
@@ -361,6 +370,7 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
         await watchResizes(page);
         await showRaw(withExtra);
         await painted(page, 8);
+        await assertRenderer(extra);
         const frames = await samples(page);
         const tops = await rowTops(page);
         const resized = await resizes(page);
@@ -388,6 +398,7 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
           );
           await painted(page);
         }
+        await assertRenderer(extra);
         const frames = await samples(page);
         const tops = await rowTops(page);
         const resized = await resizes(page);
