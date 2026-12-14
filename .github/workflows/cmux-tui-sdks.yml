@@ -98,6 +98,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -322,6 +323,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"

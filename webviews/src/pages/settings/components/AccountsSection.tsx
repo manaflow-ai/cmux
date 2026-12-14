@@ -108,10 +108,10 @@ function AccountsBody() {
         <h3 className="group-title">Account</h3>
         <div className="rows">
           <CmuxAccountRow cmux={accounts.cmux} />
+          {accounts.teams && <ActiveTeam teams={accounts.teams} />}
         </div>
       </section>
       <GitHubAccountsCard signIn={signIn} />
-      {accounts.teams && <ActiveTeam teams={accounts.teams} />}
       {accounts.teamList && <TeamsGroup list={accounts.teamList} />}
       <TeamAgentKeysCard />
     </>
@@ -123,39 +123,35 @@ function ActiveTeam({ teams }: { teams: AccountsTeams }) {
   const labelId = useId();
   const active = teams.options.find((team) => team.active);
   return (
-    <section className="group" data-accounts-teams="">
-      <div className="rows">
-        <div className="row accounts-teams">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="row-title" id={labelId}>
-                {teams.title}
-              </div>
-              <div className="row-help">{teams.note ?? teams.help}</div>
-              {teams.error && (
-                <div className="row-error" role="alert">
-                  {teams.error}
-                </div>
-              )}
-            </div>
-            <div className="row-control">
-              <Select
-                value={active?.id ?? ""}
-                disabled={teams.disabled || teams.options.length < 2}
-                labelId={labelId}
-                onChange={(team) => void store.runAccounts({ action: "selectTeam", team })}
-              >
-                {teams.options.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
+    <div className="row accounts-teams" data-accounts-teams="">
+      <div className="row-main">
+        <div className="row-label">
+          <div className="row-title" id={labelId}>
+            {teams.title}
           </div>
+          <div className="row-help">{teams.note ?? teams.help}</div>
+          {teams.error && (
+            <div className="row-error" role="alert">
+              {teams.error}
+            </div>
+          )}
+        </div>
+        <div className="row-control">
+          <Select
+            value={active?.id ?? ""}
+            disabled={teams.disabled || teams.options.length < 2}
+            labelId={labelId}
+            onChange={(team) => void store.runAccounts({ action: "selectTeam", team })}
+          >
+            {teams.options.map((team) => (
+              <option key={team.id} value={team.id}>
+                {team.name}
+              </option>
+            ))}
+          </Select>
         </div>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -183,27 +179,29 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
       aria-busy={cmux.busy || undefined}
     >
       <div className="row-main">
-        <CmuxAvatar cmux={cmux} />
-        <div className="row-label">
-          <div className="accounts-title-line">
-            <span className="row-title">{displayTitle}</span>
-            {showStatus && (
-              <span
-                className="accounts-status"
-                data-status={cmux.statusKind}
-                data-busy={cmux.busy || undefined}
-                aria-busy={cmux.busy}
-              >
-                {cmux.status}
-              </span>
+        <div className="accounts-identity">
+          <CmuxAvatar cmux={cmux} />
+          <div className="row-label">
+            <div className="accounts-title-line">
+              <span className="row-title">{displayTitle}</span>
+              {showStatus && (
+                <span
+                  className="accounts-status"
+                  data-status={cmux.statusKind}
+                  data-busy={cmux.busy || undefined}
+                  aria-busy={cmux.busy}
+                >
+                  {cmux.status}
+                </span>
+              )}
+            </div>
+            {subtitle && <div className="row-help">{subtitle}</div>}
+            {!trailingNote && cmux.error && (
+              <div className="row-error" data-outcome="danger">
+                {cmux.error}
+              </div>
             )}
           </div>
-          {subtitle && <div className="row-help">{subtitle}</div>}
-          {!trailingNote && cmux.error && (
-            <div className="row-error" data-outcome="danger">
-              {cmux.error}
-            </div>
-          )}
         </div>
         {cmux.buttons.length > 0 && (
           <div className="row-control accounts-buttons">

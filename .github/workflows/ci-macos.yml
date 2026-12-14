@@ -2090,18 +2090,6 @@ jobs:
           retention-days: 7  # retention-class: publish
           overwrite: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.PACKAGE_TESTS_VIA_STEP == '1'"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
-        with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "env.PACKAGE_TESTS_VIA_STEP == '1'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Phase 1 has no automatic fallback: when the fleet cannot take the step
       # the job fails, and the fix is a rerun or clearing the variable.
       - name: Run Swift package tests on the build fleet

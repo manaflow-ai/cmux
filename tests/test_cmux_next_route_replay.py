@@ -7,7 +7,9 @@ Any other tier change, added or dropped, is unexplained and fails the checks job
 
 from __future__ import annotations
 
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -142,11 +144,46 @@ class Replay(unittest.TestCase):
         self.assertFalse(failed)
 
     def test_the_base_router_loads_from_a_git_ref(self):
-        """The old router is the PR's base parent (HEAD^1 of the merge commit); here, HEAD."""
-        route = replay.load_router(ROOT, "HEAD")
+        """Load a tracked base router, or the laid overlay when RFD 0284 owns it."""
+        tracked = subprocess.run(
+            ["git", "cat-file", "-e", "HEAD:scripts/ci/cmux_next_route.py"],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        route = replay.load_router(ROOT, "HEAD" if tracked else None)
         result, reasons = route(["docs/cmux-next.md"])
         self.assertEqual(result["macos"], "false")
         self.assertIsInstance(reasons, list)
+
+    def test_a_base_router_loads_with_and_without_its_split_module(self):
+        """cmux_next_rust_inputs.py was split out of the router (2026-12-13): a base from before has no copy and
+        imports none; a base after it loads its own copy, not the working tree's."""
+        before = ("import select_package_tests  # noqa: F401\n"
+                  "class R:\n    reasons = ['unsplit']\n"
+                  "def route(root, event, files, labels):\n    return R()\n"
+                  "def outputs(result):\n    return {}\n")
+        after = before.replace("['unsplit']", "[parts.MARK]").replace(
+            "class R:", "import cmux_next_rust_inputs as parts\nclass R:")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, ci = Path(tmp), Path(tmp) / "scripts" / "ci"
+            ci.mkdir(parents=True)
+
+            def commit(message: str) -> None:
+                for args in (("add", "-A"), ("commit", "-qm", message)):
+                    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                                   check=True, capture_output=True)
+
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (ci / "cmux_next_route.py").write_text(before)
+            (ci / "select_package_tests.py").write_text("")
+            commit("before the split")
+            (ci / "cmux_next_route.py").write_text(after)
+            (ci / "cmux_next_rust_inputs.py").write_text("MARK = 'its own copy'\n")
+            commit("after the split")
+            self.assertEqual(replay.load_router(repo, "HEAD~1")([])[1], ["unsplit"])
+            self.assertEqual(replay.load_router(repo, "HEAD")([])[1], ["its own copy"])
+            self.assertEqual(replay.load_router(repo, "HEAD~1")([])[1], ["unsplit"])
 
 
 if __name__ == "__main__":

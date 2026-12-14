@@ -1064,6 +1064,10 @@ name = "github:mobile-worker-prod-deploy"
 paths = [".github/mobile-worker-prod-deploy/**"]
 
 [[unit]]
+name = "github:nightly-step-coverage.d"
+paths = [".github/nightly-step-coverage.d/**"]
+
+[[unit]]
 name = "github:rail-opus-gutter-gallery"
 paths = [".github/rail-opus-gutter-gallery/**"]
 
@@ -3238,6 +3242,10 @@ tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMob
 name = "swift:CmuxMobileWorkspaces"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**"]
 tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileWorkspacesTests"]
+
+[[unit]]
+name = "swift:SQLite3Linux"
+paths = ["cmux-next-ios/CmuxMobileKit/Sources/SQLite3Linux/**"]
 
 [[unit]]
 name = "swift:CmuxMobileAgentChatTests"
@@ -5986,20 +5994,6 @@ paths = ["scripts/checkup/**"]
 [[unit]]
 name = "scripts:ci"
 paths = ["scripts/ci/**"]
-
-[[unit]]
-name = "node:scripts/ci/attest-offline"
-paths = ["scripts/ci/attest-offline/**"]
-
-[[unit]]
-name = "swiftpkg:scripts/ci/pr-media-ocr-tests"
-paths = ["scripts/ci/pr-media-ocr-tests/**"]
-tests = ["swift test --package-path scripts/ci/pr-media-ocr-tests"]
-
-[[unit]]
-name = "swift:PRMediaOCRTests"
-paths = ["scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/**"]
-tests = ["swift test --package-path scripts/ci/pr-media-ocr-tests --filter PRMediaOCRTests"]
 
 [[unit]]
 name = "scripts:cmux-next"
