@@ -101,10 +101,8 @@ final class DebugSettingsService: InternalPageProvider {
         store.register(TunableCatalog.all); AgentPaneTunables.registerRenames(store)
         let url = preloaded?.fileURL ?? Self.fileURL(environment: environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
         if preloaded == nil { ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID) }
-        if !store.isActive {
-            if let preloaded { store.activate(launch: preloaded) }
-            else { store.activate(file: url, preloadedData: nil) }
-        }
+        if let preloaded { store.activate(launch: preloaded) }
+        else { store.activate(file: url) }
         guard applyProcessSideEffects else { return url }
         IconPack.useOverlay(IconFamily.tunable.value(in: store).overlay)
         InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
