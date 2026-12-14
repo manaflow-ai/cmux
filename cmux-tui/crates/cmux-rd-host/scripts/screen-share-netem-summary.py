@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarizes screen-share-netem.py JSON lines into one row per build, scenario, RTT and loss."""
+"""Summarizes screen-share-netem.py JSON lines into one row per build, scenario, RTT, loss and benchmark profile."""
 import bisect, json, statistics, sys
 
 def pct(xs, q):
@@ -72,8 +72,8 @@ def timeout_latency_cell(ds):
 
 
 def sort_key(key):
-    label, row, rtt, loss = key
-    return label, row, (rtt is None, rtt or 0), (loss is None, loss or 0)
+    label, row, rtt, loss, profile = key
+    return label, row, (rtt is None, rtt or 0), (loss is None, loss or 0), profile
 
 def condition(value, unit):
     return "unknown" if value is None else f"{value}{unit}"
@@ -89,16 +89,20 @@ for path in sys.argv[1:]:
         row = d.get("row", "")
         if not row and d.get("drop_s") is not None:
             row = f"drop-{d['drop_s']:g}s"
-        key = (d.get("label", ""), row, d.get("rtt_ms"), d.get("loss_pct"))
+        metadata = d.get("benchmark_profile")
+        profile = json.dumps(metadata, sort_keys=True, separators=(",", ":")) if isinstance(metadata, dict) and metadata else ""
+        key = (d.get("label", ""), row, d.get("rtt_ms"), d.get("loss_pct"), profile)
         rows.setdefault(key, []).append(d)
 fmt = lambda v: "-" if v is None else f"{v:.0f}"
 print("| build | row | connected | recovered | keys arrived | connect p50/p95 ms | first frame p50/p95 ms | shown input-to-photon ms (pooled p50/p95; fallback median p50/p95 of p95) | stall after full drop p50/max ms | back after the network p50/max ms | timeout-inclusive input p50/p95/p99 ms (coverage; bound ms) | fps | Mbit/s |")
 print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for key in sorted(rows, key=sort_key):
-    label, row, rtt, loss = key
+    label, row, rtt, loss, profile = key
     ds = rows[key]
     if rtt is not None or loss is not None:
         row = f"{row} (RTT {condition(rtt, ' ms')}, loss {condition(loss, '%')})"
+    if profile:
+        row += " [profile " + profile.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "&#124;") + "]"
     conn = [d["connect_ms"] for d in ds if d.get("connect_ms") is not None]
     ff = [d["first_frame_ms"] for d in ds if d.get("first_frame_ms") is not None]
     n_keys = sum(d["g2g_ms"]["n"] for d in ds if d.get("g2g_ms"))

@@ -2,7 +2,6 @@
 // Boots a single real gallery entry inside cmux's sandboxed RenderCard (`cmux-agent://render/frame`)
 // with real WebTheme.bootstrapScript, real Ghostty dark/light themes, real scrollers.ts, live
 // variant switching, live dark/light toggling, and a compact preview bar.
-import { type ReactNode, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import themes from "virtual:cmux-gallery/themes";
 import webThemeBootstrap from "virtual:cmux-gallery/web-theme";
@@ -21,6 +20,7 @@ import { rewriteMediaQuery } from "../frame/media";
 import { applyOptions } from "../options";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../theme/ghostty";
 import { agentPaneTheme, diffAppearance, themeTokens, webThemePayload } from "../theme/web";
+import { VariantCommit } from "./VariantCommit";
 import "./card.css";
 
 export type CardBootConfig = {
@@ -179,14 +179,6 @@ function markVariantReady(entry: string, variant: string): void {
   dataset.galleryCardReady = "1";
 }
 
-/** Publish the selected variant only after its React tree has committed. */
-function VariantCommit({ entry, variant, children }: { entry: string; variant: string; children: ReactNode }) {
-  useLayoutEffect(() => {
-    markVariantReady(entry, variant);
-  }, [entry, variant]);
-  return children;
-}
-
 /** Boots a single gallery entry into `#cmux-card-app` with optional interactive preview bar. */
 export async function bootGalleryCard(
   entry: GalleryEntry,
@@ -319,7 +311,7 @@ export async function bootGalleryCard(
           merged.theme = currentScheme;
         }
         reactRoot.render(
-          <VariantCommit entry={entry.id} variant={currentVariant}>
+          <VariantCommit entry={entry.id} variant={currentVariant} onCommit={markVariantReady}>
             <UiProvider container={stageRoot} dir={languageDirection(ctx.env.locale)}>
               <Component key={currentVariant} {...merged} />
             </UiProvider>
