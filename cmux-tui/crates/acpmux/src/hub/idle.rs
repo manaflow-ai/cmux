@@ -48,6 +48,11 @@
 //! session has a live child, and ends with the hub (its weak reference) or
 //! for good once shutdown starts (`stop_idle_reaper`).
 
+/// How long a session's harness may sit unused (no turn, nothing queued, no
+/// question waiting, no activity) before it hibernates: it exits and the
+/// session resumes on its next prompt (this file).
+pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 use super::*;
 use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
