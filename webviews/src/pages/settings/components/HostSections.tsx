@@ -21,6 +21,7 @@ import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
 import { Icon } from "../icons";
+import { Tooltip } from "../../../ui/Tooltip";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
 
@@ -673,9 +674,11 @@ function ProfileRow({
           {profile.source && <span className="row-help"> {profile.source}</span>}
         </span>
         {newTabDefault && (
-          <span className="profile-default-badge" data-default-badge="" title={t("settingsWindow.profileDefaultHelp")}>
-            {t("settingsWindow.profileDefaultBadge")}
-          </span>
+          <Tooltip label={t("settingsWindow.profileDefaultHelp")}>
+            <span className="profile-default-badge" data-default-badge="">
+              {t("settingsWindow.profileDefaultBadge")}
+            </span>
+          </Tooltip>
         )}
         <Icon name="chevron" className="host-toggle-chevron" />
       </button>
