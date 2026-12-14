@@ -220,9 +220,42 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
 /// history drawn, the live page not yet up), "loaded" once the live page took over with the same history.
 /// Leo, 2026-12-14: "you need to be able to set up loading/loaded states with history".
 export const CHAT_LOAD_ATTRIBUTE = "data-chat-load";
+export const CHAT_LOAD_CUE_ATTRIBUTE = "data-chat-load-cue";
+export const CHAT_LOAD_CUE_CLASS = "acpmux-chat-load-cue";
 export type ChatLoadPhase = "loading" | "loaded";
 
-/// Sets the phase on `doc`'s root; the one place the two phases are written.
+/// Adds the saved-history cue below the last copied transcript row. Its absolute position keeps the
+/// spacer's scroll extent unchanged while the live page is still drawing underneath the copy.
+export function appendChatLoadCue(root: ParentNode): HTMLElement | null {
+  const spacer = root.querySelector<HTMLElement>(".acpmux-spacer");
+  const thread = root.querySelector<HTMLElement>(".acpmux-thread");
+  if (!spacer || !thread) return null;
+  let last: HTMLElement | undefined;
+  for (let index = thread.children.length - 1; index >= 0; index -= 1) {
+    const child = thread.children[index];
+    if (child.nodeType === 1 && (child as Element).matches(".acpmux-row[data-row-id]")) {
+      last = child as HTMLElement;
+      break;
+    }
+  }
+  if (!last) return null;
+  const cue = spacer.ownerDocument.createElement("div");
+  cue.className = CHAT_LOAD_CUE_CLASS;
+  cue.setAttribute(CHAT_LOAD_CUE_ATTRIBUTE, "");
+  cue.setAttribute("aria-hidden", "true");
+  const spacerBox = spacer.getBoundingClientRect();
+  const lastBox = last.getBoundingClientRect();
+  cue.style.top = `${Math.max(0, lastBox.bottom - spacerBox.top + 6)}px`;
+  spacer.appendChild(cue);
+  return cue;
+}
+
+/// Sets the phase on `doc`'s root and on the shadow copy's rewritten HTML root. The live root is the
+/// public state, while the mirrored state lets the copied stylesheet keep its cue in sync.
 export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
   doc.documentElement.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
+  doc
+    .querySelector(SNAPSHOT_HOST_TAG)
+    ?.shadowRoot?.querySelector(SNAPSHOT_HTML_TAG)
+    ?.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
 }

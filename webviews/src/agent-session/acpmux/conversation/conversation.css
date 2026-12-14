@@ -2578,6 +2578,28 @@ pre.cv-math-source {
 .acpmux-older-loading {
   height: 32px;
 }
+/* The saved-history cue (chatSnapshot/paint.ts): a quiet row under the last copied message while
+   the live page draws underneath it. The phase lives on the copied HTML stand-in as well as the
+   document root, so the same selector works inside the snapshot shadow tree. */
+.acpmux-chat-load-cue {
+  position: absolute;
+  inset-inline: var(--cv-inset) var(--cv-inset-end, var(--cv-inset));
+  display: none;
+  align-items: center;
+  height: 16px;
+  pointer-events: none;
+}
+html[data-chat-load="loading"] .acpmux-chat-load-cue {
+  display: flex;
+}
+.acpmux-chat-load-cue::before {
+  width: 92px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--agent-border);
+  content: "";
+  opacity: 0.55;
+}
 /* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
    mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
    smaller loading spinner?"). It takes no click or scroll. */
