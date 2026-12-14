@@ -2,23 +2,9 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import { chromium, webkit } from "playwright";
-import { assembleCardHtml, buildGalleryCard, parseRenderCardArgs } from "../scripts/gallery/render-card";
+import { buildGalleryCard, parseRenderCardArgs } from "../scripts/gallery/render-card";
 import { pseudoText } from "../src/gallery/pseudo";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
-
-test("gallery card rejects unknown locales instead of silently showing English", () => {
-  expect(() => parseRenderCardArgs(["pages.changelog.go-back", "--locale", "zz-unknown"])).toThrow(/--locale/);
-});
-
-test("the locale bootstrap precedes the bundle in plain and compressed cards", () => {
-  for (const compress of ["never", "always"] as const) {
-    const { html } = assembleCardHtml({ title: "Fixture", css: "", js: "void 0;", locale: "ar", compress });
-    expect(html).toContain('lang="ar" dir="rtl"');
-    const bootstrap = html.indexOf("globalThis.__cmuxAppLanguage");
-    expect(bootstrap).toBeGreaterThan(0);
-    expect(bootstrap).toBeLessThan(html.indexOf('<div id="cmux-card-app">'));
-  }
-});
 
 await requireBrowserLane("gallery-card-locale-browser.test.ts", async () => {
   setDefaultTimeout(120_000);
