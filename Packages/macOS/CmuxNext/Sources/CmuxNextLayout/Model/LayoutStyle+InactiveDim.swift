@@ -9,8 +9,8 @@ extension LayoutStyle {
     /// indicator asked for the border and nothing else.
     func inactiveDim(dimsInactive: Bool) -> (amount: CGFloat, fill: PaneOverlayView.DimFill) {
         if unfocusedPaneDim.amount > 0 { return (unfocusedPaneDim.amount, .ghostty(unfocusedPaneDim.fill)) }
-        // Floating panes with the ring off dim like a border-only indicator without lines.
-        let ringless = floatingPanes && !focusRing.enabled && focusIndicator.marksBorder
+        // Floating panes dim like a border-only indicator without lines.
+        let ringless = floatingPanes && focusIndicator.marksBorder
         let dims = dimsInactive || (!drawsLines && focusIndicator == .border) || ringless
         return (dims ? inactivePaneDimming : 0, .pane)
     }

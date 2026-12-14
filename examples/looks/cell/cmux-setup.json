@@ -16,12 +16,6 @@
     "appearance.themeFile": "cell",
     "layout.paneBorder": "subtle",
 
-    // Focus is a one-cell-edge ring, not a glow.
-    "focusRing.enabled": true,
-    "focusRing.style": "ring",
-    "focusRing.contrast": "standard",
-    "focusRing.width": 1,
-
     // Mono prose is this preset's choice, not a proposed default: set
     // "agentPane.display.font.preset" to "system" to keep everything else and read replies in sans.
     // The chat on the cell: the terminal's monospace face for replies, labels and code, all at

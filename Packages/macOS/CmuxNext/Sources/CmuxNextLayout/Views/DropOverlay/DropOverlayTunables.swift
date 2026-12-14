@@ -115,15 +115,6 @@ public nonisolated enum LayoutTunables {
     public static let minimumContentHeight = Tunable<CGFloat>.number(
         "panes.minimumContentHeight", .panes, "Minimum pane height", help: "Smallest content height a pane keeps below its tab strip (about 4 rows).",
         default: 64, range: 16...400, step: 2, unit: .points, code: "LayoutTunables.minimumContentHeight")
-    public static let focusRingAlpha = Tunable<CGFloat>.number(
-        "focus.ringAlpha", .focus, "Focus ring alpha", help: "Alpha of the theme focus color for the ring (when focusRing.color is unset). Overrides focusRing.contrast: subtle 0.2, standard 0.55, strong 0.85.",
-        default: 0.2, range: 0...1, step: 0.01, unit: .fraction, code: "LayoutTunables.focusRingAlpha")
-    public static let focusGlowAlpha = Tunable<CGFloat>.number(
-        "focus.glowAlpha", .focus, "Focus glow edge alpha", help: "Glow style: the edge line's alpha relative to the ring color.",
-        default: 0.6, range: 0...1, step: 0.01, unit: .fraction, code: "LayoutTunables.focusGlowAlpha")
-    public static let focusGlowRadiusFactor = Tunable<CGFloat>.number(
-        "focus.glowRadiusFactor", .focus, "Focus glow radius", help: "Glow style: blur radius as a multiple of the ring width (at least 2 pt).",
-        default: 3, range: 0...12, step: 0.25, unit: .multiplier, code: "LayoutTunables.focusGlowRadiusFactor")
 
     public static let prototypeModel = Tunable<LayoutPrototypeModel>.choice(
         "layout.prototype.model", .panes, "Layout model prototype",
@@ -160,6 +151,6 @@ public nonisolated enum LayoutTunables {
     public static var all: [TunableDescriptor] {
         [dockedWorkspaces.descriptor, prototypeModel.descriptor, prototypeDockEdge.descriptor, prototypeOrientation.descriptor, prototypeDockMode.descriptor,
          paneMotionVariant.descriptor] + MainPaneLayout.all + DropOverlayTunables.all + [dropEdgeFraction, dropEdgeMinimum, dropEdgeMaximum, dropZoneHysteresis, newColumnDropWidth, inactivePaneDimming,
-                                   minimumContentWidth, minimumContentHeight, focusRingAlpha, focusGlowAlpha, focusGlowRadiusFactor].map(\.descriptor)
+                                   minimumContentWidth, minimumContentHeight].map(\.descriptor)
     }
 }

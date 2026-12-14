@@ -94,18 +94,6 @@ fn theme_actions_per_level() {
 }
 
 #[test]
-fn a_style_turns_a_ring_that_was_off_on() {
-    assert_eq!(
-        focus_ring_style("glow", true),
-        vec![Edit { path: vec!["focusRing", "style"], value: EditValue::Text("glow".to_owned()) }]
-    );
-    assert_eq!(
-        focus_ring_style("ring", false)[1],
-        Edit { path: vec!["focusRing", "enabled"], value: EditValue::Flag(true) }
-    );
-}
-
-#[test]
 fn the_keymap_toast_says_what_changed() {
     assert_eq!(
         keymap_toast("tmux", &[]),

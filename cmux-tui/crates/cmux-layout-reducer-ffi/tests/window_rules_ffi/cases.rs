@@ -835,14 +835,6 @@ fn appearance_verb_ring_style_and_keymap_toast() {
     );
     let (_, body) = call_json(c"window_appearance_verb", &json!({"scope": "app", "set": false}));
     assert_eq!(body, json!({"decision": "refused", "refusal": "badProperty"}));
-    let (_, body) = call_json(
-        c"window_appearance_focus_ring_style",
-        &json!({"style": "glow", "wasEnabled": false}),
-    );
-    assert_eq!(
-        body,
-        json!({"edits": [{"path": ["focusRing", "style"], "value": "glow"}, {"path": ["focusRing", "enabled"], "value": true}]})
-    );
     let (_, body) =
         call_json(c"window_appearance_keymap_toast", &json!({"preset": "tmux", "changed": []}));
     assert_eq!(body, json!({"lines": ["title", "noChanges"], "undo": false, "seconds": 6}));

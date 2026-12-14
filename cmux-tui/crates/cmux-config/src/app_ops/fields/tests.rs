@@ -17,51 +17,6 @@ fn diag_paths(out: &Value) -> Vec<(String, String)> {
 }
 
 #[test]
-fn focus_ring_defaults_and_values() {
-    let out = run("fields.focus_ring", json!({"root": {}}));
-    assert_eq!(out["values"], json!({}));
-    assert_eq!(out["defaults"]["style"], "ring");
-    assert_eq!(out["defaults"]["width"], 1);
-    assert_eq!(out["defaults"]["cornerRadius"], Value::Null);
-    let out = run(
-        "fields.focus_ring",
-        json!({"root": {"focusRing": {
-        "enabled": true, "style": "glow", "color": "#ff0000", "width": 20, "cornerRadius": "pane"}}}),
-    );
-    assert_eq!(out["values"]["enabled"], true);
-    assert_eq!(out["values"]["style"], "glow");
-    assert_eq!(out["values"]["width"], 8.0);
-    assert_eq!(out["values"]["color"]["red"], 1.0);
-    assert!(out["values"]["cornerRadius"].is_null() && out["values"].get("cornerRadius").is_some());
-    assert_eq!(diag_paths(&out), vec![("focusRing.width".into(), "clamped to 0.5...8.0".into())]);
-}
-
-#[test]
-fn focus_ring_bad_values() {
-    let out = run(
-        "fields.focus_ring",
-        json!({"root": {"focusRing": {
-        "style": "x", "color": 3, "enabled": "yes", "cornerRadius": 30}}}),
-    );
-    assert_eq!(out["values"]["cornerRadius"], 24.0);
-    assert_eq!(
-        diag_paths(&out),
-        vec![
-            ("focusRing.enabled".into(), "expected true or false".into()),
-            ("focusRing.style".into(), "expected one of \"ring\", \"glow\", \"none\"".into()),
-            ("focusRing.color".into(), "expected a #RRGGBB color".into()),
-            ("focusRing.cornerRadius".into(), "clamped to 0.0...24.0".into()),
-        ]
-    );
-}
-
-#[test]
-fn focus_ring_not_an_object() {
-    let out = run("fields.focus_ring", json!({"root": {"focusRing": 3}}));
-    assert_eq!(diag_paths(&out), vec![("focusRing".into(), "expected an object".into())]);
-}
-
-#[test]
 fn attention_rounds_counts_and_orders_choices() {
     let out = run(
         "fields.attention",
@@ -221,8 +176,6 @@ fn strs(list: &[&str]) -> Vec<String> {
 fn hardcoded_choice_orders_match_the_schema() {
     let focus = ["ring", "glow", "none"];
     let pins: Vec<(&str, Vec<String>)> = vec![
-        ("focusRing.style", strs(&focus)),
-        ("focusRing.contrast", strs(&["subtle", "standard", "strong"])),
         ("notifications.attention.style", strs(&["none", "steady", "pulse", "blink"])),
         ("notifications.attention.terminals", strs(&focus)),
         ("notifications.attention.agentChats", strs(&focus)),

@@ -166,7 +166,6 @@ export const ROW_LEVELS: {
     "layout.cornerPadding": "hidden",
     "layout.paneBorderColor": "hidden",
     "layout.paneBorderWidth": "hidden",
-    "focusRing.width": "hidden",
     "tabs.newTabWidgets.styleDots": "hidden",
     "tabs.newTabWidgets.order": "hidden",
     "editor.letterSpacing": "hidden",
@@ -372,11 +371,6 @@ export const ROW_LEVELS: {
         into: "tabs.3",
         from: ["tabs.5"],
         title: "Opening and Focus",
-      },
-      {
-        into: "settings.group.panes",
-        from: ["settings.group.focusRing"],
-        title: "Pane Style",
       },
     ],
     newTab: [

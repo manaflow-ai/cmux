@@ -229,10 +229,6 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             value(files::open_with(request.app.as_deref(), request.by_person, request.selection))?
         }
         b"window_appearance_verb" => value(appearance::appearance(read(request)?))?,
-        b"window_appearance_focus_ring_style" => {
-            let request: RingStyle = read(request)?;
-            json!({ "edits": appearance::focus_ring_style(&request.style, request.was_enabled) })
-        }
         b"window_appearance_keymap_toast" => {
             let request: Keymap = read(request)?;
             value(appearance::keymap_toast(&request.preset, &request.changed))?

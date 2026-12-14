@@ -28,7 +28,6 @@ export const AGENT_THEME_VARIABLES: Record<keyof AgentSessionTheme, string | nul
   shadow: "--agent-shadow",
   palette: null,
   borders: null,
-  focusRingEnabled: null,
   agentSignature: null,
   runElsewhere: null,
   toolRunLook: null,
