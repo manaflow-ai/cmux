@@ -249,8 +249,13 @@ import Testing
         let heard = Heard()
         let reading = tab(of: "sess-gone", on: hub, heard)
         defer { reading.cancel() }
-        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty && heard.said.last == "This chat is no longer on Studio." }
-        #expect(heard.reported.map(\.0) == ["sess-gone"])
+        // Four waits between five reads (250 ms doubling): under 4 s. Bounded here so a tab that
+        // never stops fails with what it did, not with the suite's time limit.
+        let deadline = ContinuousClock.now + .seconds(30)
+        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty || ContinuousClock.now > deadline }
+        let infos = seen.acpmuxCalls.filter { $0.0 == "_acpmux/info" && $0.1["sessionId"] as? String == "sess-gone" }.count
+        #expect(heard.reported.map(\.0) == ["sess-gone"], "attaches \(Self.attaches(seen, "sess-gone")), infos \(infos), said \(heard.said)")
+        #expect(heard.said.last == "This chat is no longer on Studio.")
         #expect(heard.loading == false, "the chat still says it is loading")
         #expect(Self.attaches(seen, "sess-gone") == AcpmuxSessionSource.goneAfterRefusals)
         try await Task.sleep(for: .seconds(2)) // test: long enough for a read the stop did not prevent to show
