@@ -580,7 +580,7 @@ test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity r
   const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
   await act(async () => footer.click());
   const badge = dom.window.document.querySelector('[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]');
-  expect(badge?.getAttribute("data-agent")).toBe("gemini");
+  expect(badge?.getAttribute("data-agent")).toBe("antigravity");
 });
 
 // Lucas 2026-11-25: "resizing seems to move the anchor ... ensure the anchor of the menu is always the

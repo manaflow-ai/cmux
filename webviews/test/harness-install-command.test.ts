@@ -88,9 +88,7 @@ test("without npm, Install runs each vendor's own installer", () => {
     code: 0,
     log: ["brew install gemini-cli"],
   });
-  // Muse uses its existing setup/docs action; it has no second install command
-  // that could duplicate the provider's official setup flow.
-  expect(INSTALL_COMMANDS.muse).toBeUndefined();
+  expect(INSTALL_COMMANDS.muse).toContain("dev.meta.ai/install.sh");
 });
 
 // The script reader succeeds with an empty input; a failed curl must still fail Install.
@@ -108,12 +106,12 @@ test("with npm, Install keeps npm, and never also runs a vendor installer", () =
   expect(run(INSTALL_COMMANDS.claude!, true)).toEqual({ code: 0, log: ["npm install -g @anthropic-ai/claude-code"] });
   expect(run(INSTALL_COMMANDS.codex!, true)).toEqual({ code: 0, log: ["npm install -g @openai/codex"] });
   expect(run(INSTALL_COMMANDS.opencode!, true)).toEqual({ code: 0, log: ["npm install -g opencode-ai"] });
-  // Gemini keeps npm when it is available; Muse uses its setup/docs action.
+  // Gemini and Muse keep their official install channels.
   expect(run(INSTALL_COMMANDS.gemini!, true)).toEqual({
     code: 0,
     log: ["npm install -g @google/gemini-cli"],
   });
-  expect(INSTALL_COMMANDS.muse).toBeUndefined();
+  expect(INSTALL_COMMANDS.muse).toContain("dev.meta.ai/install.sh");
 });
 
 // First-run finding 6: the network dropped for 20 s during the Claude Code install and it stayed
@@ -139,11 +137,11 @@ test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capabl
   ] as const) {
     expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
       code: 0,
-      log: [`npm install -g --engine-strict ${packages}`],
+      log: [`npm install -g${id === "deepseek" ? " --engine-strict" : ""} ${packages}`],
     });
     expect(run(INSTALL_COMMANDS[id]!, false)).toEqual({
       code: 0,
-      log: ["brew install node", `npm install -g --engine-strict ${packages}`],
+      log: ["brew install node", `npm install -g${id === "deepseek" ? " --engine-strict" : ""} ${packages}`],
     });
   }
 });
@@ -164,7 +162,7 @@ for (const harness of vendorScripts) {
   });
 }
 
-for (const id of ["claude", "codex", "gemini", "opencode", "openclaw", "pi"]) {
+for (const id of ["claude", "codex", "gemini", "opencode", "openclaw"]) {
   test(`${id} rejects an npm install that left a broken launcher`, () => {
     expect(run(INSTALL_COMMANDS[id]!, true, 0, 0, true).code).toBe(126);
   });

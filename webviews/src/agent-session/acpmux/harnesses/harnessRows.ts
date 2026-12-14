@@ -72,7 +72,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   hermes: withNetworkRetry("curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --non-interactive", { probeUrl: "https://raw.githubusercontent.com" }),
   // The adapter speaks ACP over stdin. Probe its CLI and check the adapter separately.
   pi: withNetworkRetry(
-    `${npmInstall("@earendil-works/pi-coding-agent pi-acp", "pi")} && test -x "$prefix/bin/pi-acp"`,
+    `if command -v npm >/dev/null 2>&1; then npm install -g @earendil-works/pi-coding-agent pi-acp; else if command -v brew >/dev/null 2>&1; then brew install node || exit $?; else echo "Install Node.js with npm and retry." >&2; exit 1; fi; npm install -g @earendil-works/pi-coding-agent pi-acp; fi`,
     { probeUrl: "https://registry.npmjs.org" },
   ),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).

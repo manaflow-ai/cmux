@@ -147,6 +147,7 @@ const terminalLogins = new Map([
   ["hermes", "hermes model"],
   ["omp", "omp login"],
   ["muse", "muse login"],
+  ["muse-code", "muse login"],
   ["deepseek", "dsh web"],
   ["prime", "prime-agent"],
 ]);
