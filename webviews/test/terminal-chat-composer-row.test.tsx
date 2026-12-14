@@ -95,7 +95,7 @@ type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 
 async function chat(summary: Partial<Summary>): Promise<Snapshot> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return {
     type: "snapshot",
     protocolVersion: 1,

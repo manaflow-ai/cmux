@@ -66,6 +66,16 @@ impl SlotFaults {
         })
     }
 
+    /// A circuit that came in over `via` joined: the slot carries circuits in, so the refusals
+    /// before it (a dialer hanging up mid-handshake says the same "relay circuit became
+    /// unavailable (peer-disconnected)") never drop it. Only a slot no circuit joins for
+    /// [`FAULTS_TO_REREGISTER`] refusals in a row is registered again.
+    pub(crate) fn joined(&self, via: &str) {
+        if let Some(host) = host_of(via) {
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).remove(&host);
+        }
+    }
+
     /// Forget `relay`'s refusals (its registration starts again).
     pub(crate) fn clear(&self, relay: &str) {
         if let Some(host) = host_of(relay) {
@@ -125,5 +135,26 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap();
         faults.clear(RELAY);
         assert!(!faults.due(RELAY));
+    }
+
+    /// Seen live, 2026-12-13: every refusal counted was "relay circuit became unavailable
+    /// (peer-disconnected)", a dialer that hung up during the handshake, while other circuits
+    /// joined the same slot between them. Five such hang-ups in 120 s dropped a slot that was
+    /// carrying circuits (21 registrations again in 2 h), and each drop cut the kept circuits
+    /// riding it: calls over those circuits lost their answer ("the broker sent no answer").
+    /// A circuit that joins proves the slot carries circuits in, so the count starts again.
+    #[test]
+    fn a_circuit_that_joins_the_slot_starts_the_count_again() {
+        let faults = SlotFaults::default();
+        for _ in 0..FAULTS_TO_REREGISTER - 1 {
+            faults.fault(VIA);
+        }
+        faults.joined(VIA);
+        faults.fault(VIA);
+        assert!(!faults.due(RELAY), "a slot that carried a circuit in was dropped");
+        for _ in 0..FAULTS_TO_REREGISTER - 1 {
+            faults.fault(VIA);
+        }
+        assert!(faults.due(RELAY), "a slot no circuit joins is still registered again");
     }
 }
