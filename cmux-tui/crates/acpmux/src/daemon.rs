@@ -1833,7 +1833,7 @@ mod state_file_tests;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use crate::daemon_parts::account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use crate::daemon_parts::account_home::{account_home, home_is_accounts};
+pub(crate) use crate::daemon_parts::account_home::home_is_accounts;
 pub(crate) use crate::daemon_parts::{is_shared_home, uses_shared_home};
 
 #[path = "daemon/v2_handle.rs"]
