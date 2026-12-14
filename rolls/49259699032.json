@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49259699032",
+  "recorded_at": "2026-12-14T10:10:46Z",
+  "reason": "cmux-tui 7dddfd3820ff changes the image's cmux-tui (pinned cc8ed0c32aab)",
+  "dry_run": false,
+  "cmux_tui": "7dddfd3820ffb6184880713c52a8887b095cbc1f",
+  "fixes": [
+    {
+      "sha": "7dddfd3820ffb6184880713c52a8887b095cbc1f",
+      "mergedAt": "2026-12-14T09:33:10Z",
+      "subject": "perf(acpmux): fast-path --version/--help, cache owns_word, and use 1 worker for short-lived CLI commands (#82926)"
+    },
+    {
+      "sha": "1a7e374c71307d975fba9f394ccc04443582ab9e",
+      "mergedAt": "2026-12-14T09:27:33Z",
+      "subject": "Cloud guests: pin cmux-rd 0.2.12, the pause-quiet hub socket (#83106)"
+    },
+    {
+      "sha": "6d16198ed6f69c65b931272b4d3be18c61d45c66",
+      "mergedAt": "2026-12-14T09:26:00Z",
+      "subject": "perf(markdown): avoid allocating squeezed strings for plain paragraphs (#83070)"
+    },
+    {
+      "sha": "464c24c43f97561d9254b761eb8928e4371fcb5e",
+      "mergedAt": "2026-12-14T09:24:53Z",
+      "subject": "perf(message-preview): fold plain input without a parser buffer (#83103)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T10:10:46Z",
+    "snapshot_id": "sh-b780de37caee446ab769bcdbc0edd002",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49259699032): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b018b6e7762d9d1fad183cb7aa2453b3df3dd444",
+    "image": "cloud-native-auto-7dddfd38-49259699032-1",
+    "revision": "ci-49259699032-1",
+    "at": "2026-12-14T10:10:46Z"
+  },
+  "rolled_back": false
+}
