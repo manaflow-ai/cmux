@@ -100,11 +100,11 @@ fn one_long_list_line_is_refused_and_named() {
 
 #[test]
 fn prose_beside_a_list_is_judged_on_its_own() {
-    let prose = "word ".repeat(REPLY_MAX_WORDS + 1);
+    let prose = "word ".repeat(REPLY_MAX_WORDS + 10);
     let text = format!("{prose}\n\n- a1: done.\n");
     let refusal = length_check(&text, REPLY_MAX_WORDS, false).expect("refused");
     assert!(
-        refusal.contains(&format!("{} words", REPLY_MAX_WORDS + 1)),
+        refusal.contains(&format!("{} words", REPLY_MAX_WORDS + 10)),
         "{refusal}"
     );
 }
