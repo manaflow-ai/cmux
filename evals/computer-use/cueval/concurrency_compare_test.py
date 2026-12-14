@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .concurrency_compare import COUNTS, compare, main, matrix
+if __package__:
+    from .concurrency_compare import COUNTS, compare, main, matrix
+else:  # Changed test files CI invokes this file directly.
+    from concurrency_compare import COUNTS, compare, main, matrix
 
 
 def receipt(revision="base", factor=1):
