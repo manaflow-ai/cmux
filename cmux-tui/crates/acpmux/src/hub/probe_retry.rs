@@ -202,6 +202,7 @@ impl ProbeState {
     /// budget, and any older retry still waiting is stale. Either way the harness reads as
     /// Checking (unless a sign-in refusal confirmed it) until this run ends. Whether the view
     /// changed.
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) fn started(&mut self, harness: &str, kind: ProbeKind, origin: ProbeOrigin) -> bool {
         self.started_with_generation(harness, kind, origin).0
     }
@@ -348,15 +349,6 @@ impl ProbeState {
         let checking = self.checking(harness);
         let reason = if checking { None } else { self.errors.get(harness).cloned() };
         (reason, self.confirmed.contains(harness), checking)
-    }
-
-    /// The picker's reasons: the base's, but a harness whose retry is pending.
-    pub(crate) fn shown_errors(&self) -> HashMap<String, String> {
-        self.errors
-            .iter()
-            .filter(|(h, _)| !self.checking(h))
-            .map(|(h, e)| (h.clone(), e.clone()))
-            .collect()
     }
 
     /// The transient failures with no retry pending: a read probes them again after
@@ -620,11 +612,6 @@ impl Hub {
     /// sign-in refusal, which waits the base's `LIVE_MAX_AGE` like any other answer.
     pub(crate) fn probe_failures_to_reprobe(&self) -> HashMap<String, String> {
         self.probe_state().reprobe_soon()
-    }
-
-    /// Every harness's reason as the picker shows it (`probeError`): none while a retry is pending.
-    pub(crate) fn probe_errors(&self) -> HashMap<String, String> {
-        self.probe_state().shown_errors()
     }
 
     /// Records `error` as `harness`'s probe reason without an announcement (tests seed state).
