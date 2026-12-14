@@ -116,7 +116,7 @@ use cmux_tui_remote_access::pairing;
 mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 mod panic_free;
-mod paste_pacing;
+use cmux_paste_pacing as paste_pacing;
 mod program_resume;
 mod program_status;
 mod prompt_mode_reset;

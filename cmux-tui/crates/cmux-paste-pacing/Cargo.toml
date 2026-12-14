@@ -1,0 +1,13 @@
+[package]
+name = "cmux-paste-pacing"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Terminal input pacing after bracketed paste, with a caller-supplied clock and writer"
+
+[lints]
+workspace = true
+
+[dependencies]
