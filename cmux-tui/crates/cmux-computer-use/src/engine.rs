@@ -228,6 +228,13 @@ fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolOutput> {
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
 }
 
+/// A required string that may deliberately be empty (for example, clearing a field).
+fn required_string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required and must be a string"))
+}
+
 fn need_f64(args: &Value, key: &str) -> Result<f64, ToolOutput> {
     args_f64(args, key)
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
@@ -391,6 +398,12 @@ impl Engine {
                     {
                         return out;
                     }
+                    // A damaged receipt is still evidence that this call ran.
+                    // Re-dispatching it could duplicate the original effect.
+                    return ToolOutput::error(
+                        "maybe_done",
+                        "The earlier action receipt could not be read. Check the target before doing it again.",
+                    );
                 }
                 Prior::Interrupted => {
                     return ToolOutput::error(
@@ -400,14 +413,23 @@ impl Engine {
                 }
                 Prior::New => {}
             }
-            self.sessions.begin(&ctx.session, call_id);
+            if self.sessions.begin(&ctx.session, call_id).is_err() {
+                let out = ToolOutput::error(
+                    "action_journal_unavailable",
+                    "Computer Use could not record the start of this action. No input was dispatched by this call.",
+                );
+                self.write_audit(ctx, name, None, &out);
+                return out;
+            }
         }
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
         // popover or window it opens is an effect a window capture misses.
-        let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
-            .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
-            .flatten();
+        let windows_before = (tools::OBSERVES.contains(&name)
+            && name != "batch"
+            && args.get("observe").and_then(Value::as_bool) != Some(false))
+        .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
+        .flatten();
         let acted = self.acted_id(&args);
         // Whether the agent had a screenshot of the window before acting: only
         // then can the state say its pixels changed or not.
@@ -742,10 +764,8 @@ impl Engine {
             "move_pointer" => self.move_pointer(&config, ctx, args),
             "type_text" => {
                 let window = self.window(need(args, "window_id")?)?;
-                let text = args
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ToolOutput::error("invalid_arguments", "text is required"))?;
+                let text = required_string_arg(args, "text")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
                 let guarded = self.guard(ctx, "type_text", &window, args, None)?;
@@ -836,12 +856,13 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "set_value" => {
+                let value = required_string_arg(args, "value")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, false)?;
                 need(args, "element_id")?;
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
-                let value = args.get("value").and_then(Value::as_str).unwrap_or_default();
                 let out = self
                     .desktop
                     .set_value(&window.id, &element, value)
@@ -2071,7 +2092,7 @@ impl Engine {
             OriginKind::Remote { machine, .. } => format!("remote:{machine}"),
         };
         let mut line = json!({
-            "ts": ts as u64, "session": ctx.session, "agent": ctx.label, "origin": origin,
+            "ts": ts as u64, "session": ctx.session, "agent": safe_label(&ctx.label), "origin": origin,
             "tool": tool, "app": app.map(|a| a.id.clone()),
             "ok": !out.is_error, "code": out.code,
             "route": out.body.get("route"),
