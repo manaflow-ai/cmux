@@ -609,7 +609,6 @@ impl Hub {
     pub fn seed_probe_error(&self, harness: &str, error: &str) {
         self.probe_state().record(harness, error);
     }
-
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

@@ -334,10 +334,11 @@ impl Hub {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
-            if let Some(token) = retry && let Some(only) = only.as_ref() {
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
                 for name in only {
-                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
-                        .await;
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
                 }
             }
             return;
@@ -358,11 +359,12 @@ impl Hub {
                 .map(|(n, p)| (n.clone(), p.clone()))
                 .collect()
         };
-        if let Some(token) = retry && let Some(only) = only.as_ref() {
+        if let Some(token) = retry
+            && let Some(only) = only.as_ref()
+        {
             for name in only {
                 if !agents.iter().any(|(scheduled, _)| scheduled == name) {
-                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
-                        .await;
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
                 }
             }
         }
