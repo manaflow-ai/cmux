@@ -10,6 +10,9 @@
 import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
+import { artifactGallery } from "./artifactSandbox";
+import { InlinePreview } from "./InlinePreview";
+import { CopyButton } from "./CopyButton";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
@@ -52,12 +55,41 @@ export function RenderPageFrame({
 }
 
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
-export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
+type RenderCardProps = { call: RenderCall; card?: string; actions?: ReactNode };
+
+/// Render calls normally use the native isolated frame. Replayed chats and gallery snapshots can
+/// lack that endpoint, but the transcript must still retain the emitted card and its source.
+export function RenderCard(props: RenderCardProps) {
+  const t = useT();
+  const endpoint = renderFrameURL();
+  if (endpoint) return <NativeRenderCard {...props} endpoint={endpoint} />;
+
+  const { call, actions } = props;
+  const title = call.title ?? t("render.untitled");
+  const source = call.html || call.path || "";
+  if (call.html && artifactGallery())
+    return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
+  return (
+    <div className="acpmux-render-card cv-fit" data-running="false">
+      <div className="acpmux-render-card-head cv-fit-row">
+        <span className="acpmux-render-card-title cv-fit-text">{title}</span>
+        <span className="cv-fit-actions">
+          <CopyButton text={source} label={t("code.copy")} />
+          {actions}
+        </span>
+      </div>
+      <div className="cv-codeblock__body">
+        <pre className="cv-code-plain selectable">{source}</pre>
+      </div>
+    </div>
+  );
+}
+
+function NativeRenderCard({ call, card, actions, endpoint }: RenderCardProps & { endpoint: string }) {
   const t = useT();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
   const runKey = call.path ? undefined : renderRunKey(sessionId, call.html);
-  const endpoint = renderFrameURL();
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
@@ -151,7 +183,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {actions}
         </span>
       </div>
-      {active && endpoint && effectiveHtml && (
+      {active && effectiveHtml && (
         <div className="acpmux-render-card-well">
           <RenderPageFrame
             frame={frame}

@@ -182,3 +182,22 @@ test("a retry that names the earlier page draws in the reply that retried it", a
     await act(async () => root.unmount());
   }
 });
+
+test("replaying a render call without a native endpoint keeps the card and source, without Run", async () => {
+  const original = dom.window.location.href;
+  const html = '<p>Jaw 5°</p><script>throw new Error("must not run")</script>';
+  dom.reconfigure({ url: "https://example.test/replay" });
+  try {
+    const root = await pane({ html, title: "Desk clamp" });
+    try {
+      expect(card()?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
+      expect(card()?.textContent).toContain(html);
+      expect(card()?.querySelector("iframe, script, .acpmux-render-card-run")).toBeNull();
+      expect(card()?.getAttribute("data-running")).toBe("false");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  } finally {
+    dom.reconfigure({ url: original });
+  }
+});
