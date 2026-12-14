@@ -3,7 +3,10 @@ import subprocess
 import sys
 import unittest
 
-from .resource_bench import cpu_seconds, measure, parse_ps, summarize
+if __package__:
+    from .resource_bench import cpu_seconds, measure, parse_ps, summarize
+else:  # Changed test files CI invokes this file directly.
+    from resource_bench import cpu_seconds, measure, parse_ps, summarize
 
 
 class ResourceBenchTests(unittest.TestCase):
