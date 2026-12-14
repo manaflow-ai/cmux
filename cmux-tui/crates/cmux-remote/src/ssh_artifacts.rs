@@ -562,6 +562,58 @@ fn prune_cache(directory: &Path, keep: &str) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn extracted_client_slice_copies_exact_range_and_repairs_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("cmux-tui");
+        let prefix = b"unrelated header";
+        let bytes = b"fixture architecture payload\n".repeat(8_192);
+        let mut universal = prefix.to_vec();
+        universal.extend_from_slice(&bytes);
+        universal.extend_from_slice(b"another architecture");
+        std::fs::write(&executable, universal).unwrap();
+
+        let cache = root.path().join("cache");
+        let slice = ClientSlice {
+            executable,
+            offset: prefix.len() as u64,
+            size: bytes.len() as u64,
+            cache: cache.clone(),
+            name: "cmux-tui-aarch64-apple-darwin".into(),
+        };
+        let expected = cache.join(format!("{:x}-{}", Sha256::digest(&bytes), slice.name));
+        assert_eq!(extract_client_slice(&slice).await.unwrap(), expected);
+        assert_eq!(std::fs::read(&expected).unwrap(), bytes);
+        assert_eq!(extract_client_slice(&slice).await.unwrap(), expected);
+
+        std::fs::write(&expected, b"invalid cached bytes").unwrap();
+        let (first, second) =
+            tokio::join!(extract_client_slice(&slice), extract_client_slice(&slice));
+        assert_eq!(first.unwrap(), expected);
+        assert_eq!(second.unwrap(), expected);
+        assert_eq!(std::fs::read(&expected).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn extracted_client_slice_rejects_truncated_source() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("cmux-tui");
+        std::fs::write(&executable, b"short source").unwrap();
+        let slice = ClientSlice {
+            executable,
+            offset: 4,
+            size: 64 * 1024 + 1,
+            cache: root.path().join("cache"),
+            name: "cmux-tui-aarch64-apple-darwin".into(),
+        };
+        assert!(matches!(
+            extract_client_slice(&slice).await,
+            Err(BootstrapError::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
+        ));
+        assert!(!slice.cache.exists());
+    }
+
     #[test]
     fn unsupported_companion_leaves_local_binary_compatibility_to_bootstrap() {
         let root = tempfile::tempdir().unwrap();
