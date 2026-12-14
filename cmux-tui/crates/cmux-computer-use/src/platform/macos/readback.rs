@@ -534,17 +534,16 @@ pub(super) fn tolerance_for(el: &Ax, tolerance: f64) -> Tolerance {
     matches!(el.try_number("AXValue"), Ok(Some(_))).then_some(tolerance)
 }
 
-/// Of sub-checks given as (states a change, holds), whether any of the
-/// ones that state a change holds: one whose wanted state already held
-/// before the action never makes the whole hold.
+/// Whether any sub-check that states a change holds. A sub-check whose
+/// wanted state already held before the action never makes the whole hold.
 pub(super) fn any_holds<T>(
     subs: &[T],
     states_change: impl Fn(&T) -> bool,
     holds: impl Fn(&T) -> Option<bool>,
 ) -> Option<bool> {
-    let subs: Vec<_> = subs.iter().map(|s| (states_change(s), holds(s))).collect();
-    let reads: Vec<Option<bool>> = subs.iter().filter(|(c, _)| *c).map(|(_, h)| *h).collect();
-    if reads.contains(&Some(true)) { Some(true) } else { None }
+    // Do not query an application for evidence that cannot affect the
+    // verdict. A negative/unreadable alternative remains inconclusive.
+    subs.iter().any(|s| states_change(s) && holds(s) == Some(true)).then_some(true)
 }
 
 fn range_text(r: Option<CFRange>) -> String {
