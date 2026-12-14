@@ -121,7 +121,7 @@ async function mountNewTab({
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { HarnessSwitch, applySwitch } = await import("../src/agent-session/acpmux/harnessSwitch");
   const { HarnessProfiles } = await import("../src/agent-session/acpmux/harnessProfiles");
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { graduatedClosure, graduatedPinnedNames } from "../scripts/cmux-vm-image/bake";
+import { GRADUATED_ARCHIVE_UPDATE_COMMAND, GRADUATED_SAVED_SOURCES, graduatedClosure, graduatedFallbackPinnedNames, graduatedPinnedNames, graduatedSourcesRestoreCommand } from "../scripts/cmux-vm-image/bake";
 import { DEFAULT_LOCK_PATH, parseInputsLock, ubuntuPins } from "../scripts/cmux-vm-image/lock";
 import { GRADUATED_APT_CHECKS, GRADUATED_PATH, GRADUATED_REPO_PATH, NONE, graduate, graduatedCheckCommand, graduatedInstallCommand, parseGraduated, parseSummary, readGraduated } from "../scripts/cmux-vm-image/graduate";
 import { isBaseInput, layerKeys } from "../scripts/cmux-vm-image/layers";
@@ -130,6 +130,22 @@ describe("graduated apt names install from the locked closure, not the live inde
     const bare = { ...lock, apt: { ...lock.apt, ubuntu: { ...lock.apt.ubuntu, graduated: undefined } } };
     expect(graduatedClosure(bare, g)).toEqual({});
     expect(graduatedPinnedNames(bare, g).size).toBe(0);
+  });
+
+  test("a closure the base outgrew falls back to the archive for every graduated name (image roll 49038679203: libgfortran5 vs the base's gcc-14-base)", async () => {
+    const g = readGraduated(GRADUATED_PATH);
+    const pinned = graduatedFallbackPinnedNames(lock, g);
+    for (const n of pinned) expect(n in lock.apt.ubuntu.packages).toBe(true);
+    const cmd = graduatedInstallCommand(g, GRADUATED_ARCHIVE_UPDATE_COMMAND, pinned);
+    // Every name not baked by apt.ubuntu.packages goes to the live install, after an archive-only update.
+    for (const n of g.apt.filter((n) => !pinned.has(n))) expect(cmd).toContain(` ${n}`);
+    expect(GRADUATED_ARCHIVE_UPDATE_COMMAND).toContain("apt-update: archive only");
+    expect(GRADUATED_ARCHIVE_UPDATE_COMMAND).not.toContain("probe_url");
+    expect(GRADUATED_ARCHIVE_UPDATE_COMMAND).toContain(`cp /etc/apt/sources.list.d/ubuntu.sources ${GRADUATED_SAVED_SOURCES}`);
+    const payload = GRADUATED_ARCHIVE_UPDATE_COMMAND.match(/printf %s ([A-Za-z0-9+/=]+) \| base64 -d/)?.[1];
+    expect(Buffer.from(payload!, "base64").toString("utf8")).toContain("security.ubuntu.com/ubuntu");
+    expect(graduatedSourcesRestoreCommand()).toContain(`mv -f ${GRADUATED_SAVED_SOURCES} /etc/apt/sources.list.d/ubuntu.sources`);
+    for (const c of [cmd, graduatedSourcesRestoreCommand()]) expect((await runChild("sh", ["-n"], { input: c, timeout: 10_000 })).status).toBe(0);
   });
 
   test("the lock refuses a graduated pin that apt.ubuntu.packages also bakes", () => {

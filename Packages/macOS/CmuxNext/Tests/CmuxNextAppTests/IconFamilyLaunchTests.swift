@@ -1,33 +1,31 @@
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import Foundation
 import Testing
 
-/// Native icons load once, before the tunable store finishes reading its file off the main actor, so
-/// launch reads `icons.family` from the file itself (Lucas 2026-10-17: the custom family never showed).
+@MainActor
 struct IconFamilyLaunchTests {
-    private func file(_ text: String) throws -> URL {
+    private func launchFamily(_ text: String?) -> IconFamily {
         let url = FileManager.default.temporaryDirectory.appending(path: "icon-family-\(UUID().uuidString).json")
-        try Data(text.utf8).write(to: url)
-        return url
+        let read = TunableStore.LaunchRead(fileURL: url, data: text.map { Data($0.utf8) })
+        let store = TunableStore()
+        let preparedURL = DebugSettingsService.prepareLaunch(read, store: store, applyProcessSideEffects: false)
+        #expect(preparedURL == url)
+        #expect(store.isActive)
+        return IconFamily.tunable.value(in: store)
     }
 
-    @Test func launchReadsTheFamilyFromTheFile() throws {
-        let url = try file(#"{"version": 1, "values": {"icons.family": "custom"}}"#)
-        defer { try? FileManager.default.removeItem(at: url) }
-        #expect(DebugSettingsService.launchIconFamily(url) == .custom)
+    @Test func launchReadsTheFamilyFromTheFile() {
+        #expect(launchFamily(#"{"version": 1, "values": {"icons.family": "custom"}}"#) == .custom)
     }
 
-    @Test func launchReadsTheOptionalNekoFamilyFromTheFile() throws {
-        let url = try file(#"{"version": 1, "values": {"icons.family": "neko"}}"#)
-        defer { try? FileManager.default.removeItem(at: url) }
-        #expect(DebugSettingsService.launchIconFamily(url) == .neko)
+    @Test func launchIgnoresAnUnshippedFamily() {
+        #expect(launchFamily(#"{"version": 1, "values": {"icons.family": "neko"}}"#) == .pack)
     }
 
-    @Test func noFileOrNoValueIsThePack() throws {
-        #expect(DebugSettingsService.launchIconFamily(nil) == .pack)
-        let url = try file(#"{"version": 1, "values": {}}"#)
-        defer { try? FileManager.default.removeItem(at: url) }
-        #expect(DebugSettingsService.launchIconFamily(url) == .pack)
+    @Test func noFileOrNoValueIsThePack() {
+        #expect(launchFamily(nil) == .pack)
+        #expect(launchFamily(#"{"version": 1, "values": {}}"#) == .pack)
     }
 }

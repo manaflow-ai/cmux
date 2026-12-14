@@ -69,20 +69,27 @@ export function SuggestedTasks({ offers, actions }: { offers: AcpmuxSessionOffer
   // tickets of its grants.
   const [choices, setChoices] = useState<Record<string, OfferChoice>>({});
   const [held, setHeld] = useState<Record<string, Held>>({});
-  const choice = (offer: AcpmuxSessionOffer) => choices[offer.offerId] ?? initialChoice(offer);
+  const choice = (offer: AcpmuxSessionOffer) => choices[offer.offerId] ?? initialChoice(offer, defaults);
   // A pick from this chat's lists. An Effort or Permissions pick takes its ticket on this click; the
   // host keeps one per kind, so another task's pick of that kind loses its ticket and goes back to
   // Default (Start never sends a ticket the host has dropped). Start's own click stays the prompt's.
   const pick = (offer: AcpmuxSessionOffer, part: OfferPick) => {
     if (!defaults) return;
+    const currentChoice = choices[offer.offerId] ?? initialChoice(offer, defaults);
+    const currentHarness = currentChoice.harness ?? offer.harness ?? defaults.harness;
+    const switchedHarness = Boolean(part.harness && part.harness !== currentHarness);
     const kind: Grant | undefined = part.mode ? "mode" : part.effort ? "effort" : undefined;
     const intent = part.mode ? pickIntent({ mode: part.mode }) : part.effort && pickIntent({ effort: part.effort });
     setChoices((current) => {
       const next: Record<string, OfferChoice> = {};
       for (const [id, kept] of Object.entries(current)) next[id] = kind ? withoutGrants(kept, [kind])! : kept;
-      next[offer.offerId] = withPick(current[offer.offerId] ?? initialChoice(offer), offer, defaults, part);
+      next[offer.offerId] = withPick(current[offer.offerId] ?? initialChoice(offer, defaults), offer, defaults, part);
       return next;
     });
+    if (switchedHarness) {
+      setHeld((current) => withKey(current, offer.offerId, undefined));
+      return;
+    }
     if (!kind || !intent) return;
     const ticket = actions.reserve?.(intent).catch(() => undefined) ?? Promise.resolve(undefined);
     setHeld((current) => {

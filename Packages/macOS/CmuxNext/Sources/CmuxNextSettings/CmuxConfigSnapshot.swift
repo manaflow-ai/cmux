@@ -77,7 +77,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var homeKeepLocation = HomeKeepLocationSetting.fallback, homeChannelsEnabled = HomeChannelsSetting.fallback
     /// `home.clipboardHistory`: the Chief composer's + menu lists recent copies; on when unset.
     public var homeClipboardHistory = HomeClipboardHistorySetting.fallback
-    /// `home.feedInChief`: the main Chief's conversation shows the Feed's notices; on when unset.
+    /// `home.feedInChief`: the main Chief's conversation shows the Feed's notices; off when unset.
     public var homeFeedInChief = HomeFeedRowsSetting.fallback
     /// `home.chiefDock.edge`: the window edge the Chief docks to (``ChiefDockSetting``), `left` when unset; `home.chiefDock.sidePanel`: every window keeps it docked there (Chief in Side Panel), off when unset.
     public var chiefDockEdge = ChiefDockSetting.edgeDefault, chiefDockSidePanel = ChiefDockSetting.sidePanelDefault

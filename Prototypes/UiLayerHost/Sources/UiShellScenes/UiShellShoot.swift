@@ -37,6 +37,7 @@ public enum UiShellShoot {
         let sidebar = SidebarStatesPlaygroundWindow(design: .shared)
         let allThemes = AllThemesPlaygroundWindow(folders: [themes])
         let keycaps = CmuxKeycapPlaygroundWindow()
+        let themedControls = UiShellThemedControlsWindow()
         let realSidebar = UiShellSidebarWindow()
         let updatedCard = UiShellSidebarWindow()
         let toasts = CmuxToastPlaygroundWindow(center: .shared, window: { nil })
@@ -50,6 +51,7 @@ public enum UiShellShoot {
             UiShellScene(name: "keycaps", module: "CmuxNextDesign") {
                 keycaps.show(themes: CmuxToastPlaygroundThemes(colors: colors))
             },
+            UiShellScene(name: "themed-controls", module: "CmuxNextDesign") { themedControls.show(themes: themes) },
             // The real SidebarView over a fixed model: Home, a pin, rows in each state, groups.
             UiShellScene(name: "sidebar", module: "CmuxNextSidebar", variants: ["rows", "expanded"]) { variant in
                 realSidebar.show(expanded: variant == "expanded")

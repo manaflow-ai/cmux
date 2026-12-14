@@ -37,7 +37,10 @@ extension StackAuthClient: TeamManaging {
     }
 
     public func teamMemberships() async throws -> CMUXTeamMemberships {
-        if let teamsAPI { return try await teamsAPI.memberships() }
+        if let teamsAPI {
+            return try await teamsAPI.memberships(orEachOf: { try await listTeams() },
+                                                  selectedTeamID: { try? await selectedTeamID() })
+        }
         async let teams = listTeams()
         async let selected: String? = try? await selectedTeamID()
         return CMUXTeamMemberships(teams: try await teams.map(CMUXTeamMembership.init(team:)), selectedTeamID: await selected)

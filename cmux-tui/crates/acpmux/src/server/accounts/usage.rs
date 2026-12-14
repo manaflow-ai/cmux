@@ -148,9 +148,11 @@ where
                     "updatedAt": kept.at_ms, "error": error, "stale": true}));
             }
             let mut kept = kept_only(id).await;
-            if !kept["usageLimits"].is_null() {
-                kept["error"] = json!(error);
-                kept["stale"] = json!(true);
+            if kept.get("usageLimits").is_some_and(|limits| !limits.is_null())
+                && let Some(fields) = kept.as_object_mut()
+            {
+                fields.insert("error".into(), json!(error));
+                fields.insert("stale".into(), json!(true));
                 return Ok(kept);
             }
             match fallback {
@@ -241,7 +243,7 @@ async fn claude(
             return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
         }
         let kept = kept_only(&id).await;
-        if !kept["usageLimits"].is_null() {
+        if kept.get("usageLimits").is_some_and(|limits| !limits.is_null()) {
             return Ok(kept);
         }
         return Ok(json!({"id": id, "usageLimits": saved}));

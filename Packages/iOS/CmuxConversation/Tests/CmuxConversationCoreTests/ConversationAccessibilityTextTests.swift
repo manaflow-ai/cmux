@@ -47,5 +47,14 @@ import Testing
 
     @Test func arrivalAnnouncementNamesSenderAndText() {
         #expect(ConversationAccessibilityText.receivedAnnouncement(senderName: "Ana", text: "Hi") == "Message received: Ana, Hi")
+        // A message that arrives below a window away from the newest messages adds no row, and
+        // a row's arrival is what was spoken: nothing was said of it.
+        #expect(ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 11, isMine: false))
+        // With the newest message in the window its row speaks; mine is never spoken; the same
+        // newest message (a trim, a read receipt) is not spoken again; nor the first one read.
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: true, newestSeq: 12, heardSeq: 11, isMine: false))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 11, isMine: true))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 12, isMine: false))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: nil, isMine: false))
     }
 }
