@@ -360,6 +360,11 @@ struct Outbox {
 }
 
 impl Outbox {
+    #[cfg(all(test, unix))]
+    fn pending(&self) -> Vec<Value> {
+        lock(&self.state).0.iter().map(|(_, line)| line.clone()).collect()
+    }
+
     fn push(&self, line: &Value) -> bool {
         let mut state = lock(&self.state);
         if state.1 {
