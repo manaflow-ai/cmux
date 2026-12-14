@@ -137,6 +137,12 @@ guard; a scripting sandbox was considered and decided against.
   one match is recorded as shown and acted on through the same use-time
   fingerprint check as an id (`stale_element` when it changed in between);
   several matches are `ambiguous_element`, none `target_not_found`.
+  On a platform that exposes the app's menu bar, a target with role
+  `menu_item` searches it too. A unique command can be selected in the same
+  batch as other actions, without a separate look. If two commands share a
+  label, inspect the menu tree and use the intended item's element id.
+  Check the effect in the step result or with a subsequent `wait_for`; a
+  delivered menu press alone does not prove a document was saved.
 - The batch's own state at the end compares with the agent's last look and
   screenshot from before the batch; the steps' captures never become what the
   agent is said to have seen, and pixel coordinates in later steps still map
@@ -474,6 +480,10 @@ Prevention, in the desktop (macOS):
     of an earlier or ended call gives nothing back.
 - Menu bar menus (`AXMenuBarItem`, menu extras) never open in the background:
   the menu bar is the frontmost app's.
+  Their accessibility items can still be listed (`get_ui_tree` with
+  `menus: true`) and selected through the normal element action path.
+  Availability and confirmation depend on the app and platform; an ambiguous
+  or refused command must leave the target unchanged.
 - The deny list holds inside menus through one rule, the same as the menu
   bar's: an item that reaches a denied or protected app (Open With, Services,
   Recent Items, or any item whose title or submenu path names such an app in
@@ -484,6 +494,9 @@ Prevention, in the desktop (macOS):
 - `launch_app` opens with `activates` and `promptsUserIfNeeded` off, and returns
   an app that already runs without an open request (a reopen event makes apps
   show and often activate a window).
+  Its input is an app id, not a document path or URL. The result may have no
+  windows while the app starts; a returned window alone is not evidence
+  that a particular document opened.
 - The approval panel and the agent cursor are non-activating panels that never
   become key.
 
