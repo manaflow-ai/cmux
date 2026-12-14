@@ -9,6 +9,7 @@ behind it.
 """
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -44,6 +45,11 @@ RETIRED_LABELS: frozenset[str] = frozenset({
 # calls, so the entry fails once either goes. Nothing else goes here without both.
 ROOT_VM = {("blacksmith-16vcpu-ubuntu-2404", "machine-vault-e2e.yml machine_join runs-on"):
            "cmux#77286: about 60 sudo calls (useradd, systemctl, nsenter into PID 1) holding account secrets"}
+# Size words of the CI v2 Mac grant (cmuxterm-hq build-fleet/internal/sched grant.go sizeCoresRE, sizeMemRE, sizeSimRE,
+# sizeDiskRE): the controller grants any N and the one-job runner carries the words the job asks, so no runner lists
+# them before the grant. cmux#79794 dropped cmux-sim-1 from the iOS stress job because this lint read it dead, which
+# also dropped the job's simulator request. A size word is live by its form; any other label still needs the live set.
+GRANT_SIZE_RE = re.compile(r"^cmux-(?:size-[0-9]{1,3}c|mem-[0-9]{1,4}g|sim-[0-9]{1,2}|disk-[0-9]{1,5}g)$")
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
@@ -80,7 +86,7 @@ def runs_on_labels_in(directory: Path = WORKFLOWS) -> dict[str, set[str]]:
 def dead_labels(labels: dict[str, set[str]], live: set[str]) -> dict[str, list[str]]:
     out = {}
     for l, srcs in labels.items():
-        if l not in live or l in RETIRED_LABELS or l.startswith("blacksmith-") or "probe" in l:
+        if (l not in live and not GRANT_SIZE_RE.match(l)) or l in RETIRED_LABELS or l.startswith("blacksmith-") or "probe" in l:
             left = sorted(x for x in srcs if (l, x) not in BASELINE and not ((l, x) in ROOT_VM and root_vm_holds(l, x)))
             if left:
                 out[l] = left
@@ -109,6 +115,12 @@ class RunsOnLiveSet(unittest.TestCase):
             self.assertIn(dead, dead_labels({dead: {"x.yml j runs-on"}}, live_set() | RETIRED_LABELS
                                             | {"blacksmith-4vcpu-ubuntu-2404"}))
         self.assertEqual(dead_labels({"cmux-linux": {"x"}}, live_set()), {})
+
+    def test_grant_size_words_are_live_by_form_and_lookalikes_are_not(self):
+        for word in ("cmux-sim-1", "cmux-sim-2", "cmux-size-8c", "cmux-mem-32g", "cmux-disk-200g"):
+            self.assertEqual(dead_labels({word: {"x.yml j runs-on"}}, set()), {}, word)
+        for word in ("cmux-sim", "cmux-size-8", "cmux-mem-32", "cmux-sim-1-probe", "cmux-size-8c-x"):
+            self.assertIn(word, dead_labels({word: {"x.yml j runs-on"}}, set()), word)
 
     def test_dead_and_retired_labels_caught_across_yaml_forms(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -49,6 +49,8 @@ class Relay(unittest.TestCase):
     def run_relay(self, **env: str) -> subprocess.CompletedProcess:
         e = {**os.environ, "GITHUB_WORKSPACE": str(self.ws), "RUNNER_TEMP": str(self.tmp)}
         e.pop("CI_INFRA_SHA", None)
+        e.pop("CI_INFRA_RUN_REF", None)
+        e.pop("GITHUB_ENV", None)
         e.update(env)
         return subprocess.run(["bash", str(STEPS / "relay-infra-overlay.sh")], env=e, text=True,
                               capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
@@ -89,6 +91,45 @@ class Relay(unittest.TestCase):
         self.assertIn("infra overlay re-laid after the warm checkout: 2 file(s)", r.stdout)
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "fixed\n")
         self.assertEqual(self.read("scripts/ci/same.sh"), "pinned\n")
+
+    def test_ci_infra_run_ref_lays_overlay_onto_publish_tooling_and_workspace_when_ci_infra_sha_unset(self) -> None:
+        # nightly-next-one sets CI_INFRA_RUN_REF (from decide) without running *ci-infra-scripts-local before
+        # warm-checkout.sh, leaving CI_INFRA_SHA unset and .publish-tooling/scripts/ci on stale cmux copies
+        # (breaking macos_matrix_gate.py artifact-consumer-skipped on runs 49173658464 and 49197940015).
+        mirror_root = self.tmp / "mirror-root"
+        src_repo = self.tmp / "stable-src"
+        (src_repo / "scripts/ci").mkdir(parents=True)
+        (src_repo / "scripts/ci/macos_matrix_gate.py").write_text("has_artifact_consumer_skipped\n")
+        (src_repo / "scripts/ci/spm_artifact_preflight.py").write_text("from_run_ref\n")
+        infra_sha = "b" * 40
+        (src_repo / ".cmux-infra-sha").write_text(f"{infra_sha}\n")
+        git(src_repo, "init", "-q")
+        git(src_repo, "add", "-A")
+        git(src_repo, "commit", "-qm", "ci-infra stable snapshot")
+        run_ref = subprocess.run(["git", "rev-parse", "HEAD"], cwd=src_repo, text=True, capture_output=True,
+                                 check=True).stdout.strip()
+        mirror_root.mkdir()
+        subprocess.run(["git", "clone", "--bare", "-q", str(src_repo), str(mirror_root / "cmux.git")], check=True)
+        gh_env = self.tmp / "github.env"
+        gh_env.write_text("")
+
+        r = self.run_relay(CI_INFRA_RUN_REF=run_ref, GLAEDA_GIT_MIRROR_DIR=str(mirror_root), GITHUB_ENV=str(gh_env))
+        self.assertNotIn("::warning", r.stdout)
+        self.assertIn("overlaid 2 scripts/ci dir(s)", r.stdout)
+        self.assertEqual((self.tool / "scripts/ci/macos_matrix_gate.py").read_text(), "has_artifact_consumer_skipped\n")
+        self.assertEqual(self.read("scripts/ci/macos_matrix_gate.py"), "has_artifact_consumer_skipped\n")
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "from_run_ref\n")
+        self.assertEqual(self.read("scripts/ci/cmux_only.sh"), "cmux\n")
+        self.assertIn(f"CI_INFRA_SHA={infra_sha}\n", gh_env.read_text())
+
+    def test_missing_or_invalid_ci_infra_run_ref_warns_without_failing(self) -> None:
+        r_bad = self.run_relay(CI_INFRA_RUN_REF="not-a-sha", GLAEDA_GIT_MIRROR_DIR=str(self.tmp / "none"))
+        self.assertIn("::warning title=infra overlay lost::", r_bad.stdout)
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
+
+        r_miss = self.run_relay(CI_INFRA_RUN_REF="c" * 40, GLAEDA_GIT_MIRROR_DIR=str(self.tmp / "none"))
+        self.assertIn("::warning title=infra overlay lost::", r_miss.stdout)
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
 
 class Wiring(unittest.TestCase):
     def test_the_warm_checkout_calls_it_after_the_reset(self) -> None:
