@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49186365887",
+  "recorded_at": "2026-12-14T00:50:52Z",
+  "reason": "cmux-tui ef7bb6398c9a changes the image's cmux-tui (pinned 181e54a89ae0)",
+  "dry_run": false,
+  "cmux_tui": "ef7bb6398c9a248f78366601c6e3712c5117d40f",
+  "fixes": [
+    {
+      "sha": "e79e5e39c492cae6c2fe0a18adb5be90f50ae7d7",
+      "mergedAt": "2026-12-13T16:11:14-08:00",
+      "subject": "Fix: model picker harness availability sticking as Unavailable (#81136)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T00:50:52Z",
+    "snapshot_id": "sh-e0ed78d482774f7f8ec27dc75b36df2f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49186365887): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "91046c3095eab81a9c26fa7955a46e332ad1f44d",
+    "image": "cloud-native-auto-ef7bb639-49186365887-1",
+    "revision": "ci-49186365887-1",
+    "at": "2026-12-14T00:50:52Z"
+  },
+  "rolled_back": false
+}
