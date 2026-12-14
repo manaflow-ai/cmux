@@ -345,6 +345,21 @@ echo provenance > "$2.ref"
                     self.assertIn(message, result.stdout)
                     self.assertEqual("compared compare" in result.stdout, wait == 0)
 
+    def test_signer_shadow_join_is_bounded_and_cleans_up_before_secrets(self) -> None:
+        steps = self.job.get("steps") or []
+        join = next(step for step in steps
+                    if step.get("name") == "Finish signer shadow upload before secrets")
+        self.assertEqual(join["timeout-minutes"], 2)
+        action = yaml.safe_load((ROOT / join["uses"] / "action.yml").read_text())
+        body = next(step["run"] for step in action["runs"]["steps"]
+                    if "inputs.mode == 'join'" in step["if"])
+        self.assertIn("background_build.py join --state \"$state\" --timeout 90 signer-shadow", body)
+        self.assertLess(body.index("background_build.py join"), body.index("background_build.py stop"))
+        self.assertIn("status=$?", body)
+        self.assertIn("exit \"$status\"", body)
+        names = [str(step.get("name") or "") for step in steps]
+        self.assertLess(names.index(join["name"]), names.index("Refuse stray processes before secrets"))
+
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.

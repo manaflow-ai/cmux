@@ -65,7 +65,10 @@ runs:
           exit 0
         fi
         status=0
-        python3 scripts/ci/background_build.py join --state "$state" --timeout 300 signer-shadow || status=$?
+        # The shadow is optional and must not hold the signing job past the
+        # pre-secret boundary.  A timeout is still a failed join, so the
+        # cleanup below terminates the helper process group before secrets.
+        python3 scripts/ci/background_build.py join --state "$state" --timeout 90 signer-shadow || status=$?
         if (( status != 0 )); then
           # Stop any still-running upload before refuse_stray_processes.py checks the runner.
           python3 scripts/ci/background_build.py stop --state "$state" signer-shadow || true

@@ -7347,7 +7347,7 @@ jobs:
       - name: Finish signer shadow upload before secrets
         if: *same-if-40
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
           mode: join
