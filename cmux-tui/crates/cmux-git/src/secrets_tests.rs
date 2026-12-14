@@ -123,6 +123,7 @@ fn an_agent_login_stays_on_its_machine() {
     assert_eq!(reason(&dir, b"my.codex/auth.json"), None, "only the .codex folder");
     assert_eq!(reason(&dir, b".claude/settings.json"), None, "project settings go");
     assert_eq!(reason(&dir, b"docs/copilot/notes.md"), None, "only the .copilot folder");
+    std::fs::write(dir.join(".npmrc"), "registry=https://registry.example.com/\n").unwrap();
     assert_eq!(reason(&dir, b".npmrc"), None, "a registry file with no token goes");
     let _ = std::fs::remove_dir_all(&dir);
 }
