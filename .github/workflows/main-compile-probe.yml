@@ -101,7 +101,7 @@ jobs:
               0) ;;
               2)
                 [ "$placed" = "$root" ] || {
-                  echo "::error::glaeda placed this job in ${placed:-no root}, not $root";
+                  echo "::error::The runner placed this job in ${placed:-no root}, not $root";
                   exit 1;
                 }
                 ;;

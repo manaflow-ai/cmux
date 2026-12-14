@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -173,7 +174,12 @@ import type { HeldCloneDraft } from "./localCloneStart";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
-import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
+import {
+  activeNewTabBoot,
+  dismissNewTabBoot,
+  markDocumentBecameChat,
+  newTabBootOutlivesPage,
+} from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
@@ -730,7 +736,7 @@ import {
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
-import { localAccountSignIn, loginFor } from "./localAccountSignIn";
+import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { hostLineText, peerLinkFailure } from "./hostLine";
@@ -939,6 +945,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { notifyHarnessHealthChanged, subscribeHarnessHealth } from "./harnessHealthStore";
 import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
@@ -2148,6 +2155,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [healthRecheck, setHealthRecheck] = useState(0);
   const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  useEffect(() => subscribeHarnessHealth(recheckHealth), [recheckHealth]);
+  const harnessUpdated = useCallback(() => notifyHarnessHealthChanged(), []);
   const recheckAuth = useCallback(() => {
     setAuthRouteVersion((version) => version + 1);
     setHealthRecheck((count) => count + 1);
@@ -2266,7 +2275,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     own: healthHarness,
     nameFor: harnessName,
     native: callNative,
-    onUpdated: recheckHealth,
+    onUpdated: harnessUpdated,
     offered: harnessOffered,
     // A one-agent app look (Claude Code app profile) offers only the chat's own agent's update.
     ownOnly: ownHarnessUpdatesOnly,
@@ -2443,21 +2452,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       },
       logIn: (_harness, login) => {
         healthStale.current = true;
-        void callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).catch(() => undefined);
+        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
       },
       openLogIn: (_harness, login) => {
         healthStale.current = true;
-        return callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).then(
+        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
           () => true,
           () => false,
         );
@@ -2520,18 +2519,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
-            logIn: async (harness) => {
-              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
-              if (!login) return "none";
+            logIn: (harness) => {
               healthStale.current = true;
-              return callNative("tab.open", {
-                kind: "terminal",
-                text: login,
-                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
-                run: true,
-              }).then(
-                () => "opened" as const,
-                () => "refused" as const,
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
               );
             },
           }
@@ -4456,6 +4451,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     healthLocal,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     connected,
     cloudMachineID,
     cloudTeamMachine,
@@ -4470,6 +4466,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   ]);
   // Declared before the turn actions, which read them (pane/useTurnActions.ts `turnActionsFrom`).
   const composerHandle = useRef<ComposerHandle | null>(null);
+  // The prerendered New Tab composer can focus before React knows this tab is a chat. Once the
+  // hydrated composer mounts, return focus to the chat composer after dismissing that boot field.
+  const focusChatComposerAfterBoot = useRef(false);
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
   useEffect(() => onHandedBackRecorded((back) => composerHandle.current?.withdraw(back.text, back.attachments)), []);
   /// The newest snapshot, for host requests (pane.context).
@@ -4999,9 +4998,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);
@@ -5225,8 +5225,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
-  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  // AutoCloud is a normal Cloud placement choice. The Cloud release flag and Cloud v2 rules below
+  // still decide whether this page can offer it.
   const autoCloudLab = useAutoCloudLab();
   // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
@@ -8282,6 +8282,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const composerRef = useCallback((handle: ComposerHandle | null) => {
     composerHandle.current = handle;
+    if (handle && focusChatComposerAfterBoot.current) {
+      focusChatComposerAfterBoot.current = false;
+      handle.focus();
+    }
     if (handle && pendingWake.current) {
       handle.wake(pendingWake.current);
       pendingWake.current = undefined;
@@ -10612,7 +10616,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
   // never covers `#root`.
   useLayoutEffect(() => {
-    if (!showsWhatItIs) return;
+    // A chat is known as soon as the page stops being the New Tab, even while its rows are loading.
+    // Waiting for `showsWhatItIs` leaves the parse-time #nt-boot composer focused over the chat.
+    const chatViewIsKnown =
+      !showNewTab && !harnessesOpen && !contextOpen && !(replaying && replaying === snapshot.sessionId);
     const rendersMinimalNewTab =
       showNewTab &&
       !harnessesOpen &&
@@ -10622,8 +10629,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
-    if (!rendersMinimalNewTab) dismissNewTabBoot();
-  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
+    if (!chatViewIsKnown) focusChatComposerAfterBoot.current = false;
+    if (
+      activeNewTabBoot() !== undefined &&
+      newTabBootOutlivesPage({
+        showsWhatItIs,
+        rendersMinimalNewTab,
+        loadsChat: chatViewIsKnown,
+      })
+    ) {
+      focusChatComposerAfterBoot.current = chatViewIsKnown;
+      dismissNewTabBoot();
+      const handle = composerHandle.current;
+      if (handle) {
+        focusChatComposerAfterBoot.current = false;
+        handle.focus();
+      }
+    }
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen, replaying, snapshot.sessionId]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.
@@ -12560,6 +12583,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     harnessHealth,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     setUpdateOffer,
     setSignInNoticeVisible,
     rulesLocal,

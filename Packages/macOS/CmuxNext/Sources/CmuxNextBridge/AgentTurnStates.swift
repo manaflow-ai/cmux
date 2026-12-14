@@ -61,6 +61,8 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
     public var laneSinceMs: UInt64?
     /// The session's folder (`cwd`).
     public var cwd: String?
+    /// The git branch of the session's folder (acpmux `gitBranch`): a chat row's Git branch element.
+    public var branch: String?
     /// What each model call carries now and the window it fits in, in tokens, and what the
     /// session spent in the last 24 hours, in US dollars (acpmux `usageStats`: `contextTokens`,
     /// `contextWindow`, `costUsd24h`); nil when acpmux has not read them.
@@ -191,6 +193,7 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
                                      commandsRunning: count(summary["commandsRunning"]),
                                      archived: archived(summary))
         if detail.archived { detail.archivedAtMs = archivedAtMs(summary) }
+        detail.branch = text(summary["gitBranch"])
         detail.subagents = subagents(summary["recentSubagents"])
         detail.subagentsSeen = count(summary["subagentsSeen"])
         detail.queued = count(summary["queued"])
@@ -405,22 +408,6 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
         Set((result["sessions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.filter(muted).compactMap { $0["sessionId"] as? String })
     }
 
-    /// A summary's reply preview. A user message is the raw prompt, not sidebar status.
-    public static func lastMessage(_ summary: [String: Any]) -> String? {
-        guard let message = summary["lastMessage"] as? [String: Any], message["role"] as? String != "user",
-              let text = message["text"] as? String, !text.isEmpty else { return nil }
-        return text
-    }
-
-    /// The last message of every session of a watch result.
-    public static func lastMessages(_ result: [String: Any]) -> [String: String] {
-        var messages: [String: String] = [:]
-        for summary in (result["sessions"] as? [Any] ?? []).compactMap({ $0 as? [String: Any] }) {
-            if let id = summary["sessionId"] as? String, let text = lastMessage(summary) { messages[id] = text }
-        }
-        return messages
-    }
-
     /// Sets one session's state. False when it already had that state: the caller then
     /// leaves the observed store untouched, so no tab or row redraws for it.
     @discardableResult
@@ -482,6 +469,9 @@ public final class AgentTurnStateStore {
         @ObservationIgnored var iconArt: HarnessIconLookup.Art??
         /// The model and running turn (`AgentChatDetail`), for the hover card.
         var detail: AgentChatDetail?
+        /// A remote chat's `cwd` and `gitBranch`, plain text (``AgentTurnStateStore/folder(for:)``; ``detail`` is local only).
+        var remoteFolder: String?
+        var remoteBranch: String?
         /// The session whose agent started this one (acpmux `startedBy`); nil for a root. Not
         /// observed: only a chat page's open request reads it.
         @ObservationIgnored var startedBy: String?
