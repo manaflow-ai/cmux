@@ -141,6 +141,8 @@ impl ClientRegistry {
                     || capability == super::super::SCREEN_DEVICE_IDENTITY_CAPABILITY
                     || capability == super::super::AGENT_PRESENCE_REPLAY_CAPABILITY
                     || capability == super::super::TREE_SELECTION_DELTAS_CAPABILITY
+                    // The sidebar document's changed rows on `subscribe` (server/sidebar_doc_follow.rs).
+                    || capability == super::super::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY
                     || capability == super::super::FRONTEND_BROWSER_TABS_CAPABILITY
                     || (capability == super::super::conversation_runs::CONVERSATION_RUNS_CAPABILITY
                         || capability

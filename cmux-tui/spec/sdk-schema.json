@@ -2839,6 +2839,30 @@
    },
    "additional_properties": false
   },
+  "ListPersonalKnown": {
+   "kind": "object",
+   "fields": {
+    "registry_id": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    },
+    "personal_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    }
+   },
+   "additional_properties": false
+  },
   "ListWorkspacesSince": {
    "kind": "object",
    "fields": {
@@ -24395,7 +24419,22 @@
    "capability": "profiles-v1",
    "request": {
     "kind": "object",
-    "fields": {},
+    "fields": {
+     "known": {
+      "type": {
+       "kind": "ref",
+       "name": "ListPersonalKnown"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "list-personal-known-v1",
+      "constraints": [
+       "The registry (identify registry_id) and personal_revision of the list-personal reply the client holds. When both are current the result is {unchanged: true, registry_id, personal_revision}: keep the reply you hold. Otherwise the whole reply."
+      ]
+     }
+    },
     "additional_properties": false
    },
    "result": {
@@ -35628,6 +35667,55 @@
       "type": {
        "kind": "scalar",
        "name": "uint64"
+      },
+      "presence": "required",
+      "nullable": false
+     }
+    },
+    "additional_properties": false
+   }
+  },
+  "sidebar-doc-changed": {
+   "since": 12,
+   "capability": "sidebar-doc-deltas-v1",
+   "streams": [
+    "subscribe"
+   ],
+   "emission": "emitted",
+   "payload": {
+    "kind": "object",
+    "fields": {
+     "event": {
+      "type": {
+       "kind": "literal",
+       "value": "sidebar-doc-changed"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "previous_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "changes": {
+      "type": {
+       "kind": "array",
+       "items": {
+        "kind": "ref",
+        "name": "JsonValue"
+       }
       },
       "presence": "required",
       "nullable": false

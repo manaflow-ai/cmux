@@ -7481,6 +7481,67 @@ func (value *ListAgentsResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ListPersonalKnown struct {
+	PersonalRevision Presence[uint64] `json:"-"`
+	RegistryID       Presence[string] `json:"-"`
+}
+
+func (value ListPersonalKnown) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalKnown
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.PersonalRevision.IsAbsent() {
+		delete(object, "personal_revision")
+	} else if value.PersonalRevision.IsNull() {
+		object["personal_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PersonalRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalKnown.PersonalRevision: %w", err)
+		}
+		object["personal_revision"] = encodedField
+	}
+	if value.RegistryID.IsAbsent() {
+		delete(object, "registry_id")
+	} else if value.RegistryID.IsNull() {
+		object["registry_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.RegistryID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalKnown.RegistryID: %w", err)
+		}
+		object["registry_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ListPersonalKnown) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ListPersonalKnown: expected object")
+	}
+	var fields struct {
+		PersonalRevision Presence[uint64] `json:"personal_revision"`
+		RegistryID       Presence[string] `json:"registry_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ListPersonalKnown: %w", err)
+	}
+	type wire ListPersonalKnown
+	var decoded wire
+	decoded.PersonalRevision = fields.PersonalRevision
+	decoded.RegistryID = fields.RegistryID
+	*value = ListPersonalKnown(decoded)
+	return nil
+}
+
 type ListTerminalsResult struct {
 	Generation       string           `json:"generation"`
 	RegistryID       string           `json:"registry_id"`

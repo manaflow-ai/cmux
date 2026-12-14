@@ -92,8 +92,7 @@ pub(super) struct KnownPersonal {
 /// to 73 KB on the wire each on a Mac with 1,200 to 1,400 workspaces (2026-12-11), also when no
 /// personal record had changed.
 pub(super) fn list(mux: &Mux, known: Option<&KnownPersonal>) -> anyhow::Result<Value> {
-    // Not taken yet: the next commit answers `known`.
-    let Some(known) = known.filter(|_| false) else {
+    let Some(known) = known else {
         return Ok(serde_json::to_value(mux.personal_snapshot()?)?);
     };
     let registry = mux.registry_identity().0;

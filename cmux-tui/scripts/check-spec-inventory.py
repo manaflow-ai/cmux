@@ -841,6 +841,10 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     for serializer in ("selection_changed_json", "workspace_presentation_changed_json"):
         if re.search(rf"\bfn\s+{serializer}(?:\s*<[^>]*>)?\s*\(", server):
             add(function_event_names(server, serializer), "subscribe-deltas")
+    # sidebar-doc-deltas-v1: the sidebar document's changed rows, to a subscriber that says it
+    # reads them, in their own serializer (server/sidebar_doc_follow.rs).
+    if re.search(r"\bfn\s+sidebar_doc_changed_json(?:\s*<[^>]*>)?\s*\(", server):
+        add(function_event_names(server, "sidebar_doc_changed_json"), "subscribe")
     if re.search(
         r"\bfn\s+complete_daemon_shutdown_after_ack(?:\s*<[^>]*>)?\s*\(",
         server,

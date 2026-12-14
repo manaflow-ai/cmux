@@ -22,6 +22,7 @@ mod close_landing;
 mod link_side;
 mod repair_notes;
 mod send_outbox;
+mod sidebar_doc;
 mod terminal_chat;
 mod terminal_prediction;
 mod vnc;
@@ -34,6 +35,7 @@ pub use link_side::{LinkOpenSide, link_open_side};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };
+pub use sidebar_doc::{SidebarDocFollower, SidebarDocStep, sidebar_doc_follower};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };

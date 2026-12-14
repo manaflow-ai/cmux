@@ -1039,6 +1039,12 @@
       ]
     },
     {
+      "name": "sidebar-doc-changed",
+      "streams": [
+        "subscribe"
+      ]
+    },
+    {
       "name": "render-delta",
       "streams": [
         "attach-render"

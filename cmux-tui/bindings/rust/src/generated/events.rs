@@ -846,6 +846,14 @@ pub struct SettingsChangedEvent {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SidebarDocChangedEvent {
+    pub changes: Vec<T::JsonValue>,
+    pub previous_revision: String,
+    pub revision: String,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SizeStateEvent {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub self_participant: Option<String>,
@@ -1205,6 +1213,7 @@ pub enum Event {
     ScrollChanged(ScrollChangedEvent),
     SelectionChanged(SelectionChangedEvent),
     SettingsChanged(SettingsChangedEvent),
+    SidebarDocChanged(SidebarDocChangedEvent),
     SizeState(SizeStateEvent),
     StashChanged(StashChangedEvent),
     Status(StatusEvent),
@@ -1314,6 +1323,7 @@ impl Event {
             Self::ScrollChanged(_) => Some("scroll-changed"),
             Self::SelectionChanged(_) => Some("selection-changed"),
             Self::SettingsChanged(_) => Some("settings-changed"),
+            Self::SidebarDocChanged(_) => Some("sidebar-doc-changed"),
             Self::SizeState(_) => Some("size-state"),
             Self::StashChanged(_) => Some("stash-changed"),
             Self::Status(_) => Some("status"),
@@ -1422,6 +1432,7 @@ impl Event {
             Self::ScrollChanged(_) => Some(&SCROLL_CHANGED_EVENT_METADATA),
             Self::SelectionChanged(_) => Some(&SELECTION_CHANGED_EVENT_METADATA),
             Self::SettingsChanged(_) => Some(&SETTINGS_CHANGED_EVENT_METADATA),
+            Self::SidebarDocChanged(_) => Some(&SIDEBAR_DOC_CHANGED_EVENT_METADATA),
             Self::SizeState(_) => Some(&SIZE_STATE_EVENT_METADATA),
             Self::StashChanged(_) => Some(&STASH_CHANGED_EVENT_METADATA),
             Self::Status(_) => Some(&STATUS_EVENT_METADATA),
@@ -2052,6 +2063,14 @@ pub fn decode_event(raw: Value) -> Event {
         },
         Some("settings-changed") => match serde_json::from_value::<SettingsChangedEvent>(raw.clone()) {
             Ok(event) => Event::SettingsChanged(event),
+            Err(error) => Event::Unknown(UnknownEvent {
+                name,
+                raw,
+                decode_error: Some(error.to_string()),
+            }),
+        },
+        Some("sidebar-doc-changed") => match serde_json::from_value::<SidebarDocChangedEvent>(raw.clone()) {
+            Ok(event) => Event::SidebarDocChanged(event),
             Err(error) => Event::Unknown(UnknownEvent {
                 name,
                 raw,

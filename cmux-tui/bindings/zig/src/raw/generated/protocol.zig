@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1549,6 +1549,11 @@ pub const LayoutUndoUndone = struct {
 
 pub const ListAgentsResult = struct {
     agents: []const AgentRecord,
+};
+
+pub const ListPersonalKnown = struct {
+    personal_revision: wire.Field(u64) = .absent,
+    registry_id: wire.Field([]const u8) = .absent,
 };
 
 pub const ListTerminalsResult = struct {
@@ -7699,7 +7704,9 @@ pub fn listNotifications(client: anytype, request: ListNotificationsRequest) !wi
     );
 }
 
-pub const ListPersonalRequest = struct {};
+pub const ListPersonalRequest = struct {
+    known: wire.Field(ListPersonalKnown) = .absent,
+};
 
 pub const ListPersonalResult = JsonValue;
 
@@ -7711,6 +7718,9 @@ pub fn listPersonal(client: anytype, request: ListPersonalRequest) !wire.Decoded
             .authority = "control",
             .since = 12,
             .capability = "profiles-v1",
+            .fields = &.{
+                .{ .name = "known", .since = 12, .capability = "list-personal-known-v1" },
+            },
         },
         request,
     );
@@ -12730,6 +12740,13 @@ pub const SettingsChangedEvent = struct {
     revision: u64,
 };
 
+pub const SidebarDocChangedEvent = struct {
+    changes: []const JsonValue,
+    event: []const u8,
+    previous_revision: []const u8,
+    revision: []const u8,
+};
+
 pub const SizeStateEvent = struct {
     event: []const u8,
     self_participant: ?[]const u8 = null,
@@ -13077,6 +13094,7 @@ pub const Event = union(enum) {
     scroll_changed: ScrollChangedEvent,
     selection_changed: SelectionChangedEvent,
     settings_changed: SettingsChangedEvent,
+    sidebar_doc_changed: SidebarDocChangedEvent,
     size_state: SizeStateEvent,
     stash_changed: StashChangedEvent,
     status: StatusEvent,
@@ -13184,6 +13202,7 @@ pub fn eventWireName(event: Event) []const u8 {
         .scroll_changed => "scroll-changed",
         .selection_changed => "selection-changed",
         .settings_changed => "settings-changed",
+        .sidebar_doc_changed => "sidebar-doc-changed",
         .size_state => "size-state",
         .stash_changed => "stash-changed",
         .status => "status",
@@ -13528,6 +13547,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
     if (std.mem.eql(u8, name, "settings-changed")) {
         const decoded = try wire.decodeLeaky(SettingsChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .settings_changed = decoded } };
+    }
+    if (std.mem.eql(u8, name, "sidebar-doc-changed")) {
+        const decoded = try wire.decodeLeaky(SidebarDocChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .sidebar_doc_changed = decoded } };
     }
     if (std.mem.eql(u8, name, "size-state")) {
         const decoded = try wire.decodeLeaky(SizeStateEvent, arena.allocator(), value);
@@ -14067,35 +14090,36 @@ const event_streams_71 = [_][]const u8{"subscribe-deltas"};
 const event_streams_72 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
 const event_streams_73 = [_][]const u8{"subscribe-deltas"};
 const event_streams_74 = [_][]const u8{"subscribe"};
-const event_streams_75 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
-const event_streams_76 = [_][]const u8{"subscribe"};
+const event_streams_75 = [_][]const u8{"subscribe"};
+const event_streams_76 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
 const event_streams_77 = [_][]const u8{"subscribe"};
 const event_streams_78 = [_][]const u8{"subscribe"};
 const event_streams_79 = [_][]const u8{"subscribe"};
 const event_streams_80 = [_][]const u8{"subscribe"};
 const event_streams_81 = [_][]const u8{"subscribe"};
-const event_streams_82 = [_][]const u8{"subscribe-deltas"};
+const event_streams_82 = [_][]const u8{"subscribe"};
 const event_streams_83 = [_][]const u8{"subscribe-deltas"};
 const event_streams_84 = [_][]const u8{"subscribe-deltas"};
 const event_streams_85 = [_][]const u8{"subscribe-deltas"};
-const event_streams_86 = [_][]const u8{"control"};
+const event_streams_86 = [_][]const u8{"subscribe-deltas"};
 const event_streams_87 = [_][]const u8{"control"};
 const event_streams_88 = [_][]const u8{"control"};
-const event_streams_89 = [_][]const u8{"subscribe"};
+const event_streams_89 = [_][]const u8{"control"};
 const event_streams_90 = [_][]const u8{"subscribe"};
 const event_streams_91 = [_][]const u8{"subscribe"};
 const event_streams_92 = [_][]const u8{"subscribe"};
-const event_streams_93 = [_][]const u8{"control"};
-const event_streams_94 = [_][]const u8{"attach-byte"};
-const event_streams_95 = [_][]const u8{"subscribe"};
-const event_streams_96 = [_][]const u8{"subscribe-deltas"};
+const event_streams_93 = [_][]const u8{"subscribe"};
+const event_streams_94 = [_][]const u8{"control"};
+const event_streams_95 = [_][]const u8{"attach-byte"};
+const event_streams_96 = [_][]const u8{"subscribe"};
 const event_streams_97 = [_][]const u8{"subscribe-deltas"};
 const event_streams_98 = [_][]const u8{"subscribe-deltas"};
 const event_streams_99 = [_][]const u8{"subscribe-deltas"};
 const event_streams_100 = [_][]const u8{"subscribe-deltas"};
 const event_streams_101 = [_][]const u8{"subscribe-deltas"};
+const event_streams_102 = [_][]const u8{"subscribe-deltas"};
 
-pub const event_count: usize = 102;
+pub const event_count: usize = 103;
 pub const events = [_]EventDescriptor{
     .{ .name = "activity-changed", .since = 12, .capability = "vm-activity-v1", .streams = &event_streams_0 },
     .{ .name = "agent-changed", .since = 11, .capability = null, .streams = &event_streams_1 },
@@ -14172,31 +14196,32 @@ pub const events = [_]EventDescriptor{
     .{ .name = "scroll-changed", .since = 6, .capability = null, .streams = &event_streams_72 },
     .{ .name = "selection-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_73 },
     .{ .name = "settings-changed", .since = 12, .capability = "settings-v1", .streams = &event_streams_74 },
-    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_75 },
-    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_76 },
-    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_77 },
-    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_78 },
-    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_79 },
-    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_80 },
-    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_81 },
-    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_82 },
-    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_83 },
-    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_84 },
-    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_85 },
-    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_86 },
-    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_87 },
-    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_88 },
-    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_89 },
-    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_90 },
-    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_91 },
-    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_92 },
-    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_93 },
-    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_94 },
-    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_95 },
-    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_96 },
-    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_97 },
-    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_98 },
-    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_99 },
-    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_100 },
-    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_101 },
+    .{ .name = "sidebar-doc-changed", .since = 12, .capability = "sidebar-doc-deltas-v1", .streams = &event_streams_75 },
+    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_76 },
+    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_77 },
+    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_78 },
+    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_79 },
+    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_80 },
+    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_81 },
+    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_82 },
+    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_83 },
+    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_84 },
+    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_85 },
+    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_86 },
+    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_87 },
+    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_88 },
+    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_89 },
+    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_90 },
+    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_91 },
+    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_92 },
+    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_93 },
+    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_94 },
+    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_95 },
+    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_96 },
+    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_97 },
+    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_98 },
+    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_99 },
+    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_100 },
+    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_101 },
+    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_102 },
 };

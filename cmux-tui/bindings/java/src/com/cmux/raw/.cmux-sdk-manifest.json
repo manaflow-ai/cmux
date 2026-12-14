@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
-      "size": 89714
+      "sha256": "40fc0def312cc9e3e432322a135e137a86dc3ce2d6dad67230002067cc1d195e",
+      "size": 89795
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1422,8 +1422,8 @@
     },
     {
       "path": "Events.java",
-      "sha256": "535e32e9d44676d7de7b5b5edf61e4c75ec611bb622adbc4bf125b68ba2711b0",
-      "size": 21626
+      "sha256": "58f6038099f574b89a563655925d163d86cdf738d21e406cdaa9f863f201aa46",
+      "size": 21849
     },
     {
       "path": "ExportLayoutRequest.java",
@@ -1557,8 +1557,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "9ea08f4397a846ba18ded0e899f705fc509e976b11e7e7bb796e178928e9d20b",
-      "size": 75940
+      "sha256": "dcc016af65aa174516d9e9c22e51503e4ba919d1c6ad0092bc1668d8d9476bdd",
+      "size": 75975
     },
     {
       "path": "GetBlobRequest.java",
@@ -1886,9 +1886,14 @@
       "size": 2654
     },
     {
+      "path": "ListPersonalKnown.java",
+      "sha256": "b513318182b4f92d0b8690696a9d1ccfa8a99ef6f5fd61d5351cc8b46b28281b",
+      "size": 2803
+    },
+    {
       "path": "ListPersonalRequest.java",
-      "sha256": "acf492c05c5c1669dab5835b7775ecdc1aaeaa04e83b8f84f4872e15e684e173",
-      "size": 1359
+      "sha256": "8b779614783b04179b7c12f589a98a1d598399a1b7faf8974a2b223c3fa07cab",
+      "size": 1990
     },
     {
       "path": "ListSavedScreenGroupsRequest.java",
@@ -2392,8 +2397,8 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
-      "size": 8753
+      "sha256": "dd7cb9f5cbe0b58d27e576787adf8a5873f94fb86ee739aaeffb7e9e3c9b806d",
+      "size": 8835
     },
     {
       "path": "ProtocolEvent.java",
@@ -3216,6 +3221,11 @@
       "size": 3664
     },
     {
+      "path": "SidebarDocChangedEvent.java",
+      "sha256": "bb8bf3dea63ff4c2d8670d3a5e62f223d877e5a93f0f3bb3a6ef2e6e680d9b18",
+      "size": 4076
+    },
+    {
       "path": "SidebarPluginRequest.java",
       "sha256": "058ae4891509c162a08466666ac63a7f4b0a90d183b7f20e6b3a24730f3c2a4f",
       "size": 3195
@@ -4002,7 +4012,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

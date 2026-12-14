@@ -1351,6 +1351,15 @@ pub struct ListAgentsResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ListPersonalKnown {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub personal_revision: Optional<u64>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub registry_id: Optional<String>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListTerminalsResult {
     pub generation: String,

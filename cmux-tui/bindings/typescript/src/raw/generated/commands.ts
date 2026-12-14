@@ -1552,6 +1552,7 @@ export type ListNotificationsResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface ListPersonalRequest extends CmuxRequestBase {
   cmd: "list-personal";
+  "known"?: (T.ListPersonalKnown) | null;
 }
 export type ListPersonalResult = T.JsonValue;
 

@@ -5004,6 +5004,47 @@ func (SettingsChangedEvent) EventName() string { return "settings-changed" }
 func (SettingsChangedEvent) isDeltaEvent()     {}
 func (SettingsChangedEvent) isSubscribeEvent() {}
 
+// SidebarDocChangedEvent is emitted by protocol v12.
+type SidebarDocChangedEvent struct {
+	Changes          []JSONValue `json:"changes"`
+	PreviousRevision string      `json:"previous_revision"`
+	Revision         string      `json:"revision"`
+}
+
+func (value *SidebarDocChangedEvent) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SidebarDocChangedEvent: expected object")
+	}
+	var fields struct {
+		Changes          *[]JSONValue `json:"changes"`
+		PreviousRevision *string      `json:"previous_revision"`
+		Revision         *string      `json:"revision"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: %w", err)
+	}
+	type wire SidebarDocChangedEvent
+	var decoded wire
+	if fields.Changes == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field changes is missing or null")
+	}
+	decoded.Changes = *fields.Changes
+	if fields.PreviousRevision == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field previous_revision is missing or null")
+	}
+	decoded.PreviousRevision = *fields.PreviousRevision
+	if fields.Revision == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field revision is missing or null")
+	}
+	decoded.Revision = *fields.Revision
+	*value = SidebarDocChangedEvent(decoded)
+	return nil
+}
+
+func (SidebarDocChangedEvent) EventName() string { return "sidebar-doc-changed" }
+func (SidebarDocChangedEvent) isDeltaEvent()     {}
+func (SidebarDocChangedEvent) isSubscribeEvent() {}
+
 // SizeStateEvent is emitted by protocol v12.
 type SizeStateEvent struct {
 	SelfParticipant *string   `json:"self_participant,omitempty"`
@@ -7003,6 +7044,11 @@ func parseEvent(raw map[string]any) Event {
 		}
 	case "settings-changed":
 		var event SettingsChangedEvent
+		if decodeEvent(raw, &event) {
+			return event
+		}
+	case "sidebar-doc-changed":
+		var event SidebarDocChangedEvent
 		if decodeEvent(raw, &event) {
 			return event
 		}

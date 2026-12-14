@@ -444,8 +444,8 @@ class GeneratedClientMixin:
     def list_notifications(self, *, limit: Union[int, None, MissingType] = MISSING, stats: Union[bool, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('list-notifications', ListNotificationsRequest(limit=limit, stats=stats))
 
-    def list_personal(self) -> JsonValue:
-        return self._invoke_command('list-personal', ListPersonalRequest())
+    def list_personal(self, *, known: Union[ListPersonalKnown, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('list-personal', ListPersonalRequest(known=known))
 
     def list_saved_screen_groups(self) -> JsonValue:
         return self._invoke_command('list-saved-screen-groups', ListSavedScreenGroupsRequest())

@@ -86,6 +86,7 @@ public final class Events {
     public static final EventMetadata SCROLL_CHANGED = new EventMetadata("scroll-changed", 6, null, List.of("subscribe", "attach-byte", "attach-render", "attach-browser"), true);
     public static final EventMetadata SELECTION_CHANGED = new EventMetadata("selection-changed", 12, "tree-selection-deltas-v1", List.of("subscribe-deltas"), true);
     public static final EventMetadata SETTINGS_CHANGED = new EventMetadata("settings-changed", 12, "settings-v1", List.of("subscribe"), true);
+    public static final EventMetadata SIDEBAR_DOC_CHANGED = new EventMetadata("sidebar-doc-changed", 12, "sidebar-doc-deltas-v1", List.of("subscribe"), true);
     public static final EventMetadata SIZE_STATE = new EventMetadata("size-state", 12, "shared-sizing-v1", List.of("subscribe", "attach-byte", "attach-render"), true);
     public static final EventMetadata STASH_CHANGED = new EventMetadata("stash-changed", 12, "stash-v1", List.of("subscribe"), true);
     public static final EventMetadata STATUS = new EventMetadata("status", 5, null, List.of("subscribe"), true);
@@ -192,6 +193,7 @@ public final class Events {
         values.put("scroll-changed", SCROLL_CHANGED);
         values.put("selection-changed", SELECTION_CHANGED);
         values.put("settings-changed", SETTINGS_CHANGED);
+        values.put("sidebar-doc-changed", SIDEBAR_DOC_CHANGED);
         values.put("size-state", SIZE_STATE);
         values.put("stash-changed", STASH_CHANGED);
         values.put("status", STATUS);
