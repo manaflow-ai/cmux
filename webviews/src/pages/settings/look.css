@@ -5390,3 +5390,219 @@
 :root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
   color: var(--danger);
 }
+
+/* ── Sidebar > Workspaces live row preview + compact field chips ───────────── */
+:root[data-settings-look="refined"] .settings .ws-preview-row {
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-stage {
+  display: flex;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 2.5%, var(--polish-base));
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card {
+  position: relative;
+  inline-size: min(320px, 100%);
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 12%, transparent);
+  background: color-mix(in srgb, var(--polish-ink) 4%, transparent);
+  overflow: hidden;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="glass"] {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 20%, transparent),
+    color-mix(in srgb, var(--polish-ink) 3%, transparent)
+  );
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="fill"] {
+  background: color-mix(in srgb, var(--accent) 26%, var(--polish-base));
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-rail {
+  display: none;
+  flex: none;
+  inline-size: 3px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="leftRail"] .ws-preview-rail {
+  display: block;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-2) var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-dot {
+  display: none;
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-color-style="dot"] .ws-preview-dot {
+  display: block;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-name {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  font-weight: var(--weight-emphasis);
+  color: var(--polish-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="large"] .ws-preview-name,
+:root[data-settings-look="refined"] .settings .ws-preview-card[data-text-size="larger"] .ws-preview-name {
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: 0 var(--ds-space-2);
+  height: 20px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-status {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-status-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-sep {
+  opacity: 0.6;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-notif {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-ink);
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .settings .ws-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  height: 28px;
+  padding: 0 var(--ds-space-3);
+  border-radius: 999px;
+  border: 1px solid var(--look-control-line);
+  background: var(--look-control-fill);
+  color: var(--polish-muted);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-regular);
+  user-select: none;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out),
+    transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .ws-field-chip:hover:not(:disabled) {
+    background: var(--look-control-fill-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-chip:active:not(:disabled) {
+  /* pressed-state: tactile toggle chip press feedback */
+  transform: scale(0.97);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-chip[data-on] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--look-control-line));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--polish-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-chip-check {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--polish-ink) 32%, transparent);
+  background: transparent;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .ws-field-chip[data-on] .ws-field-chip-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
