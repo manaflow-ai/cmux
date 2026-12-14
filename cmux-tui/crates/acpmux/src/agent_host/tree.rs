@@ -348,12 +348,31 @@ pub struct Identity {
     pub exe: std::path::PathBuf,
     pub argv: Vec<String>,
     pub cwd: Option<std::path::PathBuf>,
+    /// The path the process was started from, as the kernel recorded it at exec ([`exec_path`]):
+    /// not argv, and unlike [`exe`] still the path argv named after an update moved its file.
+    pub exec: Option<std::path::PathBuf>,
 }
 
-/// [`exe`], [`argv`] and [`cwd`] of `pid`; `None` when the executable or argv cannot be read.
+/// [`exe`], [`argv`], [`cwd`] and [`exec_path`] of `pid`; `None` when the executable or argv
+/// cannot be read.
 #[cfg(unix)]
 pub fn identity(pid: u32) -> Option<Identity> {
-    Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid) })
+    Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid), exec: exec_path(pid) })
+}
+
+/// The path `pid` was started from, as the kernel recorded it at exec (`KERN_PROCARGS2`): the
+/// path `execve` was given, a link not resolved. Argv's rewrites (`exec -a`, `process.title`)
+/// leave it, and an update that moves the file later (a rename to `sr2.prev`, a launcher link
+/// pointed at a new version) leaves it too, where [`exe`] follows the file.
+#[cfg(target_os = "macos")]
+pub fn exec_path(pid: u32) -> Option<std::path::PathBuf> {
+    procargs2_exec_path(&procargs2(pid)?)
+}
+
+/// Linux keeps no exec path a reader can get without reading the process's memory.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn exec_path(_pid: u32) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// The exec path in a `KERN_PROCARGS2` answer (the path the process was exec'd as); `None` when

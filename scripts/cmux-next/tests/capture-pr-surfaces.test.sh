@@ -5,8 +5,8 @@ SCRIPT="$ROOT/scripts/cmux-next/capture-pr-surfaces.sh"
 test -x "$SCRIPT"
 bash -n "$SCRIPT"
 help="$($SCRIPT --help 2>&1 || true)"
-grep -q -- '--head-archive' <<<"$help"
-grep -q -- '--base-archive' <<<"$help"
+grep -q -- '--head-archive' < <(printf '%s\n' "$help")
+grep -q -- '--base-archive' < <(printf '%s\n' "$help")
 grep -q 'CAPTURE_HOST acquire' "$SCRIPT"
 grep -q 'release "\$lease"' "$SCRIPT"
 grep -q 'quit_owned' "$SCRIPT"

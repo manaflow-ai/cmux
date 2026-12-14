@@ -13,14 +13,14 @@ import Testing
 @MainActor @Suite(.serialized) struct CardCloseConcentricTests {
     /// What breaks the rule for the x at `close` (with `radius`) in the top trailing corner of the card at `card`
     /// rounded by `outer`: the top and the side insets differ, or the x does not round by the corner less the inset.
-    /// (The bottom is the card's text's: a one-line card is short, so the x sits nearer its bottom than its top.)
+    /// All measurements are in the card's flipped coordinates. In a short card the bottom can be closer.
     private static func broken(close: CGRect, radius: CGFloat, card: CGRect, outer: CGFloat) -> [String] {
         let side = card.maxX - close.maxX
-        // The card's top in either coordinate space: the edge the x is nearer.
-        let top = min(close.minY - card.minY, card.maxY - close.maxY)
+        let top = close.minY - card.minY
         let expected = max(0, min(outer - side, min(close.width, close.height) / 2))
         var out: [String] = []
         if side < 0 { out.append("the x is \(side) pt past the card's side") }
+        if top < 0 { out.append("the x is \(top) pt past the card's top") }
         if abs(top - side) > 0.5 { out.append("top inset \(top) is not the side inset \(side)") }
         if abs(radius - expected) > 0.5 { out.append("the x rounds by \(radius), not \(outer) - \(side) = \(expected)") }
         return out

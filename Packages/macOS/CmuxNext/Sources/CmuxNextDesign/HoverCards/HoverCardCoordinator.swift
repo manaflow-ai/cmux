@@ -29,6 +29,7 @@ public final class HoverCardCoordinator {
     private var owners: [HoverTargetID: WeakSource] = [:]
     private let timer: DemandTimer
     var panel: HoverCardPanel?
+    let createdPanels = NSHashTable<HoverCardPanel>.weakObjects()
     /// The source (or ``HoverCardGroup`` in a window) `panel` last showed a card for. A card moves only
     /// within its own source or group (a sidebar row to the next, to the update card, a tab to the next
     /// in one strip): another's card gets a window of its own, so it never flies across the screen from
@@ -135,9 +136,9 @@ public final class HoverCardCoordinator {
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                      NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             let ended = name != NSWindow.didMoveNotification && name != NSWindow.didResizeNotification
-            observers.append(MainActorObservation(name, center: center, read: { ($0.object as? NSWindow)?.windowNumber }) { [weak self] number in
+            observers.append(MainActorObservation(name, center: center, read: { $0.object as? NSWindow }) { [weak self] window in
                 self?.topWindowCache = nil // a window moved: another may be on top under the pointer now
-                self?.windowGeometryChanged(number, liveResizeEnded: ended)
+                self?.windowGeometryChanged(window, liveResizeEnded: ended)
             })
         }
     }
@@ -419,7 +420,7 @@ public final class HoverCardCoordinator {
             retiring.append(old)
             old.dismiss { [weak self] in self?.retiring.removeAll { !$0.isVisible } }
         }
-        let fresh = HoverCardPanel()
+        let fresh = makePanel()
         panel = fresh
         return fresh
     }
@@ -536,8 +537,18 @@ public final class HoverCardCoordinator {
 
     // MARK: Geometry
 
-    private func windowGeometryChanged(_ number: Int?, liveResizeEnded: Bool) {
-        guard let number, number != panel?.windowNumber,
+    private func windowGeometryChanged(_ changed: NSWindow?, liveResizeEnded: Bool) {
+        // Each step of a live resize posts the window's resize, and the card waits for the resize's end
+        // (`geometryChanged`): no step looks for the window among every source's.
+        guard let changed, liveResizeEnded || !Motion.isLiveResizing(changed) else { return }
+        // A move that cannot change a card reads no source (a divider drag moves windows no source lives in on every
+        // frame, a page's window or a catcher panel, with the button held). Under a held button `geometryChanged` only
+        // syncs the card's mouse, which reads no window; with nothing hovered it looks only when the pointer is in the
+        // window that moved.
+        if mouseButtonDown() { updateCardMouse(); return }
+        if machine.phase == .idle, machine.lastHit == nil, !changed.frame.contains(currentPointer()) { return }
+        let number = changed.windowNumber
+        guard number != panel?.windowNumber,
               let window = sources.values.lazy.compactMap({ $0.source?.hoverCardWindow }).first(where: { $0.windowNumber == number })
         else { return }
         geometryChanged(in: window, liveResizeEnded: liveResizeEnded)
@@ -586,19 +597,6 @@ public final class HoverCardCoordinator {
 
     private static func milliseconds(_ duration: Duration) -> Int {
         Int(duration.components.seconds) * 1_000 + Int(duration.components.attoseconds / 1_000_000_000_000_000)
-    }
-
-    /// The single-card invariant, checked live in debug builds
-    /// (`debug.desync`): at most one card window exists and shows, and it
-    /// shows what the machine says.
-    public func singleCardViolations() -> [String] {
-        var bad: [String] = []
-        if HoverCardPanel.liveInstances > 1 + retiring.count { bad.append("\(HoverCardPanel.liveInstances) hover card windows exist") }
-        let showing = panel?.isShowingCard == true
-        if showing, machine.shownTarget == nil, owned == nil { bad.append("a card shows while the machine has none") }
-        if owned != nil, machine.shownTarget != nil { bad.append("an owner's card and \(machine.shownTarget?.id.rawValue ?? "-") share the window") }
-        if !showing, let shown = machine.shownTarget, panel?.isVisible != true { bad.append("the machine shows \(shown.id) but no card is on screen") }
-        return bad
     }
 
     /// Presses the button named `label` (its accessibility label: "Show details") in the shown card, as a click

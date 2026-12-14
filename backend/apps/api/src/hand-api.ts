@@ -17,6 +17,16 @@ export const apiOrigin = (env: Env, request?: Request): string => env.CLOUD_API_
 export const installLine = (origin: string, code: string, profile: Profile = "sandbox") =>
   `curl -fsSL ${origin}/hand/install.sh | sh -s -- --pair ${code}${profile === "mac" ? " --profile mac" : ""}`
 
+/**
+ * HANDS_ALLOWED_TEAMS: the accounts that may pair a hand while hands are internal (dogfood): comma-separated
+ * team or user ids (a user id is that person's own team), "*" = every account; unset or empty = nobody.
+ * A code is the only way to pair, so refusing the mint is the gate for both the routes and a Chief's tool.
+ */
+export const handsAllowed = (env: Pick<Env, "HANDS_ALLOWED_TEAMS">, ...ids: ReadonlyArray<string | null | undefined>): boolean => {
+  const allowed = new Set((env.HANDS_ALLOWED_TEAMS ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0))
+  return allowed.has("*") || ids.some((id) => typeof id === "string" && id !== "" && allowed.has(id))
+}
+
 export interface Minted {
   readonly hand: string
   readonly code: string
@@ -28,7 +38,8 @@ export interface Minted {
  * A single-use pairing code (10 minutes) for a new hand of `owner`. The owner mints any; a Chief
  * mints only with the `hands` grant. The code is `<hand id>.<secret>`; only the secret's hash is kept.
  */
-export const mintPairCode = async (env: Env, caller: HandCaller, name: string, origin: string, profile: Profile = "sandbox"): Promise<HandReply<Minted>> => {
+export const mintPairCode = async (env: Env, caller: HandCaller, name: string, origin: string, profile: Profile = "sandbox", team?: string): Promise<HandReply<Minted>> => {
+  if (!handsAllowed(env, caller.user, team)) return { ok: false, error: { code: "hand.not_enabled", message: "hands are not enabled for this account" } }
   if (caller.kind === "chief" && !(await indexStub(env, caller.user).listGrants()).includes(caller.agent ?? "")) {
     return { ok: false, error: { code: "hand.no_grant", message: "this Chief has no hands grant; the person grants it" } }
   }

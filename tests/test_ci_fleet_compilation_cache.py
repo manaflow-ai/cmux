@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 import shutil
 import socket
@@ -19,18 +21,9 @@ def nightly_expand(text: str) -> str:
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "scripts/ci/fleet-compilation-cache.sh"
-
-
-
+NIGHTLY_RELEASE = ROOT / "scripts/ci/nightly-steps/app-build-release.sh"
 COLD_CACHE = "${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}"
 
-
-def warm_cache(step, command):
-    """The Release step with a warm cache (cold_cache false): the step's env passes the switch as
-    DECIDE_COLD_CACHE_DISABLE (scripts/ci/nightly-steps/app-build-release.sh), which is '' then."""
-    assert f"          DECIDE_COLD_CACHE_DISABLE: {COLD_CACHE}\n" in step, "the Release step lost its cold-cache env"
-    assert "${DECIDE_COLD_CACHE_DISABLE}" in command, "the Release command no longer reads the cold-cache env"
-    return command.replace("${DECIDE_COLD_CACHE_DISABLE}", "")
 
 class FleetCacheTests(unittest.TestCase):
     def setUp(self):
@@ -93,6 +86,10 @@ class FleetCacheTests(unittest.TestCase):
         scripts = self.root / "scripts/ci"
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SETTINGS, scripts / SETTINGS.name)
+        adapter = Path("lib/compile-output-cache.sh")
+        if (ROOT / "scripts/ci" / adapter).is_file():
+            (scripts / adapter.parent).mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / "scripts/ci" / adapter, scripts / adapter)
         cache_lib = self.root / "scripts/cmux-next/lib"
         cache_lib.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "scripts/cmux-next/lib/compilation-cache.sh",
@@ -114,19 +111,44 @@ class FleetCacheTests(unittest.TestCase):
         wrapper.write_text('#!/bin/bash\nshift\nexec "$@"\n')
         wrapper.chmod(0o755)
 
+    def _run_nightly_release(self, **extra_env):
+        # Run the Release step from its entry point so it initializes its own
+        # state, including RC arm64 reuse in the CI overlay.
+        env = {
+            **self.env,
+            "PATH": str(self.root) + os.pathsep + self.env["PATH"],
+            "RUNNER_TEMP": str(self.root),
+            "CMUX_XCODEBUILD_STALL_DIR": str(self.root / "xcode-stall"),
+            "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+            "IMPORT_VARIANT": "full",
+            "SWIFT_IMPORT_FLAGS": "",
+            "EMPTY_BROWSER_SOURCES": "false",
+            "NIGHTLY_COMPILE_ARCHS": "arm64",
+            "BUILD_TRACK": "",
+            "CMUX_LIVE_CODE_BUILD": "0",
+            "CMUX_COMPILE_CACHE_HELPER": "",
+            "DECIDE_COLD_CACHE_DISABLE": "",
+            **extra_env,
+        }
+        return subprocess.run(
+            ["bash", str(NIGHTLY_RELEASE)], cwd=self.root, env=env,
+            text=True, capture_output=True,
+        )
+
     def test_nightly_xcode_command_receives_shared_settings(self):
         # Execute the workflow's actual compile command through tiny pass-through
         # wrappers. No Xcode or compiler runs; the last executable records argv.
-        command = self._nightly_release_command()
         self._stage_nightly_release_scripts()
+        args_file = self.root / "xcode-args.json"
         xcode = self.root / "xcodebuild"
-        xcode.write_text('#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
+        xcode.write_text(
+            "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+            f"Path({str(args_file)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+        )
         xcode.chmod(0o755)
-        env = {**self.env, "PATH": str(self.root) + os.pathsep + self.env["PATH"],
-               "RUNNER_TEMP": str(self.root), "CHANNEL_ICON_NAME": "AppIcon-Nightly"}
-        result = subprocess.run(["bash", "-euc", 'archs=arm64; only_active=YES; notary_test_flags=(build)\n' + command],
-                                cwd=self.root, env=env, text=True, capture_output=True, check=True)
-        args = json.loads(result.stdout)
+        result = self._run_nightly_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads(args_file.read_text())
         self.assertIn(f"COMPILATION_CACHE_CAS_PATH={self.cache}/cas", args)
         self.assertIn("COMPILATION_CACHE_ENABLE_PLUGIN=YES", args)
         self.assertIn("SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES", args)
@@ -143,13 +165,6 @@ class FleetCacheTests(unittest.TestCase):
             self.assertIn("bash scripts/ci/fleet-compilation-cache.sh", step)
             self.assertIn('"${fleet_cache_settings[@]}"', step)
 
-    def _nightly_release_command(self):
-        workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
-        step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
-        command = step[step.index("          fleet_cache_settings=()") :]
-        command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
-        return warm_cache(step, command)
-
     def _run_nightly_release_stub(self, diagnostic, **extra_env):
         self._stage_nightly_release_scripts()
         count = self.root / "build-count"
@@ -164,14 +179,7 @@ class FleetCacheTests(unittest.TestCase):
             f"if [[ $count -eq 1 || -n \"${{STUB_FAIL_EVERY_BUILD:-}}\" ]]; then echo {diagnostic!r}; exit ${{STUB_BUILD_STATUS:-65}}; fi\n"
         )
         xcode.chmod(0o755)
-        env = {**self.env, "PATH": str(self.root) + os.pathsep + self.env["PATH"],
-               "RUNNER_TEMP": str(self.root), "CHANNEL_ICON_NAME": "AppIcon-Nightly", **extra_env}
-        command = self._nightly_release_command()
-        result = subprocess.run(
-            ["bash", "-euc", 'archs=arm64; only_active=YES; notary_test_flags=(build)\n' + command],
-            cwd=self.root, env=env, text=True, capture_output=True, check=False,
-        )
-        return result, count, args_log
+        return self._run_nightly_release(**extra_env), count, args_log
 
     def test_nightly_release_retries_only_on_runtime_cas_diagnostic(self):
         for diagnostic in (
@@ -337,6 +345,30 @@ class FleetCacheTests(unittest.TestCase):
         self.assertIn("cmux_next_runtime_cas_failed \"$compile_log\"", admission)
         self.assertIn("export CMUX_CI_FLEET_CACHE_OFF=1", admission)
 
+    def test_every_fleet_cache_caller_maps_its_derived_data(self):
+        """Each caller hands the fleet script its own -derivedDataPath, so paths under DerivedData (generated
+        sources, module maps) map to /^dd and a moved or slotted DerivedData still hits. Runs each caller's own
+        call of fleet-compilation-cache.sh and reads the /^dd map it emits."""
+        callers = ("scripts/ci/compile-app-host-test-product.sh", "scripts/ci/cmux-next-ios-sim.sh",
+                   "cmux-next-ios/scripts/testflight-build.sh")
+        call = re.compile(r'(CMUX_FLEET_CAS_DERIVED_DATA=("[^"]+") bash "?[^"\s)]*fleet-compilation-cache\.sh"?)')
+        scope = self.root / "caller"
+        variables = {"derived_data": scope / "dd", "dd_root": scope, "work": scope, "repo": ROOT,
+                     "SCRIPT_DIR": ROOT / "scripts/ci"}
+        prelude = "".join(f"{name}={shlex.quote(str(value))}\n" for name, value in variables.items())
+        for path in callers:
+            text = (ROOT / path).read_text()
+            calls = call.findall(text)
+            self.assertEqual(len(calls), 1, path)
+            command, derived = calls[0]
+            self.assertIn(f"-derivedDataPath {derived}", text, path)
+            script = f'{prelude}printf "%s\\n" {derived}\n{command}\n'
+            out = subprocess.check_output(["bash", "-c", script], env=self.env, cwd=ROOT, text=True).splitlines()
+            maps = [line.split("=", 1)[1].split() for line in out[1:]
+                    if line.startswith("SWIFT_OTHER_PREFIX_MAPPINGS=")]
+            self.assertEqual(len(maps), 1, path)
+            self.assertIn(f"{out[0]}=/^dd", maps[0], path)
+
     def test_admission_retries_when_the_fleet_socket_dies_during_the_compile(self):
         """Review F1 on #39233: admission reads the first compile's cache before it runs, so a fleet socket that
         is gone by the time the compile fails still gets its local-cache retry."""
@@ -358,6 +390,7 @@ class FleetCacheTests(unittest.TestCase):
     def test_nightly_release_retries_local_cache_after_runtime_cas_failure(self):
         workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
         step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn(f"          DECIDE_COLD_CACHE_DISABLE: {COLD_CACHE}\n", step)
         self.assertIn("run_release_build()", step)
         self.assertIn("release_status=${PIPESTATUS[0]}", step)
         self.assertIn("cmux_next_runtime_cas_failed \"$RUNNER_TEMP/nightly-release-build.log\"", step)

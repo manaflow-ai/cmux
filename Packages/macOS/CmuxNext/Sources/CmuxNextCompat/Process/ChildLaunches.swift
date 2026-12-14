@@ -3,8 +3,8 @@ package import Foundation
 /// The child processes this app started at the launch sites that note them (every `cmux` CLI path:
 /// ProcessRunner, CloudMachineIO, ChildProcess), counted by what they run (`cmux cloud api`, `ssh`, ...).
 ///
-/// The NIGHTLY spawned `cmux cloud api` about 13 times a second while it sat idle (2026-11-30): each
-/// child a process launch and a temp file, enough to keep fseventsd at 92 % CPU. `children.launches` (Release too)
+/// An idle app once spawned `cmux cloud api` many times a second: each child a process launch and a temp file,
+/// enough to keep fseventsd busy. `children.launches` (Release too)
 /// reads these counts and scripts/cmux-next/perf-gate.py's `idle` scenario gates them: an idle app
 /// starts no `cmux cloud api` child. Each launch site notes its child through
 /// ``OpenDescriptors/noteBudgetSoon(launching:)``, so a new launch site counts as soon as it watches its

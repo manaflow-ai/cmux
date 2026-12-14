@@ -57,10 +57,12 @@ else:
     TOOLS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cmux-lint-tools"
 TOOLS = Path(os.environ.get("CMUX_LINT_TOOLS_DIR", TOOLS))
 
-_spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
-guardrails = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = guardrails
-_spec.loader.exec_module(guardrails)
+guardrails = sys.modules.get("cmux_next_guardrails")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if guardrails is None:
+    _spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
+    guardrails = importlib.util.module_from_spec(_spec)
+    sys.modules["cmux_next_guardrails"] = guardrails
+    _spec.loader.exec_module(guardrails)
 
 HOT = """import Foundation
 final class Router {
@@ -116,6 +118,13 @@ CASES = {
                     "let row = PaletteCommand(id: \"newTab\", symbol: \"plus.square\") // a menu row's icon, not a control\n"),
     "undo-text-write": ("func build() {\n    textView.allowsUndo = true\n}\n",
                         "func build() {\n    textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText\n}\n"),
+    "default-closure-await": ("public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: @escaping @Sendable (String) async throws -> Int = { try await Link.dial($0) }) {\n"
+                              "        self.dial = dial\n    }\n}\n",
+                              "public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: (@Sendable (String) async throws -> Int)? = nil, ready: @escaping () async -> Bool = { true }) {\n"
+                              "        self.dial = dial ?? { try await Link.dial($0) }\n"
+                              "        let run: @Sendable () async -> Void = { await Link.warm() }\n    }\n}\n"),
     "raw-observation": ("@MainActor func watch(_ store: Store) {\n    withObservationTracking { _ = store.tabs } onChange: { print(1) }\n}\n",
                         "@MainActor func watch(_ store: Store) -> Task<Void, Never> {\n"
                         "    Task { for await _ in ObservationStream({ ObservationTrigger(store.tab.title) }) { print(1) } }\n}\n"),
@@ -211,6 +220,49 @@ class RuleTests(Fixture):
                 self.write(path, text)
                 self.commit("tiles")
                 hits = [h for r, hs in self.check()[0] if r.id == "phone-width" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_renderer_reads_the_iphone_app_only(self):
+        # Aziz, 2026-12-04: `ImageRenderer` drew a chat's More button as a yellow prohibited sign in every
+        # dock still and grid card picture; `TabsKitStill` draws them as the page does.
+        path = "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Stills.swift"
+        bad = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+               "    let renderer = ImageRenderer(content: v)\n    return renderer.uiImage\n}\n")
+        good = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+                "    TabsKitStill.image(v, layout: CGSize(width: 10, height: 10), scale: 2)\n}\n")
+        escaped = ("import SwiftUI\n@MainActor func still(_ v: Text) -> UIImage? {\n"
+                   "    // still-renderer-allow: a glyph of plain Text, drawn the same anywhere\n"
+                   "    ImageRenderer(content: v).uiImage\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, escaped, 0),
+                                     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Stills.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Stills.swift", bad, 0),
+                                     (f"{KIT}/Stills.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("stills")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-renderer" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_spinner_reads_an_indeterminate_progress_view_in_the_iphone_app(self):
+        # Aziz, 2026-12-04: the zoomed-out tab grid drew every running spinner as a prohibited sign;
+        # `CmuxSpinner` draws its frame at rest in a still.
+        path = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Loading.swift"
+        bad = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView() }\n}\n"
+        good = "import SwiftUI\nstruct Loading: View {\n    var body: some View { CmuxSpinner(role: .page) }\n}\n"
+        determinate = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView(value: 0.5) }\n}\n"
+        escaped = ("import SwiftUI\nstruct Loading: View {\n"
+                   "    // still-spinner-allow: a sheet's button, never in a tab's preview\n"
+                   "    var body: some View { ProgressView() }\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, determinate, 0), (path, escaped, 0),
+                                     ("Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Loading.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Loading.swift", bad, 0),
+                                     (f"{KIT}/Loading.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("loading")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-spinner" for h in hs]
                 self.assertEqual(len(hits), refused, [h.text for h in hits])
 
     def test_expect_keypath_call_reads_tests_and_only_an_expanded_call(self):
@@ -457,9 +509,12 @@ class RuleTests(Fixture):
         self.write(f"{KIT}/Conflict.swift", "<<<<<<< HEAD\nlet a = 1\n=======\nlet a = 2\n>>>>>>> topic\n")
         self.commit("a main hop and a conflict")
         self.assertEqual([rule for rule, _ in self.refused()], ["main-async"])
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -480,9 +535,12 @@ class RuleTests(Fixture):
         self.assertEqual([(r.id, [(h.number, h.text.strip()) for h in hits]) for r, hits in refusals],
                          [("main-async", [(4, "DispatchQueue.main.async { }")])], warnings)
         self.assertEqual([w for w in warnings if w[0] == "guardrails"], [])
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -2253,7 +2311,8 @@ class WarningTests(Fixture):
 
     def test_a_typical_push_runs_git_a_fixed_number_of_times(self):
         # The cost that grows with a push is git process starts, so count them instead of timing a busy runner:
-        # one diff, one name list and one batched blob read, however many files the push changes.
+        # one diff, one name list, the two config reads that find the clone's promisor remote (git_batch.cat_file,
+        # cmux#49261) and one batched blob read, however many files the push changes.
         for n in range(5):
             self.write(f"{KIT}/F{n}.swift", "import Foundation\n" + "func f() { print(1) }\n" * 300)
         self.commit("five files")
@@ -2276,7 +2335,7 @@ class WarningTests(Fixture):
         finally:
             guardrails.subprocess = guardrails.git_batch.subprocess = subprocess
         self.assertEqual(refusals, [])
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 5, calls)
 
 
 
@@ -2418,9 +2477,12 @@ class BlobReadTests(Fixture):
         self.commit("an escaped main hop")
         with self.assertRaises(Exception):
             self.check()
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         stderr = io.StringIO()
         try:
@@ -2429,7 +2491,7 @@ class BlobReadTests(Fixture):
                 refused = gate.guardrails(self.repo, ranges, gate.start_guardrails(self.repo, ranges, SOURCE / "scripts/cmux-next"))
         finally:
             os.environ.update(saved)
-            sys.modules[_spec.name] = guardrails
+            sys.modules["cmux_next_guardrails"] = guardrails
         self.assertFalse(refused, stdout.getvalue())
         self.assertIn("guardrails.py failed", stderr.getvalue())
         self.assertNotIn("[main-async]", stdout.getvalue())
@@ -2494,15 +2556,10 @@ class HookTests(Fixture):
                                   "scripts/cmux-next"], text=True, capture_output=True, check=True).stdout.split()
         checks = [p for p in tracked if "/" not in p[len("scripts/cmux-next/"):]
                   or p.startswith(("scripts/cmux-next/lint/", "scripts/cmux-next/arch_rules/"))]
-        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web_lint_prepush.py",
-                         "scripts/ci/base_merge_warning.py", "scripts/ci/github_release_download.py",
-                         "scripts/ci/deadline_http.py", "scripts/web-lint.sh",
-                         "scripts/merge-xcstrings.py",
-                         "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
-                         "scripts/merge-cargo-lock.py",
-                         "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
-                         "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
-                         "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
+        # Every file install-git-hooks.sh installs, read from its own `install -m MODE scripts/...` lines, so a file
+        # the installer starts copying is laid out here too, with no hand list to fall behind it.
+        installs = re.findall(r"\binstall -m [0-7]+ (scripts/\S+)", (SOURCE / "scripts/install-git-hooks.sh").read_text())
+        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web-lint.sh", *installs, *checks):
             source, target = SOURCE / relative, self.repo / relative
             if not source.exists() or target.exists():
                 continue

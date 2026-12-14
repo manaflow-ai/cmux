@@ -117,6 +117,89 @@ fn cold_segments_page_back_as_before() {
     assert_eq!(all(&reopened), expected(1501));
 }
 
+/// A record longer than a chunk may hold goes cold in pieces, reads back whole and pages back as
+/// before. 2026-12-09: a 1.6 MB line made segment 30 of a coordinator chat fail its
+/// read-back at every pass, and no later segment went cold (28 of 1,151).
+#[test]
+fn a_record_longer_than_a_chunk_goes_cold_in_pieces() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let mut want = Vec::new();
+    for seq in 1..=600 {
+        let mut rec = record(seq);
+        if seq == 200 || seq == 201 {
+            rec.msg = serde_json::json!({"text": "y".repeat(2 << 20)});
+        }
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let local = pages(&store);
+    let segs = store.segment_files(ID).unwrap().len() as u64;
+    assert_eq!(move_all(&store), segs - 1);
+    assert_eq!(all(&store), want);
+    assert_eq!(pages(&store), local);
+}
+
+/// Segment `000000`, a fork's or moved chat's history, goes cold with the other sealed ones
+/// and reads back as it was; written again afterwards, the new one is the log and the next
+/// settle sets the old archive aside.
+#[test]
+fn a_history_segment_goes_cold_and_a_rewrite_of_it_wins() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let history = |store: &LocalStore, tag: &str| {
+        let mut writer = store.history_writer(ID).unwrap().unwrap();
+        for seq in 1..=300 {
+            let mut rec = record(seq);
+            rec.msg["tag"] = serde_json::json!(tag);
+            writer.write(&rec).unwrap();
+        }
+        writer.commit().unwrap();
+    };
+    history(&store, "first");
+    for seq in 301..=900 {
+        store.append(ID, &record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    let before = all(&store);
+    let segs = store.segment_files(ID).unwrap();
+    assert_eq!(segs[0].0, 0);
+    assert!(segs.len() > 3, "{} segments", segs.len());
+    assert_eq!(move_all(&store), segs.len() as u64 - 1);
+    let listed = store.segment_files(ID).unwrap();
+    assert!(is_cold(&listed[0].1), "000000 went cold");
+    assert!(!sessions.join(ID).join("events").join("000000.ndjson").exists());
+    assert_eq!(all(&store), before);
+    assert_eq!(pages(&store).concat().len(), before.len());
+
+    history(&store, "second");
+    let tag = |recs: &[EventRecord]| recs[0].msg["tag"].as_str().unwrap().to_owned();
+    assert_eq!(tag(&all(&store)), "second");
+    assert!(!sessions.join(ID).join("events").join("000000.cold.idx").exists());
+    store.settle_cold_segments(ID).unwrap();
+    let after = all(&store);
+    assert_eq!(tag(&after), "second");
+    assert_eq!(after.len(), before.len());
+    assert!(!is_cold(&store.segment_files(ID).unwrap()[0].1));
+    assert!(!sessions.join(ID).join(COLD_DIR).join("000000.zst").exists());
+
+    // A crash between the rename and the index going aside: the settle keeps the rewrite.
+    move_all(&store);
+    assert!(is_cold(&store.segment_files(ID).unwrap()[0].1));
+    let events = sessions.join(ID).join("events");
+    let idx = events.join("000000.cold.idx");
+    let kept = std::fs::read(&idx).unwrap();
+    history(&store, "third");
+    std::fs::write(&idx, kept).unwrap();
+    store.settle_cold_segments(ID).unwrap();
+    assert_eq!(tag(&all(&store)), "third");
+    assert!(!idx.exists());
+    assert!(!names(&events).iter().any(|n| n.contains(".ndjson.orphan")));
+}
+
 /// A chat of `total` records with a `turn_result` every 50th, the rest agent output.
 fn chat_with_turns(total: u64) -> (tempfile::TempDir, PathBuf, LocalStore) {
     let home = tempfile::tempdir().unwrap();
@@ -274,6 +357,78 @@ fn a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it() {
     assert_eq!(all(&store), expected(1200));
     assert!(move_all(&store) > 0, "the next pass moves it");
     assert_eq!(all(&store), expected(1200));
+}
+
+/// A segment holding a line longer than a chunk's old limit (a prompt with an image inline,
+/// megabytes) goes cold and reads back whole, and so do the segments after it. Before, its archive
+/// failed its own read-back and every pass stopped at it, so the chat's later segments stayed
+/// plain too.
+#[test]
+fn a_segment_with_a_line_of_megabytes_goes_cold_and_the_next_ones_follow() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let big = |seq: u64| EventRecord {
+        seq,
+        at: seq,
+        dir: "in".into(),
+        kind: "session/prompt".into(),
+        msg: serde_json::json!({"image": "QUJD".repeat(900_000)}),
+        host_seq: None,
+    };
+    let mut want = Vec::new();
+    for seq in 1..=1200u64 {
+        let rec = if seq == 40 || seq == 41 { big(seq) } else { record(seq) };
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let segs = store.segment_files(ID).unwrap();
+    assert!(segs.len() > 4, "{} segments", segs.len());
+    let line = std::fs::read(&segs[0].1).unwrap().len();
+    assert!(line as u64 > CHUNK_RAW as u64 * 4 + (1 << 20), "{line} bytes");
+    assert_eq!(move_all(&store), segs.len() as u64 - 1);
+    let listed = store.segment_files(ID).unwrap();
+    assert!(listed[..listed.len() - 1].iter().all(|(_, p)| is_cold(p)));
+    assert_eq!(all(&store), want);
+    let comp: u64 = names(&sessions.join(ID).join(COLD_DIR))
+        .iter()
+        .map(|n| std::fs::metadata(sessions.join(ID).join(COLD_DIR).join(n)).unwrap().len())
+        .sum();
+    assert!(comp < line as u64, "{comp} compressed bytes for a {line}-byte first segment");
+}
+
+/// Before and after on a copy of a real chat's store: `ACPMUX_COLD_COPY=<sessions>/<id>` (a
+/// copy, never the live one) moves every sealed segment and prints the `events/` + `cold-segments/`
+/// bytes before and after. `cargo test ... a_copied_store -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs ACPMUX_COLD_COPY, a copy of a chat's folder"]
+fn a_copied_store_goes_cold_whole() {
+    let Some(dir) = std::env::var_os("ACPMUX_COLD_COPY").map(PathBuf::from) else { return };
+    let (sessions, id) = (
+        dir.parent().unwrap().to_path_buf(),
+        dir.file_name().unwrap().to_string_lossy().into_owned(),
+    );
+    let bytes = |d: &Path| -> u64 {
+        std::fs::read_dir(d)
+            .map_or(0, |rd| rd.flatten().map(|e| e.metadata().map_or(0, |m| m.len())).sum())
+    };
+    let size = || bytes(&dir.join("events")) + bytes(&dir.join(COLD_DIR));
+    let store = LocalStore::new(sessions, 8 << 20).unwrap();
+    let before = store.segment_files(&id).unwrap();
+    let (raw, hot) = (size(), before.iter().filter(|(_, p)| !is_cold(p)).count());
+    let mut moved = 0;
+    while let Some(staged) = store.stage_cold_segments(&id, 2, DEFAULT_LEVEL).unwrap() {
+        moved += store.commit_cold_segments(&id, staged).unwrap().segments;
+    }
+    let after = size();
+    println!(
+        "COPY {id}: {} segments, {hot} hot before; moved {moved}; {raw} -> {after} bytes ({:.2}x)",
+        before.len(),
+        raw as f64 / after as f64
+    );
+    let left = store.segment_files(&id).unwrap().iter().filter(|(_, p)| !is_cold(p)).count();
+    assert_eq!(left, 1, "every sealed segment went cold");
 }
 
 /// An archive whose bytes are wrong before its check never goes in place: the segment stays.
@@ -851,4 +1006,465 @@ fn a_page_back_while_segments_warm_reads_every_record() {
         .unwrap();
     seen.reverse();
     assert_eq!(seen, expected(1500), "one read across the warm");
+}
+
+/// A segment whose archive fails on its own (here one no longer owner-only, which every state
+/// file open refuses) is left hot and as it was, and the pass moves the newer ones past it; it is
+/// not tried again on each pass. A full disk still stops the pass
+/// (`a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it`).
+#[cfg(unix)]
+#[test]
+fn a_segment_that_fails_is_skipped_and_the_newer_ones_still_move() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_home, sessions, store) = chat(1200);
+    let session = sessions.join(ID);
+    let bad = session.join("events").join("000002.ndjson");
+    let bytes = std::fs::read(&bad).unwrap();
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let moved = move_all(&store);
+    assert!(moved >= 2, "{moved}");
+    assert_eq!(std::fs::read(&bad).unwrap(), bytes, "the segment is as it was");
+    assert!(!zst_path(&session, 2).exists());
+    assert!(zst_path(&session, 1).exists() && zst_path(&session, 3).exists());
+    assert!(store.stage_cold_segments(ID, 2, DEFAULT_LEVEL).unwrap().is_none());
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(all(&store), expected(1200));
+}
+
+/// Each `claude.system.init` of `records` with the sections its `_acpmux.sameAsLastInit` names
+/// taken from the nearest earlier init that has them, as a reader resolves it, by seq.
+fn resolved_inits(records: &[EventRecord]) -> Vec<(u64, serde_json::Value)> {
+    let mut seen: Vec<serde_json::Map<String, serde_json::Value>> = Vec::new();
+    let mut out = Vec::new();
+    for r in records.iter().filter(|r| r.kind == "claude.system.init") {
+        let Some(fields) = r.msg.as_object() else { continue };
+        let mut whole = fields.clone();
+        let named: Vec<String> = r
+            .msg
+            .pointer("/_acpmux/sameAsLastInit")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        for key in &named {
+            if let Some(v) = seen.iter().rev().find_map(|m| m.get(key)) {
+                whole.insert(key.clone(), v.clone());
+            }
+        }
+        if let Some(note) = whole.get_mut("_acpmux").and_then(serde_json::Value::as_object_mut) {
+            note.remove("sameAsLastInit");
+            if note.is_empty() {
+                whole.remove("_acpmux");
+            }
+        }
+        seen.push(fields.clone());
+        out.push((r.seq, serde_json::Value::Object(whole)));
+    }
+    out
+}
+
+/// An unread-only pass over hot segments with a cold one between them (a segment whose archive
+/// failed stays hot while newer ones go cold) keeps the first init after the gap whole: a reader
+/// finds each left-out section in the nearest earlier init, the cold segment's, which may differ
+/// from the last one the pass read.
+#[cfg(unix)]
+#[test]
+fn an_unread_pass_keeps_the_first_init_after_a_cold_gap_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let commands: Vec<String> = (0..9000).map(|i| format!("/command-{i}")).collect();
+    let init = |seq: u64, tools: &[&str]| {
+        let mut init = record(seq);
+        init.kind = "claude.system.init".into();
+        init.msg = serde_json::json!({"type": "system", "subtype": "init", "session_id": "s",
+            "uuid": format!("u{seq}"), "model": "m", "tools": tools, "slash_commands": commands});
+        init
+    };
+    let meta = serde_json::json!({
+        "schema": META_SCHEMA, "id": ID, "name": "old chat", "harness": "claude",
+        "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
+    });
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let records =
+        [init(1, &["Read"]), init(2, &["Edit"]), init(3, &["Read"]), init(4, &["Read"]), record(5)];
+    for r in &records {
+        store.append(ID, r).unwrap();
+    }
+    store.close_log(ID);
+    let session = sessions.join(ID);
+    let segment = |i: u32| session.join("events").join(format!("{i:06}.ndjson"));
+    assert!(segment(5).exists(), "one init a segment, from 000001");
+    // Segment 1 (init 1, tools Read) fails its archive and stays hot; segment 2 (init 2, tools
+    // Edit) goes cold; 3 and 4 (tools Read) stay hot. Compared across the gap, init 3's tools
+    // would go as the same as init 1's, and a reader would take init 2's Edit for them.
+    std::fs::set_permissions(segment(1), std::fs::Permissions::from_mode(0o666)).unwrap();
+    let staged = store.stage_cold_segments(ID, 1, DEFAULT_LEVEL).unwrap().expect("one moves");
+    store.commit_cold_segments(ID, staged).unwrap();
+    std::fs::set_permissions(segment(1), std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(zst_path(&session, 2).exists() && !zst_path(&session, 1).exists());
+    assert!(!zst_path(&session, 3).exists());
+    let before = resolved_inits(&all(&store));
+    let staged =
+        store.stage_compaction(ID, CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction(ID, staged).unwrap(), "{stats:?}");
+    let after = all(&store);
+    assert_eq!(resolved_inits(&after), before, "every init reads back whole");
+    assert_eq!(stats.trimmed, 1, "only the repeat after the first init past the gap: {stats:?}");
+    assert!(after[2].msg.get("tools").is_some(), "the first init past the gap stays whole");
+    assert!(
+        after[3].msg.pointer("/_acpmux/sameAsLastInit").is_some(),
+        "a repeat after it still goes"
+    );
+}
+
+/// A real chat's log, copied (C78622_CHAT names the copy's folder): an unread-only pass loses
+/// no init section, no record, and reads back the same otherwise. Run by hand on a copy.
+#[test]
+#[ignore]
+fn a_real_chat_copy_reads_back_after_an_unread_pass() {
+    let Ok(dir) = std::env::var("C78622_CHAT") else { return };
+    let dir = PathBuf::from(dir);
+    let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let store = LocalStore::new(dir.parent().unwrap().to_path_buf(), SEGMENT).unwrap();
+    let read = |store: &LocalStore| {
+        let mut out = Vec::new();
+        store
+            .scan(&id, 0, &mut |rec| {
+                out.push(rec);
+                true
+            })
+            .unwrap();
+        out
+    };
+    let size = |d: &Path| -> u64 {
+        std::fs::read_dir(d.join("events"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.metadata().unwrap().len())
+            .sum()
+    };
+    let records = read(&store);
+    let bytes = size(&dir);
+    let inits = resolved_inits(&records);
+    let staged =
+        store.stage_compaction(&id, CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction(&id, staged).unwrap());
+    let after = read(&store);
+    assert_eq!(resolved_inits(&after), inits, "every init reads back whole");
+    let kept: std::collections::HashMap<u64, &EventRecord> =
+        after.iter().map(|r| (r.seq, r)).collect();
+    let mut changed: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    for r in &records {
+        let e = changed.entry(r.kind.clone()).or_default();
+        match kept.get(&r.seq) {
+            None => e.0 += 1,
+            Some(k) if *k != r => e.1 += 1,
+            _ => {}
+        }
+    }
+    let collapsed =
+        after.iter().filter(|r| r.msg.pointer("/_acpmux/sameAsLastInit").is_some()).count();
+    eprintln!(
+        "C78622 {id}: records {} -> {}, inits {} ({} noted), events bytes {} -> {}, stats {:?}",
+        records.len(),
+        after.len(),
+        inits.len(),
+        collapsed,
+        bytes,
+        size(&dir),
+        stats
+    );
+    for (kind, (dropped, rewritten)) in changed.iter().filter(|(_, c)| c.0 + c.1 > 0) {
+        eprintln!("C78622   {kind}: dropped {dropped}, rewritten {rewritten}");
+    }
+}
+
+/// A chat whose every other record is a prompt (an indexed kind, `store/kind_index.rs`), long
+/// enough that its copies hold most of its bytes.
+fn chat_of_prompts(total: u64) -> (tempfile::TempDir, PathBuf, LocalStore) {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    for seq in 1..=total {
+        store.append(ID, &prompt_record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    (home, sessions, store)
+}
+
+fn prompt_record(seq: u64) -> EventRecord {
+    if seq.is_multiple_of(2) {
+        let ask =
+            format!("{seq} review the store change and report the bytes it keeps; ").repeat(8);
+        EventRecord {
+            seq,
+            at: seq,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: serde_json::json!({"text": ask}),
+            host_seq: None,
+        }
+    } else {
+        record(seq)
+    }
+}
+
+/// Every copy in the chat's `events-index`: its index, its bytes on disk, and its lines as a
+/// read gives them back for the segment the store lists now.
+fn copies(store: &LocalStore, sessions: &Path) -> Vec<(u32, u64, Vec<u8>)> {
+    let dir = sessions.join(ID).join(super::kind_index::DIR);
+    store
+        .segment_files(ID)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(index, path)| {
+            let file = open_segment(&path).unwrap();
+            let stamp = super::kind_index::Stamp::of_segment(&file).unwrap();
+            let on_disk = std::fs::metadata(dir.join(format!("{index:06}.ndjson"))).ok()?.len();
+            let copy = store.read_kind_index(ID, index, &stamp)?;
+            Some((index, on_disk, copy.lines))
+        })
+        .collect()
+}
+
+fn prompts_forward(store: &LocalStore) -> Vec<EventRecord> {
+    let mut out = Vec::new();
+    store
+        .scan_kinds(ID, &["user_message"], &mut |rec| {
+            out.push(rec);
+            true
+        })
+        .unwrap();
+    out
+}
+
+fn prompts_back(store: &LocalStore) -> (Vec<u64>, u64) {
+    DECODED.with(|n| n.set(0));
+    let mut seqs = Vec::new();
+    store
+        .scan_back_indexed(ID, 0, u64::MAX, &|_, kind| kind != b"user_message", &mut |rec| {
+            seqs.push(rec.seq);
+            true
+        })
+        .unwrap();
+    (seqs, DECODED.with(std::cell::Cell::get))
+}
+
+/// A cold segment's kind copy is kept compressed, and a read gives back the very lines its
+/// plain copy held: byte for byte, by a whole read, by a forward kinds scan, by an indexed read
+/// back from the end (no chunk of the cold segment decoded), and in a store opened again.
+#[test]
+fn a_cold_segments_kind_copy_is_compressed_and_reads_back_the_same_bytes() {
+    let (_home, sessions, store) = chat_of_prompts(1600);
+    let want: Vec<EventRecord> =
+        (1..=1600).map(prompt_record).filter(|r| r.kind == "user_message").collect();
+    let want_back: Vec<u64> = want.iter().rev().map(|r| r.seq).collect();
+    assert_eq!(prompts_forward(&store), want);
+    let plain = copies(&store, &sessions);
+    let moved = move_all(&store);
+    assert!(moved > 4, "{moved} segments went cold");
+    let packed = copies(&store, &sessions);
+    let (mut before, mut after) = (0u64, 0u64);
+    for (index, on_disk, lines) in &packed[..packed.len() - 1] {
+        let (_, plain_len, plain_lines) = plain.iter().find(|(i, _, _)| i == index).unwrap();
+        assert_eq!(lines, plain_lines, "segment {index}: the same lines, byte for byte");
+        assert!(on_disk < plain_len, "segment {index}: {on_disk} bytes, plain {plain_len}");
+        before += plain_len;
+        after += on_disk;
+    }
+    eprintln!("cold kind copies: {before} bytes plain, {after} compressed");
+    assert!(after * 3 < before, "{after} of {before}");
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_back(&store), (want_back.clone(), 0), "a read back decoded cold chunks");
+    // Twice: the second reads placed lines through a window on the compressed copy.
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_back(&store), (want_back.clone(), 0));
+    let reopened = self::store(&sessions);
+    assert_eq!(prompts_forward(&reopened), want);
+    assert_eq!(prompts_forward(&reopened), want);
+    assert_eq!(prompts_back(&reopened), (want_back, 0));
+    assert_eq!(all(&reopened).len(), 1600);
+}
+
+/// Plain copies an older store left for its cold segments are compressed by the next settles,
+/// a bounded number each, and read back the same lines; a settle of a folder with nothing left
+/// to compress changes nothing.
+#[test]
+fn a_settle_compresses_the_plain_copies_an_older_store_left_for_cold_segments() {
+    let (_home, sessions, store) = chat_of_prompts(1600);
+    let want: Vec<EventRecord> =
+        (1..=1600).map(prompt_record).filter(|r| r.kind == "user_message").collect();
+    super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(true));
+    let moved = move_all(&store);
+    super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(false));
+    assert!(moved > 4, "{moved} segments went cold");
+    assert_eq!(prompts_forward(&store), want);
+    let plain = copies(&store, &sessions);
+    let plain_bytes: u64 = plain.iter().map(|(_, n, _)| n).sum();
+    let mut saved = 0;
+    loop {
+        let more = store.seal_cold_copies(ID, 2).unwrap();
+        if more == 0 {
+            break;
+        }
+        saved += more;
+    }
+    store.settle_cold_segments(ID).unwrap();
+    let sealed = copies(&store, &sessions);
+    let sealed_bytes: u64 = sealed.iter().map(|(_, n, _)| n).sum();
+    eprintln!(
+        "settle: kind copies {plain_bytes} bytes before, {sealed_bytes} after, {saved} saved"
+    );
+    assert_eq!(sealed.len(), plain.len());
+    for ((index, _, lines), (_, _, plain_lines)) in sealed.iter().zip(&plain) {
+        assert_eq!(lines, plain_lines, "segment {index}");
+    }
+    assert!(sealed_bytes * 2 < plain_bytes, "{sealed_bytes} of {plain_bytes}");
+    assert_eq!(plain_bytes - sealed_bytes, saved);
+    assert_eq!(store.seal_cold_copies(ID, 64).unwrap(), 0, "nothing left to compress");
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_forward(&self::store(&sessions)), want);
+}
+
+#[test]
+fn reused_zstd_context_is_wire_compatible_with_streaming_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_path = dir.path().join("legacy.zst");
+    let raw_payload: Vec<u8> = (0..256)
+        .flat_map(|i| {
+            format!(r#"{{"seq":{i},"kind":"agent_message_chunk","msg":{{"text":"hello {i}"}}}}"#)
+                .into_bytes()
+                .into_iter()
+                .chain(std::iter::once(b'\n'))
+        })
+        .collect();
+    // Write a frame with legacy zstd::stream::write::Encoder (no pledged content size).
+    let mut enc = zstd::stream::write::Encoder::new(Vec::new(), DEFAULT_LEVEL).unwrap();
+    enc.include_checksum(true).unwrap();
+    enc.write_all(&raw_payload).unwrap();
+    let legacy_frame = enc.finish().unwrap();
+    std::fs::write(&legacy_path, &legacy_frame).unwrap();
+
+    let mut f = File::open(&legacy_path).unwrap();
+    let mut decoder = segment_file::ChunkDecoder::new(&f).unwrap();
+    let mut decoded = Vec::new();
+    let chunk = [0, raw_payload.len() as u64, 0, legacy_frame.len() as u64, 1];
+    decoder.decode_into(&mut f, &chunk, &mut decoded).unwrap();
+    assert_eq!(decoded, raw_payload);
+
+    // And a frame written by write_archive decodes cleanly with legacy zstd::stream::Decoder.
+    let src = dir.path().join("000000.ndjson");
+    let dst = dir.path().join("000000.zst");
+    std::fs::write(&src, &raw_payload).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let (tmp, doc, _, _) = write_archive(&src, &dst, DEFAULT_LEVEL, "compat").unwrap();
+    let archive_bytes = std::fs::read(&tmp).unwrap();
+    let mut legacy_out = Vec::new();
+    for c in &doc.chunks {
+        let slice = &archive_bytes[c[2] as usize..(c[2] + c[3]) as usize];
+        zstd::stream::Decoder::new(slice).unwrap().read_to_end(&mut legacy_out).unwrap();
+    }
+    assert_eq!(legacy_out, raw_payload);
+}
+
+#[test]
+#[ignore = "micro-benchmark: 8.4 MiB segment compress+verify before (fresh Encoder/Decoder per chunk) vs after (reused Compressor/ChunkDecoder)"]
+fn bench_cold_segment_8mb_context_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("000000.ndjson");
+    let mut raw = Vec::with_capacity(8_500_000);
+    let mut seq = 1u64;
+    while raw.len() < 8_388_770 {
+        let line = format!(
+            r#"{{"seq":{seq},"at":1797200000000,"dir":"in","kind":"agent_message_chunk","msg":{{"type":"text","text":"segment payload {seq} {}"}}}}"#,
+            "abcdefghij0123456789".repeat((seq as usize % 20) + 5)
+        );
+        raw.extend_from_slice(line.as_bytes());
+        raw.push(b'\n');
+        seq += 1;
+    }
+    std::fs::write(&src, &raw).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    // Baseline: per-chunk Encoder::new + per-chunk Decoder::new (exact prior implementation).
+    let rounds = 5;
+    let t_old = std::time::Instant::now();
+    let mut old_comp_len = 0usize;
+    for _ in 0..rounds {
+        let mut out = Vec::new();
+        let mut ranges = Vec::new();
+        for slice in raw.chunks(CHUNK_RAW) {
+            let mut enc = zstd::stream::write::Encoder::new(Vec::new(), DEFAULT_LEVEL).unwrap();
+            enc.include_checksum(true).unwrap();
+            enc.write_all(slice).unwrap();
+            let c = enc.finish().unwrap();
+            let off = out.len();
+            out.extend_from_slice(&c);
+            ranges.push((off, c.len(), slice.len()));
+        }
+        old_comp_len = out.len();
+        let mut hash = Sha256::new();
+        for (off, clen, rlen) in ranges {
+            let mut buf = Vec::with_capacity(rlen);
+            zstd::stream::Decoder::new(&out[off..off + clen])
+                .unwrap()
+                .take(rlen as u64 + 1)
+                .read_to_end(&mut buf)
+                .unwrap();
+            assert_eq!(buf.len(), rlen);
+            hash.update(&buf);
+        }
+        std::hint::black_box(hash.finalize());
+    }
+    let old_ms = t_old.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+    // New: reused bulk Compressor + reused bulk Decompressor & scratch buffers.
+    let t_new = std::time::Instant::now();
+    let mut new_comp_len = 0usize;
+    for _ in 0..rounds {
+        let mut compressor = zstd::bulk::Compressor::new(DEFAULT_LEVEL).unwrap();
+        compressor.include_checksum(true).unwrap();
+        let mut comp = Vec::with_capacity(zstd::zstd_safe::compress_bound(CHUNK_RAW));
+        let mut out = Vec::new();
+        let mut ranges = Vec::new();
+        for slice in raw.chunks(CHUNK_RAW) {
+            let bound = zstd::zstd_safe::compress_bound(slice.len());
+            if comp.len() < bound {
+                comp.resize(bound, 0);
+            }
+            let n = compressor.compress_to_buffer(slice, &mut comp).unwrap();
+            let off = out.len();
+            out.extend_from_slice(&comp[..n]);
+            ranges.push((off, n, slice.len()));
+        }
+        new_comp_len = out.len();
+        let mut decompressor = zstd::bulk::Decompressor::new().unwrap();
+        let mut buf = Vec::with_capacity(CHUNK_RAW + 1);
+        let mut hash = Sha256::new();
+        for (off, clen, rlen) in ranges {
+            buf.resize(rlen + 1, 0);
+            let n = decompressor.decompress_to_buffer(&out[off..off + clen], &mut buf).unwrap();
+            assert_eq!(n, rlen);
+            hash.update(&buf[..n]);
+        }
+        std::hint::black_box(hash.finalize());
+    }
+    let new_ms = t_new.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+    eprintln!(
+        "BENCH cold_segments 8.4MB (level={DEFAULT_LEVEL}, chunks={}): before={old_ms:.2}ms (comp={old_comp_len}B) after={new_ms:.2}ms (comp={new_comp_len}B) speedup={:.2}x",
+        raw.len().div_ceil(CHUNK_RAW),
+        old_ms / new_ms
+    );
 }

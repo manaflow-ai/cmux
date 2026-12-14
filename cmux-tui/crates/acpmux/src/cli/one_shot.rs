@@ -18,7 +18,7 @@ pub(crate) fn one_shot(command: &Command) -> bool {
         command,
         Command::Ls(_)
             | Command::Send { .. }
-            | Command::Register { .. }
+            | Command::Register(_)
             | Command::Status { .. }
             | Command::Info { .. }
             | Command::Last { .. }
@@ -29,10 +29,24 @@ pub(crate) fn one_shot(command: &Command) -> bool {
 
 /// The bound kind of a one-shot call (`client_deadline.rs`): its replies are bounded only
 /// when it is a read.
+///
+/// The GitHub calls (`gh`, `gh-read`, `gh-write`, `gh-merged`, `pr-wait`, `ci`) are bounded the
+/// same way as a write: their wait on a lock holder that does not answer ends in the error naming
+/// it, and their caller reads its own way (`gh-read --strict`). Their replies stay unbounded (a
+/// `pr-wait` waits on purpose). Before, such a call stood as the waiter and replaced a daemon
+/// that a loaded host had stalled past the serving bound: a `gh-read` a quota script ran SIGTERMed the serving
+/// daemon, and every GUI chat lost its connection (2026-12-06). Replacing a hung holder stays the
+/// work of a start (`daemon start`, `daemon restart`, the app's own start).
 pub(crate) fn one_shot_kind(command: &Command) -> Option<crate::client_deadline::Kind> {
     use crate::client_deadline::Kind;
     match command {
-        Command::Send { .. } | Command::Register { .. } => Some(Kind::Write),
+        Command::Send { .. } | Command::Register(_) => Some(Kind::Write),
+        Command::Gh { .. }
+        | Command::GhRead(_)
+        | Command::GhWrite(_)
+        | Command::GhMerged(_)
+        | Command::PrWait(_)
+        | Command::Ci(_) => Some(Kind::Write),
         c if one_shot(c) => Some(Kind::Read),
         _ => None,
     }

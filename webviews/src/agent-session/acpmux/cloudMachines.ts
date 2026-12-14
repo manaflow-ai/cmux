@@ -10,6 +10,8 @@ import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
+import { cloudDefaultSizeFromReply, publishHostDefaultSize } from "./cloudOptions/defaultSize";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -39,57 +41,39 @@ export function cloudMachineSize(raw: unknown): CloudMachineSize | undefined {
 /// A Cloud machine as a row of the machine list: a Cloud environment carrying its machine.
 export type CloudMachineRow = Environment & { cloudMachine: CloudMachine };
 
-/// Whether the app's Cloud account is signed in. `undefined` means the app did not provide an
-/// explicit account state (for example, a fresh home where Cloud is not available yet). The
-/// picker's Cloud row reads Sign in for Cloud only on an explicit `false` (EnvironmentPicker).
-///
-/// Whether the last answer said signed in is kept in this origin's localStorage (every agent page
-/// shares one website data store, newtab/settledCache.ts) and read when the page loads, so a menu
-/// opened before this page's own `cloudMachine.list` reply draws its settled Cloud row on its first
-/// frame. Leo, 2026-11-07, of "Sign in for Cloud" showing and then vanishing as the machine menu
-/// opened: "ideally this never happens ... The thing becomes just one state instead of rapidly
-/// switching to another." Only the yes or no is kept, never the account's machines (names or ids):
-/// a page after an account switch must never show or act on the previous account's machines, which
-/// come from this page's own reply alone. A reply replaces it; a refused read clears it.
-const ACCOUNT_KEY = "cmux.acpmux.cloud.signedIn";
-
-function accountStorage(): Storage | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function readKeptSignedIn(): boolean | undefined {
-  try {
-    const raw = accountStorage()?.getItem(ACCOUNT_KEY);
-    return raw === "true" ? true : raw === "false" ? false : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function keepSignedIn(signedIn: boolean | undefined): void {
-  try {
-    const store = accountStorage();
-    if (signedIn === undefined) store?.removeItem(ACCOUNT_KEY);
-    else store?.setItem(ACCOUNT_KEY, String(signedIn));
-  } catch {
-    // A blocked or full store only leaves the next page to wait for its own reply.
-  }
-}
-
+/// The current page's authoritative account state. Unknown until the app answers, and after
+/// an account/team invalidation. Never persist this verdict: localStorage outlives the session,
+/// and another page's last signed-out reply says nothing about the account signed in now.
 let accountSignedIn: boolean | undefined;
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
+/// The host the machine list asks: the app's own, or the one routed in front of it (Cloud v2's,
+/// cloudV2Machines.ts `cloudV2MachinesCall`, which App.tsx routes here and which passes every call through
+/// while Cloud v2 is off).
+let routedHost: Call | undefined;
+
+/// Routes every `cloudMachine.*` call of the page through `call` (undefined: the app's own host again).
+export function routeCloudMachines(call: Call | undefined): void {
+  routedHost = call;
+}
+
+/// The page's host for `cloudMachine.*` calls, for a caller that makes its own (the chat menu's rows).
+export const cloudMachinesHost: Call = (method, params) => (routedHost ?? postNative)(method, params);
+
 /// A row id no acpmux peer name takes (`cloud-machine:` and the machine's id).
 const ROW_PREFIX = "cloud-machine:";
+
+/// The machine list's row id of the account machine `id`.
+export function cloudMachineRowId(id: string): string {
+  return ROW_PREFIX + id;
+}
 const MAX_ROWS = 200;
 
 /// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in account's list.
 export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
+  // cmux Cloud off by release flag: no Cloud machine is listed anywhere a chat could start or move to.
+  if (!releaseFlagOn("cloudRelease")) return [];
   const value = reply as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
@@ -231,8 +215,6 @@ export function cloudMachineAction(machine: CloudMachine): "resume" | "open" {
 // The page's copy of the app's list: every composer reads it, and an open machine list reads it
 // again (useMachineRefresh), one request at a time.
 let machines: readonly CloudMachine[] = [];
-// The page starts from the last signed-in answer kept, never from nothing; its machines are its own.
-accountSignedIn = readKeptSignedIn();
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | undefined;
 /// Bumped by a reset: a reply to a read asked before it is dropped.
@@ -252,6 +234,32 @@ let activeTeam: ActiveTeamTag | undefined;
 function publishTeam(next: ActiveTeamTag | undefined): void {
   if (next?.name === activeTeam?.name && next?.personal === activeTeam?.personal) return;
   activeTeam = next;
+  for (const listener of listeners) listener();
+}
+
+/// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
+/// by id where it names one, else by name): the composer's Cloud options pick a team from these. Kept only in memory.
+export type CloudTeamRow = { id: string; name: string; personal: boolean; active: boolean };
+let accountTeams: readonly CloudTeamRow[] = [];
+
+/// The reply's `teams` as rows, the active one marked; none for a reply without a list.
+export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow[] {
+  if (!Array.isArray(teams)) return [];
+  const active = (team ?? {}) as { id?: unknown; name?: unknown };
+  const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
+  const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
+  return teams.flatMap((row) => {
+    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
+    const trimmed = name.trim();
+    const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
+    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
+  });
+}
+
+function publishTeams(next: readonly CloudTeamRow[]): void {
+  if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+  accountTeams = next;
   for (const listener of listeners) listener();
 }
 
@@ -285,14 +293,14 @@ function publishAccount(next: boolean | undefined): void {
 /// Reads the app's list again. A read the app refused clears both snapshots: the previous
 /// account's machines and signed-in state cannot be trusted after it. With no app to ask (outside
 /// the app, or while its bridge reconnects: `native.not_connected`) the list is left as it was.
-export function refreshCloudMachines(call: Call = postNative): Promise<void> {
+export function refreshCloudMachines(call: Call = cloudMachinesHost): Promise<void> {
   return inFlight ?? track(readList(call, false));
 }
 
 /// The plan as the server says it now (`cloudMachine.list {fresh: true}`: the app reads the plan again, past the
 /// minute it keeps an active one), published as any list read is. A Send the last plan would hold, and the pricing
 /// card's read back from checkout, ask this. A refused read, or no app to ask, is `unknown`: it never holds a send.
-export function readCloudPlanFresh(call: Call = postNative): Promise<CloudPlanView> {
+export function readCloudPlanFresh(call: Call = cloudMachinesHost): Promise<CloudPlanView> {
   const read = readList(call, true);
   void track(read);
   return read;
@@ -312,17 +320,27 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
   return call("cloudMachine.list", fresh ? { fresh: true } : {}).then(
     (reply) => {
       const signedIn = cloudSignedInFromReply(reply);
-      const plan = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      const answered = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      // A signed-in reply that cannot say the plan right now (the app's plan read failed or timed out, a cold start's
+      // kept list, Cloud v2's list without the app's answer) keeps the active plan this page already read: the account
+      // and team are the same (a team change resets the plan first), and an `unknown` here dropped the size menu's
+      // lock badges at random (https://github.com/manaflow-ai/cmux/issues/76080). A `none` is never kept: it gates.
+      const plan =
+        signedIn === true && answered.state === "unknown" && cloudPlan.state === "active" && current()
+          ? cloudPlan
+          : answered;
       if (current()) {
         const list = cloudMachinesFromReply(reply);
-        keepSignedIn(signedIn);
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
+        publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
+        // Settings > Cloud > Default Machine Size, which the size menu marks Default (cloudOptions/defaultSize.ts).
+        publishHostDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
-        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
+        rereadUnknownPlan(call, signedIn === true && answered.state === "unknown");
       }
       return plan;
     },
@@ -330,9 +348,9 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
       if ((error as { code?: unknown } | null)?.code === "native.not_connected") return UNKNOWN_PLAN;
       if (current()) {
         rereadUnknownPlan(call, false);
-        keepSignedIn(undefined);
         publishAccount(undefined);
         publishTeam(undefined);
+        publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
         publishLastSeen(undefined);
         publish([]);
@@ -397,15 +415,22 @@ function track(read: Promise<CloudPlanView>): Promise<void> {
 /// The app's word that the account's active team changed (`AgentPaneCloudMachines.teamChangeScript`).
 export const CLOUD_TEAM_CHANGE_EVENT = "cmux-cloud-team-change";
 
-/// Reads the list again on each team change, so the Cloud row and face name the new team at once.
-/// A read already in flight may carry the old team: it is dropped for a fresh one.
-export function followCloudTeamChange(call: Call = postNative, target: EventTarget = window): () => void {
+/// The notification covers sign-in, sign-out, account and team changes (TeamRowText.follow).
+/// Invalidate the whole snapshot synchronously: a delayed or disconnected replacement read
+/// must never leave the previous account's sign-in verdict, machines or plan actionable.
+/// A read already in flight may carry the old account: it is dropped for a fresh one.
+export function followCloudTeamChange(call: Call = cloudMachinesHost, target: EventTarget = window): () => void {
   const changed = () => {
     generation += 1;
     inFlight = undefined;
     cancelPlanReread();
     planRereads = 0;
+    publishAccount(undefined);
+    publishTeam(undefined);
+    publishTeams([]);
+    publishPlan(UNKNOWN_PLAN);
     publishLastSeen(undefined);
+    publish([]);
     void refreshCloudMachines(call);
   };
   target.addEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
@@ -416,7 +441,7 @@ if (typeof window !== "undefined") followCloudTeamChange();
 
 /// Resumes or opens the machine (one click: the app checks the gesture and the machine), then
 /// reads the list again so its new stage shows; a resume shows as starting at once.
-export function runCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<void> {
+export function runCloudMachine(machine: CloudMachine, call: Call = cloudMachinesHost): Promise<void> {
   const method = cloudMachineAction(machine) === "resume" ? "cloudMachine.resume" : "cloudMachine.open";
   // A resume shows at once: the paused row reads Starting… while the app wakes the machine, not
   // Paused · Resume until the next read (a second pick would ask again).
@@ -445,7 +470,10 @@ export type FreshCloudPick = { state: "fresh"; machine: CloudMachine } | { state
 /// A pick of a row from the kept list (lastSeenAt set) never acts on it: one fresh read first
 /// (`{fresh: true}`: the app waits for the server rather than answering the kept list again), then
 /// the machine as that read lists it.
-export async function freshCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<FreshCloudPick> {
+export async function freshCloudMachine(
+  machine: CloudMachine,
+  call: Call = cloudMachinesHost,
+): Promise<FreshCloudPick> {
   await readCloudPlanFresh(call);
   if (lastSeenAt !== undefined) return { state: "unreachable" };
   const listed = machines.find((candidate) => candidate.id === machine.id);
@@ -454,7 +482,7 @@ export async function freshCloudMachine(machine: CloudMachine, call: Call = post
 
 /// Retry over the kept list: one fresh read, resolved once the app answered it (the server's list, or the
 /// kept one again when cmux Cloud is still unreachable).
-export async function retryCloudMachines(call: Call = postNative): Promise<void> {
+export async function retryCloudMachines(call: Call = cloudMachinesHost): Promise<void> {
   await readCloudPlanFresh(call);
 }
 
@@ -470,7 +498,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /// Reads the list until `machine` (as it was when picked) shows another stage, or is gone.
 export async function readUntilMoved(
   machine: CloudMachine,
-  call: Call = postNative,
+  call: Call = cloudMachinesHost,
   wait: (ms: number) => Promise<void> = pause,
 ): Promise<void> {
   // A read already in flight was asked before the action.
@@ -519,7 +547,6 @@ export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
   inFlight = undefined;
   resetPlanRereadForTest();
-  keepSignedIn(undefined);
   publishAccount(undefined);
   publishLastSeen(undefined);
   publish(next);
@@ -568,17 +595,28 @@ export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSched
   planRereadSchedule = schedule;
 }
 
+const teamsSnapshot = () => accountTeams;
+/// The account's teams as last read, the active one marked (the composer's Cloud options).
+export function useCloudTeams(): readonly CloudTeamRow[] {
+  return useSyncExternalStore(subscribe, teamsSnapshot, teamsSnapshot);
+}
+
+/// Tests: the team list as if the app's reply named it.
+export function setCloudTeamsForTest(next: readonly CloudTeamRow[]): void {
+  publishTeams(next);
+}
+
 /// Tests: the team as if the app's reply named it.
 export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
   publishTeam(next);
 }
 
-/// Tests: the page loading again, starting from what localStorage kept (as at module load).
-export function reloadKeptCloudAccountForTest(): void {
+/// Tests: a new page starts with no account verdict, regardless of persisted data from older versions.
+export function reloadCloudAccountForTest(): void {
   generation += 1;
   inFlight = undefined;
   resetPlanRereadForTest();
-  publishAccount(readKeptSignedIn());
+  publishAccount(undefined);
   publishLastSeen(undefined);
   publish([]);
 }
