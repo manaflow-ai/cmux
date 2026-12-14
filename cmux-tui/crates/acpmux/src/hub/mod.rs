@@ -17,6 +17,9 @@ mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
