@@ -873,14 +873,17 @@ impl OutboxState {
     /// Projection intents and team receipts are bookkeeping, not messages, and are left out.
     pub fn list(&self, caller: Option<&str>, limit: usize) -> (Vec<Delivery>, usize) {
         let book = self.book();
-        let mut out: Vec<Delivery> = book
+        // Sort references rather than copying every request and proof under the book lock.
+        let mut out: Vec<&Delivery> = book
             .deliveries
             .values()
             .filter(|d| !d.is_team_receipt() && !d.projection_only())
             .filter(|d| caller.is_none_or(|c| d.caller.as_deref() == Some(c)))
-            .cloned()
             .collect();
         let waiting = out.iter().filter(|d| !d.settled()).count();
+        if limit == 0 {
+            return (Vec::new(), waiting);
+        }
         out.sort_by(|a, b| {
             a.settled()
                 .cmp(&b.settled())
@@ -888,7 +891,15 @@ impl OutboxState {
                 .then_with(|| b.id.cmp(&a.id))
         });
         out.truncate(limit);
-        (out, waiting)
+        let selected = out
+            .into_iter()
+            .inspect(|_| {
+                #[cfg(test)]
+                LIST_CLONES.with(|c| c.set(c.get() + 1));
+            })
+            .cloned()
+            .collect();
+        (selected, waiting)
     }
 
     /// Deliveries a peer accepted and its journal was not seen to hold yet (`open_on_peer`), of
@@ -1454,4 +1465,6 @@ mod tests;
 thread_local! {
     /// Tests only: open deliveries [`Outbox::open_on_peers_where`] cloned on this thread.
     pub(crate) static OPEN_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests only: deliveries cloned for a bounded status listing on this thread.
+    static LIST_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
