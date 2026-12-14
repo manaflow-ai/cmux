@@ -134,8 +134,9 @@ public final class AgentPageRedraw {
     /// The capture source shared by a parked page's remembered cover and the app's New Tab frame.
     func snapshot() async -> NSImage? {
         if let snapshotOverride { return await snapshotOverride() }
-        if let page { return await page.snapshot() }
-        return try? await webView?.takeSnapshot(configuration: nil)
+        if let page { return await NativePaneSnapshot.page(page) }
+        guard let webView else { return nil }
+        return await NativePaneSnapshot.webView(webView)
     }
 
     /// Snapshots the page as WebKit draws it now in `pane` (a parked New Tab spare), kept when `pane`

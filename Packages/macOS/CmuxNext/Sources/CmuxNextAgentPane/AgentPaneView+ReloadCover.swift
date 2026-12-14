@@ -36,9 +36,12 @@ extension AgentPaneView: WebReloadCovering {
             cover.limit.schedule(after: Self.reloadCoverLimit) { @MainActor [weak self] in self?.dropReloadCover() }
             return reload()
         }
-        // WebKit's picture of what it shows now (a Chromium chat left above); the reply comes on the main thread.
-        webView.takeSnapshot(with: nil) { [weak self] image, _ in
-            guard let self, let image, window != nil, !isHiddenOrHasHiddenAncestor, reloadCover == nil else { return reload() }
+        // Keep the native picture free of the web chat's scroll rails while the page reloads under it.
+        Task { [weak self] in
+            guard let self else { return reload() }
+            guard let image = await pageSnapshot(), window != nil, !isHiddenOrHasHiddenAncestor, reloadCover == nil else {
+                return reload()
+            }
             showReloadCover(image)
             reload()
         }
