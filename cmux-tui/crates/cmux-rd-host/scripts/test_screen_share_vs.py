@@ -831,7 +831,7 @@ class AppViewerHelpers(unittest.TestCase):
         self.assertEqual(got, [{"id": 1, "method": "debug.mac_screen", "params": {"action": "state"}}])
         self.assertIn("error", vs.app_call(["/nonexistent.sock"], "x"))
 
-    def launch_release(self, has_state):
+    def launch_release(self, has_state, profile=None, setting=None):
         # A NIGHTLY answers system.ping but not debug.mac_screen.
         calls = []
 
@@ -839,13 +839,19 @@ class AppViewerHelpers(unittest.TestCase):
             calls.append(method)
             if method == "debug.mac_screen" or (method == "mac_screen.state" and not has_state):
                 return {"error": {"code": "method_not_found", "message": method}}
+            if method == "settings.get":
+                assert params == {"path": "remote.screenSharingProfile"}, params
+                return setting
             return {"pong": True} if method == "system.ping" else {"tabs": []}
 
         orig, vs.app_call = vs.app_call, fake_call
         orig_id, vs.app_bundle_id = vs.app_bundle_id, lambda app: "com.cmuxterm.app.nightly"
         try:
             with tempfile.TemporaryDirectory() as d:
-                a = vs.build_parser().parse_args(["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")])
+                argv = ["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")]
+                if profile:
+                    argv += ["--encode-profile", profile]
+                a = vs.build_parser().parse_args(argv)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     vs.cmd_app(a)
@@ -862,6 +868,32 @@ class AppViewerHelpers(unittest.TestCase):
     def test_launch_refuses_a_release_app_without_the_state_read(self):
         got, _ = self.launch_release(False)
         self.assertIn("is a Release build without mac_screen.state", got["error"])
+
+    def test_a_reused_app_proves_its_profile_by_reading_it(self):
+        # A pair job's side copy already runs with ultra in its own config: the launch writes
+        # nothing, and the app's own settings.get says ultra is what its offer carries.
+        got, calls = self.launch_release(True, "ultra", {"path": ["remote", "screenSharingProfile"],
+                                                          "exists": True, "value": "ultra"})
+        self.assertTrue(got["reused"])
+        self.assertEqual(calls[-1], "settings.get")
+        self.assertEqual(got["encode_profile_setting"], "ultra")
+        self.assertIs(got["encode_profile_applied"], True)
+
+    def test_a_reused_app_without_the_profile_says_not_applied(self):
+        unset, _ = self.launch_release(True, "ultra", {"exists": False, "value": None})
+        self.assertEqual(unset["encode_profile_setting"], "balanced")
+        self.assertIs(unset["encode_profile_applied"], False)
+        other, _ = self.launch_release(True, "ultra", {"exists": True, "value": "low-latency"})
+        self.assertEqual(other["encode_profile_setting"], "low-latency")
+        self.assertIs(other["encode_profile_applied"], False)
+        # Unset is the default profile, so asking for balanced is applied.
+        dflt, _ = self.launch_release(True, "balanced", {"exists": False, "value": None})
+        self.assertIs(dflt["encode_profile_applied"], True)
+
+    def test_a_failed_profile_read_keeps_what_the_launch_wrote(self):
+        got, _ = self.launch_release(True, "ultra", {"error": {"code": "method_not_found"}})
+        self.assertIs(got["encode_profile_applied"], False)  # reused: nothing written
+        self.assertIn("settings.get", got["encode_profile_setting"]["null"])
 
     def test_locate_output(self):
         self.assertEqual(vs.parse_locate("origin 812,402 cell 32 at 868,418\n"), ("812,402", 32, "868,418"))
@@ -989,8 +1021,9 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True, hub_row=None, pane=None):
-        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
+    def release_viewer(self, opened, window=True, hub_row=None, pane=None, focused=None, focus_shows=True):
+        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields.
+        FOCUSED collects tab.focus calls; with FOCUS_SHOWS one gives the pane its window (99)."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
                "session_scope": "full", "hub_session": "s1", "transport": "rd_wg", "path": "direct",
@@ -1010,6 +1043,12 @@ class AppViewerRun(unittest.TestCase):
                     return {"error": {"code": "method_not_found", "message": method}}
                 if method == "action.run" and params.get("action") == "macScreen.open":
                     opened.append(params)
+                    return {"status": "done"}
+                if method == "action.run" and params.get("action") == "tab.focus":
+                    if focused is not None:
+                        focused.append(params)
+                    if focus_shows:
+                        row["window_id"] = 99
                     return {"status": "done"}
                 if method == "mac_screen.state":
                     if hub_row and "error" in hub_row:
@@ -1034,11 +1073,45 @@ class AppViewerRun(unittest.TestCase):
             finally:
                 vs.time.sleep = orig
         self.assertEqual(ms, [40.0, 50.0, 60.0])
-        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli",
+        # focus: a "cli" open without it leaves the tab unselected and its pane in no window.
+        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli", "focus": True,
                                    "args": {"device": "H", "scope": "full", "autoconnect": True}}])
         self.assertFalse(any("debug.device_hub" in c and '"end"' in c for c in o.viewer.calls))
+        self.assertFalse(any('"tab.focus"' in c for c in o.viewer.calls))  # shown: no second select
         self.assertEqual((o.presented_source["pid"], o.presented_source["window"]), (4242, 99))
         self.assertEqual(o.app_timings["decode_present_ms"]["p50"], 11.5)
+
+    def run_release(self, viewer, *extra):
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, *extra)
+            o.viewer = FakeMac("viewer-mac", viewer)
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return o, o.run_presented()
+            finally:
+                vs.time.sleep = orig
+
+    def test_a_pane_with_frames_but_no_window_has_its_tab_selected(self):
+        # The run: has_frame true, phase connected, window_id null: the tab was never shown.
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused))
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual(focused, [{"action": "tab.focus", "origin": "cli", "focus": True,
+                                    "target": {"kind": "tab", "id": "t1"}}])
+        self.assertEqual(o.presented_source["window"], 99)
+
+    def test_a_pane_that_stays_off_screen_says_window_id_null(self):
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused,
+                                                     focus_shows=False), "--timeout", "1")
+        self.assertIsNone(ms)
+        self.assertEqual(len(focused), 1)  # selected once, not on every poll
+        why = o.presented_source["null"]
+        self.assertIn("pane has no on-screen window (window_id null)", why)
+        self.assertNotIn("showed no frame", why)
 
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:

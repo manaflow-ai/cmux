@@ -16,15 +16,17 @@ import json
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FIX = os.path.join(ROOT, "tests", "fixtures", "nightly-speed")
-spec = importlib.util.spec_from_file_location("nightly_speed", os.path.join(ROOT, "scripts", "ci", "nightly_speed.py"))
-ns = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ns)
+SCRIPTS = os.path.join(ROOT, "scripts", "ci")
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+import nightly_speed as ns  # noqa: E402
 # The synthetic records here were written against the first budget (30 min); they keep it so each one stays on the
 # side of the line it was written for. ShippedBudget checks the value nightly_speed.py ships (15 min).
 SHIPPED_BUDGET_MIN = ns.BUDGET_MIN
@@ -118,6 +120,10 @@ class FakeGh:
 
 
 class Record(unittest.TestCase):
+    def test_nightly_speed_uses_the_canonical_module(self):
+        self.assertIs(ns, sys.modules["nightly_speed"])
+        self.assertEqual(os.path.realpath(ns.__file__), os.path.realpath(os.path.join(SCRIPTS, "nightly_speed.py")))
+
     def test_fixture_stages_match_the_measurement(self):
         r = fixture_record()
         self.assertEqual(r["build"], "4318547490101")

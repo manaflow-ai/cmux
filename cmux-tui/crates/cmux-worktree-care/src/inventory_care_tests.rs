@@ -186,3 +186,100 @@ fn the_common_git_folder_read_costs_microseconds_not_a_fork() {
     }
     eprintln!("common_dir_from_files: {:?} per folder", started.elapsed() / 1000);
 }
+
+#[test]
+fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
+    use std::process::Command;
+
+    let run = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git").current_dir(dir).args(args).output().expect("git must run");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let root = crate::store::care_tests::scratch("parallel-scan");
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    run(&remote, &["init", "--bare", "--initial-branch=main"]);
+
+    let main = root.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    run(&main, &["init", "--initial-branch=main"]);
+    run(&main, &["config", "user.email", "care@test"]);
+    run(&main, &["config", "user.name", "Care Test"]);
+    run(&main, &["remote", "add", "origin", &remote.display().to_string()]);
+    std::fs::write(main.join("base.txt"), "hello\n").unwrap();
+    run(&main, &["add", "base.txt"]);
+    run(&main, &["commit", "-m", "init"]);
+    run(&main, &["push", "-u", "origin", "main"]);
+
+    // Four linked worktrees: 3 sharing origin/main HEAD, 1 with an unpushed commit + dirty file.
+    let mut wt_paths = Vec::new();
+    for i in 0..4 {
+        let wt = root.join(format!("wt-{i}"));
+        run(&main, &["worktree", "add", "-b", &format!("b-{i}"), &wt.display().to_string()]);
+        wt_paths.push(wt);
+    }
+    std::fs::write(wt_paths[2].join("local.txt"), "unpushed\n").unwrap();
+    run(&wt_paths[2], &["add", "local.txt"]);
+    run(&wt_paths[2], &["commit", "-m", "local work"]);
+    std::fs::write(wt_paths[2].join("dirty.txt"), "dirty\n").unwrap();
+
+    let common = common_dir(&main).expect("common dir");
+    let finished = Arc::new(FinishedMemo::memory());
+
+    // Pass 1: fresh parallel scan via `scan_repos` with `walk_memo` open.
+    crate::walk_memo::reset_for_test();
+    let memo_dir = root.join("memo-store");
+    std::fs::create_dir_all(&memo_dir).unwrap();
+    crate::walk_memo::open(&memo_dir);
+    let repos_in = vec![(common, Vec::new())];
+    let out1 =
+        scan_repos(&repos_in, &finished, &|_| false, Instant::now() + Duration::from_secs(60));
+    assert_eq!(out1.len(), 1);
+    let RepoScanOutcome::Ready(repo1) = &out1[0] else {
+        panic!("expected Ready repo outcome");
+    };
+    assert_eq!(repo1.worktrees.len(), 4);
+    for (idx, wt) in repo1.worktrees.iter().enumerate() {
+        let expected_branch = format!("b-{idx}");
+        assert_eq!(wt.branch.as_deref(), Some(expected_branch.as_str()));
+        let f = wt.facts.as_ref().expect("facts ok");
+        assert!(f.has_remotes);
+        if idx == 2 {
+            assert_eq!(f.unpushed, 1);
+            assert_eq!(f.untracked, vec!["dirty.txt".to_string()]);
+        } else {
+            assert_eq!(f.unpushed, 0);
+            assert!(f.untracked.is_empty());
+        }
+    }
+    let cost1 = crate::walk_memo::take_cost();
+    assert_eq!(cost1.facts_read, 4);
+    assert_eq!(cost1.facts_reused, 0);
+
+    // Pass 2: unchanged worktrees reuse `walk_memo` facts while refreshing `remote_facts` in parallel.
+    let out2 =
+        scan_repos(&repos_in, &finished, &|_| false, Instant::now() + Duration::from_secs(60));
+    let RepoScanOutcome::Ready(repo2) = &out2[0] else {
+        panic!("expected Ready repo outcome on pass 2");
+    };
+    assert_eq!(repo2.worktrees.len(), 4);
+    for (a, b) in repo1.worktrees.iter().zip(repo2.worktrees.iter()) {
+        assert_eq!(a.path, b.path);
+        assert_eq!(a.branch, b.branch);
+        let fa = a.facts.as_ref().expect("fa");
+        let fb = b.facts.as_ref().expect("fb");
+        assert_eq!(fa.unpushed, fb.unpushed);
+        assert_eq!(fa.untracked, fb.untracked);
+        assert_eq!(fa.has_remotes, fb.has_remotes);
+    }
+    let cost2 = crate::walk_memo::take_cost();
+    assert_eq!(cost2.facts_read, 0);
+    assert_eq!(cost2.facts_reused, 4);
+    crate::walk_memo::reset_for_test();
+}

@@ -98,6 +98,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -238,6 +239,7 @@ on:
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -321,6 +323,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -461,6 +464,7 @@ on:
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   workflow_dispatch:
 
 concurrency:
