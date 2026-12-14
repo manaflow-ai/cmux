@@ -83,7 +83,7 @@ fi
 # A Swift package's test targets are logic tests whose .xctestrun host is Xcode's xctest agent; the Linux simulator runner reads any
 # TestHostPath as app-hosted and refuses the target, so drop that host and the runner runs them under its own xctest.
 logic="${run%.xctestrun}.logic.xctestrun"
-# The kit tests read repo files by their #filePath (seal vectors, the connection contract, schemas, icon sources):
+# The kit tests read repo files by their #filePath (seal vectors, schemas, Swift sources):
 # the Mac's path, which no pool phone has, so 29 failed on every simsdk run (cmuxterm-hq 46210095237). The repo
 # fixtures unpack here and CMUX_REPO_ROOT (the phone sees the host's root at /Volumes/SystemRoot) points them there.
 env_args=()

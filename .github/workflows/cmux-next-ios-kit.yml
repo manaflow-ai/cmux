@@ -348,7 +348,6 @@ jobs:
             scripts/ci
             .github/actions/ci-infra-lay
             cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
-            cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
             cmux-next-ios/verify/agent-cli-hybrid
             cmux-next-ios/CmuxMobileKit/Sources
             cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift
@@ -358,8 +357,6 @@ jobs:
             schemas/deeplinks/agent-link.json
             schemas/notice-timing/notice-timing.json
             cmux-tui/spec/full-access-modes.json
-            design/icons/source
-            Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif
           sparse-checkout-cone-mode: false
           persist-credentials: false
 

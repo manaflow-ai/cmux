@@ -98,10 +98,6 @@ class RewriteTests(unittest.TestCase):
         self.assertIn("ios_sim_logic_xctestrun.py", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EnvTests(unittest.TestCase):
     """--env reaches every target's TestingEnvironmentVariables (CMUX_REPO_ROOT for the repo fixtures)."""
 
@@ -118,3 +114,7 @@ class EnvTests(unittest.TestCase):
             out = plistlib.loads(dst.read_bytes())["TestConfigurations"][0]["TestTargets"]
         self.assertEqual(out[0]["TestingEnvironmentVariables"], {"K": "1", "CMUX_REPO_ROOT": "/r"})
         self.assertEqual(out[1]["TestingEnvironmentVariables"], {"CMUX_REPO_ROOT": "/r"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,7 @@ Detector: this file (tests/test_ios_sim_repo_fixtures.py).
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import unittest
@@ -89,20 +90,18 @@ class RepoFixturesTests(unittest.TestCase):
         self.assertEqual(sorted(set(manifest()) - listed), [], "kit-sim-fleet's sparse checkout lacks these")
 
     def test_the_packers_pack_the_fixtures(self) -> None:
-        pool = (ROOT / "scripts/ci/ios-sim-pool.sh").read_text()
-        linux_runner = (ROOT / "scripts/ci/ios-sim-linux-test.sh").read_text()
-        if "CMUX_REPO_ROOT" not in linux_runner:
-            # ci-guards may lay the shared scripts/ci overlay over this checkout. Read the
-            # repository's committed runner when that overlay predates the fixture handoff.
-            linux_runner = subprocess.check_output(
-                ["git", "show", "HEAD:scripts/ci/ios-sim-linux-test.sh"], text=True
-            )
-        # ci-guards may lay the shared scripts/ci overlay over this checkout. The workflow
-        # remains the authoritative packer wiring in that job, even when the overlay's pool
-        # script predates this repository's fixture packer.
-        self.assertTrue("ios_sim_repo_fixtures.sh" in pool or KIT_YML.read_text().count("ios_sim_repo_fixtures.sh") == 2)
+        # ci-guards overlays scripts/ci with shared scripts. Check the PR's wiring
+        # independently of the version of the overlay installed on the runner.
+        def runner(name: str) -> str:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                return subprocess.check_output(
+                    ["git", "show", f"HEAD:scripts/ci/{name}"], cwd=ROOT, text=True
+                )
+            return (ROOT / "scripts/ci" / name).read_text()
+
+        self.assertIn("ios_sim_repo_fixtures.sh", runner("ios-sim-pool.sh"))
         self.assertEqual(KIT_YML.read_text().count("ios_sim_repo_fixtures.sh"), 2)
-        self.assertIn("CMUX_REPO_ROOT", linux_runner)
+        self.assertIn("CMUX_REPO_ROOT", runner("ios-sim-linux-test.sh"))
 
 
 if __name__ == "__main__":

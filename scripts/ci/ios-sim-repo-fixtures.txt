@@ -4,7 +4,6 @@
 # checkout (the simsdk step checks out scripts/ci alone). tests/test_ios_sim_repo_fixtures.py fails when a test
 # reads a path this list leaves out.
 cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
-cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
 cmux-next-ios/verify/agent-cli-hybrid
 cmux-next-ios/CmuxMobileKit/Sources
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift
@@ -12,7 +11,5 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift
 schemas/deeplinks/agent-link.json
 schemas/notice-timing/notice-timing.json
 cmux-tui/spec/full-access-modes.json
-design/icons/source
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif
 cmux-next-ios/contract/telemetry/connection_window.json
 cmux-next-ios/contract/telemetry/link_event.json
