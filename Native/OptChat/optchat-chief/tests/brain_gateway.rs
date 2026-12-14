@@ -10,6 +10,20 @@ use serde_json::json;
 
 /// The team hosts this product must never name on its own (the Native
 /// harness-gate team-subrouter route).
+fn assert_no_team_host(text: &str) {
+    use sha2::{Digest, Sha256};
+    // The same short hostname fingerprint as the repository's team-host check.
+    for label in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        assert_ne!(
+            format!("{:x}", Sha256::digest(label)),
+            "689b97796a7846c3f5fc78730d8ecc6cb308c0dc5fe2918f460c83529e6e8392"
+        );
+    }
+    for host in team_hosts() {
+        assert!(!text.contains(&host), "unexpected team host {host}");
+    }
+}
+
 fn team_hosts() -> impl Iterator<Item = String> {
     optchat_chief::harness_gate::TEAM_SUBROUTER_URLS
         .iter()
@@ -52,13 +66,7 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
     assert!(listing.contains("no model gateway is set"), "{listing}");
     for f in files_under(dir.path()) {
         let text = std::fs::read_to_string(&f).unwrap_or_default();
-        for host in team_hosts() {
-            assert!(
-                !text.contains(&host),
-                "{} names the team host {host}",
-                f.display()
-            );
-        }
+        assert_no_team_host(&text);
     }
 
     // The person's own gateway: the brain is ready and its home names only that gateway.
@@ -77,10 +85,5 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
         config.contains("http://gateway.example:8080/v1"),
         "{config}"
     );
-    for host in team_hosts() {
-        assert!(
-            !config.contains(&host),
-            "config.yaml names the team host {host}"
-        );
-    }
+    assert_no_team_host(&config);
 }

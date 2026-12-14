@@ -6,9 +6,7 @@ pub fn payer_provider(harness: &str, base_url: Option<&str>) -> (&'static str, &
     let url = base_url.and_then(|s| url::Url::parse(s).ok());
     let host = url.as_ref().and_then(url::Url::host_str).unwrap_or("");
     let declared_proxy = url.as_ref().is_some_and(|actual| {
-        crate::harness_gate::TEAM_SUBROUTER_URLS.iter().any(|base| {
-            url::Url::parse(base).is_ok_and(|declared| actual.origin() == declared.origin())
-        })
+        crate::harness_gate::is_team_subrouter(&actual.origin().ascii_serialization())
     });
     let platform = declared_proxy
         || matches!(host, "coderouter.dev" | "coderouter.cmux.internal")

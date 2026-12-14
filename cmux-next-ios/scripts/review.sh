@@ -949,7 +949,12 @@ phone_review() {
   app="$STATE/phone-$udid/CmuxMobileApp.app"
   rm -rf "$STATE/phone-$udid"
   mkdir -p "$STATE/phone-$udid"
-  ditto "$STATE/device/CmuxMobileApp.app" "$app"
+  ditto "$STATE/device/CmuxMobileApp.app" "$app" || { PHONE_REASON="device app copy failed"; return 1; }
+  local phone_backend="${BACKEND_PHONE_URL:-${BACKEND_URL:-}}"
+  case "$phone_backend" in
+    https://*.ts.net|https://*.ts.net:*)
+      mac_py phone-backend "$app" || { PHONE_REASON="phone backend configuration failed"; return 1; } ;;
+  esac
   local signed
   if ! signed="$(sign_app --app "$app" --checkout "$REPO_ROOT" --team "$TEAM" --device "$udid" \
       2>"$STATE/phone-$udid/sign.err")"; then

@@ -269,7 +269,7 @@ def wait(fn, timeout, every=1.0):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("op", choices=["socket", "bundle", "wait-socket", "account", "mac-id",
-                                  "phones", "allow-state", "quit", "backend-check", "backend-write", "backend",
+                                  "phones", "allow-state", "quit", "phone-backend", "backend-check", "backend-write", "backend",
                                   "space"])
     p.add_argument("target")
     p.add_argument("value", nargs="?", default="")
@@ -284,6 +284,19 @@ def main(argv=None):
             print(f"no readable Info.plist in {a.target} ({type(error).__name__})", file=sys.stderr)
             return 1
         print(build_space(plist, os.path.splitext(os.path.basename(a.target.rstrip("/")))[0]))
+        return 0
+    if a.op == "phone-backend":
+        # Only the unsigned copy for this phone. A Home Screen launch gets no devicectl environment.
+        suffix = team_tailnet_suffix()
+        if not suffix:
+            print("invalid CMUX_TEAM_TAILNET_SUFFIX for the phone backend", file=sys.stderr)
+            return 2
+        path = os.path.join(a.target, "Info.plist")
+        with open(path, "rb") as f:
+            plist = plistlib.load(f)
+        plist["CMUXTeamTailnetSuffix"] = suffix
+        with open(path, "wb") as f:
+            plistlib.dump(plist, f, fmt=plistlib.FMT_BINARY)
         return 0
     if a.op == "backend-check":
         try:

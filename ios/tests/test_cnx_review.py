@@ -515,6 +515,21 @@ class BackendTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=suffix):
                 m.backend_origin(self.STACK, suffix)
 
+    def test_phone_keeps_the_validated_suffix_for_home_screen_launches(self):
+        with tempfile.TemporaryDirectory() as app:
+            path = Path(app) / 'Info.plist'
+            path.write_bytes(plistlib.dumps({'CFBundleIdentifier': 'dev.test'}))
+            command = ['python3', '-I', str(MAC_PY), 'phone-backend', app]
+            for suffix in ('', '.example.ts.net.', 'example.ts.net'):
+                result = subprocess.run(command, env=dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=suffix),
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn('CMUXTeamTailnetSuffix', plistlib.loads(path.read_bytes()))
+            subprocess.run(command, env=dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=TEST_TAILNET_SUFFIX), check=True)
+            self.assertEqual(plistlib.loads(path.read_bytes()), {
+                'CFBundleIdentifier': 'dev.test', 'CMUXTeamTailnetSuffix': TEST_TAILNET_SUFFIX,
+            })
+
     def test_backend_json_is_written_privately_replaced_and_removed(self):
         m = load_review_mac()
         with tempfile.TemporaryDirectory() as temp:
@@ -1464,6 +1479,8 @@ class PhoneReviewFocusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'device/CmuxMobileApp.app').mkdir(parents=True)
+            info = root / 'device/CmuxMobileApp.app/Info.plist'
+            info.write_bytes(plistlib.dumps({}))
             (root / 'bin').mkdir()
             xcrun = root / 'bin/xcrun'
             xcrun.write_text('#!/bin/sh\nexit 0\n')
@@ -1471,15 +1488,20 @@ class PhoneReviewFocusTests(unittest.TestCase):
             script = f"""
 set -euo pipefail
 source "{REVIEW}"
+BACKEND_URL=https://dev-backend.example.ts.net:3850
 BUNDLE_ID=dev.cmux.mobile.{TAG} STATE="{root}" TAG_STATE="{root}" MAC_SOCKET=/nonexistent SLUG={TAG} SHA={SHA} MAC_DEVICE_ID=mac-tagged
 REPO_ROOT="{root}"; mkdir -p "$REPO_ROOT/scripts"; printf '#!/bin/sh\\nexit 0\\n' > "$REPO_ROOT/scripts/ios-device-process.sh"; chmod +x "$REPO_ROOT/scripts/ios-device-process.sh"
 mac_py() {{ echo "MAC_PY $1" >> "{root}/calls"; command /usr/bin/python3 -I "{MAC_PY}" "$@"; }}
+ditto() {{ cp -R "$1" "$2"; }}
 sign_app() {{ echo '{{}}'; }}
 phone_launch_and_check() {{ echo "LAUNCH $3 ${{4:-}}" >> "{root}/calls"; [[ {1 if launch_ok else 0} -eq 1 ]] || {{ PHONE_REASON=x; return 1; }}; PHONE_VERDICT=ok; }}
 mac_sees_phone() {{ return 0; }}
 if phone_review {PHONE} iPhone; then echo PASS; else echo "FAIL $PHONE_REASON"; fi
 """
             r = bash(script, {'PATH': f"{root / 'bin'}:{os.environ['PATH']}"})
+            copy = root / f'phone-{PHONE}/CmuxMobileApp.app/Info.plist'
+            self.assertEqual(plistlib.loads(copy.read_bytes())['CMUXTeamTailnetSuffix'], TEST_TAILNET_SUFFIX)
+            self.assertEqual(plistlib.loads(info.read_bytes()), {})
             calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
             return r, calls
 
@@ -1976,6 +1998,7 @@ source "{REVIEW}"
 PHONE_MODE={mode} BUNDLE_ID=dev.cmux.mobile.{TAG} SHA={SHA} SLUG={TAG} STATE="{root}" TAG_STATE="{root}"
 REPO_ROOT="{root}" MAC_SOCKET=/x MAC_DEVICE_ID=mac-tagged CNX_REVIEW_RECEIPT_TIMEOUT=2 CNX_REVIEW_ALLOW_TIMEOUT=2 MAC_BUILD_SPACE="{mac_space}"
 PERSONAL_EMAIL=me@example.com PERSONAL_PASSWORD=pw-secret PERSONAL_ACCOUNT=me@example.com
+ditto() {{ cp -R "$1" "$2"; }}
 sign_app() {{ echo '{{}}'; }}
 mac_py() {{
   case "$1" in

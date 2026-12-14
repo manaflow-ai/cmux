@@ -53,15 +53,11 @@ pub mod harness {
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
-    const LOCAL_ROUTES: [&str; 2] =
-        ["http://cmux-lawrences-mac-mini:31415", "http://100.89.225.106:31415"];
-
-    /// A `claude` profile using one of these addresses routes through the team subrouter.
-    /// Private builds may also supply its MagicDNS URL.
-    pub const TEAM_SUBROUTER_URLS: &[&str] = match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
-        Some(url) if !url.is_empty() => &[LOCAL_ROUTES[0], url, LOCAL_ROUTES[1]],
-        _ => &LOCAL_ROUTES,
-    };
+    /// Addresses recognized by the Native adapter for existing profiles.
+    pub const TEAM_SUBROUTER_URLS: [&str; 1] = [
+        // Legacy numeric endpoint. DNS aliases are matched by fingerprint in the adapter.
+        "http://100.89.225.106:31415",
+    ];
 
     /// An admitted harness: the profile a session asks for and what acpmux
     /// says it runs.
