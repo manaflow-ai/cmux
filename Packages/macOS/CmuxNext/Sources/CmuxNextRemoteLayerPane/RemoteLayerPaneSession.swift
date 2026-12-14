@@ -67,7 +67,8 @@ public final class RemoteLayerPaneSession {
     private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
     private var generation = 0
-    private(set) var sentSeq: UInt64 = 0, ackedSeq: UInt64 = 0
+    private(set) var sentSeq: UInt64 = 0
+    private(set) var ackedSeq: UInt64 = 0
     private let clock: any Clock<Duration>
     private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
@@ -211,8 +212,7 @@ public final class RemoteLayerPaneSession {
         ending = nil
         pid = 0
         helloSent = false
-        (sentSeq, ackedSeq) = (0, 0)
-        contextID = 0
+        (sentSeq, ackedSeq, contextID) = (0, 0, 0)
         view.show(contextID: 0)
         setPreview(nil)
         generation += 1

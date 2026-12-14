@@ -72,7 +72,7 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     public var preview: RemoteLayerHelperSigner?
     /// The app the helper's code is (``RemoteLayerHelperLook/app(containing:)``): the tab shows its icon. Nil for a
     /// bare executable.
-    public var app: String? = nil
+    public var app: String?
 }
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
@@ -244,7 +244,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         let signed = try? code.get().signer.path
         var preview: RemoteLayerHelperSigner?
         // cmux's own code, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``), needs no adding.
-        if let approvals, !(signed.map(ownCode.contains) ?? false) {
+        if let approvals, !(signed.map { ownCode.contains($0) } ?? false) {
             do {
                 preview = try Self.admit(code, approvals: approvals)
             } catch {
