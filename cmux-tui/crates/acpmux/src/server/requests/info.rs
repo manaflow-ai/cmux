@@ -18,7 +18,15 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if params.get("sessionIds").is_some_and(|ids| !ids.is_null()) {
         return rows(hub, conn, params).await;
     }
-    let s = hub.resolve_told(session_key(params)?, conn.origin == Origin::Local)?;
+    let key = session_key(params)?;
+    let s = if params.get("archiveTarget") == Some(&Value::Bool(true))
+        && matches!(conn.origin, Origin::Local | Origin::Peer)
+        && row_will_do(params)
+    {
+        hub.resolve_archive(key)?
+    } else {
+        hub.resolve_told(key, conn.origin == Origin::Local)?
+    };
     // A caller that reads only what the session list's row holds asks with `row: true`
     // (`ROW_WILL_DO`): `acpmux last`, `send` and every other command that resolves a name to its
     // id. It gets this chat's row as `_acpmux/sessions` lists it, with no log wait and no detail

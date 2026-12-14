@@ -1061,3 +1061,20 @@ fn the_heartbeat_names_only_a_call_past_five_minutes() {
     .expect("old book row");
     assert_eq!((old_book.call_started_at, old_book.call_bound_ms), (None, None));
 }
+
+#[tokio::test]
+async fn mini_peer_regression_hub_alias() {
+    let hub = hub();
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let peer = crate::peer::Peer::new("configured", "ws://127.0.0.1:9", None, None, tx);
+    *peer.mesh_node.lock().unwrap() = Some("d-b".into());
+    hub.peers.lock().unwrap().insert("configured".to_owned(), peer);
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let peers = hub.peers();
+    assert!(peers.iter().any(|p| p["name"] == "configured"));
+    assert!(peers.iter().any(|p| p["name"] == "ssh-box"));
+    assert!(!peers.iter().any(|p| p["name"] == "machine-b"));
+    assert!(hub.mesh_book_ids("machine-b").is_empty());
+    #[cfg(feature = "hub-carrier")]
+    assert!(hub.mesh_book_route_machines().iter().all(|(id, _)| id != "d-b"));
+}

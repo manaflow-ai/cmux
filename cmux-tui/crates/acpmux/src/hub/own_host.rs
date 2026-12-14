@@ -11,6 +11,15 @@ impl Hub {
     /// that name (its session is the one meant), so it can only reach a session the bare `NAME`
     /// names exactly.
     pub fn resolve(&self, key: &str) -> Result<Arc<Session>, RpcError> {
+        self.resolve_target(key, true)
+    }
+
+    /// Archive the chat itself, even when another chat answers messages on its behalf.
+    pub(crate) fn resolve_archive(&self, key: &str) -> Result<Arc<Session>, RpcError> {
+        self.resolve_target(key, false)
+    }
+
+    fn resolve_target(&self, key: &str, follow_answerer: bool) -> Result<Arc<Session>, RpcError> {
         // A configured peer owns its namespace even when its mirrored row disappeared
         // after lookup. A local display name must never intercept the resolved route.
         // The refusal reads as for a name that is no peer: a peer's connection gets this
@@ -34,6 +43,9 @@ impl Hub {
                 .or_else(|| self.resolve_short_here(rest))
                 .or_else(|| self.resolve_former_here(rest))
                 .unwrap_or(found);
+        }
+        if !follow_answerer {
+            return found;
         }
         // A session that named an answering session and runs no turn (nobody reads its inbox),
         // or a name such a session had before it was deleted: its answering session

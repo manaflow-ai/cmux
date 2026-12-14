@@ -647,7 +647,9 @@ pub struct Peer {
     pub(crate) outage_ended: AtomicBool,
     /// The sessions this instance's link purged before its list (`hub/purge_tombstones.rs`).
     pub(crate) purge_tombstones: crate::hub::purge_tombstones::PurgeTombstones,
-    /// The peer's last `_acpmux/host_health` and when it came (`peer_health.rs`).
+    /// Public node identity learned from the peer, kept outside its displayed health.
+    pub(crate) mesh_node: StdMutex<Option<String>>,
+    /// The last health reading and when it came.
     health: StdMutex<Option<(u64, Value)>>,
     /// An ask for it is out.
     health_asking: AtomicBool,

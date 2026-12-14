@@ -44,6 +44,11 @@ impl Peer {
                     // A plain ssh machine that is also a paired install gets the cmux link as
                     // its backup path (`peer_overlay.rs`).
                     me.learn_overlay(&v);
+                    *me.mesh_node.lock_or_recover() = v
+                        .pointer("/node/wgPublicKey")
+                        .and_then(Value::as_str)
+                        .filter(|key| !key.is_empty())
+                        .map(str::to_owned);
                     // Where both ends run the WireGuard transport, a route beside ssh
                     // (`peer_wg_learn.rs`).
                     me.learn_wireguard(&v);

@@ -44,3 +44,19 @@ fn a_resting_tagged_session_and_a_gone_name_resolve_to_the_answerer() {
     plain.edit_meta_for_test(|m| m.status = SessionStatus::Idle);
     assert_eq!(id_of(hub.resolve("plain")), "plain-id", "an untagged idle session is itself");
 }
+
+#[test]
+fn mini_peer_regression_archive_resting_turn() {
+    let hub = hub();
+    chat(&hub, "boss-id", "boss");
+    let turn = chat(&hub, "turn-id", "turn-1");
+    tag(&hub, &turn, "boss");
+    turn.edit_meta_for_test(|m| {
+        m.status = SessionStatus::Idle;
+        m.handle = Some("Fig".into());
+    });
+    for key in ["turn-1", "turn-id", "Fig"] {
+        assert_eq!(id_of(hub.resolve(key)), "boss-id");
+        assert_eq!(id_of(hub.resolve_archive(key)), "turn-id");
+    }
+}
