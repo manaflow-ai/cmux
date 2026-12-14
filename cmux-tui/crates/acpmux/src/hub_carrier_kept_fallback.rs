@@ -8,7 +8,8 @@
 //! to reopen. Now a kept circuit that fell back is tried again on the dial order after [`REHOME_FIRST`]: a fresh circuit that lands on
 //! the first relay takes its slot and the old one is retired (closed once its streams end, none
 //! cut); one that falls back again is closed and the next try waits twice as long, up to
-//! [`REHOME_MOST`].
+//! [`REHOME_MOST`]. While a relay that took no socket is held down (`hub_carrier_relay_hold.rs`)
+//! no circuit is moved back at all.
 
 use super::*;
 
@@ -31,6 +32,12 @@ impl HubCarrier {
         let Some(old) = slot.lock().await.live.clone().filter(|mux| mux.rehome_due()) else {
             return false;
         };
+        // A relay that just took no socket is held down: a fresh circuit would only fall back
+        // again, or land on it and die there (`hub_carrier_relay_hold.rs`). Try after the hold.
+        if self.relay_hold.any_held() {
+            old.rehome_later(REHOME_MOST);
+            return false;
+        }
         let fresh = match self.open_kept(daemon, lane, Path::Relay).await {
             Ok((mux, _, stages)) if stages.fell_back => {
                 mux.close().await;

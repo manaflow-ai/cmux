@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{PathRole, classify_path};
 use crate::entry::{ChatEntry, ChatKey};
 use crate::roots::ChatRoot;
-use crate::scan::{RootScan, read_file, scan_root};
+use crate::scan::{RootScan, scan_root};
 use crate::stamp::{FileStamp, FileState};
 use crate::store_file;
 
@@ -563,20 +563,29 @@ fn rescan(slot: &mut Slot) {
 
 /// Reads `path` again. Returns the keys of its old and new entries.
 fn update_file(slot: &mut Slot, path: &Path) -> Vec<ChatKey> {
+    let read =
+        match crate::adapters::read_changed_file(slot.root.harness, path, slot.files.get(path)) {
+            Ok(read) => read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::IsADirectory
+                ) =>
+            {
+                slot.files.remove(path);
+                return slot.remove_path(path);
+            }
+            // A transient read failure must not erase the last successful snapshot.
+            Err(_) => return Vec::new(),
+        };
     let mut keys = slot.remove_path(path);
-    let prev = slot.files.remove(path);
-    if !path.is_file() {
-        return keys;
+    let mut entries: Vec<ChatEntry> = read.entry.into_iter().collect();
+    crate::adapters::finish_file(slot.root.harness, &slot.root.path, &mut entries);
+    for entry in entries {
+        keys.push(entry.key());
+        slot.add_entry(entry);
     }
-    if let Ok(read) = read_file(slot.root.harness, path, prev.as_ref()) {
-        let mut entries: Vec<ChatEntry> = read.entry.into_iter().collect();
-        crate::adapters::finish_file(slot.root.harness, &slot.root.path, &mut entries);
-        for entry in entries {
-            keys.push(entry.key());
-            slot.add_entry(entry);
-        }
-        slot.files.insert(path.to_path_buf(), read.state);
-    }
+    slot.files.insert(path.to_path_buf(), read.state);
     keys
 }
 

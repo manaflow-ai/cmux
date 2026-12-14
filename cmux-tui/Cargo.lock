@@ -3446,6 +3446,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-startup-timings"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-supervise-core"
 version = "0.1.0"
 dependencies = [
@@ -3940,6 +3947,7 @@ dependencies = [
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",
+ "cmux-startup-timings",
  "cmux-supervise-core",
  "cmux-tag-cache",
  "cmux-tasks",
@@ -4413,6 +4421,12 @@ dependencies = [
 [[package]]
 name = "cmux-voice"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
 
 [[package]]
 name = "cmux-wallpaper"
