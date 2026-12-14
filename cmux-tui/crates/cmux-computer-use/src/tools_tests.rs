@@ -74,6 +74,8 @@ fn the_batch_schema_lists_its_step_fields() {
     assert!(actions.contains(&json!("wait_for")));
     assert_eq!(step["require"]["enum"], json!(["confirmed", "not_no_effect", "no_error"]));
     assert_eq!(step["target"]["additionalProperties"], false);
+    assert_eq!(step["ms"]["maximum"], 100000);
+    assert_eq!(step["duration"]["maximum"], 100);
 }
 
 /// The batch catalog must expose the payload fields of its constituent
