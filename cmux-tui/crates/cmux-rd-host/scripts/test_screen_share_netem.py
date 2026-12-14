@@ -335,14 +335,38 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
 
 
 class ScreenShareNetemSummaryTests(unittest.TestCase):
-    def summary_rows(self, records):
+    def summary_table(self, records):
         script = PATH.with_name("screen-share-netem-summary.py")
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "attempts.jsonl"
             log.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
             output = subprocess.check_output([sys.executable, str(script), str(log)], text=True)
         return [[cell.strip() for cell in line.strip("|").split("|")]
-                for line in output.splitlines()[2:]]
+                for line in output.splitlines()]
+
+    def summary_rows(self, records):
+        return self.summary_table(records)[2:]
+
+    def test_summary_markdown_header_matches_rows(self):
+        for records in ([], [{"row": "baseline", "connect_ms": 10}, {"row": "switch", "ok": False}]):
+            with self.subTest(records=records):
+                table = self.summary_table(records)
+                self.assertEqual(len(table[0]), 13)
+                self.assertEqual(table[1], ["---"] * len(table[0]))
+                self.assertTrue(all(len(row) == len(table[0]) for row in table[2:]))
+
+    def test_summary_first_frame_reports_sample_coverage(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "connect_ms": 10, "first_frame_ms": 0},
+            {"row": "baseline", "connect_ms": 20, "first_frame_ms": None},
+            {"row": "baseline", "ok": False},
+            {"row": "switch", "ok": False},
+        ])
+        self.assertEqual([row[6] for row in rows], ["0/0 (1/3)", "-/- (0/1)"])
+
+    def test_summary_first_frame_reports_full_coverage(self):
+        rows = self.summary_rows([{"first_frame_ms": 12}, {"first_frame_ms": 12}])
+        self.assertEqual(rows[0][6], "12/12 (2/2)")
 
     @staticmethod
     def timeout_record(samples, lost, bound=1000):
