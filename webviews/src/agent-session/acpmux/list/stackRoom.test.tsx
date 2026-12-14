@@ -356,19 +356,22 @@ function playsOnThread() {
 }
 /// The prompt field's growth motion starts (composer/fieldGrowth.ts): it draws from the height it shows
 /// to `to` px, and tells what moves with it.
-function fieldGrows(field: HTMLElement, to: number, finished?: Promise<void>) {
-  const animation = { startTime: 1234, playState: finished ? "running" : "finished", finished };
-  const detail = { from: Number(field.dataset.height), to, easing: "ease-out", duration: 60, animation };
-  (field as unknown as { getAnimations: () => unknown[] }).getAnimations = () => [detail.animation];
-  field.dispatchEvent(new dom.window.CustomEvent(FIELD_GROWTH_EVENT, { bubbles: true, detail }));
-  return detail;
+function fieldGrows(field: HTMLElement, to: number) {
+  const motion = { startTime: 1234 } as unknown as Animation;
+  (field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => [motion];
+  field.dispatchEvent(
+    new dom.window.CustomEvent(FIELD_GROWTH_EVENT, {
+      bubbles: true,
+      detail: { from: Number(field.dataset.height), to, easing: "ease-out", duration: 60, animation: motion },
+    }),
+  );
 }
 /// The field's motion ended.
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
 
 describe("growth that needs the room rendered", () => {
-  function watch(follows = true, floor = 0) {
+  function watch(follows = true) {
     const stack = makeStack({ card: 88 });
     const view = doc.createElement("div");
     view.className = "acpmux-scroll";
@@ -384,12 +387,10 @@ describe("growth that needs the room rendered", () => {
     const measured: number[] = [];
     const motion = watchDockMotion(stack.dock, view, (left) => measured.push(left), {
       follows: () => follows,
-      floor: () => floor,
       moveBy: () => 0,
     });
     return {
       stack,
-      view,
       motion,
       measured,
       stop() {
@@ -409,98 +410,6 @@ describe("growth that needs the room rendered", () => {
         expect(chat.measured).toEqual([]);
         await nextFrame();
         expect(chat.measured).toEqual([22]);
-      } finally {
-        chat.stop();
-      }
-    });
-  }
-
-  const idleRoom = async () => {
-    await Promise.resolve();
-    await new Promise<void>((resolve) => pageLanes().idle("test:stationary-room", () => resolve()));
-  };
-
-  for (const condition of ["near the end", "inside the sent turn's floor"]) {
-    test(`a scrolled-up chat ${condition} measures on the next frame`, async () => {
-      const nearEnd = condition === "near the end";
-      const chat = watch(false, nearEnd ? 0 : 64);
-      const animation = Promise.withResolvers<void>();
-      try {
-        if (nearEnd) offsets.set(chat.view, chat.view.scrollHeight - VIEW - 12);
-        fieldGrows(chat.stack.field, 62, animation.promise);
-        expect(chat.measured).toEqual([]);
-        await nextFrame();
-        expect(chat.measured).toEqual([22]);
-      } finally {
-        animation.resolve();
-        chat.stop();
-      }
-    });
-  }
-
-  test("stationary rows wait through a retarget and measure only the landed field", async () => {
-    const chat = watch(false);
-    const first = Promise.withResolvers<void>();
-    const last = Promise.withResolvers<void>();
-    try {
-      fieldGrows(chat.stack.field, 62, first.promise);
-      chat.motion.resized();
-      await nextFrame();
-      await nextFrame();
-      expect(chat.measured).toEqual([]);
-      fieldGrows(chat.stack.field, 84, last.promise);
-      first.reject(new Error("retargeted"));
-      await idleRoom();
-      await nextFrame();
-      expect(chat.measured).toEqual([]);
-      chat.stack.field.dataset.height = "84";
-      fieldRests(chat.stack.field);
-      last.resolve();
-      await idleRoom();
-      expect(chat.measured).toEqual([0]);
-    } finally {
-      chat.stop();
-    }
-  });
-
-  test("a same-height restart waits for the replacement, then cancellation takes the room once", async () => {
-    const chat = watch(false);
-    const first = Promise.withResolvers<void>();
-    const replacement = Promise.withResolvers<void>();
-    try {
-      const detail = fieldGrows(chat.stack.field, 62, first.promise);
-      await nextFrame();
-      detail.animation = { ...detail.animation, finished: replacement.promise };
-      first.reject(new Error("restarted"));
-      await idleRoom();
-      expect(chat.measured).toEqual([]);
-      fieldRests(chat.stack.field);
-      replacement.reject(new Error("cancelled"));
-      await idleRoom();
-      expect(chat.measured).toEqual([0]);
-    } finally {
-      chat.stop();
-    }
-  });
-
-  for (const interruption of ["wheel up", "wheel down", "resize", "stop"]) {
-    test(`stationary field growth interrupted by ${interruption} leaves no stale idle draw`, async () => {
-      const chat = watch(false);
-      const animation = Promise.withResolvers<void>();
-      try {
-        fieldGrows(chat.stack.field, 62, animation.promise);
-        await nextFrame();
-        expect(chat.measured).toEqual([]);
-        if (interruption === "stop") chat.motion.stop();
-        else if (interruption === "resize") chat.motion.settle();
-        else {
-          chat.view.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: interruption === "wheel up" ? -5 : 5 }));
-        }
-        const expected = interruption === "stop" ? [] : [22];
-        expect(chat.measured).toEqual(expected);
-        animation.resolve();
-        await idleRoom();
-        expect(chat.measured).toEqual(expected);
       } finally {
         chat.stop();
       }
