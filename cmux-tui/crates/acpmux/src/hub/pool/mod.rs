@@ -1359,8 +1359,7 @@ impl Hub {
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;
-        let steering =
-            init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false);
+        let steering = super::steer_end::init_supports_steering(init);
         session.steering.store(steering, Ordering::SeqCst);
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
