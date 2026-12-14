@@ -204,6 +204,34 @@ extension PaneLayoutCommitTests {
         #expect(hosts[Self.left]?.showsLateGround == false, "the ground stays after the surface reported")
     }
 
+    /// A painted producer keeps its last picture visible when its next-size report is late. The commit still lands at its
+    /// bound, but the pane does not flash its opaque ground before the producer reports.
+    @Test func aPaintedSurfaceKeepsItsPictureWhenItsCommitIsLate() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+        left.keepsLastPicture = true
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: style)
+        harness.root.syncWithModel()
+        for tick in 1...ScreenContentView.commitBound {
+            #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick): the late painted surface stopped the commit early")
+            #expect(old.isShown(by: Self.shown(screen)), "tick \(tick): the commit showed before its bound")
+        }
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "the commit kept running after its bound")
+        #expect(new.isShown(by: Self.shown(screen)), "the commit did not show at its bound")
+        let host = try #require(harness.root.context.hosts[Self.left])
+        #expect(!host.showsLateGround, "a painted surface was covered by late ground")
+        #expect(screen.lateSurfaceCommits == 0, "a painted surface counted as a late ground transition")
+        left.report()
+        #expect(!host.showsLateGround, "the painted surface changed to ground after reporting")
+    }
+
     /// A held key (10 layout changes in a row, one each frame tick: zooms and splits) with a producer that never
     /// reports: the wait is the screen's, not each change's, so a change that comes while another waits gets only the
     /// ticks left.

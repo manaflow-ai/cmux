@@ -432,9 +432,270 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertIn("rc_dry", (doc.get("on", doc.get(True))["workflow_dispatch"].get("inputs") or {}))
         bare = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                if ("'refs/heads/rc-dry/'" in line and "inputs.rc_dry == 'intel'" not in line)
+                if ("'refs/heads/rc-dry/'" in line and not re.search(r"inputs\.rc_dry (?:==|!=) 'intel'", line))
                 or ("refs/heads/rc-dry/*" in line and "RC_DRY" not in line)]
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryInputOnPinnedBranchPublishesNothing(RcDryRunPublishesNothing):
+    REF = "refs/heads/lane/intel-rc-dry-proof"
+    RC_DRY = "intel"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
+    nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""
+    REF = "refs/heads/rc/tui-reuse-x86-64-only"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """A non-semver rc/v* lane is still a dry test lane, not a publishing RC branch."""
+    REF = "refs/heads/rc/vtest"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionBranchStillPublishes(unittest.TestCase):
+    def test_intel_dry_input_takes_precedence_over_a_publishing_ref(self) -> None:
+        for branch in ("main", "nightly-next", "rc/v2.0.1"):
+            with self.subTest(branch=branch):
+                out = decide_outputs(f"refs/heads/{branch}", "intel")
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "true")
+                self.assertEqual(out["should_publish"], "false")
+                self.assertEqual(out["environment"], "")
+                self.assertIn("x86_64", json.loads(out["variants"]))
+
+    def test_rc_version_branches_publish_the_rc_channel(self) -> None:
+        for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
+            with self.subTest(ref=ref):
+                out = decide_outputs(ref)
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "false")
+                self.assertEqual(out["environment"], "release")
+
+
+class RcRunnerDependencies(unittest.TestCase):
+    def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["decide"]["outputs"]["should_publish"])
+        for dry, dry_output, unchanged, expected in (
+            ("intel", "false", "false", "false"),
+            ("", "true", "false", "false"),
+            ("", "false", "true", "false"),
+            ("", "false", "false", "true"),
+        ):
+            with self.subTest(dry=dry, dry_output=dry_output, unchanged=unchanged):
+                context = {"inputs.rc_dry": dry, "steps.decide.outputs.rc_dry_run": dry_output,
+                           "steps.app-input-digest.outputs.skip_unchanged": unchanged,
+                           "steps.decide.outputs.should_publish": "true"}
+                self.assertEqual(Evaluator(context.__getitem__).evaluate(condition), expected)
+
+    def test_dry_dispatch_cannot_enter_an_alternate_publication_mode(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, branch, option, value in (
+            ("promote-nightly-next", "main", "promote_nightly_next_sha", "a" * 40),
+            ("probe-nightly-tag-permission", "feat-cmux-next", "probe_mode", "github-token"),
+            ("published-build", "nightly-next", "nightly_next_post_publish", "123"),
+            ("restore-historical-notes", "nightly-next", "nightly_next_restore_notes", "123"),
+        ):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "github.repository": "manaflow-ai/cmux", "inputs.verify_xcode_27_2": False,
+                       "inputs.nightly_next_restore_notes": "", f"inputs.{option}": value,
+                       "needs.decide.outputs.should_publish": "false"}
+            for dry in ("", "intel"):
+                with self.subTest(job=name, dry=dry):
+                    context["inputs.rc_dry"] = dry
+                    for job in (name, "runner-preflight", "decide"):
+                        actual = Evaluator(lambda key: context.get(key, "")).evaluate(strip_expr(jobs[job]["if"]))
+                        self.assertIs(actual, not dry if job == name else bool(dry), job)
+
+    def test_dry_refs_cannot_probe_tag_writes(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["probe-nightly-tag-permission"]["if"])
+        for branch in ("rc-dry/intel", "rc/dry/test", "rc/tui-reuse-x86-64-only"):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "inputs.probe_mode": "github-token"}
+            self.assertIs(Evaluator(lambda key: context.get(key, "")).evaluate(condition), False, branch)
+
+    def test_every_runner_reading_the_decision_depends_on_decide(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            runner = job.get("runs-on") or job.get("with", {}).get("runs-on")
+            if "needs.decide.outputs.rc_dry_run" in str(runner):
+                needs = job.get("needs", [])
+                self.assertIn("decide", [needs] if isinstance(needs, str) else needs, name)
+
+
+class RcTuiDispatchConcurrencyTests(unittest.TestCase):
+    def test_dry_tree_build_never_advances_a_channel(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        gates = {name: jobs[name]["if"] for name in (
+            "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+            "mark-tree-commits", "point-mac-live-channel", "publish-try-mac-live", "request-nightly-next",
+        )}
+        for job, step_name in (("publish-tree", "Mark this commit's tree as ready for nightly-next"),
+                               ("publish-tree-tested", "Point the feat-cmux-next channel at this tree")):
+            gates[step_name] = next(step["if"] for step in jobs[job]["steps"] if step.get("name") == step_name)
+        for branch, event, dry in (("feat-cmux-next", "workflow_dispatch", "intel"),
+                                   ("lane/example", "workflow_dispatch", "intel"),
+                                   ("rc-dry/intel-check", "workflow_dispatch", ""),
+                                   ("rc-dry/intel-check", "push", ""), ("rc/dry/test", "push", ""),
+                                   ("rc/tui-reuse-x86-64-only", "push", ""), ("rc/v2-test", "workflow_dispatch", ""),
+                                   ("rc/v2.0.1", "workflow_dispatch", "intel")):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": event, "inputs.rc_dry": dry,
+                       "needs.tree-preflight.outputs.rc_version_ref": "true" if branch == "rc/v2.0.1" else "",
+                       "github.repository": "manaflow-ai/cmux"}
+            for name, condition in gates.items():
+                with self.subTest(branch=branch, event=event, gate=name):
+                    self.assertIs(Evaluator(lambda key: context.get(key, U)).evaluate(strip_expr(condition)), False)
+
+    def test_rc_channel_gates_follow_the_versioned_branch_decision(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        preflight = jobs["tree-preflight"]
+        self.assertEqual(preflight["outputs"]["rc_version_ref"], "${{ steps.rc-version.outputs.versioned }}")
+        script = next(step["run"] for step in preflight["steps"] if step.get("id") == "rc-version")
+        for branch in ("rc/v2.0.1", "rc/v2.1.0-beta.1", "rc/v2-test", "rc/dry/test", "rc/test"):
+            ref = f"refs/heads/{branch}"
+            with self.subTest(branch=branch), tempfile.NamedTemporaryFile() as output:
+                subprocess.run(["bash", "-euc", script], check=True,
+                               env={**os.environ, "GITHUB_REF": ref, "GITHUB_OUTPUT": output.name})
+                versioned = output.read().decode().strip().removeprefix("versioned=")
+                publish = decide_outputs(ref)["should_publish"] == "true"
+                self.assertEqual(versioned == "true", publish)
+                context = {"github.ref": ref, "github.event_name": "push", "inputs.rc_dry": "",
+                           "github.repository": "manaflow-ai/cmux", "needs.tree-preflight.result": "success",
+                           "needs.tree-preflight.outputs.rc_version_ref": versioned,
+                           "needs.verify-publish.result": "success", "needs.publish-tree-tested.result": "success"}
+                for name in ("point-mac-live-channel", "request-nightly-next"):
+                    self.assertIn("tree-preflight", jobs[name]["needs"])
+                    self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), publish, name)
+
+    def test_normal_dispatch_can_still_publish_mac_live(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.ref": "refs/heads/lane/example", "github.event_name": "workflow_dispatch",
+                   "github.repository": "manaflow-ai/cmux", "inputs.rc_dry": "",
+                   "needs.verify-publish.result": "success", "needs.build.result": "success"}
+        for name in ("point-mac-live-channel", "publish-try-mac-live"):
+            context["inputs.mac_live_only"] = name == "publish-try-mac-live"
+            self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), True, name)
+
+    def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        concurrency = yaml.safe_load(path.read_text(encoding="utf-8"))["concurrency"]
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        prefix, expression = concurrency["group"].split("${{", 1)
+        self.assertEqual(prefix, "cmux-tui-artifacts-")
+        self.assertTrue(expression.endswith("}}"))
+        sha = "a" * 40
+        other_sha = "b" * 40
+        cases = (
+            ("feat-cmux-next", "workflow_dispatch", "intel", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "intel", other_sha, f"rc-dry-dispatch-{other_sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "", sha, f"sha-{sha}"),
+            ("rc-dry/intel-check", "workflow_dispatch", "", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "push", "", sha, f"push-{sha}"),
+            ("nightly-next", "push", "", sha, f"nightly-push-{sha}"),
+            ("rc/v2.0.0", "push", "", sha, f"rc-push-{sha}"),
+            ("rc-dry/intel-check", "push", "", sha, f"rc-push-{sha}"),
+            ("main", "push", "", sha, "main"),
+            ("main", "workflow_dispatch", "", sha, "main"),
+            ("lane/example", "push", "", sha, "ref-refs/heads/lane/example"),
+            ("lane/example", "workflow_dispatch", "", sha, f"sha-{sha}"),
+        )
+        for branch, event, rc_dry, source_sha, expected in cases:
+            with self.subTest(branch=branch, event=event, rc_dry=rc_dry, sha=source_sha):
+                context = {
+                    "github.ref": f"refs/heads/{branch}",
+                    "github.event_name": event,
+                    "github.sha": source_sha,
+                    "inputs.rc_dry": rc_dry,
+                }
+                self.assertEqual(Evaluator(context.get).evaluate(expression[:-2]), expected)
+
+
+class UniversalPublisherWaitTests(unittest.TestCase):
+    def test_only_terminal_build_failure_stops_an_active_publisher(self) -> None:
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^universal_artifacts_wait_state\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match, "universal resolver needs a job-level terminal verdict")
+        for outer, progress, expected in (
+            ("active", "failed build x86_64: https://example.invalid/job/1",
+             "ended failed build x86_64: https://example.invalid/job/1"),
+            ("active", "building", "active"),
+            ("active", "rebuilding", "active"),
+            ("active", "stalled runner", "active"),
+            ("active", "unknown", "active"),
+            ("unknown", "failed stale read", "unknown"),
+            ("ended failure: https://example.invalid/run/1", "unknown",
+             "ended failure: https://example.invalid/run/1"),
+        ):
+            with self.subTest(outer=outer, progress=progress):
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c",
+                     'artifacts_runs_state() { printf "%s\\n" "$OUTER"; }\n'
+                     + 'artifacts_run_progress() { printf "%s\\n" "$PROGRESS"; }\n'
+                     + match.group(0) + "\nuniversal_artifacts_wait_state fixture"],
+                    env={**os.environ, "OUTER": outer, "PROGRESS": progress},
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
+
+    def test_real_progress_keeps_retries_and_reports_terminal_fallback_failure(self) -> None:
+        import json
+        import tempfile
+
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^artifacts_run_progress\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match)
+        old_stamp = "2026-01-01T00:00:00Z"
+        intel_red = {"name": "build / build x86_64-apple-darwin", "conclusion": "failure", "status": "completed"}
+        planner_red = {"name": "plan the macOS fallback build", "conclusion": "failure", "status": "completed"}
+        planner_wait = {"name": "plan the macOS fallback build", "status": "queued", "created_at": old_stamp}
+        intel_wait = {"name": intel_red["name"], "status": "queued", "created_at": old_stamp}
+        intel_planner_red = {**planner_red, "name": "plan the Intel macOS fallback build"}
+        intel_planner_wait = {**planner_wait, "name": "plan the Intel macOS fallback build"}
+        def run(id, attempt):
+            return {"id": id, "run_attempt": attempt, "status": "in_progress", "created_at": old_stamp}
+
+        fixtures = [
+            ([(run(1, 3), [intel_red, planner_red])],
+             "failed plan the macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, planner_wait])], "stalled plan the macOS fallback build"),
+            ([(run(1, 3), [intel_red, planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+            # Independent Intel fallback (#80405) must have the same terminal and queued semantics.
+            ([(run(1, 3), [intel_red, intel_planner_red])],
+             "failed plan the Intel macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, intel_planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, intel_planner_wait])], "stalled plan the Intel macOS fallback build"),
+            ([(run(1, 3), [intel_red, intel_planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+        ]
+        for runs, expected in fixtures:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                (path / "runs").write_text(json.dumps({"workflow_runs": [r for r, _ in runs]}))
+                for r, jobs in runs:
+                    (path / str(r["id"])).write_text(json.dumps({"jobs": jobs}))
+                api_stub = (
+                    'github_get() { case "$1" in */workflows/*) cat "$FIXTURE/runs";; '
+                    '*/runs/1/jobs*) cat "$FIXTURE/1";; */runs/2/jobs*) cat "$FIXTURE/2";; '
+                    '*) return 1;; esac; }\n'
+                )
+                runner = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", api_stub + match.group(0) + "\nartifacts_run_progress fixture"],
+                    env={**os.environ, "FIXTURE": tmp}, cwd=ROOT / "scripts/cmux-next",
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertTrue(runner.stdout.startswith(expected), runner.stdout)
 
 
 if __name__ == "__main__":

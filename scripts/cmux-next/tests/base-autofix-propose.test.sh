@@ -33,12 +33,12 @@ repair() { echo "$1" > f; git commit -qam "chore(next): base autofix at x"; }
 run() { bash "$script" "$tmp/remote.git" feat-cmux-next "$base"; }
 
 # 1. No change: no branch, no pull request.
-out="$(run)"; grep -q "changes nothing" <<<"$out" || fail "nothing: $out"
+out="$(run)"; grep -q "changes nothing" < <(printf '%s\n' "$out") || fail "nothing: $out"
 [[ -z "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair)" ]] || fail "branch made for nothing"
 
 # 2. A repair: pushed on top of the base, one pull request opened.
 repair b; out="$(run)"
-grep -qx "proposed=7" <<<"$out" || fail "pr: $out"
+grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "pr: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not pushed"
 [[ "$(git rev-parse HEAD^)" == "$base" ]] || fail "not on the base"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "created != 1"
@@ -49,23 +49,49 @@ grep -q "needs a human review" "$tmp/gh.log" || fail "the body does not say it n
 
 # 3. The same repair made again (new commit, same change): the head stays, no second pull request.
 head1="$(git rev-parse HEAD)"; git reset -q --hard "$base"; repair b
-out="$(run)"; grep -q "already waits" <<<"$out" || fail "same: $out"
+out="$(run)"; grep -q "already waits" < <(printf '%s\n' "$out") || fail "same: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$head1" ]] || fail "head replaced for the same repair"
 
 # 4. A different repair replaces the head and reuses the open pull request.
 git reset -q --hard "$base"; repair c
-out="$(run)"; grep -qx "proposed=7" <<<"$out" || fail "reuse: $out"
+out="$(run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "reuse: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not replaced"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "second pull request opened"
-grep -q '^pr edit 7 .*--add-label base-autofix' "$tmp/gh.log" || fail "the reused pull request is not labelled"
+# The label goes on through the REST issues API (#80845), not `gh pr edit --add-label`.
+grep -q '^api -X POST repos/[^ ]*/issues/7/labels -f labels\[\]=base-autofix' "$tmp/gh.log" \
+  || fail "the reused pull request is not labelled: $(cat "$tmp/gh.log")"
 
 # 5. The label cannot be set (missing label, no grant): the pull request still opens, unlabelled.
 rm -f "$GH_STUB_OPEN"; : > "$GH_STUB_LOG"
 git reset -q --hard "$base"; repair d
-out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" <<<"$out" || fail "no label lost the pull request: $out"
+out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "no label lost the pull request: $out"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 2 ]] || fail "no retry without the label: $(cat "$tmp/gh.log")"
 
-# 6. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
+# 6. A new proposal branch is compared with main's workflow files, which the contents-only push App cannot pass
+#    ("Unable to determine if workflow can be created or updated due to timeout; `workflows` scope may be
+#    required", runs 48967888928 and 48970924789, 2026-12-12): the branch pushes take SOURCES_TOKEN (cmux-bot,
+#    which holds workflows), as base-autofix-land.sh's sources branch does; TOKEN still serves when it is unset.
+real_git="$(command -v git)"
+cat > "$tmp/bin/git" <<STUB
+#!/usr/bin/env bash
+[[ "\$1" == push || "\$1" == ls-remote ]] && printf '%s %s\\n' "\$1" "\${GIT_CONFIG_VALUE_0:-none}" >> "$tmp/git-auth.log"
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/bin/git"
+auth_of() { printf 'AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$1" | base64 | tr -d '\n')"; }
+git reset -q --hard "$base"; repair e; : > "$tmp/git-auth.log"
+out="$(TOKEN=push-app SOURCES_TOKEN=cmux-bot PR_TOKEN=pr run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "sources token: $out"
+grep -q '^push ' "$tmp/git-auth.log" || fail "no branch push seen"
+if grep '^push ' "$tmp/git-auth.log" | grep -vqF "push $(auth_of cmux-bot)"; then
+  fail "a proposal branch push did not carry SOURCES_TOKEN: $(cat "$tmp/git-auth.log")"
+fi
+git reset -q --hard "$base"; repair f; : > "$tmp/git-auth.log"
+out="$(TOKEN=push-app PR_TOKEN=pr run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "push token: $out"
+if grep '^push ' "$tmp/git-auth.log" | grep -vqF "push $(auth_of push-app)"; then
+  fail "with no SOURCES_TOKEN the push did not carry TOKEN: $(cat "$tmp/git-auth.log")"
+fi
+
+# 7. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
 #    still run into it; only the jobs that push straight to the branch (Mac exports, graph, pin) stay skipped.
 workflow="$here/../../../.github/workflows/cmux-next-base-autofix.yml"
 job_if() { awk -v j="  $1:" '$0 == j {f=1; next} f && /^  [a-z0-9-]+:$/ {exit} f && /\$\{\{/ {print; exit}' "$workflow"; }

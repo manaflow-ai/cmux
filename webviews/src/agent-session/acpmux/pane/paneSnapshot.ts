@@ -53,7 +53,7 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
+import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog, rereadHarnesses } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import { harnessAccess } from "../harnessAccess";
@@ -62,6 +62,7 @@ import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
+import { openCodePolicy } from "../openCodePolicy";
 import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
@@ -185,7 +186,8 @@ import {
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { paneReveal } from "../subagents/subagentPanes";
+import { pinAgentTone } from "../subagents/agentTones";
+import { paneReveal, revealedSubagent } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -203,9 +205,10 @@ import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
-import { setSuggestedTasks } from "../offer/offersShown";
+import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
+import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
@@ -234,7 +237,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor, placeBeforeSwitch, withRecord } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { CLOUD_V2_TOOL_COMMANDS, cloudV2ToolCommand } from "../cloudV2";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
@@ -831,7 +834,7 @@ export function paneSnapshotEffect({
       if (typeof sessionId === "string") agentAvatarChanged(sessionId);
     },
     applySuggestedTasks(on) {
-      if (setSuggestedTasks(on === true)) directClient.current?.suggestedTasksChanged();
+      setSuggestedTasks(on === true);
     },
     applyRemoteControl(value) {
       setRemoteControl(value);
@@ -869,7 +872,9 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId) {
+    revealTurn(turnId, subagentTone) {
+      const agent = revealedSubagent(turnId);
+      if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
       revealRef.current(turnId);
     },
     togglePlace() {
@@ -918,6 +923,7 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
@@ -1281,6 +1287,8 @@ export function paneSnapshotEffect({
         revealTurn?: unknown;
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
+        /// The parent chat's identity tone for the opened subagent (`agentTones.ts`), pinned before render.
+        subagentTone?: unknown;
         wake?: unknown;
         /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
         /// host round trip (scrollAnchorHost.ts `openingAnchor`).
@@ -1333,7 +1341,11 @@ export function paneSnapshotEffect({
             }
           : undefined,
       );
-      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
+      if (subagentReveal !== undefined) {
+        const agent = revealedSubagent(subagentReveal);
+        if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
+        revealRef.current(subagentReveal);
+      }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
@@ -2123,6 +2135,8 @@ export function paneSnapshotEffect({
             ...(options ? { options } : {}),
           });
       };
+      // The newest `chat.select` reading its chat's place: an older one still reading never switches.
+      const selectPlace = { current: 0 };
       window.cmuxAcpmuxActions = {
         // In-page only: `accepted`: the composer holds the prompt until acpmux takes it.
         // `fromTrust`: a trust-held prompt, with its id and ticket.
@@ -2273,6 +2287,13 @@ export function paneSnapshotEffect({
           if (!configurationSessionMatches(expectedSessionId, sessionId))
             // l10n-allow: refusal for the host action's caller, which drops a stale pick; never shown.
             throw new Error("the agent chat session changed");
+          // Chat permissions never follow a pending model switch or a future chat.
+          if (openCodePolicy(String(modeId))) {
+            if (!sessionId || expectedSessionId !== sessionId || !snapshotRef.current?.summary?.openCodeAccess)
+              // l10n-allow: discarded stale composer gesture, as above.
+              throw new Error("the agent chat session changed");
+            return setMode(String(modeId));
+          }
           if (harnessSwitch.pickMode(String(modeId))) return;
           // A Cloud or other remote chat starts with its first send: an earlier pick is held, its
           // gesture taken now, and the send's new session takes it first.
@@ -2348,8 +2369,19 @@ export function paneSnapshotEffect({
         "chat.select": async ({ sessionId }) => {
           newTabStartGeneration.current += 1;
           harnessSwitch.cancel();
+          const id = String(sessionId);
+          // Where the reader left the chat, before it draws, as an adoption reads it (App.tsx
+          // `runAdoption`): the transcript opens at that place, never at the newest page first and then
+          // scrolled up to it (Leo, 2026-12-10). A later pick while it is read stands.
+          const reading = id !== client.selectedSession ? placeBeforeSwitch(id) : undefined;
+          if (reading) {
+            const ticket = ++selectPlace.current;
+            const place = await reading;
+            if (ticket !== selectPlace.current) return undefined;
+            setScrollAnchor(place);
+          }
           const leaving = newChatLeftover.current();
-          const selected = await client.select(String(sessionId)).catch((error: unknown) => {
+          const selected = await client.select(id).catch((error: unknown) => {
             leaving?.cancel();
             throw error;
           });
@@ -2532,9 +2564,7 @@ export function paneSnapshotEffect({
             await client.refreshModels();
           } finally {
             // A refused or failed probe still re-reads what acpmux has.
-            await queryClient.invalidateQueries({
-              queryKey: ["acpmux", "harnesses"],
-            });
+            await rereadHarnesses(queryClient);
           }
         },
         // Enables a folder profile, then starts the chat on it. The request goes out before any
@@ -2545,9 +2575,7 @@ export function paneSnapshotEffect({
           client.harnessEnable(String(folder), String(id)).then(
             async (result) => {
               setBlockedHarness(undefined);
-              await queryClient.invalidateQueries({
-                queryKey: ["acpmux", "harnesses"],
-              });
+              await rereadHarnesses(queryClient);
               void harnessSwitch.switchTo(String(id));
               return result;
             },
@@ -2941,7 +2969,7 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params));
+          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
@@ -3007,7 +3035,26 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture }) => {
+        "chat.switchModel": async ({
+          harness,
+          model,
+          effort,
+          fast,
+          mode,
+          text,
+          attachments,
+          gesture,
+          expectedSessionId,
+        }) => {
+          // A held send may reach this action after reconnect or navigation.
+          // Refuse it before taking a gesture or starting a fork of a different chat.
+          if (
+            expectedSessionId !== undefined &&
+            (typeof expectedSessionId !== "string" ||
+              directClient.current !== client ||
+              !client.matchesForkSource(expectedSessionId))
+          )
+            throw startCancelled();
           harnessSwitch.cancel();
           // The held mode (forkHold.ts `mode`: the access chip's pick for this harness, else its last
           // one) takes its gesture ticket now, in the send's handler, as a held start mode does.
@@ -3171,7 +3218,9 @@ export function paneSnapshotEffect({
           if (quitting !== true && newTabNow.current && pageReleaseHold()) return { holdsPageState: true };
           // A subagent draft the storage refused lives only in this page (subagentDrafts.ts).
           if (quitting !== true && subagentDraftUnsaved()) return { holdsPageState: true };
-          const anchor = transcriptAnchor.current?.();
+          const placed = transcriptAnchor.current?.();
+          // With its row's record, so the page built again reads around it (scrollAnchorHost.ts `withRecord`).
+          const anchor = placed ? withRecord(placed, directClient.current, counted.current.transcriptRows) : placed;
           const composer = composerHandle.current?.wakeState();
           const attachments = [...chips, ...(composer?.attachments ?? [])];
           // Subagents' unsent prompts have no acpmux session: the host keeps them with the tab, this
@@ -3301,9 +3350,7 @@ export function paneSnapshotEffect({
         opened: (sessionId) => {
           void persistSession(sessionId);
           // The harness has started and probed its models: refresh the picker's catalog.
-          void queryClient.invalidateQueries({
-            queryKey: ["acpmux", "harnesses"],
-          });
+          void rereadHarnesses(queryClient);
         },
         notice: (text) => client.notice(text),
         // A held pick spends its gesture now (pane-native transport); the ticket goes with the pick's
@@ -3514,6 +3561,7 @@ export function paneSnapshotEffect({
     pendingPaneDraw.forget();
     unregisterHiddenFlush();
     unregisterViewBridge?.();
+    unsubscribeSuggestedTasks();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
     unwatchSignIn();

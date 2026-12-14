@@ -1,4 +1,5 @@
 import CmuxConnectivityTelemetry
+import struct CmuxMobileModel.WorkspaceListLoad
 import CmuxMobileTransport
 import CmuxTelemetryUplink
 import Foundation
@@ -14,6 +15,8 @@ import Foundation
 struct LinkConnectivityEvents: Sendable {
     let telemetry: ConnectivityTelemetry
     var latency: LatencyRecorder = .shared
+    /// The session timeline's gate (``SessionTimeline/isOn``): what only the team sends (`wg_handshake`).
+    var team: @Sendable () -> Bool = { SessionTimeline.shared.isOn }
 
     func phaseChanged(_ phase: LinkMachine.Phase, macID: String?) {
         var fields: [String: ConnectivityEvent.Value] = ["phase": .code(Self.name(phase))]
@@ -67,8 +70,20 @@ struct LinkConnectivityEvents: Sendable {
             fields["ms_\(Self.word(step))"] = .number(ms.rounded())
             latency.record(surface: .dial, op: Self.word(step), ms: ms, context: .init(transport: transport.map(LatencyRecorder.Transport.init)))
         }
+        // The marks count from the dial's start, so the WireGuard handshake is the time between its
+        // initiation and the Mac's response: `dial` `wg_handshake` (OBSERVABILITY.md).
+        // Team only (the session timeline's gate).
+        if team(), let handshake = Self.handshakeMs(timings) {
+            fields["ms_wg_handshake"] = .number(handshake.rounded())
+            latency.record(surface: .dial, op: "wg_handshake", ms: handshake,
+                           context: .init(transport: transport.map(LatencyRecorder.Transport.init)))
+        }
         telemetry.record(.link, "dial_ok", outcome: .success, fields: fields)
     }
+
+    /// The WireGuard handshake's duration from a dial's cumulative marks (the list load's own
+    /// measure, ``WorkspaceListLoad/handshakeMs(_:)``).
+    static func handshakeMs(_ timings: [(String, Double)]) -> Double? { WorkspaceListLoad.handshakeMs(timings) }
 
     /// The failure's code for telemetry: the Rust link's own code when it is one short word, else a fixed word.
     static func errorCode(_ error: any Error) -> String {
@@ -78,7 +93,7 @@ struct LinkConnectivityEvents: Sendable {
             }
             return isWord ? error.code : "other"
         }
-        return error is LiveAPI.Failure ? "service_refused" : "other"
+        return error is any LinkServiceFailure ? "service_refused" : "other"
     }
 
     /// How long one dial took end to end (the token excluded), and how it ended. A dial a newer
@@ -108,7 +123,7 @@ struct LinkConnectivityEvents: Sendable {
             fields["error_code"] = .safeCode(error.code)
             if !error.message.isEmpty { fields["error_message"] = .text(error.message) }
         } else {
-            fields["error_code"] = .code(error is LiveAPI.Failure ? "service_refused" : "other")
+            fields["error_code"] = .code(error is any LinkServiceFailure ? "service_refused" : "other")
             fields["error_type"] = .code(Self.word(String(describing: type(of: error))))
         }
         telemetry.record(.link, "dial_failed", outcome: .failure, fields: fields, detail: String(describing: error))

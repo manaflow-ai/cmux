@@ -274,8 +274,9 @@ struct InstantPerfTests {
                 return elapsed
             }
         }
-        // The ~40-record chat opens whole; the small case is a short chat just over one open page.
-        let small = try await older(AgentChatFixture.smallPaged)
+        // The small case is a short chat with a whole older page behind the open page (900 records), so
+        // its older page holds as many records as god's (400): the ratio is then the chat's length, not the page's.
+        let small = try await older(AgentChatFixture.smallTwoPages)
         let god = try await older(AgentChatFixture.god)
         InstantPerfReport.record(
             "chat_older_page", target: 50, small: small, god: god,
@@ -283,7 +284,7 @@ struct InstantPerfTests {
             // OlderPageToolOutputTests): god's first older page carried a 2 MB log whole, about
             // 6 ms more on the wire and in the parse. Scrolling never waits for this read
             // (`chat_scroll_fill`: it runs four screens ahead).
-            note: "small: \(AgentChatFixture.smallPaged.count)-record chat (one page over the open); god: \(AgentChatFixture.god.count) records")
+            note: "small: \(AgentChatFixture.smallTwoPages.count)-record chat (a whole page over the open); god: \(AgentChatFixture.god.count) records")
     }
 
     // MARK: Scrolling up (chat_scroll_fill)

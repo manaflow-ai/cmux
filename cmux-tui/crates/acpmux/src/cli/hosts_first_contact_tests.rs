@@ -121,9 +121,31 @@ impl Fixture {
 fn passed_host_key_check(result: std::result::Result<(), String>) {
     // Some fleet accounts are locked for direct SSH login. Authentication rejection
     // still proves the host-key check completed; no account changes are needed.
+    // Others log in but have a nologin shell (a CI step user does), so the remote
+    // `true` exits 1. ssh exits 255 for every failure of its own, host-key ones
+    // included; any other exit status is the remote command's, which runs only
+    // after the host key was accepted and the session opened.
     if let Err(stderr) = result {
+        if remote_command_exit(&stderr).is_some() {
+            return;
+        }
         assert_eq!(SshFailure::of(&stderr), SshFailure::KeyRejected, "{stderr}");
     }
+}
+
+/// The remote command's exit status from `bounded_ok`'s "it exited with exit
+/// status: N" (said only when ssh wrote no stderr), or None for ssh's own 255.
+fn remote_command_exit(why: &str) -> Option<i32> {
+    let code: i32 = why.trim().strip_prefix("it exited with exit status: ")?.parse().ok()?;
+    (code != 255).then_some(code)
+}
+
+#[test]
+fn a_remote_exit_is_a_passed_host_key_check_and_ssh_own_255_is_not() {
+    assert_eq!(remote_command_exit("it exited with exit status: 1"), Some(1));
+    assert_eq!(remote_command_exit("it exited with exit status: 255"), None);
+    assert_eq!(remote_command_exit("Host key verification failed."), None);
+    assert_eq!(remote_command_exit("no answer within 15 s"), None);
 }
 
 #[test]
