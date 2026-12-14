@@ -62,14 +62,22 @@ runs:
         budget=${CMUX_CI_INFRA_LAY_BUDGET_S:-75}
         deadline=$(( $(date +%s) + budget ))
         cap() { local l=$(( deadline - $(date +%s) )); [ "$l" -lt "$1" ] && echo "$l" || echo "$1"; }
+        # A macOS 26 image has no `timeout` command: there every bounded call failed at once, ls-remote never ran and
+        # each lay fell back (App Review gate run 49199962155). perl's alarm outlives its exec, so it bounds the call.
+        tmo() {
+          if command -v timeout >/dev/null 2>&1; then timeout "$@"
+          elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$@"
+          else perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; fi
+        }
         # Where HOME is the job's own /github/home it goes away with the job, so a per-sha cache under it is always cold
         # and every lay fetched from GitHub. The machine's /var/tmp outlives the job.
         root=${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}
         if [ -z "${CMUX_CI_INFRA_CACHE:-}" ] && [ "$HOME" = /github/home ] && mkdir -p /var/tmp/cmux-ci-infra 2>/dev/null \
           && [ -w /var/tmp/cmux-ci-infra ]; then root=/var/tmp/cmux-ci-infra; fi
         # A lay that cannot reach the stable sha in its budget lays the newest copy this machine already holds.
+        # Actions runs this under `bash -eo pipefail`, so the ls of an empty cache must not fail the step.
         fallback() {
-          local w; w=$(ls -1td "$root"/*/.done 2>/dev/null | head -1); w=${w%/.done}; w=${w##*/}
+          local w; w=$(ls -1td "$root"/*/.done 2>/dev/null | head -1 || true); w=${w%/.done}; w=${w##*/}
           [[ "$w" =~ ^[0-9a-f]{40}$ ]] || soft "$1"
           echo "::warning::ci-infra lay: $1: laying this machine's newest cached ci-infra/stable ${w:0:12} instead"
           sha=$w; cache="$root/$w"
@@ -83,7 +91,7 @@ runs:
         [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
         else echo "ci-infra lay: resolving ci-infra/stable (budget ${budget} s)"
-          sha=$(timeout "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
+          sha=$(tmo "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
         # ls-remote can go 20 s without an answer from a fleet Mac (cmux run 49137621415, aarch64 leg): the job then ran
         # the checkout's stale build_result.py, its pack refused the dSYM link and the leg stored no result. The
         # host's git mirror carries ci-infra/stable too, so a silent ls-remote lays the mirror's copy instead.
@@ -116,8 +124,8 @@ runs:
               && for try in 1 2 3; do
                    t=$(cap 50); [ "$t" -ge 5 ] || exit 1
                    echo "ci-infra lay: fetch attempt $try of ${sha:0:12} (up to $t s)"
-                   timeout "$t" git "${auth[@]}" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" \
-                     && t=$(cap 50) && [ "$t" -ge 1 ] && timeout "$t" git checkout -q FETCH_HEAD && exit 0
+                   tmo "$t" git "${auth[@]}" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" \
+                     && t=$(cap 50) && [ "$t" -ge 1 ] && tmo "$t" git checkout -q FETCH_HEAD && exit 0
                    [ "$(cap 99)" -gt $((try * 3 + 5)) ] || exit 1
                    sleep $((try * 3))
                  done; exit 1 ) \
@@ -137,7 +145,7 @@ runs:
           if [ -d "$cache/staged" ] && [ -f "$cache/scripts/ci/staged_tests.py" ]; then
             g=$(mktemp -d); git init -q "$g"
             t=$(cap 50); [ "$t" -ge 5 ] \
-              && timeout "$t" git "${auth[@]}" -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
+              && tmo "$t" git "${auth[@]}" -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
               && git -C "$g" config remote.origin.url "$url" \
               && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
               && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1 \
