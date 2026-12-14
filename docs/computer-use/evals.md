@@ -133,3 +133,13 @@ in this repository.
 On a disposable display, run `python3 fixtures/test_person_focus.py -v` from `evals/computer-use/` (on Linux, prefix with `xvfb-run -a`). The regression covers brief focus loss, internal focus changes, setup recovery after arming, text readback including restored corruption, and typing cadence. The Linux Xvfb evaluation script runs it before the tool tier.
 
 The person fixture records the intended synthetic text and checks the actual notes widget after each insert and on state saves; any observed post-arm mismatch fails the background-safe verdict, even when later restored. `background.typing_cadence` reports the configured period, observed inter-tick count, mean and maximum gap, and gaps at least twice the configured period. Setup ticks are excluded. These bounded diagnostics measure in-process GUI callback responsiveness, not physical keyboard delivery; they are not latency gates, and are snapshots through the last saved tick, not a complete event trace. The display-free fake tier has no cadence measurements.
+
+### CPU contention control
+
+On a disposable Linux display, from `evals/computer-use/`:
+
+```bash
+xvfb-run -a python3 scripts/person-load.py --disposable-display > person-load.jsonl
+```
+
+This runs the synthetic person's typing fixture with 0, 1, 2, 4, 8, 16 and 32 CPU-only workers in a seeded, randomized order, three repeats by default. It emits a JSON line for every attempted cell, including errors, with observed inter-tick cadence, trailing gap, elapsed time, text integrity, focus and leaked event counts. Worker startup is outside the timed interval, and worker liveness is checked before cleanup. The command exits nonzero for fixture correctness or setup failures; cadence is diagnostic. Run only on an isolated test desktop. These workers are synthetic CPU contention, not concurrent Computer Use sessions; compare against actual agent workloads on the same host and record CPU quotas and hardware separately.
