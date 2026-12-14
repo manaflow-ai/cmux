@@ -118,20 +118,18 @@ where
     }
 }
 
+/// Dial the next daemon for a prompt whose daemon went away (`original`, a `daemon_closed` error
+/// naming the prompt id). A reconnect that fails, at the prompt's deadline too, answers with
+/// `original`: the prompt may have started, and its id is the only way the caller gets its
+/// outcome without running it twice (`send --prompt-id`). The reconnect stays retried until the
+/// deadline (`until_daemon_answers`), so a deadline is the usual way it fails.
 async fn reconnect_prompt(
     deadline: Option<tokio::time::Instant>,
     id: &str,
     original: anyhow::Error,
 ) -> Result<Arc<Client>> {
     before_deadline(deadline, id, reconnect_after_update()).await.map_err(|reconnect| {
-        if reconnect
-            .downcast_ref::<crate::errors::AppError>()
-            .is_some_and(|a| a.code == crate::errors::Code::Timeout)
-        {
-            reconnect
-        } else {
-            original.context(format!("reconnecting after daemon update: {reconnect}"))
-        }
+        original.context(format!("reconnecting after daemon update: {reconnect:#}"))
     })
 }
 
@@ -1408,7 +1406,7 @@ mod prompt_tests {
     async fn daemon_with_env(
         env: BTreeMap<String, String>,
     ) -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut harnesses = BTreeMap::new();
         harnesses.insert(
             "fake".to_owned(),

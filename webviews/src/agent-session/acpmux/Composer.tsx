@@ -397,11 +397,15 @@ type Props = {
   ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
+  /** Null while the transcript's queued row is outside the mounted window. */
+  queueTranscriptTarget?: HTMLElement | null;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
   onQueueLost?(text: string, promptId: string): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   /// Stable: each thumbnail reads once.
   queueImage?(id: string): Promise<string | undefined>;
+  readLocalQueueDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onQueueRestoreUnavailable?(message: string): void;
   /// Asks a queued prompt in a new side chat and withdraws it (Open in side chat); absent where
   /// no side chat opens.
   onQueueSideChat?(promptId: string, prompt: string): Promise<boolean>;
@@ -799,10 +803,13 @@ function ComposerFrame({
   onQueueCancelEdit,
   onQueuePullAll,
   onQueueChange,
+  queueTranscriptTarget,
   onQueueLost,
   onQueueSideChat,
   sendsToSide,
   queueImage,
+  readLocalQueueDraft,
+  onQueueRestoreUnavailable,
   draft,
   chatKnown = true,
   stackAbove = false,
@@ -2684,7 +2691,7 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
+  // The machine chip follows the app's AutoCloud environment data.
   const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
@@ -3191,12 +3198,9 @@ function ComposerFrame({
           return;
         }
         if (!text.trim()) {
-          // The list draws at the form's top, over the strip (ComposerQueue.tsx).
           const chat = form.current?.closest(".acpmux-main") ?? form.current;
           // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
-          const rows = chat?.querySelectorAll<HTMLElement>(
-            ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
-          );
+          const rows = chat?.querySelectorAll<HTMLElement>(".acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold");
           const last = rows?.[rows.length - 1];
           if (last) {
             event.preventDefault();
@@ -3533,7 +3537,6 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
@@ -3553,10 +3556,13 @@ function ComposerFrame({
         onLost={onQueueLost}
         onSideChat={onQueueSideChat}
         readImage={queueImage}
+        readLocalDraft={readLocalQueueDraft}
+        onRestoreUnavailable={onQueueRestoreUnavailable}
         commands={commands}
         handle={queueHandle}
         onLeave={leaveQueue}
-        onList={markQueue}
+        onList={queueTranscriptTarget === undefined ? markQueue : undefined}
+        transcriptTarget={queueTranscriptTarget}
       />
       {context}
       {dropHost && (
@@ -3879,9 +3885,7 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
-                machine and does not move from this chip: no chip for it either way. */}
+            {/* A Cloud v2 chat runs on its own machine and does not move from this chip. */}
             {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip

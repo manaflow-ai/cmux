@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Isolate the downloaded artifact",
+  "plumbing": true,
+  "note": "creates a fresh artifact directory outside signing tooling; tests/test_nightly_next_one_job.py"
+}

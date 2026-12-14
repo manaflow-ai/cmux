@@ -44,6 +44,34 @@
 
 use super::*;
 
+/// The deadline class of a running turn, in the order it reaches each class.
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum TurnProgress {
+    #[default]
+    PromptWritten,
+    RequestStarted,
+    ModelAnswered,
+}
+
+/// A recovered turn needs both its last activity and the deadline class it reached.
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(super) struct TurnActivity {
+    pub(super) at: u64,
+    pub(super) progress: TurnProgress,
+}
+
 /// How soon a turn held at its deadline (a client shows it, its owner is busy) is looked at again.
 /// How often a heard turn logs `turn_alive` (`log_alive`): well under the shortest stalled bound
 /// (10 min), so a daemon that restarts reads a count at most this old.
@@ -73,6 +101,14 @@ pub(super) const GOAL_PERIOD: std::time::Duration = std::time::Duration::from_se
 /// next prompt queued behind it) costs 10 minutes, not `stalledTurnEndMs`. The first sign of
 /// the model moves the turn to its own period.
 pub(super) const FIRST_SIGN_PERIOD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// How long a turn adopted across a daemon restart is not judged (`watch_stalled_turn`, at most
+/// `stalledTurnEndMs`): its
+/// holds are not known at the new daemon's start, since the client that shows it has not
+/// attached again and its owner's turn may not be adopted yet. On 2026-11-30 the first pass
+/// after each daemon swap ended at once every overdue turn the old daemon held (up to 16 in
+/// one second), none between swaps.
+pub(super) const ADOPTED_HOLDS_KNOWN: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
 /// The longest a turn whose harness began its model request (`harness_beat`) may wait on that
 /// request with no word at all from its harness: no model sign, no retry, no new request. The
@@ -200,26 +236,39 @@ impl Hub {
         }
     }
 
-    /// `session`'s model showed a sign of work now (`tap.rs`): its count starts again, and a
+    /// `session` showed a sign of work now: its count starts again, and a
     /// stalled end decided before it is not carried out (`stalled_gen`).
     pub(super) fn heard_now(&self, session: &Session) {
+        self.record_turn_activity(session, false);
+    }
+
+    pub(super) fn model_heard_now(self: &Arc<Self>, session: &Arc<Session>) {
+        let before = session.heard.fetch_add(1, Ordering::SeqCst);
+        let first_answer = before == session.prompt_heard.load(Ordering::SeqCst);
+        if first_answer {
+            self.model_answered(session);
+        }
+        self.record_turn_activity(session, first_answer);
+    }
+
+    fn record_turn_activity(&self, session: &Session, first_answer: bool) {
         let now = self.clock_now() as i64;
         session.heard_at.store(now, Ordering::Relaxed);
         session.stalled_gen.fetch_add(1, Ordering::SeqCst);
-        self.log_alive(session, now);
+        self.log_alive(session, now, first_answer);
     }
 
-    /// At most once an [`ALIVE_EVERY`], a running turn whose model is heard logs `turn_alive`
-    /// {turnId}: the sign its log keeps. Most of what the tap hears (raw stream lines, a 429
+    /// A running turn logs `turn_alive` on its first model answer and otherwise at most
+    /// once an [`ALIVE_EVERY`]. Most of what the tap hears (raw stream lines, a 429
     /// retry) is never a record a restarted daemon reads back (`hosts/journal.rs`), so an
     /// adopted turn's count started from its last logged chunk, minutes stale. One host,
     /// 2026-11-30/12-01: 377 of 447 stalled ends came 4-10 s after an acpmux exe swap (04:48:20:
     /// 26 turns heard 04:46:02, ended "no sign of work for 15m"). With this the count it
     /// rebuilds is at most `ALIVE_EVERY` old.
-    fn log_alive(&self, session: &Session, now: i64) {
+    fn log_alive(&self, session: &Session, now: i64, first_answer: bool) {
         let every = ALIVE_EVERY.as_nanos() as i64;
         let last = session.alive_logged_at.load(Ordering::Relaxed);
-        if last != 0 && now.saturating_sub(last) < every {
+        if !first_answer && last != 0 && now.saturating_sub(last) < every {
             return;
         }
         let Some(turn) = session.turn() else {
@@ -230,7 +279,24 @@ impl Hub {
             .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
         {
-            self.append(session, "mux", "turn_alive", json!({"turnId": turn.turn_id}));
+            let progress = if session.heard.load(Ordering::SeqCst)
+                != session.prompt_heard.load(Ordering::SeqCst)
+            {
+                TurnProgress::ModelAnswered
+            } else if harness_began(session) {
+                TurnProgress::RequestStarted
+            } else {
+                TurnProgress::PromptWritten
+            };
+            self.append(
+                session,
+                "mux",
+                "turn_alive",
+                json!({
+                    "turnId": turn.turn_id,
+                    "progress": progress,
+                }),
+            );
         }
     }
 
@@ -275,20 +341,19 @@ impl Hub {
     }
 
     /// `session`'s running turn starts its stalled count, its prompt written: now, or at
-    /// `heard_ms` (Unix ms), the last sign of its model an adopted host's log holds (`hosts.rs`
-    /// `recover_work`).
-    pub(super) fn watch_stalled_turn(&self, session: &Session, heard_ms: Option<u64>) {
+    /// the last activity in an adopted host's log (`hosts.rs` `recover_work`).
+    pub(super) fn watch_stalled_turn(&self, session: &Session, adopted: Option<TurnActivity>) {
         let now = self.clock_now() as i64;
-        let at = match heard_ms {
-            Some(ms) => {
-                let ago = crate::store::now_ms().saturating_sub(ms) as i64;
+        let at = match adopted {
+            Some(activity) => {
+                let ago = crate::store::now_ms().saturating_sub(activity.at) as i64;
                 now.saturating_sub(ago.saturating_mul(1_000_000))
             }
             None => now,
         };
         // A prompt just written starts with no tool call open; an adopted turn keeps the ones
         // its log holds (`recover_work` set them).
-        if heard_ms.is_none() {
+        if adopted.is_none() {
             // Its prompt line, which Claude Code may hold behind its own work (`queued_turn.rs`).
             self.prompt_line_written(session);
             session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -297,11 +362,25 @@ impl Hub {
         }
         session.heard_at.store(at, Ordering::Relaxed);
         // The model has not answered this prompt until its next sign (`inbox_admit.rs`
-        // `codex_unanswered`).
-        session.prompt_heard.store(session.heard.load(Ordering::SeqCst), Ordering::SeqCst);
-        session.stalled_recheck.store(0, Ordering::Relaxed);
-        *session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()) =
-            session.turn().map(|t| t.turn_id);
+        // `codex_unanswered`); an adopted turn whose log shows its model after its start has
+        // answered, so it keeps its own period, not [`FIRST_SIGN_PERIOD`].
+        let heard = session.heard.load(Ordering::SeqCst);
+        let progress = adopted.map_or(TurnProgress::PromptWritten, |activity| activity.progress);
+        let answered = progress == TurnProgress::ModelAnswered;
+        session.prompt_heard.store(heard.wrapping_sub(u64::from(answered)), Ordering::SeqCst);
+        // An adopted turn is judged once its holds are known again ([`ADOPTED_HOLDS_KNOWN`], at
+        // most the configured period, as a held turn's `RECHECK`).
+        let configured = self.config.try_read().ok().and_then(|c| c.stalled_turn_end());
+        let wait = configured.map_or(ADOPTED_HOLDS_KNOWN, |p| ADOPTED_HOLDS_KNOWN.min(p));
+        let settle = (now.max(0) as u64).saturating_add(wait.as_nanos() as u64);
+        session.stalled_recheck.store(adopted.map_or(0, |_| settle), Ordering::Relaxed);
+        let turn_id = session.turn().map(|turn| turn.turn_id);
+        if progress == TurnProgress::RequestStarted
+            && let Some(turn_id) = &turn_id
+        {
+            note_began(session, turn_id);
+        }
+        *session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()) = turn_id;
         session.stalled_gen.fetch_add(1, Ordering::SeqCst);
         self.idle_wake.notify_one();
     }

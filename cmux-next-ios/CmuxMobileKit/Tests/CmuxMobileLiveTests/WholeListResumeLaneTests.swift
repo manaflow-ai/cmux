@@ -22,6 +22,32 @@ import Testing
 
     struct Cut: Error {}
 
+    /// Closed until `open`: everyone who waits at it goes on then, and whoever comes after does not wait.
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func open() {
+            let ready: [CheckedContinuation<Void, Never>] = lock.withLock {
+                isOpen = true
+                defer { waiting = [] }
+                return waiting
+            }
+            for waiter in ready { waiter.resume() }
+        }
+
+        func passed() async {
+            await withCheckedContinuation { continuation in
+                let through: Bool = lock.withLock {
+                    if !isOpen { waiting.append(continuation) }
+                    return isOpen
+                }
+                if through { continuation.resume() }
+            }
+        }
+    }
+
     /// A read cut at `after` (the channel stalled), then read again with what it kept.
     static func cutRead(_ daemon: Daemon, at cut: Int, kept: Kept) async {
         do {
@@ -131,7 +157,7 @@ import Testing
                 return holdsSnapshot
             }
             // Long enough that the requests of one window overlap.
-            try? await Task.sleep(for: .milliseconds(20))
+            try? await Task.sleep(for: .milliseconds(20)) // test: the fake Mac's answer time, so a window's requests overlap; load only lengthens it
             lock.withLock { running -= 1 }
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": 7, "groups": [] as [Any]]
             if params["since"] != nil {
@@ -195,18 +221,31 @@ import Testing
     @Test func aWindowedReadGoesOnAndStartsOverLikeASerialOne() async throws {
         let daemon = WindowDaemon(total: 120) { _ in 12 }
         let kept = Kept()
+        // The link is cut once the read has kept a place. Cut whenever its request came, the cut
+        // could come before the page the joined rows wait for (the pages after it had arrived, in
+        // any order, and none was joined): nothing was kept, and the test had nothing to go on from
+        // (once on a loaded host, 2026-12-12).
+        let keptOne = Gate()
         do {
             _ = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
-                                                  macID: "mac", window: 4, saved: { kept.save($0) }) { json in
+                                                  macID: "mac", window: 4, saved: { resume in
+                kept.save(resume)
+                if resume != nil { keptOne.open() }
+            }) { json in
                 let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                if let after = params["after"] as? Int, after >= 60 { throw Cut() }
+                if let after = params["after"] as? Int, after >= 60 {
+                    await keptOne.passed()
+                    throw Cut()
+                }
                 return await daemon.answer(json)
             }
             Issue.record("the cut read finished")
         } catch {}
         let resume = try #require(kept.resume)
         #expect(resume.next == resume.rows.count)
-        #expect(resume.rows.count >= 12 && resume.rows.count <= 60)
+        // The first page (12 rows) and at least one request's (9); at most every row before the cut
+        // (the requests from 12 to 57, 9 rows each).
+        #expect(resume.rows.count >= 21 && resume.rows.count <= 66)
         let before = daemon.requests.count
         let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
                                                       resume: resume, macID: "mac", window: 4,
@@ -289,8 +328,16 @@ import Testing
         let lane: Channel?
         private let lock = NSLock()
         private var inputOpens: [String] = []
-        init(lane: Channel?) { self.lane = lane }
+        private var listLaneOpens: [String] = []
+        /// Whether the link has a list lane: without one a list-lane open is the input lane's,
+        /// as the real link's is.
+        let hasListLane: Bool
+        init(lane: Channel?, hasListLane: Bool = true) {
+            self.lane = lane
+            self.hasListLane = hasListLane
+        }
         var opens: [String] { lock.withLock { inputOpens } }
+        var listOpens: [String] { lock.withLock { listLaneOpens } }
         var transport: CmuxMobileTransport.TransportKind { inner.transport }
         var states: AsyncStream<LinkState> { inner.states }
         var connectedPath: LinkPathKind? { inner.connectedPath }
@@ -303,8 +350,59 @@ import Testing
             guard let lane else { throw LinkError(code: "forbidden", message: "no channel") }
             return lane
         }
+        func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+            guard hasListLane else { return try await openInputChannel(service: service, args: args) }
+            lock.withLock { listLaneOpens.append(service + (args == DeflatedMessage.channelArgs ? "+deflate" : "")) }
+            guard let lane else { throw LinkError(code: "forbidden", message: "no channel") }
+            return lane
+        }
         func ping() async throws -> UInt32 { 1 }
         func close() async {}
+    }
+
+    /// A whole list read through `lane`: the ids it returned.
+    static func readWholeList(_ daemon: Daemon, lane: WorkspaceListLane) async throws -> [Int] {
+        let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json(["known": [String: Any]()]),
+                                                      pages: true, snapshots: true, first: livePage(daemon),
+                                                      macID: "mac") {
+            try await lane.request($0)
+        }
+        await lane.close()
+        return WholeListSnapshotTests.ids(reply)
+    }
+
+    /// With lane routing on, the list's pages are read on the list's own lane, not the input
+    /// lane: a keystroke then never waits behind a page.
+    @Test func withLaneRoutingOnThePagesAreReadOnTheListLane() async throws {
+        let daemon = Daemon(count: 40, perPage: 10)
+        let laneChannel = Channel(id: 3, daemon: daemon)
+        let link = Link(lane: laneChannel)
+        let bound = DaemonClient(channel: Channel(id: 1, daemon: daemon), orderedEvents: true, compressed: true)
+        let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone",
+                                     liveness: nil, ownLane: true)
+        #expect(try await Self.readWholeList(daemon, lane: lane) == Array(0..<40))
+        #expect(link.listOpens == ["daemon+deflate"])
+        #expect(link.opens.isEmpty)
+        #expect(Self.listCommands(laneChannel).count == 4)
+        await bound.close()
+    }
+
+    /// A link with no list lane (an older Mac, a carrier without one) reads the pages on the
+    /// input lane, as before the lane; and with routing off they stay there on any link.
+    @Test func withoutAListLaneOrWithRoutingOffThePagesAreReadOnTheInputLane() async throws {
+        for (hasListLane, ownLane) in [(false, true), (true, false)] {
+            let daemon = Daemon(count: 40, perPage: 10)
+            let laneChannel = Channel(id: 3, daemon: daemon)
+            let link = Link(lane: laneChannel, hasListLane: hasListLane)
+            let bound = DaemonClient(channel: Channel(id: 1, daemon: daemon), orderedEvents: true, compressed: true)
+            let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone",
+                                         liveness: nil, ownLane: ownLane)
+            #expect(try await Self.readWholeList(daemon, lane: lane) == Array(0..<40))
+            #expect(link.opens == ["daemon+deflate"], "list lane \(hasListLane), routing \(ownLane)")
+            #expect(link.listOpens.isEmpty)
+            #expect(Self.listCommands(laneChannel).count == 4)
+            await bound.close()
+        }
     }
 
     static func listCommands(_ channel: Channel) -> [[String: Any]] {

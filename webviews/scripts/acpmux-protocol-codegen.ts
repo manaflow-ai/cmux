@@ -11,6 +11,9 @@
 //
 // The default IR is the daemon's committed emit (`cmux-tui/crates/acpmux/spec/acpmux-protocol.json`),
 // which a Rust test keeps in step with `acpmux::protocol::registry`.
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: cmux-tui/crates/acpmux/spec/acpmux-protocol.json
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import path from "node:path";

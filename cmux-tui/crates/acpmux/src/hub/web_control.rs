@@ -242,7 +242,8 @@ impl Hub {
                             }
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => {
+                    ModeWrite::ConfigOptions(mut v) => {
+                        super::muse_effort::options(&m, &mut v);
                         // A harness that reports its model in both `configOptions` and `models`
                         // (Antigravity, Codex) may silently change its running model in a
                         // `config_option_update` or a `set_config_option` reply for another

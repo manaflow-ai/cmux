@@ -83,7 +83,8 @@ RUST_WORKSPACES_LIST = ".github/rust-workspaces.toml"
 # A change to what decides or runs the selection selects everything.
 SELF_INPUTS = (
     "scripts/ci/affected_tests.py", "scripts/ci/focused_tests.py", "scripts/ci/cargo_affected.py",
-    "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py", "scripts/ci/focused-tests-extra.json",
+    "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py", "scripts/ci/select_package_tests.py",
+    "scripts/ci/focused-tests-extra.json",
     "scripts/ci/affected_jobs.py", "scripts/ci/affected-jobs.json",
     RUST_SCRIPT, SWIFT_SCRIPT, WEB_SCRIPT, PYTHON_RUNNER, GUARDS_SCRIPT, RUST_WORKSPACES, RUST_WORKSPACES_LIST,
 )
@@ -416,7 +417,8 @@ def everything_reasons(files: list[str], focused: dict, workspaces: set[str] = f
     reasons += [f"{p}: decides or runs the selection" for p in files if p in SELF_INPUTS]
     # An unmapped webviews path (a fixture, a baseline, a build script) runs every webviews test instead.
     # A path in a planned Cargo workspace (cmux-next-ios/rust/...) is that workspace's tests.
-    reasons += [f"{p}: no rule maps it to tests" for p in focused.get("unmapped", []) if not p.startswith(focused_tests.WEB)
+    reasons += [f"{p}: no rule maps it to tests" for p in focused.get("unmapped", [])
+                if not p.startswith((focused_tests.WEB, WEB_APP))
                 and not any(p.startswith(w + "/") for w in workspaces)]
     return reasons
 
