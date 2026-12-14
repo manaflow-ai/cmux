@@ -2,10 +2,16 @@
 """Model-free checks of the eval harness's screenshot coordinate oracle."""
 
 import struct
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from .tooltier import Ctx, png_size
+# Support both unittest discovery and direct execution by changed-test runners.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from cueval.tooltier import Ctx, png_size
 
 
 def header(w, h):
