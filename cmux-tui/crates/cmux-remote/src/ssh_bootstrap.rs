@@ -1632,10 +1632,10 @@ mod tests {
             state ^= state << 17;
             chunk.copy_from_slice(&state.to_le_bytes());
         }
-        std::fs::write(&source, bytes).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
 
         runtime.block_on(async {
-            let chunks = compress_upload(&source);
+            let mut chunks = compress_upload(&source);
             let filled = tokio::time::timeout(Duration::from_secs(10), async {
                 while chunks.len() < 4 && !chunks.is_closed() {
                     tokio::task::yield_now().await;
@@ -1650,8 +1650,29 @@ mod tests {
                 tokio::task::spawn_blocking(|| 42),
             )
             .await;
-            drop(chunks);
             assert!(matches!(other, Ok(Ok(42))), "compression occupied the only blocking worker");
+
+            // After backpressure clears, the same compressor must resume
+            // and deliver a complete gzip stream, byte for byte.
+            let compressed = tokio::time::timeout(Duration::from_secs(10), async {
+                let mut output = Vec::new();
+                while let Some(chunk) = chunks.recv().await {
+                    match chunk.unwrap() {
+                        UploadChunk::Bytes(bytes) => output.extend(bytes),
+                        UploadChunk::Finished => return output,
+                    }
+                }
+                panic!("compressor stopped without completing");
+            })
+            .await
+            .unwrap();
+            let mut decoded = Vec::new();
+            std::io::Read::read_to_end(
+                &mut flate2::read::GzDecoder::new(compressed.as_slice()),
+                &mut decoded,
+            )
+            .unwrap();
+            assert_eq!(decoded, bytes);
         });
     }
 
