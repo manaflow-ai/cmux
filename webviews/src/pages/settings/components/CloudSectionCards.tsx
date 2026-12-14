@@ -24,13 +24,13 @@ import { newIdempotencyKey, type BillingSummary } from "../ops";
 import { rowsByKey } from "../schema";
 import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
 import { locale } from "../strings";
+import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import {
   CLOUD_GITHUB_AUTH_MODE_KEY,
   CLOUD_USE_MY_GITHUB_LOGIN_KEY,
-  CloudGitHubLoginRowBody,
   syncCloudUseMyGitHubLogin,
   useLocalGitHubAccountName,
-} from "./CloudGitHubRows";
+} from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
@@ -1034,6 +1034,7 @@ function CloudMachinesCard({
                             disabled={busy || machine.status === "deleting"}
                             onClick={() => togglePower(machine)}
                           >
+                            {/* retry-prompt-ok: starting a failed Cloud machine again bills compute; the person chooses. */}
                             {machine.status === "failed" ? "Retry" : meta.active ? "Pause" : "Resume"}
                           </Button>
                         </span>

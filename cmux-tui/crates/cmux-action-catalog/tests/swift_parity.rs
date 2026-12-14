@@ -807,7 +807,16 @@ fn action_list_export_matches() {
         if action.shortcut_family == Some("digits") && !shortcut.is_null() {
             shortcut["family"] = serde_json::json!("digits");
         }
-        if !shortcut_awaits_repin(id, &row["default_shortcut"])
+        // A shortcut changed on an action the pinned app already has waits for the re-pin as a
+        // /defaultShortcut line in fields/<id>; once the export has it, the line is stale.
+        if field_awaits_repin(id, "/defaultShortcut") {
+            assert_ne!(
+                row["default_shortcut"],
+                shortcut,
+                "action-surfaces.json has {id}'s shortcut: the re-pin landed, so take /defaultShortcut out of {}",
+                marker("fields", id)
+            );
+        } else if !shortcut_awaits_repin(id, &row["default_shortcut"])
             && !shortcut_removal_awaits_repin(id, &shortcut)
         {
             assert_eq!(

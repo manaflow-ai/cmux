@@ -177,6 +177,35 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["steps_source"], "--state")
         self.assertEqual([next(iter(s)) for s in steps], ["wait", "shot"])
 
+    def test_a_compare_state_runs_before_and_after(self):
+        # cmux#81320: a motion-only fix (a bounce gone) has the same settled frames before and after; its --state ran
+        # only with the change in, so its look could not show it. "compare": true runs the state as a flow.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp, "s.json")
+            state.write_text(json.dumps({"compare": True, "cleanup": [{"key": "cmd+a"}],
+                                         "steps": [{"shot": "before"}, {"recording": "start"},
+                                                   {"type": {"text": "one\ntwo"}},
+                                                   {"recording": "stop", "clip": "newlines"}, {"shot": "grown"}]}))
+            flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER},
+                                               self.validating_kit(), Path(tmp))
+            self.assertEqual(flow["name"], "state")
+            self.assertEqual(flow["cleanup"], [{"key": "cmd+a"}])
+            self.assertEqual([next(iter(s)) for s in steps], ["shot", "type", "shot"])
+            self.assertEqual(steps, flow["steps"])
+            self.assertEqual(info["steps_source"], "--state, before and after")
+            self.assertIsNone(hv.video_refusal(flow, False))
+            # Without the kit (no Recorder for the passes), or without compare, the state runs once, after.
+            for kit, compare in ((None, True), (self.validating_kit(), False)):
+                state.write_text(json.dumps({"compare": compare, "steps": [{"wait": 1}, {"shot": "x"}]}))
+                flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, kit, Path(tmp))
+                self.assertIsNone(flow)
+                self.assertEqual(info["steps_source"], "--state")
+            # Only recording steps: nothing to compare, said before the copy launches (not an empty pass).
+            state.write_text(json.dumps({"compare": True, "steps": [{"recording": "start"},
+                                                                     {"recording": "stop", "clip": "c"}]}))
+            with self.assertRaisesRegex(hv.Usage, "every step is a recording step"):
+                hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, self.validating_kit(), Path(tmp))
+
     def test_without_a_kit_a_flow_that_needs_one_falls_back_and_says_so(self):
         flow, steps, info = self.choose(COMPOSER)
         self.assertIsNone(flow)
@@ -216,8 +245,35 @@ class PressAndVideo(unittest.TestCase):
         # The hot-verify client reads it to refuse a recorded flow look without --video before queueing anything.
         self.assertEqual(hv.planned_flow(COMPOSER), "composer-attachment")
         self.assertIsNone(hv.planned_flow(["README.md"]))
-        with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
-            self.assertIsNone(hv.planned_flow(COMPOSER))
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(lf, "FLOW_DIR", Path(tmp)):
+            # A broken flow file the change does not touch stays the generic walk (choose_flow names it).
+            with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
+                self.assertIsNone(hv.planned_flow(COMPOSER))
+
+    def test_the_plan_names_the_flow_steps_so_the_client_routes_typing_to_the_console(self):
+        # cmux#82919 (2026-12-14): chat-picture-rail types into the composer; the client saw only the flow's name,
+        # queued it on an off-console session, and the look stopped at its input preflight, 1 of 36 steps.
+        steps = hv.planned_flow_steps("chat-picture-rail")
+        self.assertTrue(any("type" in s or "key" in s for s in steps))
+        self.assertEqual(hv.planned_flow_steps(None), [])
+        self.assertEqual(hv.planned_flow_steps("no-such-flow"), [])
+
+    def test_a_flow_with_click_problems_the_change_picks_fails_the_plan_naming_them(self):
+        # cmux#81349 (2026-12-13): annotation-scroll.json clicked with no look step reading the click back; the plan
+        # read flow:null with no reason and the PR merged without its flow. The plan fails and names the step.
+        flow = {"name": "click-unread", "why": "a click nothing reads back", "paths": ["webviews/**"],
+                "steps": [{"look": {"element": {"role": "AXButton", "label": "Go"}}},
+                          {"click": {"element": {"role": "AXButton", "label": "Go"}}},
+                          {"shot": "after"}]}
+        self.assertTrue(lf.click_problems(flow["steps"]))
+        real = lf.load_flows
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(lf, "FLOW_DIR", Path(tmp)), \
+                unittest.mock.patch.object(lf, "load_flows", lambda: real(Path(tmp))):
+            (Path(tmp) / "click-unread.json").write_text(json.dumps(flow))
+            for changed in (["webviews/src/a.ts"], ["scripts/cmux-next/look-flows/click-unread.json"]):
+                with self.assertRaisesRegex(hv.Usage, r"click-unread\.json: step 1: a click is read back by a look"):
+                    hv.planned_flow(changed)
+            self.assertIsNone(hv.planned_flow(["README.md"]))
 
     def test_a_flow_look_with_no_video_is_refused_before_the_copy_launches(self):
         # cmux#77990 (2026-12-11): with --no-video the look ran every step and only then failed "flow before: no

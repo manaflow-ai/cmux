@@ -18,7 +18,7 @@ import {
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { skeletonField } from "./skeleton";
+import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { LIVE_THINKING } from "../conversation/turns";
 
@@ -348,6 +348,9 @@ export function handOverSkeleton(doc: Document = document): void {
   const view = doc.defaultView;
   if (!field || !view || handingOver.has(field)) return;
   handingOver.add(field);
+  // The copy is gone (or the live composer shows through its hole): the field, and its caret, wait on the
+  // live prompt where it lays out, never where the copy's prompt was (skeleton.ts `followShownPrompt`).
+  followLivePrompt(field);
   let timer: number | undefined;
   let waitingComposition = false;
 
@@ -378,7 +381,7 @@ export function handOverSkeleton(doc: Document = document): void {
     const focused = doc.activeElement === field;
     const selection = captureSkeletonSelection(doc, field);
     const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
-    field.remove();
+    dropSkeleton(field);
     if (!live || !(focused || text.length > 0)) return;
     // The person's own typing goes on in the live prompt: theirs, so a `system` move's typing guard
     // (which sees them typing in the field) does not refuse it.

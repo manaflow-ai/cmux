@@ -203,6 +203,15 @@ pub enum CircuitService {
     /// `ssh -R` forward. Hello `{"service":"lane-gh-broker"}`. Off unless the owner names the
     /// broker's socket (`laneGhBroker`); rides only a kept circuit's stream.
     LaneGhBroker,
+    /// [`Self::LaneGhBroker`] through a pipe this machine's pipe host holds across the stream's
+    /// end (`hub_carrier_pipe_host.rs`), so a broker call in flight lives through the broker
+    /// host's acpmux updating to a new build: the dialer's hold redials and resumes it (RFD 0082
+    /// path 3, hq `docs/design/carrier-circuit-host.md`). Hello
+    /// `{"service":"lane-gh-broker","target":"resume"}`; a daemon from before it refuses it
+    /// `service.unknown`, and the dialer opens a plain one. `bulk` is the dialer's own choice of
+    /// circuit (the call's first line is no longer in the stream's open to classify it); it is
+    /// not on the wire.
+    LaneGhBrokerResume { bulk: bool },
     /// This machine's iroh address (`hub_carrier_iroh.rs`), so the dialer can open the iroh
     /// path beside the relay; rides only a kept circuit's stream, and is refused while iroh is
     /// off.
@@ -256,7 +265,8 @@ impl CircuitLane {
             // A move's pages are bulk bytes, as a port pipe's are.
             CircuitService::CmuxTui { .. }
             | CircuitService::CmuxTuiResume { .. }
-            | CircuitService::TransferSource => Self::Bulk,
+            | CircuitService::TransferSource
+            | CircuitService::LaneGhBrokerResume { bulk: true } => Self::Bulk,
             // A broker call is one request and its answer, which a click waits for.
             CircuitService::Acpmux
             | CircuitService::CmuxTuiSession
@@ -264,6 +274,7 @@ impl CircuitLane {
             | CircuitService::MachineCall
             | CircuitService::Echo
             | CircuitService::LaneGhBroker
+            | CircuitService::LaneGhBrokerResume { bulk: false }
             | CircuitService::DirectOffer
             | CircuitService::IrohAddr => Self::Cheap,
         }
@@ -283,7 +294,8 @@ pub const CONSENT_SERVICE: &str = "consent";
 /// The `target` a hello gives [`CircuitService::CmuxTuiSession`].
 pub const SESSION_TARGET: &str = "session";
 
-/// The `target` a hello gives [`CircuitService::CmuxTuiResume`].
+/// The `target` a hello gives [`CircuitService::CmuxTuiResume`] and
+/// [`CircuitService::LaneGhBrokerResume`].
 pub const RESUME_TARGET: &str = "resume";
 
 /// The first bytes of a record that names a circuit's service. A WebSocket upgrade (the acpmux
@@ -364,7 +376,9 @@ pub fn service_name(service: CircuitService) -> &'static str {
         CircuitService::MachineCall => MACHINE_CALL_SERVICE,
         CircuitService::TransferSource => TRANSFER_SERVICE,
         CircuitService::Echo => ECHO_SERVICE,
-        CircuitService::LaneGhBroker => LANE_GH_BROKER_SERVICE,
+        CircuitService::LaneGhBroker | CircuitService::LaneGhBrokerResume { .. } => {
+            LANE_GH_BROKER_SERVICE
+        }
         CircuitService::DirectOffer => punch::DIRECT_OFFER_SERVICE,
         CircuitService::IrohAddr => IROH_ADDR_SERVICE,
     }
@@ -400,6 +414,9 @@ fn hello_record(service: CircuitService) -> Bytes {
         CircuitService::TransferSource => serde_json::json!({"service": TRANSFER_SERVICE}),
         CircuitService::Echo => serde_json::json!({"service": ECHO_SERVICE}),
         CircuitService::LaneGhBroker => serde_json::json!({"service": LANE_GH_BROKER_SERVICE}),
+        CircuitService::LaneGhBrokerResume { .. } => {
+            serde_json::json!({"service": LANE_GH_BROKER_SERVICE, "target": RESUME_TARGET})
+        }
         CircuitService::IrohAddr => serde_json::json!({"service": IROH_ADDR_SERVICE}),
         CircuitService::DirectOffer => serde_json::json!({"service": punch::DIRECT_OFFER_SERVICE}),
     };
@@ -450,6 +467,11 @@ fn named_service(first: &[u8]) -> Option<Result<CircuitService, ServiceRefusal>>
         (Some(LANE_GH_BROKER_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::LaneGhBroker)
         }
+        (Some(LANE_GH_BROKER_SERVICE), None, Some(RESUME_TARGET))
+            if hello.get("port").is_none() =>
+        {
+            Ok(CircuitService::LaneGhBrokerResume { bulk: false })
+        }
         (Some(IROH_ADDR_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::IrohAddr)
         }
@@ -470,35 +492,6 @@ fn service_answer(answer: &Result<(), ServiceRefusal>) -> Bytes {
     };
     Bytes::from(value.to_string())
 }
-
-/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
-/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
-/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
-/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
-/// iroh address, a punch's offer): a fresh open of any other service could ask the far
-/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
-fn unanswered_retries(
-    hello: &[u8],
-    early: &[u8],
-    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
-) -> bool {
-    let unanswered = matches!(
-        opened,
-        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
-    );
-    unanswered
-        && early.is_empty()
-        && matches!(
-            named_service(hello),
-            Some(Ok(CircuitService::Acpmux
-                | CircuitService::Echo
-                | CircuitService::IrohAddr
-                | CircuitService::DirectOffer))
-        )
-}
-
-/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
-const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";
 
 /// The far end's answer record, read back.
 fn read_service_answer(record: &[u8]) -> Result<(), ServiceRefusal> {
@@ -859,6 +852,8 @@ pub struct HubCarrier {
     iroh: iroh_path::Iroh,
     /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
     nearest: Arc<placed::Nearest>,
+    /// Relays held down after they took no socket (`hub_carrier_relay_hold.rs`).
+    relay_hold: relay_hold::RelayHold,
     /// Circuits refused at the join on each placed relay's slot (`hub_carrier_slot_faults.rs`).
     slot_faults: Arc<slot_faults::SlotFaults>,
     /// A take-over's make-before-break (`hub_carrier_handover.rs`).
@@ -908,6 +903,7 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
             handover: handover::Handover::default(),
         })
@@ -953,6 +949,7 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
             handover: handover::Handover::default(),
         })
@@ -1867,6 +1864,9 @@ mod kept_fallback;
 #[path = "hub_carrier_slot_faults.rs"]
 mod slot_faults;
 
+#[path = "hub_carrier_relay_hold.rs"]
+mod relay_hold;
+
 #[cfg(test)]
 #[path = "hub_carrier_kept_fallback_tests.rs"]
 mod kept_fallback_tests;
@@ -1874,3 +1874,7 @@ mod kept_fallback_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]
 mod by_name_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_pause_quiet_tests.rs"]
+mod pause_quiet_tests;
