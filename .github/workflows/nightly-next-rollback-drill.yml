@@ -150,21 +150,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
         run: |
-          for try in 1 2 3; do
-            if gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"; then
-              exit 0
-            fi
-            [ "$try" = 3 ] && break
-            reset=$(API_CALL_LOG_GH_PROBE=1 gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
-            now=$(date +%s)
-            case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
-            [ "$wait" -lt 10 ] && wait=10
-            [ "$wait" -gt 3610 ] && wait=3610
-            echo "::warning::dispatch of step $STEP failed (try $try); waiting ${wait}s for the token's hour to reset"
-            sleep "$wait"
-          done
-          echo "::error::could not dispatch step $STEP on nightly-next after 3 tries"
-          exit 1
+          if ! gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"; then
+            echo "::error::could not dispatch step $STEP on nightly-next"
+            exit 1
+          fi
 
   publish:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.step == 'publish'
