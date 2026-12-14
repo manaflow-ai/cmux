@@ -214,3 +214,46 @@ fn sync_window_updates_moved_window_rect_without_restarting_stream() {
     assert_eq!(pointer["x"], 0.25);
     assert_eq!(pointer["y"], 0.5);
 }
+
+#[test]
+fn frame_and_cursor_events_do_not_rebuild_the_stream_set() {
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let (hub, streams, lines) = hub();
+        for index in 0..count {
+            let session = format!("s{index}");
+            let window = format!("w{index}");
+            hub.activate(&session, "Codex");
+            hub.note_window(&session, "Codex", &window, RECT, "Fixture");
+        }
+        let before = hub.state.lock().unwrap().stream_reconciliations;
+        let stream_calls = streams.0.lock().unwrap().len();
+        let generation = hub.state.lock().unwrap().streaming_generation;
+        for index in 0..count {
+            let session = format!("s{index}");
+            let window = format!("w{index}");
+            hub.frame_for_generation(&window, generation, b"first");
+            hub.cursor(&CursorEvent::Click {
+                session: session.clone(),
+                label: "Codex".into(),
+                at: Point { x: 200.0, y: 150.0 },
+                button: "left".into(),
+                count: 1,
+            });
+            hub.frame_for_generation(&window, generation, b"second");
+            let card = hub.card(&session).unwrap();
+            assert_eq!(card["pointer"]["x"], 0.25);
+            assert_eq!(card["pointer"]["y"], 0.25);
+            assert_eq!(card["pointer"]["click"], 1);
+            assert_eq!(card["frame"], "data:image/jpeg;base64,c2Vjb25k");
+        }
+        assert_eq!(lines.lock().unwrap().len(), 3 * count);
+        assert_eq!(streams.0.lock().unwrap().len(), stream_calls);
+        assert_eq!(hub.state.lock().unwrap().stream_reconciliations, before);
+
+        // Membership and generation changes still go through reconciliation.
+        hub.set_enabled(false);
+        assert!(hub.streaming().is_empty());
+        assert!(hub.state.lock().unwrap().stream_reconciliations > before);
+        assert!(hub.card("s0").is_none());
+    }
+}

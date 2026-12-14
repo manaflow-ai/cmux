@@ -91,6 +91,8 @@ struct State {
     stream_generation: u64,
     streaming_generation: u64,
     tick: u64,
+    #[cfg(test)]
+    stream_reconciliations: usize,
 }
 
 /// The live preview's cards and watchers (see the module docs).
@@ -117,6 +119,10 @@ impl PreviewHub {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut out = Out::default();
             f(&mut state, &mut out);
+            #[cfg(test)]
+            {
+                state.stream_reconciliations += 1;
+            }
             let wanted = wanted_windows(&state);
             if wanted != state.streaming {
                 // A change in the set also invalidates callbacks from the
