@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/mac_fallback_row.py"
 WORKFLOW = ROOT / ".github/workflows/swift-linux-packages.yml"
 
-QUEUED = """cmux-ci: step d3807c5e7ce085df78e24ded (light, key cmux-runner-pool-w4a-0053-49173070514-1-7a66e0d823ac)
+QUEUED = """cmux-ci: step d3807c5e7ce085df78e24ded (light, key k)
 cmux-ci: step d3807c5e7ce085df78e24ded still queued after 10 min (class light); controller: waiting_for_worker: 17 online worker(s) can run [ci-steps suites]: 16 busy
 cmux-ci: step d3807c5e7ce085df78e24ded still queued after 30 min (class light); controller: waiting_for_worker: 16 online worker(s) can run [ci-steps suites]: 14 busy
 """
@@ -27,7 +27,7 @@ RAN = """cmux-ci: step 1cfc065354f6881546e67a54 (light, key k)
 cmux-ci: step 1cfc065354f6881546e67a54 still queued after 10 min (class light)
 Test Suite 'All tests' started
 error: testFoo failed
-cmux-ci: step 1cfc065354f6881546e67a54 failed on cmux30
+cmux-ci: step 1cfc065354f6881546e67a54 failed on worker-a
 """
 NO_TIME = "not run: 120 s of the job's time left\n"
 
