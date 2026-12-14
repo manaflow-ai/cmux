@@ -99,11 +99,15 @@ class Colours(unittest.TestCase):
                                  "const e = '#123456'; // colour-allow: a brand mark\n",
             "webviews/src/theme/t.ts": "const c = '#ffffff';",
             "Packages/macOS/CmuxNext/Sources/A/A.swift": "let c = NSColor(red: 1, green: 0, blue: 0, alpha: 1)\n"
-                                                         "let d = Palette.accent\n",
+                                                         "let d = Palette.accent\n"
+                                                         "// colour-allow: a black scrim, as Messages draws it\n"
+                                                         "let e = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.48)\n"
+                                                         "let f = 1 // colour-allow: not a comment line\n"
+                                                         "let g = NSColor(white: 1, alpha: 1)\n",
         })
         hits = {path: [line for line, _ in found] for path, found in mi.raw_colours(root).items()}
         self.assertEqual(hits, {"webviews/src/a.css": [1], "webviews/src/b.ts": [1],
-                                "Packages/macOS/CmuxNext/Sources/A/A.swift": [1]})
+                                "Packages/macOS/CmuxNext/Sources/A/A.swift": [1, 6]})
 
 
 class Coverage(unittest.TestCase):

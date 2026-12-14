@@ -168,6 +168,65 @@ class PreflightTests(unittest.TestCase):
                              ["xcstrings", "localization"])
             self.assertEqual(result["recipe"]["argv"][-2:], ["--jobs", "2"])
 
+    def test_parallel_failure_feedback_is_flushed_before_earlier_check_finishes(self):
+        with repo_fixture() as repo:
+            first_started = threading.Event()
+            feedback = threading.Event()
+            first_observed_feedback = []
+
+            class FeedbackStream(io.StringIO):
+                def flush(self):
+                    if ("fixture diagnostic" in self.getvalue() and
+                            "Rerun from this checkout:" in self.getvalue()):
+                        feedback.set()
+                    super().flush()
+
+            def fake_execute(_repo, item, _timeout):
+                first = item[0] == "xcstrings"
+                if first:
+                    first_started.set()
+                    first_observed_feedback.append(feedback.wait(timeout=5))
+                elif not first_started.wait(timeout=5):
+                    raise RuntimeError("first check did not start")
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "passed" if first else "failed", "executed": True,
+                         "exit_code": 0 if first else 1, "output_sha256": "fixture",
+                         "tests": None, "cancelled": False, "elapsed_seconds": 0},
+                        "" if first else "fixture diagnostic")
+
+            stream = FeedbackStream()
+            with patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, stream, jobs=2)
+            self.assertEqual(first_observed_feedback, [True])
+            output = stream.getvalue()
+            self.assertLess(output.index("FAILED localization"), output.index("PASSED xcstrings"))
+            self.assertEqual(output.count("FAILED localization"), 1)
+            self.assertEqual(output.count("PASSED xcstrings"), 1)
+            self.assertEqual([e["id"] for e in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    def test_parallel_interrupt_does_not_report_completed_check_twice(self):
+        with repo_fixture() as repo:
+            def fake_execute(_repo, item, _timeout):
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "passed", "executed": True, "exit_code": 0,
+                         "output_sha256": "fixture", "tests": None, "cancelled": False,
+                         "elapsed_seconds": 0}, "")
+
+            def interrupt_after_first(futures):
+                yield next(iter(futures))
+                raise KeyboardInterrupt
+
+            stream = io.StringIO()
+            with patch.object(verify, "execute", side_effect=fake_execute), \
+                    patch.object(verify, "as_completed", side_effect=interrupt_after_first, create=True):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, stream, jobs=2)
+            self.assertEqual(stream.getvalue().count("PASSED xcstrings"), 1)
+            self.assertEqual([e["id"] for e in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "interrupted")
+
     def test_parallel_interrupt_settles_all_child_checks(self):
         with repo_fixture() as repo:
             for name, marker in (("lint-xcstrings.py", "xcstrings.ready"),
@@ -252,6 +311,14 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
             self.assertEqual(result["evidence"]["executions"][1]["status"], "skipped")
             self.assertEqual(result["outcome"]["status"], "interrupted")
+
+    def test_help_recommends_current_integration_branch_for_explicit_checks(self):
+        with repo_fixture() as repo:
+            result = cli(repo, "--help")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            base = f"origin/{verify.INTEGRATION_BRANCH}"
+            self.assertIn(f"--swift-changed {base}", result.stdout)
+            self.assertIn(f"--affected {base} --list", result.stdout)
 
     def test_cli_rejects_unknown_selection_and_lists_without_repo(self):
         with repo_fixture() as repo:

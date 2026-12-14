@@ -191,8 +191,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
-            # The thin binaries' download, not the ci-infra overlay's lay step (RFD 0284), which reads this
-            # run's own ci-infra-overlay-* artifact.
+            # The thin binaries' download, not the ci-stable lay step (RFD 0284).
             downloads = [step for step in without_ci_infra_overlay(job["steps"])
                          if "download-artifact" in str(step.get("uses", ""))]
             run_ids = [step["with"].get("run-id") for step in downloads]

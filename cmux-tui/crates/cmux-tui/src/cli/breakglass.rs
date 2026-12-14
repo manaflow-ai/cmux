@@ -174,7 +174,7 @@ fn money(rate: f64) -> String {
 }
 
 fn gib(mb: u64) -> String {
-    if mb % 1024 == 0 { format!("{} GiB", mb / 1024) } else { format!("{mb} MB") }
+    if mb.is_multiple_of(1024) { format!("{} GiB", mb / 1024) } else { format!("{mb} MB") }
 }
 
 /// `30m`, `4h`, `1d`, `90s`, `forever` (0) as idle seconds.
