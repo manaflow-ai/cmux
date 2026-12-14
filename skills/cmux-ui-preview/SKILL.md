@@ -1,13 +1,53 @@
 ---
 name: cmux-ui-preview
-description: "Use before your first edit to any UI (webviews, Settings, chat pane, a site, Swift views): live mode plus a preview tab, which cmux pictures before and after each turn."
+description: "Use before your first edit to any UI (webviews, Settings, chat pane, a site, Swift views): render 1:1 interactive cards (single or paired) or before/after screenshots and videos straight in chat, plus live mode and a preview tab."
 ---
 
 # Live UI preview in the chat
 
-When you change UI, the person sees it in the chat without asking: the page you preview, live,
-and a before and after picture of it on each turn's edited-files card. You do not need permission
-to do any of this; it is the default for UI work. You only do these four things.
+When you change UI, show it in the chat in a snap—either as a **1:1 live interactive card** (single
+or side-by-side paired), or as **before/after screenshots or videos**, plus a live preview tab
+cmux pictures before and after each turn. You do not need permission; it is the default for UI work.
+
+## 0. Snap a 1:1 interactive preview, screenshot, or video straight into chat
+
+For any webview surface that has a `*.gallery.ts(x)` entry, you can discover, bundle, pair, or
+capture it in one command and render it directly in chat:
+
+1. **Find the gallery entry for files you edited:**
+   ```bash
+   cd webviews && bun run gallery:card --for webviews/src/path/to/Component.tsx
+   ```
+   (`--list` lists every web gallery entry.)
+2. **Show a 1:1 interactive card in chat** (zero HTML tokens in model context via `render({ path })`):
+   ```bash
+   cd webviews && bun run gallery:card <entry>[/<variant>] --out /tmp/preview.html
+   # Side-by-side variants or Dark | Light inside one interactive card:
+   bun run gallery:card <entry> --pair-variants before-var,after-var --labels "Before,After" --out /tmp/pair.html
+   bun run gallery:card <entry>[/<variant>] --pair-schemes --out /tmp/schemes.html
+   ```
+   Then render it right above your answer via `cmux_exec`:
+   ```js
+   // Single card (or single card with --pair-variants / --pair-schemes):
+   await cmux.render({ path: "/tmp/preview.html", title: "Component — 1:1 Interactive Preview" });
+   // Pair two separate built cards (for example Before from base commit vs After from your branch):
+   await cmux.render({
+     pair: [
+       { path: "/tmp/before.html", label: "Before" },
+       { path: "/tmp/after.html", label: "After" },
+     ],
+     title: "Component — Before vs After",
+   });
+   ```
+3. **Or snap a PNG screenshot / H.264 MP4 video** (runs in a background tab via `cmux-browser-host`,
+   zero focus stolen, no Playwright install needed):
+   ```bash
+   cd webviews && bun run gallery:card <entry>[/<variant>] --screenshot /tmp/after.png --video /tmp/after.mp4
+   ```
+   Attach single or paired media directly in your reply:
+   - Side-by-side screenshots: `Before: ![Before](/tmp/before.png) After: ![After](/tmp/after.png)`
+   - Side-by-side videos (with cmux's built-in synchronized **Compare** player):
+     `Before: [Before](/tmp/before.mp4) After: [After](/tmp/after.mp4)`
 
 ## 1. Before your first UI edit: start live mode and open the preview
 
@@ -54,19 +94,21 @@ If the two differ, the pair shows on the turn's edited-files card. Keep the prev
 the chat's workspace so the pair is of the page you changed. Do not paste screenshots into your
 replies to show progress; the card already shows it.
 
-## 3. Look or drive only when you need to
+## 3. Look, screenshot, or drive a live tab
 
-- Start with the `look` MCP tool when you only need a cheap check of the latest frame. It returns
-  one JPEG (at most 512 px on its long edge) from the selected agent-driven tab when one is showing,
-  plus one line naming the tab, its URL when available, its dimensions and dHash movement. If no page
-  is showing, the safe fallback is a whole-window frame labelled `window`; open an agent-driven page
-  before using browser selectors or interaction. It does not click or type.
-- Use `cmux browser "$TAB" screenshot --out shot.png` (`--selector "#el"`, `--full-page`) when you
-  need to judge layout or a regression in detail. Read the file to see it.
-- Use `cmux browser "$TAB" snapshot --interactive`, then `click`, `fill` and the rest on the same
-  tab, or cmux Computer Use (`cu_*`), when the flow needs interaction. For an agent-driven page, the
-  `look` result and these tools use the same tab; a `window` result has no page to drive, so open one
-  first (the `cmux-browser` and `cmux-computer-use` skills).
+- **Quick visual check:** call `cmux.acpmux_look({})` inside `cmux_exec` (not `look`). It returns
+  one JPEG (at most 512 px on its long edge) of this chat's agent-driven preview page, plus its
+  URL, dimensions, and movement. It does not click or type.
+- **Full-resolution guarded screenshot or walkthrough of a live tab:** use `cmux.browser_repl_eval`
+  (never `cmux browser "$TAB" screenshot`, which is person-only and refuses agents with
+  `"Only a person in cmux can run this action"`):
+  - `screenshot(await tabs.get(tabId))` (omit `path` so the browser host writes to its allowed temp
+    folder and returns `[Image WxH png: /abs/path.png]`)
+  - `previewProof(port, { path: "/" })` (loads in a background tab, returns PNG path + console/page errors)
+  - `verifyFlow(url, steps)` (clicks/types through steps and attaches per-step JPEGs as a walkthrough)
+- **Drive interaction:** `cmux.browser_repl_eval` (`page.locator`, `click`, `fill`, `snapshot`),
+  `cmux browser "$TAB" snapshot --interactive` / `click` / `fill` / `eval`, or cmux Computer Use
+  (`cu_*` for desktop apps). See the `cmux-browser` and `cmux-computer-use` skills.
 
 ## 4. At turn end: say how to try it
 

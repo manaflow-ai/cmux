@@ -16,8 +16,9 @@ pub const BASE_INSTRUCTIONS: &str = "These tools drive the cmux terminal app and
     Name workspaces and tabs to the person by their titles, never by an id they cannot see. \
     When the person must act in a tab (log in, confirm, approve, pick), mark it: tab_update \
     {tab, attention: \"reason\"}; when they ask to go there, tab_focus it. \
-    In a cmux chat reply, show UI rather than describe it: ![alt](/abs/path.png), a bare image \
-    path or an https image address draws as a thumbnail, and two in one paragraph sit side by side.";
+    In a cmux chat reply, show UI rather than describe it: ![alt](/abs/path.png) draws an image, \
+    [clip](/abs/path.mp4) draws a video player, two in one paragraph sit side by side (two videos \
+    get a synchronized Compare viewer), and render({ path | pair }) draws 1:1 interactive HTML cards.";
 
 /// It does not open with "This chat runs in cmux": `cmux_exec`'s description, always loaded,
 /// says that once.
@@ -32,7 +33,9 @@ pub const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exec scrip
     in_progress has no key and may have run, so check its effect first. Tools never move the \
     person's focus unless the call passes focus: true or the tool's purpose is focus. Name workspaces and tabs to the person \
     by title, never by id. When they must act in a tab (log in, confirm), tab_update {tab, \
-    attention: \"reason\"} marks it. In a reply, ![alt](/abs/path.png) shows an image.";
+    attention: \"reason\"} marks it. In a reply, ![alt](/abs/path.png) shows an image, \
+    [clip](/abs/path.mp4) plays a video (two in one paragraph pair side by side; two videos get \
+    Compare), and cmux.render({ path | pair }) draws live 1:1 interactive HTML cards.";
 
 fn source(id: String, kind: &str, label: String, channel: &str) -> ContextPart {
     ContextPart {

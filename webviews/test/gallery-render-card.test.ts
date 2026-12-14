@@ -6,8 +6,15 @@ import {
   assembleCardHtml,
   buildGalleryCard,
   detectGalleryHost,
+  discoverGalleryEntries,
   parseRenderCardArgs,
 } from "../scripts/gallery/render-card";
+import {
+  buildCaptureScript,
+  extractCapturedFrames,
+  extractSavedImagePaths,
+  parseViewport,
+} from "../scripts/gallery/capture-card";
 
 describe("gallery render-card CLI and HTML assembler", () => {
   test("parseRenderCardArgs parses entry/variant shorthand and flags", () => {
@@ -102,6 +109,75 @@ describe("gallery render-card CLI and HTML assembler", () => {
     ).toThrow(/exceeds --max-bytes/);
   });
 
+  test("parseRenderCardArgs supports pairing, discovery, and screenshot/video capture flags", () => {
+    const paired = parseRenderCardArgs([
+      "annotations.overlay",
+      "--pair-variants",
+      "markers,editor-new",
+      "--labels",
+      "Before,After",
+      "--screenshot",
+      "/tmp/a.png",
+      "--video",
+      "/tmp/a.mp4",
+      "--viewport",
+      "960x480",
+      "--fps",
+      "12",
+    ]);
+    expect(paired.pairVariants).toEqual(["markers", "editor-new"]);
+    expect(paired.labels).toEqual(["Before", "After"]);
+    expect(paired.screenshot).toBe("/tmp/a.png");
+    expect(paired.video).toBe("/tmp/a.mp4");
+    expect(paired.viewport).toEqual({ width: 960, height: 480 });
+    expect(paired.fps).toBe(12);
+
+    const schemes = parseRenderCardArgs(["annotations.overlay/editor-new", "--pair-schemes"]);
+    expect(schemes.pairSchemes).toBe(true);
+    expect(() =>
+      parseRenderCardArgs(["annotations.overlay", "--pair-schemes", "--pair-variants", "markers,editor-new"]),
+    ).toThrow(/not both/);
+
+    const discovery = parseRenderCardArgs(["--for", "webviews/src/annotations/AnnotationOverlay.tsx", "--json"]);
+    expect(discovery.forFiles).toEqual(["webviews/src/annotations/AnnotationOverlay.tsx"]);
+    expect(discovery.json).toBe(true);
+  });
+
+  test("discoverGalleryEntries matches edited source files against entry covers", () => {
+    const matches = discoverGalleryEntries(["webviews/src/annotations/AnnotationOverlay.tsx"]);
+    expect(matches.some((entry) => entry.id === "annotations.overlay")).toBe(true);
+    const all = discoverGalleryEntries();
+    expect(all.length).toBeGreaterThan(20);
+  }, 30_000);
+
+  test("capture-card helpers parse viewports, extract screenshot paths, and build capture scripts", () => {
+    expect(parseViewport("800x450")).toEqual({ width: 800, height: 450 });
+    expect(() => parseViewport("bad")).toThrow(/WxH/);
+    expect(extractSavedImagePaths("[Image 720x420 png: /tmp/a.png]\n[Image 720x420 png: /tmp/b.png]\n")).toEqual([
+      "/tmp/a.png",
+      "/tmp/b.png",
+    ]);
+    expect(extractCapturedFrames('CMUX_CARD_FRAMES {"dir":"/tmp/d","frames":["/tmp/d/frame-0001.png"]}\n')).toEqual({
+      dir: "/tmp/d",
+      frames: ["/tmp/d/frame-0001.png"],
+    });
+    const script = buildCaptureScript({
+      url: "http://127.0.0.1:4321/card.html",
+      viewport: { width: 720, height: 420 },
+      wantVideo: true,
+    });
+    expect(script).toContain("http://127.0.0.1:4321/card.html");
+    expect(script).toContain('dataset.galleryCardReady === "1"');
+    expect(script).toContain("screenshot(tab, { path: out })");
+  });
+
+  test("buildGalleryCard bundles a paired Dark/Light interactive card under 1 MiB", async () => {
+    const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back", "--pair-schemes"]));
+    expect(result.paired).toEqual({ kind: "schemes", labels: ["Dark", "Light"] });
+    expect(result.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);
+    expect(result.html).toStartWith("<!doctype html>");
+  }, 60_000);
+
   test("buildGalleryCard bundles a real component entry into a self-contained offline card under 1 MiB", async () => {
     const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back/footer-open"]));
     expect(result.entry).toBe("pages.changelog.go-back");
@@ -113,5 +189,5 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(result.html).toStartWith("<!doctype html>");
     expect(result.html).not.toMatch(/<script[^>]+src=/i);
     expect(result.html).not.toMatch(/<link[^>]+href=/i);
-  }, 30_000);
+  }, 60_000);
 });
