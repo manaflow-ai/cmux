@@ -175,12 +175,18 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
+        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
+        # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
+        # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
         env:
           ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
           FULL_OVERLAY_REF: ${{ steps.full-overlay.outputs.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          git sparse-checkout disable
           if [[ "$FULL_OVERLAY_REF" != "$ROUTING_OVERLAY_REF" ]]; then
             echo "::error::the full checkout did not load the ci-infra/stable commit used for test routing"
             exit 1
