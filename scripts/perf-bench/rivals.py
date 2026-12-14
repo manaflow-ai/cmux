@@ -1024,8 +1024,8 @@ class Run:
                 continue
             chosen.append(App(name, bundle, self.helper))
         machine = self.xbench.Run.machine(self)
-        purge = can_purge()
-        self.pressure = trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
+        purge = bool(chosen) and can_purge()
+        self.pressure = bool(chosen) and trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
         meta = {"machine": machine, "cmux_ref": a.cmux_ref, "args": vars(a), "purge": purge,
                 "pressure": self.pressure, "signed_in": sorted(self.signed_in),
                 "apps": {app.name: {"name": LABELS.get(app.name, app.name), "bundle": app.source,
@@ -1034,6 +1034,10 @@ class Run:
                                     "team": self.xbench.team_id(app.source)} for app in chosen}}
         with open(os.path.join(self.out, "meta.json"), "w") as handle:
             json.dump(meta, handle, indent=1)
+        if not chosen:
+            # rivals.sh still runs report with this metadata and the per-app skip reasons.
+            log("No requested app was available to measure.")
+            sys.exit(1)
         log(f"machine {json.dumps(machine)}; purge {'yes' if purge else 'no (restart rows are null)'}")
         if not self.xbench.can_launch_apps():
             print("PERF-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)", flush=True)
