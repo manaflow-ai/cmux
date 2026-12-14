@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Mark the kept Zig package cache complete",
+  "plumbing": true,
+  "note": "zig-cache-kept.sh mark after the source archive fetched every package of the key; tests/test_nightly_next_one_job.py"
+}

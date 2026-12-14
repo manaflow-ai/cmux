@@ -45,7 +45,7 @@ fn live_session_count_does_not_read_closed_session_metadata() {
         .unwrap(),
     );
     assert_eq!(hub.live_session_count(), 0);
-    hub.set_status(&idle, crate::store::SessionStatus::Ready);
+    hub.set_status(&idle, crate::hub::NotWaiting::Ready);
     assert_eq!(hub.live_session_count(), 1);
 }
 
@@ -215,7 +215,7 @@ fn compact_remote_change_keeps_the_cached_tool_inventory() {
         "toolsMutable": true,
     });
     let compact = json!({"sessionId": "mux-1", "status": "running"});
-    let retained = Hub::retain_summary_tools(compact, Some(&PeerRow::new(&previous)));
+    let retained = PeerRow::new(&compact).keeping_tools(Some(&PeerRow::new(&previous))).value();
     assert_eq!(retained["tools"], previous["tools"]);
     assert_eq!(retained["toolsMutable"], true);
 }
@@ -508,7 +508,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                 "builder",
                 generation,
                 crate::peer::PeerNotice::SessionChanged {
-                    session: changed,
+                    session: std::sync::Arc::new(changed),
                     kind: "status".into(),
                     seq: 2,
                 },
@@ -545,7 +545,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                 "builder",
                 generation,
                 crate::peer::PeerNotice::SessionChanged {
-                    session: changed,
+                    session: std::sync::Arc::new(changed),
                     kind: "status".into(),
                     seq: 3,
                 },

@@ -24,6 +24,7 @@ an unmerged daemon or acpmux build, and for the auth and onboarding cases.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import plistlib
@@ -362,6 +363,11 @@ CLAUDE_PROFILE = ""
 CLAUDE_STUB: dict[str, str] | None = None
 CODEX_STUB: dict[str, str] = {}  # --codex-stub: the same per machine for the codex rows
 MACHINE_ARG = ""  # --machine: where a move lands when its dry run names no machine
+# Every Cloud machine a move of this run landed on. Cloud v2 picks (makes, or takes from the pool) the machine a move
+# lands on and a Bring Back keeps it, so the run deletes them at its end (teardown): run 48865458812 was refused
+# `cloud_machine_limit` (80 of 80, paused ones included) on five of six rows with the account full of machines earlier
+# runs left.
+MOVED_TO: set[str] = set()
 
 
 class Scenario:
@@ -447,6 +453,14 @@ class Scenario:
                   **({"why": why(ans, text), "error_code": error_code} if not ok else {}),
                   **({"expected_refusal": True} if not expect_ok or expect_error is not None else {}))
         thread = answer.get("threadId")
+        if to != "here" and isinstance(first.get("machine_id"), str) and first["machine_id"]:
+            MOVED_TO.add(first["machine_id"])
+        elif ok and to != "here":
+            # The move's answer names no machine (run 48874002873: teardown deleted 2 of the run's machines and left
+            # claude/twice's m_ac2fa4bb14e3a2d8fbca ready): ask where the chat sits now, before a bring-back forgets it.
+            on = self.where()
+            if on:
+                MOVED_TO.add(on)
         if ok and to != "here" and isinstance(thread, str) and thread:
             self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
@@ -461,6 +475,8 @@ class Scenario:
             return None
         code, ans, text = self.cli.bridge(["cloud", "status", thread, "--json"], 60, "cloud-status")
         machine = ans.get("machine_id")
+        if isinstance(machine, str) and machine:
+            MOVED_TO.add(machine)
         found = code == 0 and ans.get("thread_id") == thread and isinstance(machine, str) and bool(machine)
         self.step("find the moved chat's machine", found, round((time.monotonic() - t0) * 1000),
                   thread=thread, machine=machine, why="" if found else why(ans, text))
@@ -608,6 +624,9 @@ class Scenario:
 
     def cleanup(self) -> None:
         if self.session:
+            on = self.where()  # a move that failed after its machine was placed names none: the dry run does
+            if on:
+                MOVED_TO.add(on)
             code, _, _ = self.cli(["--json", "move", self.session, "--to", "here"], 900, "cleanup-bring-back")
             self.row["cleanup"] = "local" if code == 0 else f"left on Cloud (exit {code})"
 
@@ -909,6 +928,83 @@ def codex_stub_remote(cli: Cli, thread: str, which: str = "remote") -> str:
     return f"port {port.group(1)}"
 
 
+def _epoch_s(v) -> float | None:
+    if isinstance(v, (int, float)):
+        return v / 1000 if v > 1e11 else float(v)
+    if isinstance(v, str) and v:
+        try:
+            return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def census(cli: Cli, out: Path, tag: str) -> dict:
+    """The account's Cloud v2 machines by state, age and what holds them (chats, pool, keep), printed and kept in
+    OUT/census-TAG.json, so a `cloud_machine_limit` refusal names what fills the account. `ours`: the machines every
+    chat of which this rig started (titles `cmm-`), or that the rig named `cmm-` itself: earlier runs' leftovers."""
+    code, listed, text = cli.bridge(["cloud", "machines", "list", "--json"], 90, f"census-{tag}")
+    rows = listed.get("machines") if isinstance(listed, dict) else None
+    if code != 0 or not isinstance(rows, list):
+        print(f"CMM census {tag}: the machine list failed (exit {code}): {why(listed, text)[-200:]}", flush=True)
+        return {"read": False}
+    _, chats_ans, _ = cli.bridge(["cloud", "chats", "--limit", "2000", "--json"], 90, f"census-chats-{tag}")
+    chats = chats_ans.get("chats") if isinstance(chats_ans, dict) and isinstance(chats_ans.get("chats"), list) else None
+    titles: dict[str, list[str]] = {}
+    for c in chats or []:
+        if isinstance(c, dict) and isinstance(c.get("machine_id"), str):
+            titles.setdefault(c["machine_id"], []).append(str(c.get("title") or ""))
+    now = time.time()
+    states: dict[str, int] = {}
+    ages = {"<1h": 0, "1-24h": 0, "1-3d": 0, ">3d": 0}
+    ours: list[str] = []
+    view = []
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("machine_id"), str):
+            continue
+        mid, name = r["machine_id"], str(r.get("name") or "")
+        states[str(r.get("state"))] = states.get(str(r.get("state")), 0) + 1
+        made = _epoch_s(r.get("created_at"))
+        age_h = round((now - made) / 3600, 1) if made else None
+        if age_h is not None:
+            ages["<1h" if age_h < 1 else "1-24h" if age_h < 24 else "1-3d" if age_h < 72 else ">3d"] += 1
+        on = titles.get(mid, [])
+        mine = not r.get("keep") and (name.startswith("cmm-") or (chats is not None and bool(on)
+                                                                    and all(t.startswith("cmm-") for t in on)))
+        if mine:
+            ours.append(mid)
+        view.append({"id": mid, "name": name, "state": r.get("state"), "pooled": r.get("pooled"),
+                     "keep": r.get("keep"), "age_h": age_h, "chats": len(on), "titles": sorted(set(on))[:3],
+                     "ours": mine})
+    view.sort(key=lambda v: -(v["age_h"] or 0))
+    got = {"read": True, "count": len(view), "states": states, "ages": ages,
+           "pooled": sum(1 for v in view if v["pooled"]), "no_chat": sum(1 for v in view if not v["chats"]),
+           "chats_read": chats is not None, "ours": ours, "machines": view}
+    (out / f"census-{tag}.json").write_text(json.dumps(got, indent=2) + "\n")
+    print(f"CMM census {tag}: {len(view)} machines, states {states}, ages {ages}, pooled {got['pooled']}, "
+          f"no chat {got['no_chat']}, the rig's own leftovers {len(ours)}", flush=True)
+    for v in view[:12]:
+        print(f"CMM census {tag}:   {v['id']} {v['state']} age {v['age_h']} h pooled {v['pooled']} keep {v['keep']} "
+              f"chats {v['chats']} {v['titles']}", flush=True)
+    return got
+
+
+def delete_machines(cli: Cli, ids, tag: str) -> dict:
+    """Deletes each machine of IDS (`cloud machines delete`); {id: ok}."""
+    done = {}
+    for mid in sorted(ids):
+        for wait in (120, 300):
+            code, ans, text = cli.bridge(["cloud", "machines", "delete", "--machine", mid, "--json"], wait, f"delete-{tag}")
+            done[mid] = code == 0 or code == 5  # 5: gone already
+            # 124: the bridge's delete outlived its wait (run 48874002873, m_de72797aac0232a7c53c at 120 s): once more, longer.
+            if code != 124:
+                break
+        if not done[mid]:
+            print(f"CMM {tag}: {mid} not deleted (exit {code}): {why(ans, text)[-160:]}", flush=True)
+    print(f"CMM {tag}: deleted {sum(done.values())} of {len(done)} machines", flush=True)
+    return done
+
+
 def kill_machine(cli: Cli, made: str) -> bool:
     code, _, _ = cli(["cloud", "kill-machine", "--target", f"machine:{made}", "--yes", "--json"], 300, "kill-machine")
     return code == 0
@@ -1053,8 +1149,13 @@ def main() -> int:
         subprocess.run([tui, "link", "project", "moves", args.projection], env=cli.env, capture_output=True)
     receipt["projection"] = args.projection
     try:
-        # Cloud v2 picks the machine itself: a move names none, and the rig makes and kills none.
+        # Cloud v2 picks the machine itself: a move names none, and the rig makes none. It deletes every machine its
+        # moves landed on at the end (MOVED_TO), and first the leftovers of earlier runs (census `ours`).
         machine = args.machine or "cloud"
+        before = census(cli, out, "before")
+        receipt["census_before"] = {k: v for k, v in before.items() if k != "machines"}
+        if before.get("ours"):
+            receipt["leftovers_deleted"] = delete_machines(cli, set(before["ours"]) - {args.machine}, "leftovers")
         if args.codex_stub and "codex" in args.harness.split(","):
             CODEX_STUBBED = True
         receipt["stub"] = {"codex": bool(args.codex_stub), "claude": bool(args.claude_stub)}
@@ -1122,6 +1223,9 @@ def main() -> int:
         if made:
             receipt["machine_deleted"] = kill_machine(cli, made)
             print(f"CMM machine {made} deleted: {receipt['machine_deleted']}", flush=True)
+        if MOVED_TO - {args.machine}:
+            receipt["teardown"] = delete_machines(cli, MOVED_TO - {args.machine}, "teardown")
+        receipt["census_after"] = {k: v for k, v in census(cli, out, "after").items() if k != "machines"}
     md = table(receipt["rows"], receipt)
     (out / "matrix.md").write_text(md)
     (out / "matrix.json").write_text(json.dumps(receipt, indent=2) + "\n")

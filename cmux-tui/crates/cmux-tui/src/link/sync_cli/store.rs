@@ -42,6 +42,7 @@ const WHOLE_FILE_MAX: u64 = 4 * 1024 * 1024;
 /// Content-defined chunk bounds: the shared chunker's `link sync push` size
 /// (FastCDC with normalized chunking, 512 KiB to 8 MiB, 2 MiB average).
 const CHUNKER: cmux_projection::cdc::Params = cmux_projection::cdc::SYNC;
+#[cfg(test)]
 const CHUNK_MIN: usize = CHUNKER.min;
 const CHUNK_MAX: usize = CHUNKER.max;
 /// Hashes per `missing` request (the store's limit is 1000).

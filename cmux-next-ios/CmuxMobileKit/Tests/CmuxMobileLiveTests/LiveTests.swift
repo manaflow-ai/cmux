@@ -1342,6 +1342,54 @@ final class Seen: @unchecked Sendable {
         #expect(LinkMachine.target(in: [stale, e2e], remembered: nil, current: nil)?.id == "stale")
         #expect(LinkMachine.target(in: [], remembered: nil, current: nil) == nil)
     }
+
+    /// Presence calls the focused Mac offline for a moment (its signaling socket reconnecting)
+    /// while this phone's link to it is up: the focus stays, though another Mac is online. Without
+    /// a link it moves, as before.
+    @Test func aLinkedMacKeepsTheFocusThroughAPresenceBlip() {
+        var other = stale
+        other.isOnline = true
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: nil, current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e")?.id == "stale")
+        // A link to another Mac does not take the focus from the picked one that is online.
+        var picked = e2e
+        picked.isOnline = true
+        #expect(LinkMachine.target(in: [stale, picked], remembered: "e2e", current: "e2e", linked: ["stale"])?.id == "e2e")
+    }
+
+    /// The Mac that kept the focus through "offline" then loses its link (it really quit): the
+    /// focus is chosen again and goes to the online Mac. While the link is up, or the Mac is
+    /// online, nothing is chosen again.
+    @Test func theFocusMovesOnceTheKeptMacsLinkIsGone() {
+        var other = stale
+        other.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true, standby: false))
+        // Kept as standby and probed: not given up yet, the focus waits.
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: true))
+        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: false))
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: [])?.id == "stale")
+        var online = e2e
+        online.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false, standby: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false, standby: false))
+    }
+
+    /// A Mac that said why it went (it quit, it sleeps) loses the focus at once, though its link
+    /// has not closed yet (two Macs on the rig, 2026-12-11: Chief reached the other Mac 30 s
+    /// after the focused one quit, when its link's keepalive timed out).
+    @Test func aLinkedMacThatSaidItQuitLosesTheFocusAtOnce() {
+        var other = stale
+        other.isOnline = true
+        var quit = e2e
+        quit.offlineReason = .quit
+        #expect(LinkMachine.target(in: [other, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        var asleep = e2e
+        asleep.offlineReason = .sleep
+        #expect(LinkMachine.target(in: [other, asleep], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        // With no other Mac there, the picked one keeps the focus (its status says why).
+        #expect(LinkMachine.target(in: [stale, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+    }
 }
 
 @Suite struct ProbeRaceTests {

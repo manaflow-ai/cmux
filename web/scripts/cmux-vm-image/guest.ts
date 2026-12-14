@@ -250,7 +250,10 @@ export const HANG_SNAPSHOT_COMMAND = [
   `echo "fuse_waiting $(for c in /sys/fs/fuse/connections/*; do [ -r "$c/waiting" ] && printf '%s=%s ' "\${c##*/}" "$(cat "$c/waiting")"; done)"`,
   `echo "mem $(grep -E '^(Dirty|Writeback):' /proc/meminfo 2>/dev/null | tr -s ' ' | tr '\\n' ' ')"`,
   `ps -eo pid=,ppid=,stat=,wchan:32=,etime=,args= 2>/dev/null | awk '$2 != 2 && $1 != 2 { $0 = substr($0, 1, 200); print "ps " $0 }' | head -n 80`,
-  `for d in /proc/[0-9]*; do p=\${d##*/}; w=$(cat "$d/wchan" 2>/dev/null); case "$w" in ""|0|do_epoll_wait|ep_poll|do_select|do_sys_poll|hrtimer_nanosleep|do_wait|kernel_wait4|pipe_read|futex_wait_queue|unix_stream_read_generic|do_sigtimedwait|wait_woken|inet_csk_accept|sigsuspend|__skb_wait_for_more_packets|worker_thread|kthreadd|smpboot_thread_fn|rescuer_thread) continue;; esac; [ "$(awk '{print $4}' "$d/stat" 2>/dev/null)" = 2 ] && continue; echo "stack $p $(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-120) :: $(head -n 12 "$d/stack" 2>/dev/null | awk '{print $2}' | tr '\\n' ' ')"; done 2>/dev/null | head -n 20`,
+  // The wchan read is the shell's own `read`, not `$(cat ...)`: almost every process takes the `continue` branch,
+  // so the walk forks nothing for it. With a fork per process the walk took past 30 s on a busy CI runner and
+  // timed out web/tests/vm-image-hang-snapshot.test.ts (cmux#81535, job 151043709608).
+  `for d in /proc/[0-9]*; do p=\${d##*/}; w=; read -r w < "$d/wchan" 2>/dev/null; case "$w" in ""|0|do_epoll_wait|ep_poll|do_select|do_sys_poll|hrtimer_nanosleep|do_wait|kernel_wait4|pipe_read|futex_wait_queue|unix_stream_read_generic|do_sigtimedwait|wait_woken|inet_csk_accept|sigsuspend|__skb_wait_for_more_packets|worker_thread|kthreadd|smpboot_thread_fn|rescuer_thread) continue;; esac; [ "$(awk '{print $4}' "$d/stat" 2>/dev/null)" = 2 ] && continue; echo "stack $p $(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-120) :: $(head -n 12 "$d/stack" 2>/dev/null | awk '{print $2}' | tr '\\n' ' ')"; done 2>/dev/null | head -n 20`,
 ].join("; ");
 
 /** At most this many hang snapshots per log: the first hang is the one that tells. */

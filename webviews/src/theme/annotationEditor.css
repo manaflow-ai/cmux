@@ -1,0 +1,12 @@
+/* The annotation comment editor (`<Surface role="card">` in annotations/AnnotationOverlay.tsx) in the
+   agent pane's theme. Leo, 2026-12-12: "the annotation text boxes are styled differently from the
+   composer/other elements in the chat ui. it needs to be themed the same way." The role's values stay the
+   role's (ui/surface/surface.css reads them); this theme file only feeds the editor the composer's card
+   tokens (agent-session/acpmux/composerStates.css `--acpmux-composer-*`), which the transcript's scroller
+   carries since the editor is drawn in it. A page with no composer keeps the card role's. (0,3,0) outranks
+   the role's values on the same element (surface.css). As theme/askCards.css does for the ask cards. */
+.cv-annotation-layer .cv-annotation-editor.ui-surface {
+  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
+  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
+  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
+}
