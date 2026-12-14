@@ -304,3 +304,66 @@ fn a_steady_loss_that_starts_in_the_recovery_is_seen_by_the_cap_at_the_latest() 
     assert!(seen > back + MARK_LIFE, "still excused one timeout past the recovery");
     assert!(seen <= back + RECOVERY_CAP + Duration::from_millis(500), "{:?}", seen - back);
 }
+
+/// A connection that sent `segments` one path round trip `path` ago and had the first
+/// acknowledged at `now`: the pacer knows the path's round trip.
+fn sending_over(segments: u32, path: Duration, now: Instant) -> Pacer {
+    let mut pacer = Pacer::default();
+    let sent = now - path;
+    for index in 0..segments {
+        pacer.push(tcp(LOCAL, REMOTE, index * SEGMENT, Some(1), SEGMENT as usize), sent);
+        assert!(matches!(pacer.pop(sent), Ok(Some(_))), "segment {index} leaves");
+    }
+    pacer.received(&tcp(REMOTE, LOCAL, 1, Some(SEGMENT), 0), now);
+    assert_eq!(pacer.delay_base(LOCAL, REMOTE), Some(path));
+    assert_eq!(pacer.take_loss_resent(Some(now)), 0);
+    pacer
+}
+
+/// The start of an upload on a slow path (bench, 2026-12-13, 1.5 Mbit/s, 300 ms, no loss): the
+/// other end's small segments wait behind the upload's first burst, a timer fires, one segment
+/// is sent again, and its acknowledgement, already on its way for the first copy, arrives a
+/// few milliseconds later. That one resend held repair on for 30 s, at a quarter more bytes:
+/// the second of two uploads took 26 s instead of 17.5 s. An acknowledgement that arrives
+/// sooner than one path round trip after the resend cannot be for the resend.
+#[test]
+fn a_resend_acknowledged_sooner_than_the_path_allows_was_not_loss() {
+    let path = Duration::from_millis(300);
+    let start = Instant::now() + path;
+    let mut pacer = sending_over(4, path, start);
+    let now = start + Duration::from_millis(600);
+    resend(&mut pacer, 1, now);
+    // The first copy's acknowledgement, 40 ms after the resend: before Auto was told.
+    let acked = now + Duration::from_millis(40);
+    pacer.received(&tcp(REMOTE, LOCAL, 1, Some(2 * SEGMENT), 0), acked);
+    assert_eq!(pacer.take_loss_resent(Some(acked)), 0, "never told to Auto");
+    assert_eq!(pacer.take_spurious_resent(), 0, "nothing to take back");
+}
+
+#[test]
+fn a_resend_auto_was_told_of_is_taken_back_when_its_acknowledgement_is_that_early() {
+    let path = Duration::from_millis(300);
+    let start = Instant::now() + path;
+    let mut pacer = sending_over(4, path, start);
+    let now = start + Duration::from_millis(600);
+    resend(&mut pacer, 1, now);
+    // The peer's next data is heard first: the resend is handed to Auto as loss.
+    assert_eq!(pacer.take_loss_resent(Some(now + Duration::from_millis(5))), 1);
+    assert_eq!(pacer.take_spurious_resent(), 0);
+    pacer.received(&tcp(REMOTE, LOCAL, 1, Some(2 * SEGMENT), 0), now + Duration::from_millis(40));
+    assert_eq!(pacer.take_spurious_resent(), 1, "taken back");
+    assert_eq!(pacer.take_spurious_resent(), 0, "once");
+}
+
+#[test]
+fn a_resend_acknowledged_a_round_trip_later_stays_loss() {
+    let path = Duration::from_millis(300);
+    let start = Instant::now() + path;
+    let mut pacer = sending_over(4, path, start);
+    let now = start + Duration::from_millis(600);
+    resend(&mut pacer, 1, now);
+    assert_eq!(pacer.take_loss_resent(Some(now + Duration::from_millis(5))), 1);
+    // The resend itself got there and back: it was needed.
+    pacer.received(&tcp(REMOTE, LOCAL, 1, Some(2 * SEGMENT), 0), now + path);
+    assert_eq!(pacer.take_spurious_resent(), 0);
+}

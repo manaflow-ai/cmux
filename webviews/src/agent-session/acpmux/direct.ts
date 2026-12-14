@@ -1,3 +1,4 @@
+import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
@@ -12441,7 +12442,7 @@ export class AcpmuxDirectClient {
           model: text(summary.model),
           // From Claude Code's last init line.
           ...(start ? { sessionStart: start } : {}),
-          effort: effort?.currentValue,
+          effort: effort?.currentValue ?? (!summary.configOptions ? text(summary.effort) : undefined),
           pendingEffort: text(summary.pendingEffort),
           // `audio` iff takesAudio.
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
@@ -12605,9 +12606,7 @@ export class AcpmuxDirectClient {
     this.observeWorking(working);
     // Not working: no Stop pending, event or not.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
-    const effort = (summary?.configOptions ?? []).find(
-      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
-    );
+    const effort = (summary?.configOptions ?? []).find((option: any) => !!option && isEffortOption(option));
     this.placeScrolledSince();
     this.placeSince();
     // Store chats: rows/chatSource.ts.
