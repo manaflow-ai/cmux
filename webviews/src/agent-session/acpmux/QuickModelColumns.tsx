@@ -1394,16 +1394,18 @@ function Columns({
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
+  /// Starts a launch-only route and closes. A refused launch (signed out, needs setup) leaves the menu open, never a closed menu with nothing started.
+  const launchRoute = (id: string): boolean => {
+    if (families.onLaunch?.(id) === false) return false;
+    close();
+    return true;
+  };
   /// A rail tab: a family whose one route only starts its harness starts it, as the old rail did.
   const showTab = (index: number) => {
     const entry = tabs[index];
     if (!entry) return;
     const family = leadRoute(entry, families.current);
-    if (entry.routes.length === 1 && family.launch && !family.note) {
-      close();
-      families.onLaunch?.(family.id);
-      return;
-    }
+    if (entry.routes.length === 1 && family.launch && !family.note && launchRoute(family.id)) return;
     setTab(family.id);
     setQuery("");
     setAccountView("closed");
@@ -1424,11 +1426,7 @@ function Columns({
   };
   // A pick in the card's Harness section stays on the card, which now shows that harness's accounts.
   const showRoute = (route: QuickFamily) => {
-    if (route.launch && !route.note) {
-      close();
-      families.onLaunch?.(route.id);
-      return;
-    }
+    if (route.launch && !route.note && launchRoute(route.id)) return;
     setTab(route.id);
     setQuery("");
     setModelHl(-1);
@@ -1478,8 +1476,7 @@ function Columns({
       // A launch-only tab reached by arrows starts its harness on Return, like a click.
       const launchOnly = shownTab?.routes.length === 1 && shown?.launch && !shown.note ? shown : undefined;
       if (launchOnly && (col === 0 || rows.length === 0)) {
-        onOpenChange(false);
-        families.onLaunch?.(launchOnly.id);
+        if (families.onLaunch?.(launchOnly.id) !== false) onOpenChange(false);
         return;
       }
       // Return commits: it lands the highlighted row and closes the menu.

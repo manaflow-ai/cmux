@@ -143,6 +143,7 @@ type Calls = {
   defaults: string[];
   listFamilyCalls: string[];
   recheckAuthCalls: number;
+  launches: string[];
 };
 
 function Harness({
@@ -287,6 +288,10 @@ function Harness({
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
+          onLaunch(id) {
+            calls.launches.push(id);
+            return !session.refuseLaunch;
+          },
           stars: { has: () => false, toggle() {} },
         },
         ...(session.setup ? { setup: session.setup } : {}),
@@ -324,6 +329,8 @@ type Session = {
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
+  /// onLaunch refuses (a signed-out or unsupported harness): nothing starts.
+  refuseLaunch?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -350,6 +357,7 @@ async function openMenu(
     terminalLogins: [],
     listFamilyCalls: [],
     recheckAuthCalls: 0,
+    launches: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -1775,6 +1783,22 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   );
   expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
 });
+
+for (const refuseLaunch of [true, false])
+  test(`a launch-only harness picked in the card ${refuseLaunch ? "stays open when refused" : "closes the menu once launched"}`, async () => {
+    const launcher: QuickFamily = { ...claudeCode, launch: true, models: [], more: [] };
+    const calls = await openMenu([sr2, launcher, codex], "medium", undefined, {
+      ...onSr2,
+      accounts: noRoutes,
+      refuseLaunch,
+    });
+    await openCard();
+    await click(
+      [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+    );
+    expect(calls.launches).toEqual(["claude"]);
+    expect(!!document.querySelector(".acpmux-cols")).toBe(refuseLaunch);
+  });
 
 test("when an auth note has no terminal/cmux login action, the inline accounts view keeps the owner's own sign-in CTA", async () => {
   let ownerLogins = 0;
