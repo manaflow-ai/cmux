@@ -49,6 +49,18 @@ impl Hub {
             *session.stopping.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(n.next.turn_id.clone());
         }
+        {
+            let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
+            if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {
+                if let Some(n) = carried_next {
+                    if let Some(d) = delivered.as_mut() {
+                        d.turn_id = n.next.turn_id.clone();
+                    }
+                } else {
+                    *delivered = None;
+                }
+            }
+        }
         if take_if_turn(&session.stop_restart, turn_id) && result.is_err() {
             result = Ok(super::cancel::forced_answer(true));
         }
@@ -759,6 +771,12 @@ impl Hub {
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
+        {
+            let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
+            if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {
+                *delivered = None;
+            }
+        }
         // The prompt behind it waits for no turn now (`queue_turn`).
         session.queue_moved.notify_waiters();
         // The agent messages that joined it never reached the agent either: back unheld, unless
