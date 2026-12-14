@@ -42,8 +42,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "a",
-     "target": "page"
+     "key": "a"
     }
    },
    "wait": 0.5,
@@ -55,7 +54,6 @@
     "method": "debug.key",
     "params": {
      "key": "return",
-     "target": "page",
      "modifiers": [
       "shift"
      ]
@@ -69,8 +67,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "b",
-     "target": "page"
+     "key": "b"
     }
    },
    "wait": 0.5,
@@ -82,7 +79,6 @@
     "method": "debug.key",
     "params": {
      "key": "return",
-     "target": "page",
      "modifiers": [
       "shift"
      ]
@@ -96,8 +92,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "c",
-     "target": "page"
+     "key": "c"
     }
    },
    "wait": 1.0,
@@ -110,8 +105,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "delete",
-     "target": "page"
+     "key": "delete"
     }
    },
    "wait": 0.5,
@@ -122,8 +116,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "delete",
-     "target": "page"
+     "key": "delete"
     }
    },
    "wait": 0.8,
@@ -134,8 +127,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "delete",
-     "target": "page"
+     "key": "delete"
     }
    },
    "wait": 0.5,
@@ -146,8 +138,7 @@
    "rpc": {
     "method": "debug.key",
     "params": {
-     "key": "delete",
-     "target": "page"
+     "key": "delete"
     }
    },
    "wait": 1.0,
