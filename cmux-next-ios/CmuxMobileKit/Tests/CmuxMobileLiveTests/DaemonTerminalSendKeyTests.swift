@@ -59,7 +59,7 @@ import Testing
         try await sendMarker("x", session, daemon)
 
         let all = sends(daemon)
-        #expect(all.count == 3, "resent exactly once")
+        try #require(all.count == 3, "resent exactly once")
         #expect(all[1]["key"] as? String == key, "the resend carries the first key")
         #expect(all[1]["bytes"] as? String == Data("ls\r".utf8).base64EncodedString())
         #expect(!Self.notSent(events), "nothing goes back to the composer")

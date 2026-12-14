@@ -574,7 +574,9 @@ class Scenario:
         self.dev_server_log = Path(found.group(1)) if found else self.scratch / "web-slot" / "dev-server.log"
         if done.returncode:
             self.keep_dev_log()
-            raise RuntimeError("the dev server did not start")
+            tail = self.dev_log_tail(40)
+            log(f"GSW-FLEET dev server did not start; dev-server.log tail:\n{tail}")
+            raise RuntimeError(self.start_failure(tail))
         # Every page reloads onto the dev server (an asked change): the chats come back with composer and draft, and hold.
         if not wait_until(lambda: all(r.get("composer_visible") and r.get("composer_text_length") == len(DRAFTS[k])
                                       for k, r in self.chat_pages().items()),
@@ -612,6 +614,18 @@ class Scenario:
             out[k] = {"origin": data.get("cmuxHmrOrigin"), "hmr": data.get("cmuxHmr"),
                       **({"error": got["error"]} if "error" in got else {})}
         return out
+
+    @staticmethod
+    def start_failure(log_tail: str) -> str:
+        """The stop cause when `web-overlay.sh server --local` exits non-zero, with the dev server's own words. The
+        artifact the perf cron keeps is the summary alone, so a bare "did not start" left no cause anywhere (every
+        hot-swap part since 2026-12-13 said only that)."""
+        lines = [line.strip() for line in str(log_tail or "").splitlines() if line.strip()]
+        if not lines or lines[0].startswith("no dev-server.log at "):
+            return f"the dev server did not start: {lines[0] if lines else 'its dev-server.log is empty'}"
+        marked = [line for line in lines if any(w in line for w in ("error", "Error", "ERR", "panic", "failed"))]
+        said = marked[-1] if marked else lines[-1]
+        return f"the dev server did not start: {said[-300:]} ({'last error' if marked else 'last line'} of dev-server.log)"
 
     @staticmethod
     def dev_server_miss(pages, marks) -> str | None:
