@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49182978576",
+  "recorded_at": "2026-12-14T00:26:44Z",
+  "reason": "cmux-tui 8ebfa69af445 changes the image's cmux-tui (pinned 527b634b6201)",
+  "dry_run": false,
+  "cmux_tui": "8ebfa69af4455497955142916ac691efa22532eb",
+  "fixes": [
+    {
+      "sha": "0636962690243aeb20596b89131ecac4942a6cad",
+      "mergedAt": "2026-12-13T15:43:41-08:00",
+      "subject": "acpmux: a shutdown waits for a detach's end, not a guess at its length (#82593)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T00:26:44Z",
+    "snapshot_id": "sh-c87ca7d5acbc4adea5a10e26d5d258f3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49182978576): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3ef69d7cddad43da839f66ecaf44f94e72710fc6",
+    "image": "cloud-native-auto-8ebfa69a-49182978576-1",
+    "revision": "ci-49182978576-1",
+    "at": "2026-12-14T00:26:44Z"
+  },
+  "rolled_back": false
+}
