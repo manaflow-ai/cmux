@@ -5,6 +5,7 @@
 # the simulator tests only when the pool gave none (a logged Mac fallback); unset or anything else leaves the pool out.
 #
 #   ios-sim-pool.sh pack      build for testing on this Mac and pack the products into $DIR/products
+#   ios-sim-pool.sh pack-fixtures OUT   pack kit repository files next to an existing build in OUT
 #   ios-sim-pool.sh upload    put $DIR/products in the fleet's own store, in parts, for this run's pool step only;
 #                             writes their digests to $DIR/products.parts (nothing goes to a repository artifact)
 #   ios-sim-pool.sh submit    submit the pool run and return (products: PRODUCTS if set, a <run id>/<artifact> of
@@ -23,6 +24,35 @@
 # Leo, 2026-11-24: "we also absolutely need to get the ios simulators up and running on our linux ci asap and get
 # that stuff in tip top shape ... then we can run ios sims on gcp and dramatically unblock aziz."
 set -uo pipefail
+
+# The workflow can also pack a build produced elsewhere, from inside the kit directory.
+if [[ ${1:-} == pack-fixtures ]]; then
+  set -e
+  out="${2:?usage: ios-sim-pool.sh pack-fixtures OUT}"
+  root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+  mkdir -p "$out"
+  python3 -I - "$root" "$out/ios-sim-repo-fixtures.tar.gz" <<'PYTHON'
+import os, subprocess, sys, tarfile
+from pathlib import Path
+
+root, archive = map(Path, sys.argv[1:])
+manifest = root / "scripts/ci/ios-sim-repo-fixtures.txt"
+paths = [line.strip() for line in manifest.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
+# Without pathspecs git would list the entire checkout. Only pack tracked files present in this sparse checkout.
+if not paths:
+    sys.exit("empty fixture manifest")
+listed = subprocess.check_output(["git", "--literal-pathspecs", "ls-files", "-z", "--", *paths], cwd=root)
+files = [Path(os.fsdecode(name)) for name in listed.split(b"\0") if name]
+files = [f for f in files if (root / f).is_file() and not (root / f).is_symlink()]
+if not files:
+    sys.exit("no tracked fixture files in checkout")
+with tarfile.open(archive, "w:gz") as tar:
+    for f in files:
+        tar.add(root / f, arcname=str(f), recursive=False)
+print(f"Packed {len(files)} repository fixtures")
+PYTHON
+  exit 0
+fi
 
 dir="${CMUX_IOS_SIM_POOL_DIR:-${RUNNER_TEMP:?}/sim-pool}"
 mkdir -p "$dir"
@@ -67,6 +97,10 @@ pack)
   tar -C "$derived/Build" -czf "$out/ios-sim-build.tar.gz" Products
   plat="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
   tar -C "$plat" -czf "$out/ios-sim-xctest-platform.tar.gz" Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib
+  # Older checkouts predate the kit's repository fixture manifest.
+  if [[ -f scripts/ci/ios-sim-repo-fixtures.txt ]]; then
+    bash scripts/ci/ios-sim-pool.sh pack-fixtures "$out" || echo "::warning title=repo fixtures::not packed; tests that read repo files fail on the pool"
+  fi
   du -sh "$out"/*
   echo "build-for-testing and pack: $(( $(date +%s) - start )) s"
   ;;
@@ -221,7 +255,7 @@ collect)
   echo "$verdict $seconds $reason"
   ;;
 *)
-  echo "usage: ios-sim-pool.sh pack|submit|collect" >&2
+  echo "usage: ios-sim-pool.sh pack|pack-fixtures OUT|upload|submit|collect" >&2
   exit 2
   ;;
 esac

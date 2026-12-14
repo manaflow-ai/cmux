@@ -404,5 +404,26 @@ class ParallelNotes(unittest.TestCase):
         self.assertEqual(ns.identify(one, lambda _: None, workers=4), one)
 
 
+class AttributionAncestryCache(unittest.TestCase):
+    def test_candidate_membership_equals_full_history(self):
+        ancestors = [f"{n:040x}" for n in range(1000)]
+        candidates = {ancestors[0], ancestors[-1], "f" * 40}
+        with patch.object(ns.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "\n".join(ancestors), "")
+            full = ns._ancestors_since(".", "head", 0, run)
+            retained = ns._ancestors_since(".", "head", 0, run, candidates=candidates)
+            self.assertEqual(retained, full & candidates)
+            self.assertEqual(len(retained), 2)
+            self.assertEqual(ns._ancestors_since(".", "head", 0, run, candidates=set()), set())
+            self.assertEqual(run.call_args.args[0], ["git", "-C", ".", "rev-list", "head"])
+
+    def test_candidate_filter_does_not_hide_unavailable_ancestry(self):
+        with patch.object(ns.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 128, "", "missing object")
+            self.assertIsNone(ns._ancestors_since(".", "head", 0, run, candidates={"a" * 40}))
+            run.side_effect = subprocess.TimeoutExpired(["git", "rev-list"], 120)
+            self.assertIsNone(ns._ancestors_since(".", "head", 0, run, candidates={"a" * 40}))
+
+
 if __name__ == "__main__":
     unittest.main()

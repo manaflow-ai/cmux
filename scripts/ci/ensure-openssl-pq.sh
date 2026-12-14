@@ -5,7 +5,7 @@
 # older OpenSSL (Ubuntu 24.04 and Debian 12 ship 3.0).
 #
 # Uses the first OpenSSL 3.5+ it finds (PATH, then Homebrew's openssl@3); otherwise builds the pinned
-# release below from source once per machine (about two minutes) into a cache keyed by its sha256. Prints
+# release below from source once per machine (about two minutes) into HOME's cache keyed by its sha256. Prints
 # the binary's path and, under GitHub Actions, sets CMUX_OPENSSL for the job's later steps.
 #
 #   ensure-openssl-pq.sh            find or build, then set CMUX_OPENSSL
@@ -47,7 +47,10 @@ for candidate in "${candidates[@]}"; do
 done
 
 if [[ -z "$found" ]]; then
-  cache="${CMUX_OPENSSL_CACHE:-${RUNNER_TOOL_CACHE:-$HOME/.cache}/cmux-openssl/${OPENSSL_SHA256:0:16}}"
+  # HOME's cache first: an owned elastic runner (<host>-el-<hex>) gives each job a fresh work dir, RUNNER_TOOL_CACHE
+  # included, while every unit on a host shares HOME, so a tool-cache copy was rebuilt on every job (2.5 min of each
+  # cmux-machine-channel point job, run 49355773067). Detector: scripts/ci/tests/ensure-openssl-pq-cache.test.sh.
+  cache="${CMUX_OPENSSL_CACHE:-${HOME:-${RUNNER_TOOL_CACHE:-/tmp}}/.cache/cmux-openssl/${OPENSSL_SHA256:0:16}}"
   mkdir -p "$(dirname "$cache")"
   cache="$(cd "$(dirname "$cache")" && pwd -P)/$(basename "$cache")"
   found="$cache/bin/openssl"

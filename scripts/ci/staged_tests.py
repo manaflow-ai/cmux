@@ -147,6 +147,75 @@ def git_reader(repo: Path, sha: str):
     return read
 
 
+def parse_blob_batch(output: bytes, queries: list[bytes]) -> list[bytes | None]:
+    """Parse Git's ordered, length-framed response; reject a partial or malformed batch."""
+    offset = 0
+    blobs = []
+    for query in queries:
+        header_end = output.find(b"\n", offset)
+        if header_end == -1:
+            raise ValueError("missing batch header")
+        header = output[offset:header_end]
+        offset = header_end + 1
+        if header == query + b" missing":
+            blobs.append(None)
+            continue
+        oid, kind, size = header.split(b" ")
+        if not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid) or not size.isdigit():
+            raise ValueError("invalid batch header")
+        end = offset + int(size)
+        if end >= len(output) or output[end:end + 1] != b"\n":
+            raise ValueError("invalid batch body")
+        blobs.append(output[offset:end] if kind == b"blob" else None)
+        offset = end + 1
+    if offset != len(output):
+        raise ValueError("trailing batch output")
+    return blobs
+
+
+def git_read_many(repo: Path, sha: str, rels: list[str]):
+    """Read the same pinned blobs in small batches, retaining the single-read fallback."""
+    read = git_reader(repo, sha)
+    if not FULL_SHA.fullmatch(sha):
+        yield from ((rel, read(rel)) for rel in rels)
+        return
+    for start in range(0, len(rels), 16):
+        chunk = rels[start:start + 16]
+        queries = [os.fsencode(f"{sha}:{rel}") for rel in chunk]
+        try:
+            if any(b"\n" in q or b"\r" in q for q in queries):
+                raise ValueError("path contains a batch delimiter")
+
+            def batch(option):
+                return run_bounded(["git", "-C", str(repo), "cat-file", option], capture_output=True,
+                                   input=b"\n".join(queries) + b"\n", timeout=120,
+                                   env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+            # Bound the in-memory reply even when a PR changed a small test into a large blob.
+            check = batch("--batch-check")
+            rows = check.stdout.splitlines()
+            if check.returncode or len(rows) != len(queries):
+                raise ValueError("batch metadata unavailable")
+            total = 0
+            for query, row in zip(queries, rows):
+                if row == query + b" missing":
+                    continue
+                oid, kind, size = row.split(b" ")
+                if not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid) or not size.isdigit():
+                    raise ValueError("invalid batch metadata")
+                total += int(size)
+            if total > 8 * 1024 * 1024:
+                raise ValueError("batch exceeds memory budget")
+            p = batch("--batch")
+            if p.returncode:
+                raise ValueError("batch read failed")
+            blobs = parse_blob_batch(p.stdout, queries)
+        except (ValueError, subprocess.TimeoutExpired):
+            yield from ((rel, read(rel)) for rel in chunk)
+        else:
+            yield from zip(chunk, blobs)
+
+
 def git_ok(repo: Path, *args: str) -> str | None:
     p = run_bounded(["git", "-C", str(repo), *args], capture_output=True, timeout=120,
                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
@@ -194,32 +263,38 @@ def _rebased_match(copies: dict[Path, str], rel: str, data: bytes, tree: Path, b
     return None
 
 
+def _staged_matches(inventory, read, tree=None, base=None, *, read_many=None):
+    observed = read_many(list(inventory)) if read_many is not None else ((rel, read(rel)) for rel in inventory)
+    for rel, data in observed:
+        if data is None:
+            continue
+        digest = sha256(data)
+        copies = inventory[rel]
+        if digest in copies.values() or (tree is not None and base is not None
+                                         and _rebased_match(copies, rel, data, tree, base) is not None):
+            yield rel, digest
+
+
 def kept(staged_root: Path, read, tree: Path | None = None, base: str | None = None) -> list[str]:
     """The tests/X whose bytes (READ(rel)) equal ANY staged copy of it: the run keeps its own file for each. With
     TREE (a git worktree) and BASE (a trusted commit there, the land's base), also those equal to a staged copy
     rebased onto BASE (rebased_match)."""
-    out = []
-    for rel, copies in staged_copies(staged_root).items():
-        data = read(rel)
-        if data is None:
-            continue
-        if sha256(data) in copies.values() or (tree is not None and base is not None
-                                              and _rebased_match(copies, rel, data, tree, base) is not None):
-            out.append(rel)
-    return out
+    return [rel for rel, _ in _staged_matches(staged_copies(staged_root), read, tree, base)]
 
 
-def keep(root: Path, read) -> list[str]:
+def keep(root: Path, read, *, inventory=None, read_many=None) -> list[str]:
     """Drop ROOT/tests/X from the copies to lay for each kept file; return them."""
-    rels = kept(root / STAGED, read)
-    for rel in rels:
-        data = read(rel)
+    if inventory is None:
+        inventory = staged_copies(root / STAGED)
+    # Complete all reads before mutating the overlay, as before.
+    matches = list(_staged_matches(inventory, read, read_many=read_many))
+    for rel, digest in matches:
         p = root / rel
         if p.is_file() or p.is_symlink():
             p.unlink()
         print(f"::notice::{rel}: this tree's copy runs, not ci-stable's (cmux-infra staged these bytes, "
-              f"sha256 {sha256(data)[:12]})")
-    return rels
+              f"sha256 {digest[:12]})")
+    return [rel for rel, _ in matches]
 
 
 def overlay(root: Path, tree: Path, base: str | None = None) -> None:
@@ -560,9 +635,11 @@ def main(argv: list[str] | None = None) -> int:
         return check(a.root, a.tree.resolve(), [c.strip() for c in changed if c.strip()], a.pr, a.base)
     if a.cmd == "keep":
         read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
-        rels = keep(a.root, read)
+        inventory = staged_copies(a.root / STAGED)
+        read_many = (lambda paths: git_read_many(a.git_dir or a.root, a.git_sha, paths)) if a.git_sha else None
+        rels = keep(a.root, read, inventory=inventory, read_many=read_many)
         print(f"staged_tests: {len(rels)} staged test(s) kept as the tree has them; "
-              f"{len(staged_files(a.root / STAGED))} staged in all")
+              f"{len(inventory)} staged in all")
         if a.changed_file is None:
             return 0
         # keep lays tests only; a scripts/ci edit is ci_copy_guard's and check's to name, not this job's.

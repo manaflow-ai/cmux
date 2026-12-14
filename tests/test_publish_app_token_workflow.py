@@ -255,7 +255,14 @@ class WorkflowTests(unittest.TestCase):
         for name in APP_JOBS:
             steps = self.jobs[name]["steps"]
             run = next(s["run"] for s in steps if APP_INSTALL.search(str(s.get("run", ""))))
-            if ".publish-tooling/" in run:
+            if any(s.get("id") == "signer-scripts" for s in steps):
+                # A signer job with no checkout (RFD 0217) admits scripts its pool producer packed at
+                # the workflow commit, by the digest that producer reported, into the workspace and
+                # .publish-tooling; with no pack it falls back to the host mirror at github.sha.
+                admit = next(s for s in steps if s.get("id") == "signer-scripts")
+                self.assertIn("WANT_SHA256", admit.get("env", {}), name)
+                self.assertIn('archive -o "$t" "$GITHUB_SHA"', admit["run"], name)
+            elif ".publish-tooling/" in run:
                 # One scripts-only checkout at the workflow commit (test_nightly_cmux_tui_resolve.py
                 # exempts exactly that shape from the build-commit pin).
                 tooling = [s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"]

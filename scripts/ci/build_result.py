@@ -19,7 +19,7 @@ The key is a hash of everything the leg's output depends on:
 - the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA) only when it is not the checked-out commit: the build
   workflow and every script it runs are tree inputs, so they are keyed already unless another commit's workflow
   builds this checkout;
-- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts, with the
+- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts or route a cold leg, with the
   checked-out commit written as "<commit>" (version is "0.0.0-r2.sha-<commit>" on every caller);
 - the matrix leg (BUILD_RESULT_MATRIX, toJSON(matrix)) and the runner's OS, architecture, environment and image;
 - the repository variables compiled into the binaries (BUILD_RESULT_VARS).
@@ -53,8 +53,11 @@ from pathlib import Path, PurePosixPath
 MANIFEST = "manifest.json"
 FILES = "files"
 VERSION = 2
-# Inputs that name or keep the uploaded artifacts but never change their bytes.
-NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
+# Inputs that name or keep the uploaded artifacts, or only route a cold leg to a warm runner, but never change their
+# bytes. The reroute flags differ by caller (feat-cmux-next sets cold_linux_x64_reroute, nightly-next does not), so
+# keying them made the nightly rebuild the Linux legs a feat-cmux-next push had just stored for the same commit.
+# Detector: tests/test_ci_build_result_routing_inputs.py.
+NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days", "cold_darwin_reroute", "cold_linux_x64_reroute"})
 # Inputs whose legs publish the commit itself (package names, attestations): their key keeps the commit.
 COMMIT_BOUND = ("package_npm", "package_pypi", "attest_packages")
 TREE_KEY = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

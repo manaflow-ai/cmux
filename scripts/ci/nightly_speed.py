@@ -396,15 +396,21 @@ def _contains_commit(git_dir: str, commit: str, head: str,
     return None
 
 
-def _ancestors_since(git_dir: str, head: str, since: float, run: Callable = subprocess.run) -> Optional[set]:
+def _ancestors_since(git_dir: str, head: str, since: float, run: Callable = subprocess.run,
+                     candidates: Optional[set] = None) -> Optional[set]:
     """One ancestry list per feed, without a date filter: provider merge time can differ from commit time.
-    Missing git history returns None, never proof that a feed excludes a merge."""
+    Missing git history returns None, never proof that a feed excludes a merge.
+    When candidates are supplied, retain only those merge SHAs. The entire ancestry is still read."""
     try:
         done = run(["git", "-C", git_dir, "rev-list", head],
                    capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
-    return set(done.stdout.split()) if done.returncode == 0 else None
+    if done.returncode != 0:
+        return None
+    if candidates is None:
+        return set(done.stdout.split())
+    return {sha for sha in done.stdout.split() if sha in candidates}
 
 
 def feed_entry(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -519,18 +525,6 @@ def pr_attribution(records: List[Dict[str, Any]], git_dir: str, base_ref: str = 
         if entry.get("confirmed") and entry.get("confirmed_identity") and entry["sha"] not in verified_sources:
             verified_sources.add(entry["sha"])
             eligible_feeds.append((feed_ts, entry))
-    held: Dict[str, Optional[set]] = {}
-
-    def contains(commit: str, head: str) -> Optional[bool]:
-        if head not in held:
-            held[head] = _ancestors_since(git_dir, head, since, run)
-        if held[head] is None:
-            answer = _contains_commit(git_dir, commit, head, run)
-            return None if answer is False and not history_complete else answer
-        if commit in held[head]:
-            return True
-        return False if history_complete else None
-
     rows: List[Dict[str, Any]] = []
     provider = provider_merges or {"rows": [], "complete": False, "reason": "no provider merge records"}
     identities = {(r["pr"], r["sha"]): r for r in provider.get("rows", [])
@@ -538,6 +532,21 @@ def pr_attribution(records: List[Dict[str, Any]], git_dir: str, base_ref: str = 
                   and ts(r.get("merged_at")) is not None and since <= ts(r["merged_at"]) <= end}
     canonical = {number: sha for number, sha in identities}
     by_sha = {sha: r for (_, sha), r in identities.items()}
+    # Only provider-verified merge candidates reach contains(). Retaining every
+    # historical commit for every feed wastes memory proportional to repo age.
+    candidate_shas = set(by_sha)
+    held: Dict[str, Optional[set]] = {}
+
+    def contains(commit: str, head: str) -> Optional[bool]:
+        if head not in held:
+            held[head] = _ancestors_since(git_dir, head, since, run, candidates=candidate_shas)
+        if held[head] is None:
+            answer = _contains_commit(git_dir, commit, head, run)
+            return None if answer is False and not history_complete else answer
+        if commit in held[head]:
+            return True
+        return False if history_complete else None
+
     seen = {m["sha"] for m in merges}
     # Include provider merges even if the subject has no PR number or its commit date is outside the window.
     for sha, identity in by_sha.items():

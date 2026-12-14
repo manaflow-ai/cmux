@@ -830,7 +830,9 @@ class WorkflowTests(unittest.TestCase):
             installs = [i for i, s in enumerate(steps) if INSTALL.search(str(s.get("run", "")))]
             self.assertEqual(len(installs), 1, name)
             at = installs[0]
-            self.assertTrue(any("actions/checkout" in str(s.get("uses", "")) for s in steps[:at]), name)
+            # A signer job with no checkout admits the workflow commit's scripts by digest (RFD 0217).
+            self.assertTrue(any("actions/checkout" in str(s.get("uses", "")) or s.get("id") == "signer-scripts"
+                                for s in steps[:at]), name)
             # A token only git reads (FETCH_TOKEN: the warm builder's checkout) spends no REST budget.
             later_gh = [i for i, s in enumerate(steps)
                         if "github.token" in str({k: v for k, v in (s.get("env") or {}).items() if k != "FETCH_TOKEN"})

@@ -12,6 +12,8 @@ from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
 NOTE = Path(__file__).resolve().parents[1] / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+# cmux#83375 moved step-level `# Why:` lines into one index per job; the job keeps `# Why: jobs/<job>.md` above its key.
+JOB_INDEX = NOTE.parent / "jobs/republish-nightly-deltas.md"
 
 
 def job_block(name: str) -> str:
@@ -41,7 +43,9 @@ class RepublishOffSigner(unittest.TestCase):
 
     def test_note_exists_and_is_linked(self) -> None:
         self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("republish-nightly-deltas"))
+        self.assertRegex(WORKFLOW.read_text(), r"(?m)^  # Why: jobs/republish-nightly-deltas\.md\n  republish-nightly-deltas:$")
+        runs_on = next(line for line in JOB_INDEX.read_text().splitlines() if line.startswith("- `runs-on`:"))
+        self.assertIn(NOTE.name, runs_on)
 
 
 if __name__ == "__main__":

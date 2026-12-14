@@ -87,9 +87,17 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
+    detach_pid=
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
+        # Verify and smoke have finished. Only a running size report can still need the shared mount.
+        # BinaryDelta uses separate copies, so overlap detach retries with the grace (job 151884094876).
+        if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && { [ ! -f "$state/size-budget.pid" ] || [ -f "$state/size-budget.status" ]; }; then
+          bash "$(dirname "$0")/final-dmg-mount.sh" detach &
+          detach_pid=$!
+          trap 'wait "$detach_pid" || true' EXIT
+        fi
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
         # prebuild never made the feed (job 140827486829: stopped 98 s in, about 1 min short).
         if python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" \
@@ -114,7 +122,12 @@ case "${1:-}" in
       echo "::notice title=nightly bundle size::Stopped the unfinished advisory report before the Sparkle key"
     fi
     # The keyed appcast step attaches the final DMG itself, so the one mount (final-dmg-verify-start) goes before it.
-    bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    if [ -n "$detach_pid" ]; then
+      trap - EXIT
+      wait "$detach_pid"
+    else
+      bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    fi
     ;;
   size-budget-join)
     # After the feed ("Bundle size budget"): the size budget started beside the smoke. A red or late one fails this

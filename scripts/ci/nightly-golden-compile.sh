@@ -163,22 +163,89 @@ if [[ "$status" == 0 && "${CMUX_GOLDEN_X86_64:-1}" == 1 &&
   x86_log="$log.x86_64"
   if : > "$x86_log"; then
     x86_start=$SECONDS
+    x86_derived="$derived"
+    x86_source_packages="$source_packages"
+    x86_package_cache="$package_cache"
+    x86_cache_settings=("${cache_settings[@]}")
+    x86_layout=shared
+    # Opt-in measurement arm. Separate build databases, products, module
+    # caches and package state while preserving the same pinned source.
+    # Do not enable this on the fleet until native parity/cost is measured.
+    if [[ "${CMUX_GOLDEN_X86_SPLIT_DERIVED:-0}" == 1 ]]; then
+      x86_layout=isolated
+      arm_physical="$(cd "$derived" && pwd -P)" || exit "$status"
+      x86_derived="$arm_physical.x86_64"
+      x86_source_packages="$x86_derived/SourcePackages"
+      x86_package_cache="$x86_source_packages/.package-cache"
+      # Check the actual shared-cache configuration before preparing another
+      # package tree. Both compilers must map this architecture's root.
+      x86_cache_settings=()
+      if ! x86_settings_output="$(CMUX_FLEET_CAS_DERIVED_DATA="$x86_derived" bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null)"; then
+        echo "golden x86_64 warm: skipped (isolated cache settings unavailable)"
+        exit "$status"
+      fi
+      x86_plugin=0
+      x86_remote=0
+      x86_swift_map=0
+      x86_clang_map=0
+      while IFS= read -r setting; do
+        [[ -n "$setting" ]] || continue
+        x86_cache_settings+=("$setting")
+        case "$setting" in
+          COMPILATION_CACHE_ENABLE_PLUGIN=YES) x86_plugin=1 ;;
+          COMPILATION_CACHE_REMOTE_SERVICE_PATH=/*) x86_remote=1 ;;
+          SWIFT_OTHER_PREFIX_MAPPINGS=*)
+            if [[ " ${setting#*=} " == *" $x86_derived=/^dd "* ]]; then x86_swift_map=1; fi ;;
+          CLANG_OTHER_PREFIX_MAPPINGS=*)
+            if [[ " ${setting#*=} " == *" $x86_derived=/^dd "* ]]; then x86_clang_map=1; fi ;;
+        esac
+      done < <(printf '%s\n' "$x86_settings_output")
+      if [[ "$x86_plugin$x86_remote$x86_swift_map$x86_clang_map" != 1111 ]]; then
+        echo "golden x86_64 warm: skipped (isolated cache mapping unavailable)"
+        exit "$status"
+      fi
+      x86_cache_settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES)
+      # Never let the experiment alias the required build or its packages.
+      if [[ -L "$x86_derived" || -L "$x86_source_packages" || -L "$x86_package_cache" ]] ||
+         ! mkdir -p "$x86_package_cache" ||
+         [[ "$(cd "$x86_package_cache" && pwd -P)" != "$x86_package_cache" ]]; then
+        echo "golden x86_64 warm: skipped (isolated directory unavailable)"
+        exit "$status"
+      fi
+      # Use the existing checksum-keyed package preparation and resolver.
+      # If a seed is available, clone it just as the required arm does.
+      if [[ ! -d "$x86_source_packages/checkouts" && -n "$resolved_key" && -d "$read_seed_dir/SourcePackages" ]]; then
+        if ! cp -cR "$read_seed_dir/SourcePackages/." "$x86_source_packages/"; then
+          echo "golden x86_64 warm: skipped (isolated package seed unavailable)"
+          exit "$status"
+        fi
+      fi
+      if [[ "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 ]]; then
+        swiftpm_seed_package_cache "$PWD" "$x86_package_cache" >> "$x86_log" 2>&1 || true
+      fi
+      if ! python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --prepare-app-ffi \
+          Packages/macOS/CmuxNext "$x86_source_packages" >> "$x86_log" 2>&1; then
+        echo "golden x86_64 warm: skipped (isolated FFI preparation failed)"
+        exit "$status"
+      fi
+    fi
+    echo "golden x86_64 warm layout: $x86_layout"
     set +e
-    env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
+    env CMUX_FLEET_CAS_DERIVED_DATA="$x86_derived" CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
       ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
-      xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
+      xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$x86_derived" \
         -destination 'generic/platform=macOS' \
         ${xcode_jobs[@]+"${xcode_jobs[@]}"} \
-        -clonedSourcePackagesDirPath "$source_packages" -packageCachePath "$package_cache" \
+        -clonedSourcePackagesDirPath "$x86_source_packages" -packageCachePath "$x86_package_cache" \
         ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
         "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES" \
-        ${cache_settings[@]+"${cache_settings[@]}"} \
+        ${x86_cache_settings[@]+"${x86_cache_settings[@]}"} \
         ${size_opt_args[@]+"${size_opt_args[@]}"} \
-        build 2>&1 | tee "$x86_log"
+        build 2>&1 | tee -a "$x86_log"
     x86_status=${PIPESTATUS[0]}
     set -e
     x86_hits="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$x86_log" 2>/dev/null | tail -n 1 || true)"
-    echo "golden x86_64 warm: exit $x86_status; seconds=$((SECONDS - x86_start)); cache: ${x86_hits:-no cacheable-tasks line}" | tee -a "$x86_log" || true
+    echo "golden x86_64 warm: exit $x86_status; seconds=$((SECONDS - x86_start)); layout=$x86_layout; cache: ${x86_hits:-no cacheable-tasks line}" | tee -a "$x86_log" || true
   else
     echo "golden x86_64 warm: skipped (cannot open optional log)"
   fi
