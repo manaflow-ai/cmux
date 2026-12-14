@@ -9,7 +9,15 @@ import UIKit
 /// - `mocha-wallpaper`: the same with a picture behind the window at a 0.45 tint;
 /// - `solarized-bubbles`: a light theme with sent bubble colors picked on the Mac.
 /// The picture is drawn here (no asset) and goes through the same cache as a fetched one.
+///
+/// A fixture's look ends with the fixture: the next launch without one forgets it and puts Match Mac
+/// theme back. UI suites run one after another on one simulator, and the cache outlives each launch:
+/// ChatMacLookUITests' last look (light Solarized) became TerminalKeyRowFadeUITests' terminal and
+/// failed it (2026-12-04), once the simulator's dark mode worked and ChatMacLook ran to its end.
 extension CmuxMobileMacTheme {
+    /// Match Mac theme as it was before the first fixture, while a fixture's look is on this phone.
+    static let fixtureMarkKey = "cmuxMobile.debug.macAppearanceFixtureMatchedMac"
+
     static let fixtureMocha = CmuxMobileMacAppearance.Theme(
         background: "#1e1e2e", foreground: "#cdd6f4",
         palette: ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
@@ -22,8 +30,19 @@ extension CmuxMobileMacTheme {
         palette: ["#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6"])
 
     @MainActor
-    public func applyLaunchFixture(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard let index = arguments.firstIndex(of: "-cmux-mobile-mac-appearance"), index + 1 < arguments.count else { return }
+    public func applyLaunchFixture(arguments: [String] = ProcessInfo.processInfo.arguments,
+                                   defaults: UserDefaults = .standard) {
+        guard let index = arguments.firstIndex(of: "-cmux-mobile-mac-appearance"), index + 1 < arguments.count else {
+            if let matched = defaults.object(forKey: Self.fixtureMarkKey) as? Bool {
+                forget()
+                matchesMac = matched
+                defaults.removeObject(forKey: Self.fixtureMarkKey)
+            }
+            return
+        }
+        if defaults.object(forKey: Self.fixtureMarkKey) == nil {
+            defaults.set(matchesMac, forKey: Self.fixtureMarkKey)
+        }
         matchesMac = true
         switch arguments[index + 1] {
         case "default":

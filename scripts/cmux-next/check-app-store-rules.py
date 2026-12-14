@@ -22,6 +22,13 @@ Rules (each finding names its rule):
   background-mode        every UIBackgroundModes value is one iOS knows (BACKGROUND_MODES).
   90474-ipad-orientation an app that runs on iPad without UIRequiresFullScreen lists all four
                          iPad orientations.
+  2.5.1-private-framework no binary in the app names a /System/Library/PrivateFrameworks/ path
+                         (App Review 2.5.1; the 1.0.0 upload's IPA check, run 44431574873, found
+                         ChatKit's). On sources: no Swift file the app builds from (cmux-next-ios,
+                         Packages/iOS, Packages/Shared) names one outside `#if !CMUX_MOBILE_PRODUCTION`,
+                         the guard every shipping configuration compiles out. 2026-12-03: #73277
+                         restored ChatKit lookups #50300 had moved behind it, and every cmux INTERNAL
+                         build failed this rule on the built app for 15 hours after merge.
 
 Exit 1 with one line per finding ("<file>: <rule>: <text>"), else 0. There is no escape hatch:
 Apple has none either.
@@ -76,6 +83,13 @@ USAGE_APIS: dict[str, str | tuple[str, ...]] = {
     "NFCNDEFReaderSession": "NFCReaderUsageDescription",
 }
 
+# Selectors that ask for a permission without naming a class Apple's scan sees as one: the
+# binary-mode check reads these bytes as the API itself (AVAudioSession's and
+# AVAudioApplication's requestRecordPermission, I56).
+USAGE_SELECTORS: dict[str, str] = {
+    "requestRecordPermission": "NSMicrophoneUsageDescription",
+}
+
 BACKGROUND_MODES = {
     "audio", "location", "voip", "fetch", "remote-notification", "processing", "external-accessory",
     "bluetooth-central", "bluetooth-peripheral", "nearby-interaction", "push-to-talk", "newsstand-content",
@@ -118,7 +132,7 @@ class Findings:
             if key.endswith("UsageDescription") or key == "NFCReaderUsageDescription":
                 self.usage(where, key, value)
         for api in sorted(used_apis):
-            need = USAGE_APIS[api]
+            need = USAGE_APIS.get(api) or USAGE_SELECTORS[api]
             keys = need if isinstance(need, tuple) else (need,)
             if not any(isinstance(info.get(k), str) and info[k].strip() for k in keys):
                 self.add(where, "90683-purpose-string", f"uses {api} but has no {' or '.join(keys)}")
@@ -136,6 +150,94 @@ class Findings:
 
 SWIFT_STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 SWIFT_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+SWIFT_DIRECTIVE = re.compile(r"^\s*#(if|elseif|else|endif)\b(.*)$")
+SWIFT_CONDITION_TOKEN = re.compile(r"&&|\|\||!|\(|\)|[A-Za-z_][A-Za-z0-9_]*\([^()]*\)|[A-Za-z_][A-Za-z0-9_]*")
+
+
+def shipped_condition(expr: str) -> bool | None:
+    """A Swift `#if` condition as a shipping iPhone build (TestFlight, App Store) compiles it: no
+    DEBUG, and the platform is iOS. None for a flag it cannot know (CMUX_MOBILE_DEMO, simulator)."""
+    tokens = SWIFT_CONDITION_TOKEN.findall(expr)
+    pos = 0
+
+    def atom() -> bool | None:
+        nonlocal pos
+        token = tokens[pos] if pos < len(tokens) else ""
+        pos += 1
+        if token == "!":
+            value = atom()
+            return None if value is None else not value
+        if token == "(":
+            value = either()
+            pos += 1  # the ")"
+            return value
+        if token in ("DEBUG", "false"):
+            return False
+        if token == "true":
+            return True
+        platform = re.fullmatch(r"os\((\w+)\)", token)
+        if platform:
+            return platform.group(1) == "iOS"
+        module = re.fullmatch(r"canImport\((\w+)\)", token)
+        if module and module.group(1) in ("UIKit", "AppKit"):
+            return module.group(1) == "UIKit"
+        return None
+
+    def both() -> bool | None:
+        nonlocal pos
+        value = atom()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            other = atom()
+            value = False if False in (value, other) else (None if None in (value, other) else True)
+        return value
+
+    def either() -> bool | None:
+        nonlocal pos
+        value = both()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            other = both()
+            value = True if True in (value, other) else (None if None in (value, other) else False)
+        return value
+
+    try:
+        return either()
+    except IndexError:
+        return None
+
+
+def shipped_swift(text: str) -> str:
+    """Swift source as a shipping iPhone build compiles it: comments removed, and every `#if`
+    branch that needs DEBUG (or another platform) blanked, line numbers kept. A branch on a flag
+    it cannot know stays, so an API is never missed. The iPhone app's DEV builds keep voice in
+    DEBUG code (I56), and their purpose strings come with them, not from project.yml."""
+    code = SWIFT_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    out: list[str] = []
+    stack: list[list[bool]] = []  # [enclosing branch live, an earlier branch was certainly taken]
+    live = True
+    for line in code.split("\n"):
+        directive = SWIFT_DIRECTIVE.match(line)
+        if not directive:
+            out.append(line if live else "")
+            continue
+        kind, condition = directive.groups()
+        if kind == "if":
+            value = shipped_condition(condition)
+            stack.append([live, value is True])
+            live = live and value is not False
+        elif stack and kind == "elseif":
+            value = shipped_condition(condition)
+            live = stack[-1][0] and not stack[-1][1] and value is not False
+            stack[-1][1] = stack[-1][1] or value is True
+        elif stack and kind == "else":
+            live = stack[-1][0] and not stack[-1][1]
+        elif stack and kind == "endif":
+            live = stack.pop()[0]
+        out.append("")
+    return "\n".join(out)
 
 
 def swift_literals(text: str) -> list[str]:
@@ -202,7 +304,46 @@ def _project_info_without_yaml(text: str) -> dict:
     return info
 
 
+# Swift the app is built from: the app itself and the packages it links. Tests and verify trees never ship.
+SHIPPED_SWIFT_ROOTS = ("cmux-next-ios", "Packages/iOS", "Packages/Shared")
+NOT_SHIPPED_PARTS = {".build", "verify", "Tests", "UITests", "FlowSuite"}
+PRIVATE_FRAMEWORKS_SOURCE = "PrivateFrameworks/"
+# Only this condition compiles out of Production, TestFlight (cmux INTERNAL) and AppStore alike
+# (cmux-next-ios/project.yml: each sets CMUX_MOBILE_PRODUCTION).
+NON_PRODUCTION_GUARD = "!CMUX_MOBILE_PRODUCTION"
+
+
+def private_framework_lines(text: str) -> list[int]:
+    """1-based lines naming a PrivateFrameworks/ path outside `#if !CMUX_MOBILE_PRODUCTION` (comments ignored)."""
+    code = SWIFT_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    stack: list[bool] = []  # per open #if: is the current branch the non-production one?
+    found = []
+    for number, line in enumerate(code.splitlines(), 1):
+        directive = line.strip()
+        if directive.startswith("#if"):
+            stack.append(directive[3:].strip() == NON_PRODUCTION_GUARD)
+        elif directive.startswith(("#elseif", "#else")) and stack:
+            stack[-1] = False
+        elif directive.startswith("#endif") and stack:
+            stack.pop()
+        elif PRIVATE_FRAMEWORKS_SOURCE in line and not any(stack):
+            found.append(number)
+    return found
+
+
+def check_private_framework_paths(root: Path, findings: Findings) -> None:
+    for base in SHIPPED_SWIFT_ROOTS:
+        for path in sorted((root / base).rglob("*.swift")):
+            if NOT_SHIPPED_PARTS & set(path.relative_to(root).parts):
+                continue
+            for number in private_framework_lines(path.read_text(encoding="utf-8", errors="replace")):
+                findings.add(f"{path.relative_to(root).as_posix()}:{number}", "2.5.1-private-framework",
+                             "names a /System/Library/PrivateFrameworks/ path outside #if !CMUX_MOBILE_PRODUCTION; "
+                             "every cmux INTERNAL and App Store build would fail the built-app check")
+
+
 def check_source(root: Path, findings: Findings) -> None:
+    check_private_framework_paths(root, findings)
     app_root = root / "cmux-next-ios"
     swift_files = sorted(p for p in app_root.rglob("*.swift") if ".build" not in p.parts and "verify" not in p.parts)
     intent_keys: set[str] = set()
@@ -210,8 +351,8 @@ def check_source(root: Path, findings: Findings) -> None:
     for path in swift_files:
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = path.relative_to(root).as_posix()
-        code = SWIFT_COMMENT.sub("", text)
-        used_apis |= {api for api in USAGE_APIS if re.search(rf"\b{api}\b", code)}
+        code = shipped_swift(text)
+        used_apis |= {api for api in (*USAGE_APIS, *USAGE_SELECTORS) if re.search(rf"\b{api}\b", code)}
         if not re.search(r"^\s*(public |internal |@preconcurrency )*import AppIntents\b", text, re.MULTILINE):
             continue
         for literal in swift_literals(text):
@@ -273,7 +414,10 @@ def intent_texts(node: object, field: str | None = None):
             yield from intent_texts(child, field)
 
 
-def used_apis_in_binaries(app: Path) -> set[str]:
+PRIVATE_FRAMEWORKS = b"/System/Library/PrivateFrameworks/"
+
+
+def app_binaries(app: Path) -> list[Path]:
     binaries = [app / app.stem]
     info_path = app / "Info.plist"
     if info_path.is_file():
@@ -281,12 +425,18 @@ def used_apis_in_binaries(app: Path) -> set[str]:
         if executable:
             binaries = [app / executable]
     binaries += sorted(p / p.stem for p in (app / "Frameworks").glob("*.framework"))
+    return [b for b in binaries if b.is_file()]
+
+
+def used_apis_in_binaries(app: Path, findings: Findings) -> set[str]:
     used: set[str] = set()
-    for binary in binaries:
-        if not binary.is_file():
-            continue
+    for binary in app_binaries(app):
         data = binary.read_bytes()
         used |= {api for api in USAGE_APIS if f"_OBJC_CLASS_$_{api}".encode() in data}
+        used |= {selector for selector in USAGE_SELECTORS if selector.encode() in data}
+        if PRIVATE_FRAMEWORKS in data:
+            findings.add(binary.relative_to(app).as_posix(), "2.5.1-private-framework",
+                         f"names {PRIVATE_FRAMEWORKS.decode()}")
     return used
 
 
@@ -315,7 +465,7 @@ def check_app(app: Path, findings: Findings) -> None:
                 findings.usage(where, key, value)
     info_path = app / "Info.plist"
     if info_path.is_file():
-        findings.info("Info.plist", plistlib.loads(info_path.read_bytes()), used_apis_in_binaries(app))
+        findings.info("Info.plist", plistlib.loads(info_path.read_bytes()), used_apis_in_binaries(app, findings))
     else:
         findings.add(app.name, "info-plist", "missing Info.plist")
 

@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (prompts, subagent names), not shipped UI.
 // One tray line's anatomy (design/chat-transcript.md "Subagent row anatomy"; Leo, 2026-10-31: "why
-// is this still so ass in latest nightly", and earlier "eg a lot of these subtitles are bad"): one
+// is this still so bad in latest nightly", and earlier "eg a lot of these subtitles are bad"): one
 // leading glyph (its own mark; no spinner on a running line with its time), the title a gap after it, one muted trailing meta and
 // the time, the chevron. No agent-type subtitle; the state word then the time ("Done · 36s"), muted,
 // beside the chevron; the title is the subagent's task. Settled or running, the tray sits on the

@@ -85,6 +85,7 @@ struct CloudChatsScreen: View {
             }
             .task(id: Load(mac: attention == nil ? macID : "", macs: eligibleMacIDs.sorted(),
                            live: shell.live.map(ObjectIdentifier.init), team: shell.store.activeTeamID, refresh: refresh)) {
+                let macID = self.macID
                 shell.cloudMacID = attention == nil && !macID.isEmpty ? macID : nil
                 selectedLocation = nil
                 error = nil
@@ -115,7 +116,7 @@ struct CloudChatsScreen: View {
                     } else {
                         let listed = try await live.cloudMachines(on: macID)
                         try Task.checkCancellation()
-                        CloudChatsMemory.shared.keep(machines: listed, on: macID, readIn: generation)
+                        guard CloudChatsMemory.shared.keep(machines: listed, on: macID, readIn: generation) else { return }
                         found = CloudChatDirectory.scopedMachines(listed, attention: nil)
                             .map { CloudChatLocation(macID: macID, machine: $0) }
                     }
@@ -147,8 +148,7 @@ struct CloudChatsScreen: View {
     /// The existing place to pair a Mac: Settings → Devices (its Macs and Scan QR on your Mac).
     private func openDevices() {
         shell.cloudChats = nil
-        shell.tab = .settings
-        shell.settingsPath = [.devices]
+        shell.navigate([.tab(.settings), .settings([.devices])])
     }
 }
 
@@ -184,7 +184,7 @@ struct CloudChatsConnecting: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"))
+            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"), role: .connecting)
             // The text is "Up to 40 s" for the first 5 s: no redraw until it counts.
             TimelineView(ElapsedTextSchedule(since: since, quietSeconds: 5)) { context in
                 let elapsed = Int(context.date.timeIntervalSince(since))
@@ -244,38 +244,22 @@ struct CloudMachineChatsScreen: View {
     var body: some View {
         Group {
             if relay?.isRetired == true {
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
+                // The account's chats were torn down (sign-out, team change): this screen is
+                // leaving; nothing to draw over the way out.
+                Color.clear
             } else if let relay, relay.hub.isReady {
-                // Until the whole list is read (it comes in pages, CMUX-563) an older chat may still be on its way.
-                if let preferredSession, !openedPreferred, relay.hub.listWhole, relay.hub.sessions[preferredSession] == nil {
-                    ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
-                                           description: Text("This chat is no longer listed on this Cloud machine."))
-                } else {
-                    let listed = CloudChatList.newest(relay.hub.sessions.values, shown: shown)
-                    List {
-                        chatRows(listed.rows)
-                        if listed.hasOlder {
-                            Section {
-                                Button("Show Older Chats") { shown += CloudChatList.pageSize }
-                                    .accessibilityIdentifier("cloudChats.more")
-                            }
-                        }
-                    }
-                    .overlay {
-                        if relay.hub.sessions.isEmpty {
-                            ContentUnavailableView("No chats", systemImage: "bubble.left",
-                                                   description: Text("Tap New Chat to start one on this Cloud machine."))
-                        }
-                    }
-                }
+                // A chat asked for (a notification, a link) that is not on the machine's list is
+                // not drawn as an "unavailable" card: the list shows, as on the Mac (Aziz,
+                // 2026-12-03: no card like the shell-ended one). It opens if a later page lists it.
+                let listed = CloudChatList.newest(relay.hub.sessions.values, shown: shown)
+                chatRows(listed.rows, hasOlder: listed.hasOlder)
             } else if let cause = failure {
                 CloudChatsConnectFailed(cause: cause) { refresh += 1 }
             } else if let kept, !kept.isEmpty {
                 // The chats this run last listed on the machine, while its channel opens: the list
                 // the Mac sends takes their place (same rows, same order). A chat tapped now opens
                 // once the channel is ready.
-                List { chatRows(kept) }
-                    .accessibilityIdentifier("cloudChats.kept")
+                chatRows(kept, hasOlder: false)
             } else {
                 CloudChatsConnecting(machine: machine.name, mac: macName, since: connectingSince)
             }
@@ -306,7 +290,9 @@ struct CloudMachineChatsScreen: View {
                 CmuxSpinner()
                     .accessibilityIdentifier("cloudChats.keptOpening")
             case .unavailable:
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
+                // The chat left the machine's list: it goes back to the list, as a closed tab
+                // goes on the Mac. No "unavailable" card in its place (Aziz, 2026-12-03).
+                Color.clear.onAppear { selectedSession = nil }
             }
         }
         .task(id: refresh) {
@@ -340,17 +326,13 @@ struct CloudMachineChatsScreen: View {
     /// The chats this run last listed on this machine (``CloudChatsMemory``).
     private var kept: [AcpmuxSession]? { CloudChatsMemory.shared.chats(at: location) }
 
-    @ViewBuilder private func chatRows(_ rows: [AcpmuxSession]) -> some View {
-        ForEach(rows, id: \.id) { chat in
-            Button { selectedSession = chat.id } label: {
-                VStack(alignment: .leading) {
-                    Text(chat.name.isEmpty ? chat.harness : chat.name)
-                    if let prompt = chat.lastPrompt, !prompt.isEmpty {
-                        Text(prompt).lineLimit(2).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
+    private func chatRows(_ rows: [AcpmuxSession], hasOlder: Bool) -> some View {
+        CloudMachineChatsList(
+            rows: rows.map { chat in
+                CloudChatsListItem(id: chat.id, title: chat.displayName,
+                                   prompt: chat.lastPrompt.flatMap { $0.isEmpty ? nil : $0 })
+            },
+            hasOlder: hasOlder, shown: $shown, select: { selectedSession = $0 })
     }
 
     /// Why the connect stopped, naming the step that did not answer; nil while it may still finish.
@@ -375,5 +357,53 @@ struct CloudMachineChatsScreen: View {
             }
         }
     }
+}
+
+/// A Cloud machine's chats, a SwiftUI `List` as shipped: newest first, Show Older Chats adds a page.
+/// Apart from the screen so its DEBUG gallery (``CloudChatsGallery``) draws the same view on fixed chats.
+struct CloudMachineChatsList: View {
+    let rows: [CloudChatsListItem]
+    let hasOlder: Bool
+    /// How many chats show; Show Older Chats adds a page.
+    @Binding var shown: Int
+    let select: @MainActor (String) -> Void
+
+    var body: some View {
+        List {
+            ForEach(rows) { chat in
+                Button { select(chat.id) } label: {
+                    VStack(alignment: .leading) {
+                        Text(chat.title)
+                        if let prompt = chat.prompt {
+                            Text(prompt).lineLimit(2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("cloudChats.row.\(chat.id)")
+            }
+            if hasOlder {
+                Section {
+                    Button("Show Older Chats") { shown += CloudChatList.pageSize }
+                        .accessibilityIdentifier("cloudChats.more")
+                }
+            }
+        }
+        .accessibilityIdentifier("cloudChats.list")
+        .overlay {
+            if rows.isEmpty {
+                ContentUnavailableView("No chats", systemImage: "bubble.left",
+                                       description: Text("Tap New Chat to start one on this Cloud machine."))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("cloudChats.list.empty")
+            }
+        }
+    }
+}
+
+/// One Cloud chat as its row draws it.
+struct CloudChatsListItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let prompt: String?
 }
 #endif

@@ -1,5 +1,5 @@
 //! Resume of a stopped sub-session (`subsession_resume.rs`), and a parent's Stop that stops only
-//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING FUCKING STOPPED
+//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING STOPPED
 //! WHEN I STOPPED YOU").
 
 use crate::config::{Config, StoreMode};
@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 async fn hub_with_parent() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -42,7 +42,13 @@ async fn child_of(hub: &Arc<Hub>, parent: &Session) -> Arc<Session> {
 }
 
 fn by_person() -> RetryBy {
-    RetryBy { control: Control::Local, trust_gate: false, full_access_device: None, from: None }
+    RetryBy {
+        control: Control::Local,
+        trust_gate: false,
+        full_access_device: None,
+        from: None,
+        person: true,
+    }
 }
 
 fn text(t: &str) -> Vec<Value> {

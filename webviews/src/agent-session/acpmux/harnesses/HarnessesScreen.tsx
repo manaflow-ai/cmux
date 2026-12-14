@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { loginTerminal } from "../loginTerminal";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
-import { Spinner } from "../conversation/icons";
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { WaitSpinner } from "../conversation/WaitSpinner";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { openModelSettings } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
-import { harnessRows, type HarnessRow, type HarnessStatus } from "./harnessRows";
+import { harnessRows, type HarnessRow, type HarnessStatus, setupHarnesses } from "./harnessRows";
 import { HostCommandFailed, runHostCommand } from "./hostCommand";
 import { installFailure, installProgress } from "./installRetry";
 import "./harnesses.css";
@@ -26,7 +28,8 @@ const STATUS: Record<HarnessStatus, StringKey> = {
 /// output line), a command that failed (`reason` its last line), a command that finished (the row
 /// says so if acpmux still cannot run the harness), or a sign-in in a terminal tab the page waits for.
 type Progress =
-  | { kind: "installing"; line?: string }
+  /// `line`: the command's last output line, or `plain` words for it (the network wait, the second run).
+  | { kind: "installing"; line?: string; plain?: boolean }
   /// `retrySignIn`: a rejected sign-in terminal, retried with its saved `login`; `retryLaunch`: a
   /// rejected Start Chat, retried with the row's action; `retryInstall`: a failed install or update
   /// command, which Retry runs again (first-run finding 6), its row text `shown` (plain words) and
@@ -89,27 +92,23 @@ export function HarnessesScreen({
   const [progress, setProgress] = useState<Record<string, Progress | undefined>>({});
   const live = useRef(true);
   const launching = useRef(new Set<string>());
-  /// A row's harness → the harness it needs (Chief → Claude Code), for checks made outside render.
-  const needsOf = useRef<Record<string, string>>({});
-  /// Has acpmux look again for every row an install left unrunnable (set each render).
-  const lookAgain = useRef<() => void>(() => {});
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
     };
   }, []);
-  const mark = (harness: string, next: Progress | undefined) => {
+  const mark = useCallback((harness: string, next: Progress | undefined) => {
     if (live.current) setProgress((current) => ({ ...current, [harness]: next }));
-  };
-  const remember = (harness: string, reply: unknown) => {
+  }, []);
+  const remember = useCallback((harness: string, reply: unknown) => {
     const row = (reply as { health?: HarnessHealth | null } | null)?.health ?? {
       id: harness,
       auth: "unknown" as const,
     };
     if (live.current) setHealth((current) => ({ ...current, [harness]: row }));
     return row;
-  };
+  }, []);
   useEffect(() => {
     // A failed terminal launch can race with a health refresh that reports the harness ready.
     // Reconcile that completed state so the stale failure cannot keep the row stuck on Sign In.
@@ -128,7 +127,7 @@ export function HarnessesScreen({
   const installed = useMemo(
     () =>
       catalog.harnesses
-        .filter((entry) => entry.installed && entry.pickable)
+        .filter((entry) => entry.installed && (entry.pickable || entry.unavailable))
         .map((entry) => entry.acpmuxHarness ?? entry.id)
         .join("\n"),
     [catalog],
@@ -152,15 +151,11 @@ export function HarnessesScreen({
       live = false;
     };
   }, [callNative, installed, checks]);
-  useEffect(() => {
-    // After a Sign In ran in a terminal tab, coming back checks again.
-    const recheck = () => {
-      setChecks((count) => count + 1);
-      lookAgain.current();
-    };
-    window.addEventListener("focus", recheck);
-    return () => window.removeEventListener("focus", recheck);
-  }, []);
+  const rows = useMemo(() => harnessRows(catalog, acpmux, health, checking), [acpmux, catalog, checking, health]);
+  const needsOf = useMemo(
+    () => Object.fromEntries(rows.flatMap((row) => (row.needs ? [[row.harness, row.needs.harness]] : []))),
+    [rows],
+  );
   const waiting = Object.keys(progress)
     .filter((harness) => progress[harness]?.kind === "waiting")
     .join("\n");
@@ -168,8 +163,9 @@ export function HarnessesScreen({
     // A sign-in started here: checked until it lands (the row turns ready) or the wait ends.
     if (!waiting) return;
     const ids = waiting.split("\n");
-    const checked = (id: string) => needsOf.current[id] ?? id;
+    const checked = (id: string) => needsOf[id] ?? id;
     const ends = Date.now() + SIGN_IN_WAIT_MS;
+    let live = true;
     let busy = false;
     const timer = setInterval(() => {
       if (busy) return;
@@ -182,42 +178,60 @@ export function HarnessesScreen({
         ids.map((id) =>
           callNative("harness.health", { id: checked(id), refresh: true })
             .then((reply) => {
-              if (!needsLogin(remember(checked(id), reply)?.auth)) mark(id, undefined);
+              const health = (reply as { health?: HarnessHealth } | null)?.health;
+              if (!live || !confirmedLogin(health, checked(id))) return;
+              remember(checked(id), reply);
+              mark(id, undefined);
             })
             .catch(() => {
-              remember(checked(id), { health: { id: checked(id), auth: "unknown" } });
-              mark(id, undefined);
+              // Keep the last signed-out evidence and retry within the same bounded wait.
             }),
         ),
       ).finally(() => {
         busy = false;
       });
     }, signInPollMs);
-    return () => clearInterval(timer);
-  }, [callNative, waiting, signInPollMs]);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [callNative, mark, needsOf, remember, waiting, signInPollMs]);
   useEscapeCloses(true, onClose);
-  const rows = harnessRows(catalog, acpmux, health, checking);
   /// The harness a row's checks ask about: the one it needs, else its own.
-  const target = (row: HarnessRow) => row.needs?.harness ?? row.harness;
+  const target = useCallback((row: HarnessRow) => row.needs?.harness ?? row.harness, []);
   /// Rows whose install finished while acpmux still cannot run the harness: coming back to the page
   /// (from a terminal tab, Finder or System Settings) has acpmux look for them again.
-  const stuckRows = useRef<HarnessRow[]>([]);
-  const stuckNow = rows.filter(
-    (row) => progress[row.harness]?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable"),
+  const stuckRows = useMemo(
+    () =>
+      rows.filter(
+        (row) =>
+          progress[row.harness]?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable"),
+      ),
+    [progress, rows],
   );
   const inFolder = cwd ? { cwd } : {};
   const openDocs = (row: HarnessRow) =>
     void callNative("tab.open", { kind: "browser", text: row.docsUrl, keep: true }).catch(() => undefined);
   /// acpmux looks for harnesses again (PATH and profiles, `rescan`), and the page reads its catalog.
-  const rescan = async (row: HarnessRow) => {
-    const id = target(row);
-    try {
-      remember(id, await callNative("harness.health", { id, refresh: true, rescan: true }));
-      await refreshCatalog?.();
-    } catch {
-      // The row shows what the catalog says.
-    }
-  };
+  const rescan = useCallback(
+    async (row: HarnessRow, installedNow = false) => {
+      const id = target(row);
+      try {
+        const read = async () => {
+          const reply = await callNative("harness.health", { id, refresh: true, rescan: true }).catch(() => undefined);
+          const found = (reply as { health?: HarnessHealth } | undefined)?.health;
+          return found?.id === id ? found : undefined;
+        };
+        const result = installedNow ? await discoverAfterInstall(read, () => live.current) : await read();
+        if (!live.current) return;
+        remember(id, { health: result });
+        await refreshCatalog?.();
+      } catch {
+        // The row shows what the catalog says.
+      }
+    },
+    [callNative, refreshCatalog, remember, target],
+  );
   /// Runs an install or update command in place: the row shows its last output line, and when it
   /// ends well acpmux looks for the harness again; otherwise the row says why.
   const runInPlace = (row: HarnessRow, command: string) => {
@@ -229,14 +243,17 @@ export function HarnessesScreen({
         const ended = await runHostCommand(callNative, command, {
           ...inFolder,
           alive: () => live.current,
-          onLine: (line) => mark(row.harness, { kind: "installing", line: installProgress(line, t) }),
+          onLine: (line) => {
+            const shown = installProgress(line, t);
+            mark(row.harness, { kind: "installing", line: shown, plain: shown !== line });
+          },
         });
         if (ended === "stopped" || !live.current) return;
-        await rescan(row);
+        await rescan(row, row.status === "notInstalled");
         mark(row.harness, { kind: "done" });
       } catch (error) {
         // The installer's last line becomes plain words (a dropped network, a terminal-only hint
-        // such as "--force"); the line itself stays in the tooltip. Retry runs the command again.
+        // such as "--force"); the line itself stays in the tooltip. retry-prompt-ok: Retry runs the install again.
         const line = error instanceof HostCommandFailed ? error.line : undefined;
         const reason =
           error instanceof HostCommandFailed
@@ -256,21 +273,22 @@ export function HarnessesScreen({
       }
     })();
   };
-  const checkAgain = (row: HarnessRow) => {
-    mark(row.harness, { kind: "installing" });
-    void rescan(row).then(() => mark(row.harness, { kind: "done" }));
-  };
-  const lookAgainNow = () => {
-    for (const row of stuckRows.current) checkAgain(row);
-  };
-  // Refs are written after commit, never during render: the timers and listeners above read the
-  // newest rows, needs and look-again action from them.
-  const needsNow = Object.fromEntries(rows.flatMap((row) => (row.needs ? [[row.harness, row.needs.harness]] : [])));
+  const checkAgain = useCallback(
+    (row: HarnessRow) => {
+      mark(row.harness, { kind: "installing" });
+      void rescan(row).then(() => mark(row.harness, { kind: "done" }));
+    },
+    [mark, rescan],
+  );
   useEffect(() => {
-    needsOf.current = needsNow;
-    stuckRows.current = stuckNow;
-    lookAgain.current = lookAgainNow;
-  });
+    // After a Sign In ran in a terminal tab, coming back checks again.
+    const recheck = () => {
+      setChecks((count) => count + 1);
+      for (const row of stuckRows) checkAgain(row);
+    };
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [checkAgain, stuckRows]);
   /// The one fix a row acpmux cannot run offers: its update when acpmux has one that needs no
   /// admin rights (through the channel it was installed with), its setup page, or another look.
   const fix = (row: HarnessRow): { label: string; run(): void } => {
@@ -314,7 +332,7 @@ export function HarnessesScreen({
     launch(
       row,
       "tab.open",
-      { kind: "terminal", text: login, ...inFolder, run: true, keep: true },
+      loginTerminal(login, cwd),
       () => mark(row.harness, { kind: "waiting" }),
       { retrySignIn: true, login },
     );
@@ -326,6 +344,8 @@ export function HarnessesScreen({
     } else if (row.status === "signIn") {
       // Signed-out evidence without a command must never fall through to Start Chat.
       fix(row).run();
+    } else if (row.status === "notInstalled" && row.harness === "vercel-ai-gateway") {
+      openModelSettings();
     } else if (row.status === "notInstalled" && row.install) {
       runInPlace(row, row.install);
     } else if (row.status === "notInstalled" && row.docsUrl) {
@@ -360,10 +380,12 @@ export function HarnessesScreen({
         ? t("harnesses.signIn")
         : row.status === "signIn"
           ? fix(row).label
+          : row.status === "notInstalled" && row.harness === "vercel-ai-gateway"
+            ? t("permission.external.openSettings")
           : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
             ? t("harnesses.installAgent", { name: row.needs.name })
             : row.status === "notInstalled" && (row.install || row.docsUrl)
-              ? t("harnesses.install")
+              ? row.install ? t("harnesses.install") : t("harnesses.setupGuide")
               : row.status === "unavailable"
                 ? fix(row).label
                 : undefined;
@@ -385,12 +407,21 @@ export function HarnessesScreen({
           const stuck = finished?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable");
           // Say what is missing (cmux cannot find it here yet) and offer the one-click fix, Check Again
           // (first-run findings row 3: "Finished, but cmux can't run it yet" had no next step).
+          // A harness acpmux found but cannot run (an update that finished on a CLI its vendor refuses,
+          // Leo, 2026-11-30, on Gemini CLI: "some other bulshit i have no idea") says acpmux's own
+          // reason, never that cmux cannot find a program it found.
           const doing: Progress | undefined = stuck
-            ? { kind: "failed", reason: t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }) }
+            ? {
+                kind: "failed",
+                reason:
+                  row.status === "unavailable" && row.detail
+                    ? row.detail.split("\n")[0]!
+                    : t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }),
+              }
             : finished?.kind === "done"
               ? undefined
               : finished;
-          // A failed login launch retries the login; a failed install offers Retry, then its setup
+          // retry-prompt-ok: a failed login launch retries the login; a failed install offers Retry, then its setup
           // page or another look; one that finished but still cannot run offers setup or a look.
           const otherFix =
             doing?.kind === "failed"
@@ -405,15 +436,35 @@ export function HarnessesScreen({
                 : doing.retryLaunch && action(row)
                   ? { label: action(row)!, run: () => act(row) }
                   : doing.retryInstall
-                    ? { label: t("harnesses.retry"), run: () => runInPlace(row, doing.retryInstall!) }
+                    ? // retry-prompt-ok: runs the install or update command again, a command with side effects.
+                      { label: t("harnesses.retry"), run: () => runInPlace(row, doing.retryInstall!) }
                     : stuck
                       ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
                       : otherFix
               : undefined;
-          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : undefined;
+          const setup = (!doing || stuck) && row.login && setupHarnesses.has(row.harness) &&
+            (row.status === "ready" || row.status === "unavailable") && health[row.harness]?.auth !== "signedIn"
+            ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, row.login!) }
+            : undefined;
+          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : setup;
           const label =
             doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFix?.label ?? action(row));
+          const spinning =
+            doing?.kind === "installing" ||
+            doing?.kind === "waiting" ||
+            doing?.kind === "launching" ||
+            row.status === "checking";
           // acpmux's reason can run to several lines: the row shows the first, the tooltip all.
+          // Words for the person (a failure, the network wait, what a harness needs) wrap to read in
+          // full; an installer's own output line and acpmux's detail stay one line, so a running
+          // install never moves the rows below it.
+          const oneLine =
+            doing?.kind === "installing"
+              ? doing.line !== undefined && !doing.plain
+              : doing?.kind !== "failed" &&
+                !(doing?.kind === "waiting" && row.status === "signIn") &&
+                !(row.needs && (row.status === "notInstalled" || row.status === "signIn")) &&
+                row.detail !== undefined;
           const status =
             doing?.kind === "installing"
               ? (doing.line ?? t("harnesses.installing"))
@@ -442,29 +493,38 @@ export function HarnessesScreen({
                 <span className="acpmux-harness-name">{row.name}</span>
                 <span
                   className="acpmux-harness-detail"
+                  data-harness-detail={oneLine ? "line" : "words"}
                   {...(doing?.kind === "failed" ? { title: doing.reason } : row.detail ? { title: row.detail } : {})}
                 >
                   {status}
                 </span>
               </span>
-              {(doing?.kind === "installing" ||
-                doing?.kind === "waiting" ||
-                doing?.kind === "launching" ||
-                row.status === "checking") && <Spinner size={12} className="acpmux-harness-spinner" loading />}
-              {label && (
-                <button
-                  type="button"
-                  className={row.status === "ready" ? "acpmux-harness-action" : "acpmux-harness-action is-primary"}
-                  disabled={doing?.kind === "launching"}
-                  onClick={() => (failedFix ? failedFix.run() : act(row))}
-                >
-                  {label}
-                </button>
-              )}
-              {secondFix && (
-                <button type="button" className="acpmux-harness-action" onClick={secondFix.run}>
-                  {secondFix.label}
-                </button>
+              {/* One group: when the words need the row's width, the actions move under them together. */}
+              {(spinning || label || secondFix) && (
+                <span className="acpmux-harness-actions">
+                  {/* Busy takes the action button's place at its size, so starting an install moves
+                      nothing (Leo: "wimpy and layout shifted spinner"). */}
+                  {spinning && (
+                    <span className="acpmux-harness-busy" data-harness-busy role="status" aria-label={status}>
+                      <WaitSpinner size={16} className="acpmux-harness-spinner" />
+                    </span>
+                  )}
+                  {label && (
+                    <button
+                      type="button"
+                      className={row.status === "ready" ? "acpmux-harness-action" : "acpmux-harness-action is-primary"}
+                      disabled={doing?.kind === "launching"}
+                      onClick={() => (failedFix ? failedFix.run() : act(row))}
+                    >
+                      {label}
+                    </button>
+                  )}
+                  {secondFix && (
+                    <button type="button" className="acpmux-harness-action" onClick={secondFix.run}>
+                      {secondFix.label}
+                    </button>
+                  )}
+                </span>
               )}
             </li>
           );

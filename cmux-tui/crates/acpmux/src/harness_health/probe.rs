@@ -13,6 +13,39 @@ use wait_timeout::ChildExt;
 // cleaned up and the check reports an unknown/problem row. Agent starts do not depend on it.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+impl super::HarnessHealth {
+    pub(super) fn refresh_outdated(&mut self) {
+        let before = self.version.as_deref();
+        let after = self.latest.as_deref();
+        self.outdated =
+            advanced(before, after) && compatible_update(self.package.as_deref(), before, after);
+    }
+}
+
+pub(super) fn installed_program(s: &super::Subject) -> Option<String> {
+    use std::path::Path;
+    let mut found = if Path::new(&s.program).is_absolute() {
+        Path::new(&s.program).is_file().then(|| s.program.clone())
+    } else {
+        crate::config::which(&s.program)
+    };
+    // pi-acp speaks the protocol, but invokes pi from its PATH. Never probe the
+    // adapter as if it were the CLI or update a guessed target for an override.
+    if s.family == "pi"
+        && found.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "pi-acp"))
+        && !s.unresolved.iter().any(|key| matches!(key.as_str(), "PATH" | "PI_ACP_PI_COMMAND"))
+    {
+        let env = crate::login_env::effective_for(Some("pi"), &s.env);
+        if !env.contains_key("PI_ACP_PI_COMMAND") {
+            found = match s.env.get("PATH") {
+                Some(path) => crate::config::which_in(path.as_ref(), "pi"),
+                None => crate::config::which("pi"),
+            };
+        }
+    }
+    found
+}
+
 /// Runs `argv` with the login environment plus `env`, no input and a timeout.
 /// Returns its exit status and output, or why it did not finish. The pipes
 /// are read as the program writes, and a timeout ends its whole process
@@ -38,6 +71,8 @@ pub(super) fn run_for(
         return Err(crate::launch_policy::DISABLED_MESSAGE.to_owned());
     }
     let (program, args) = argv.split_first().ok_or("no command")?;
+    // A check runs unattended: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+    let env = &crate::unattended_credentials::guarded(env);
     let build = || {
         let mut cmd = Command::new(program);
         // The daemon starter's turn values are not this command's (config::TURN_SCOPED_ENV).
@@ -77,6 +112,10 @@ pub(super) fn run_for(
     };
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // A background check's or auto-update's run: at background priority (`background_cli`).
+    if crate::background_cli::on_background_thread() {
+        crate::background_cli::lower_at_exec_std(&mut cmd);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     for pipe in [
@@ -154,8 +193,17 @@ pub fn parse_version(text: &str) -> Option<String> {
 
 /// `path --version`: the version, or why there is none.
 pub fn installed_version(path: &str) -> Result<String, String> {
+    version_probe(path, false)
+}
+
+/// Diagnostics tolerate a version printed on a failing exit. A fresh install must run.
+pub(crate) fn verified_install_version(path: &str) -> Result<String, String> {
+    version_probe(path, true)
+}
+
+fn version_probe(path: &str, require_success: bool) -> Result<String, String> {
     let (ok, text) = run(&[path.to_owned(), "--version".into()], &BTreeMap::new(), TIMEOUT)?;
-    match parse_version(&text) {
+    match parse_version(&text).filter(|_| ok || !require_success) {
         Some(v) => Ok(v),
         None if ok => Err(format!("`{path} --version` printed no version")),
         None => {
@@ -202,6 +250,24 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
     compare_versions(latest, installed) == Some(std::cmp::Ordering::Greater)
 }
 
+pub(crate) fn advanced(before: Option<&str>, after: Option<&str>) -> bool {
+    before.zip(after).is_some_and(|(old, new)| is_newer(new, old))
+}
+
+/// OpenCode 2 migrates the shared database. Do not offer a change of generation
+/// as ordinary maintenance, even when an old cache supplied the update plan.
+pub(super) fn compatible_update(
+    package: Option<&str>,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> bool {
+    if !matches!(package, Some("opencode-ai" | "@opencode/cli" | "opencode")) {
+        return true;
+    }
+    let major = |v: &str| v.trim().trim_start_matches('v').split('.').next()?.parse::<u64>().ok();
+    before.and_then(major).zip(after.and_then(major)).is_some_and(|(a, b)| a == b)
+}
+
 /// Numeric version ordering, retaining the difference between equality and
 /// a version that cannot be compared. Missing evidence is not equality.
 /// A placeholder version (`0.0.0`, `0.0.0-next`: a dev or nightly build, as
@@ -220,7 +286,7 @@ pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
     Some(a.cmp(&b))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod pipe_tests {
     /// A control one pipe leaves open never hides the other pipe's lines.
     #[test]

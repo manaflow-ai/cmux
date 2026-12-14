@@ -34,17 +34,28 @@ mod agent_turn_end_crash_order;
 pub(crate) mod at_rest_writers;
 mod cell_pixel_fanout;
 mod cell_pixels;
+#[cfg(unix)]
+mod checkpoint_boundary_rows;
+#[cfg(unix)]
+mod checkpoint_count_first;
 mod checkpoint_retention;
+#[cfg(unix)]
+mod checkpoint_row_persisted_format;
 mod column_update;
+#[cfg(unix)]
+mod create_after_discard;
 #[cfg(unix)]
 mod create_commit_cost;
 mod create_entity_cost;
 mod creation_burst;
+mod deleted_bytes;
 mod diagnostics;
 mod disk_budget;
 mod disk_usage_read_cost;
 mod divider_visibility;
 mod dock_columns;
+#[cfg(unix)]
+mod exit_journal_row;
 mod exit_snapshot_cost;
 pub(crate) mod floating_panes;
 mod history_agent_fold;
@@ -52,6 +63,10 @@ mod history_agent_fold;
 mod history_agent_save_stride;
 #[cfg(unix)]
 mod holder_late_start;
+#[cfg(unix)]
+mod idle_stop_fence;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod idle_terminal_memory;
 mod input_queue_backstop;
 mod journal_lane_full;
 mod journal_roster;
@@ -60,6 +75,7 @@ mod journal_vacuum_backlog;
 mod kitty_budget;
 mod kitty_reservation;
 mod layout_apply_focus;
+mod layout_race_fuzz;
 mod layout_sizes;
 #[cfg(unix)]
 mod layout_sizes_session_cost;
@@ -67,9 +83,16 @@ mod layout_undo;
 mod layout_undo_commit;
 mod lone_dock;
 mod matrix;
+#[cfg(unix)]
+mod new_tab_presentation_cost;
 mod new_terminal_folder_delta;
 mod notifications;
+mod notifications_program_finish;
+// seed_running_terminal_for_test is unix-only, so this test is too.
+#[cfg(unix)]
+mod output_read_window;
 mod pane_close;
+mod park_agent_command;
 mod project_observe_at_rest;
 mod project_watch_burst;
 mod read_paths;
@@ -80,6 +103,7 @@ mod resource_restore;
 mod resource_selectors;
 mod respawn_gate_jump;
 mod restart;
+mod restart_session_lock;
 mod rows;
 mod scoped_load_side_tables;
 mod session_lists;
@@ -89,6 +113,7 @@ mod snapshot_read;
 mod split_ratio;
 mod stack_layout;
 mod surface_notifications;
+mod tab_identity;
 mod tab_update_scoped;
 mod tab_workspace_move;
 mod tabs;
@@ -103,7 +128,9 @@ mod view_close_replay;
 mod viewport_columns;
 mod window_record_put_cost;
 #[cfg(unix)]
-mod workspace_close_cost;
+mod window_record_put_subjects;
+#[cfg(unix)]
+pub(crate) mod workspace_close_cost;
 #[cfg(unix)]
 mod workspace_close_time;
 mod workspace_materialize;
@@ -119,7 +146,19 @@ use crate::workspace_registry::{
 };
 
 fn test_mux() -> Arc<Mux> {
-    Mux::new_for_test("test", SurfaceOptions::default())
+    Mux::new_for_test(
+        agent_roster_fold::rebuild_faults::SHARED_TEST_SESSION,
+        SurfaceOptions::default(),
+    )
+}
+
+/// A test daemon with a session of its own: one a test injects roster faults into
+/// (`rebuild_faults`, keyed by session name), so they reach no other test's daemon.
+fn unique_test_mux(label: &str) -> Arc<Mux> {
+    Mux::new_for_test(
+        format!("{label}-{}", crate::workspace_registry::new_uuid_v4()),
+        SurfaceOptions::default(),
+    )
 }
 
 fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {
@@ -132,6 +171,16 @@ fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {
         true,
     )
     .unwrap()
+}
+
+/// Stops a test daemon the way the real one stops (`shutdown`, then the
+/// owner frees the session, as `release_ownership` does), so a restart on
+/// its session folder finds the session free even while a worker of the
+/// stopped daemon still holds it (restart_session_lock.rs).
+fn stop_test_daemon(mux: Arc<Mux>) {
+    mux.shutdown();
+    mux.release_session();
+    drop(mux);
 }
 
 fn assert_terminal_view_detached(mux: &Mux, surface: SurfaceId) {

@@ -1,5 +1,5 @@
-//! TUI configuration: `~/.config/cmux/cmux-tui.json`, falling back to legacy
-//! `mux.json` when present (override the path with `CMUX_TUI_CONFIG`, or
+//! TUI configuration: `~/.config/cmux/cmux-tui.json` (`~/.config/cmux-next/`
+//! on macOS), falling back to legacy `mux.json` when present (override the path with `CMUX_TUI_CONFIG`, or
 //! legacy `CMUX_MUX_CONFIG`), with colors seeded from the user's Ghostty config
 //! where sensible.
 //!
@@ -206,6 +206,7 @@ pub(crate) use file_io::{
 use ghostty_config::*;
 use ghostty_helper::*;
 pub(crate) use ghostty_helper::{is_ghostty_config_helper_invocation, run_ghostty_config_helper};
+pub(crate) use ghostty_theme_mode::is_dark_appearance;
 use ghostty_theme_mode::*;
 use keys::*;
 pub use keys::{Chord, Keys};

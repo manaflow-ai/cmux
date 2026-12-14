@@ -97,6 +97,7 @@ impl RemoteSession {
             #[cfg(test)]
             retire_surface_test_marker: Mutex::new(None),
             tree: Mutex::new(RemoteTreeCache::default()),
+            held_tree: Mutex::new(held_tree::HeldTrees::default()),
             browser_sources: Mutex::new(HashMap::new()),
             tree_refresh: Mutex::new(()),
             tree_stale: AtomicBool::new(true),
@@ -185,7 +186,7 @@ impl RemoteSession {
         // how we were installed, so it can translate for us or name our
         // update command when it refuses (server/api_revision_wire.rs).
         if ident.get("api_revision").is_some() {
-            use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+            use crate::version_report::{InstallChannel, distribution_version};
             client_info.set(
                 "api_revision",
                 json!(
@@ -193,7 +194,7 @@ impl RemoteSession {
                         .unwrap_or_else(|| cmux_tui_core::server::api_revision_range().0)
                 ),
             );
-            client_info.set("version", json!(DISTRIBUTION_VERSION));
+            client_info.set("version", json!(distribution_version()));
             client_info.set("install", json!(InstallChannel::current().as_str()));
         }
         if let Some(hostname) = local_hostname() {

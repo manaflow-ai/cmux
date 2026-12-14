@@ -127,6 +127,11 @@ pub struct TurnFold {
     /// Permission requests of the turn's session that wait for an answer
     /// (acpmux `permission_request` with no `permission_decision` yet).
     asking: std::collections::BTreeSet<String>,
+    /// Each asked permission's tool call and its reject options: a deny (or
+    /// a cancel) ends that call, which the harness may never end itself.
+    asked_calls: HashMap<String, (String, Vec<String>)>,
+    /// A refused call, until the model speaks or starts other work.
+    denied_call: Option<String>,
     /// The last finished reply: what the turn posts.
     last_talk: Option<String>,
     /// Answers Claude Code finished (`result`) before a steered message
@@ -224,6 +229,10 @@ impl TurnFold {
     /// Highest seq folded; the next fetch asks for the events after it.
     pub fn seq(&self) -> u64 {
         self.last_seq
+    }
+
+    pub(crate) fn ended_on_denial(&self) -> bool {
+        self.denied_call.is_some() && is_cancelled(self.ended().and_then(|e| e.error.as_deref()))
     }
 
     pub fn ended(&self) -> Option<&Ended> {
@@ -398,6 +407,9 @@ impl TurnFold {
                     && content.get("type").and_then(Value::as_str) == Some("text")
                     && let Some(text) = content.get("text").and_then(Value::as_str)
                 {
+                    if !text.trim().is_empty() {
+                        self.denied_call = None;
+                    }
                     self.talk.push_str(text);
                     self.run.close_thought();
                     self.run.talk(self.segment, &self.talk, true);
@@ -414,6 +426,7 @@ impl TurnFold {
                 }
             }
             (_, "tool_call") => {
+                self.denied_call = None;
                 self.finish_talk(&mut out);
                 if let Some(update) = update {
                     self.tool_call(update, event.at, &mut out);
@@ -425,13 +438,48 @@ impl TurnFold {
                 }
             }
             ("mux", "permission_request") => {
+                self.denied_call = None;
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
                     self.asking.insert(id.to_owned());
+                    let request = event.msg.get("request");
+                    if let Some(call) = request.and_then(|r| r.get("toolCall")).and_then(tool_id) {
+                        let rejects = request
+                            .and_then(|r| r.get("options"))
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter(|o| {
+                                o.get("kind")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|k| k.starts_with("reject"))
+                            })
+                            .filter_map(|o| o.get("optionId").and_then(Value::as_str))
+                            .map(str::to_owned)
+                            .collect();
+                        self.asked_calls.insert(id.to_owned(), (call, rejects));
+                    }
                 }
             }
             ("mux", "permission_decision" | "permission_auto") => {
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
                     self.asking.remove(id);
+                    if let Some((call, rejects)) = self.asked_calls.remove(id) {
+                        let outcome = event.msg.get("outcome");
+                        let kind = outcome
+                            .and_then(|o| o.get("outcome"))
+                            .and_then(Value::as_str);
+                        let option = outcome
+                            .and_then(|o| o.get("optionId"))
+                            .and_then(Value::as_str);
+                        let denied = kind == Some("cancelled")
+                            || option.is_some_and(|o| rejects.iter().any(|r| r == o));
+                        if denied && !self.tools.get(&call).is_some_and(|t| t.done) {
+                            // The call will not run: its row and the line must not
+                            // keep naming it ("Telling a31" after the tell was denied).
+                            self.run.call_failed(&call);
+                            self.denied_call = Some(call);
+                        }
+                    }
                 }
             }
             ("mux", kind @ ("turn_end" | "turn_error")) => {
@@ -494,6 +542,7 @@ impl TurnFold {
     /// far is kept and posted first. A turn that ended in error goes on too
     /// (the carried turn answers the message); its error is dropped.
     fn resume_carried(&mut self) {
+        self.denied_call = None;
         if let Some(text) = self.last_talk.take() {
             self.answered.push(text);
         }
@@ -632,6 +681,9 @@ impl TurnFold {
             .tool_update(&id, &tool.name, update, &result_text(update), at);
         if !tool.done && matches!(status, "completed" | "failed") {
             let failed = status == "failed";
+            if !failed || self.denied_call.as_ref() != Some(&id) {
+                self.denied_call = None;
+            }
             // A stop that worked logs nothing (`unlogged`); a failed one does.
             let quiet = !failed && unlogged(&tool.name);
             if failed {

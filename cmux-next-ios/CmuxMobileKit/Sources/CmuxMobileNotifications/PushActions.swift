@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(UserNotifications)
 import UserNotifications
+#endif
 
 /// The notification categories (PROTOCOL.md "Push notifications", `category`).
 public enum PushCategory: String, CaseIterable, Sendable {
@@ -122,6 +124,7 @@ public struct PushActions: Sendable {
         button.opensApp || (requireFaceID && (button == .deny || button == .reply || button == .terminalReply))
     }
 
+    #if canImport(UserNotifications)
     /// The buttons the content extension sets: the payload's own, or nil to
     /// keep the static buttons, as with Show previews off (their titles never
     /// name an option on the lock screen; PR #24156 review L1). With
@@ -168,6 +171,7 @@ public struct PushActions: Sendable {
     public func actions(for payload: PushPayload) -> [UNNotificationAction] {
         plan(for: payload).map { action($0.action, title: $0.title) }
     }
+    #endif
 
     /// The buttons as data: what `actions(for:)` builds.
     public func plan(for payload: PushPayload) -> [(action: PushAction, title: String)] {
@@ -181,15 +185,12 @@ public struct PushActions: Sendable {
             // A terminal agent's approval is answered in its terminal: "Answer…" opens the tab.
             // None listed (a v1 push, or a sealed one the Mac trimmed to fit): the app opens on it.
             guard !payload.options.isEmpty else { return [(.answer, title(.answer))] }
-            // As the Feed (`PushPayload.phoneOptions`): Always allow only when the agent offers no
-            // single-use Allow; acpmux then refuses it and says to allow it on the Mac.
-            let options = payload.phoneOptions
+            // Every allow the agent offers, Always allow too, as the Feed and the Mac (T45, Aziz:
+            //  "Everything should be allowed by default"); the long look lists the rest.
+            let options = payload.options
             var out: [(action: PushAction, title: String)] = []
-            if options.contains(where: { $0.kind == .allowOnce }) {
-                out.append((.allowOnce, title(.allowOnce)))
-            } else if options.contains(where: { $0.kind == .allowAlways }) {
-                out.append((.allowAlways, title(.allowAlways)))
-            }
+            if options.contains(where: { $0.kind == .allowOnce }) { out.append((.allowOnce, title(.allowOnce))) }
+            if options.contains(where: { $0.kind == .allowAlways }) { out.append((.allowAlways, title(.allowAlways))) }
             if options.contains(where: \.isReject) { out.append((.deny, title(.deny))) }
             return out
         case .completed, .failed, .chief:
@@ -213,6 +214,7 @@ public struct PushActions: Sendable {
         }
     }
 
+    #if canImport(UserNotifications)
     func action(_ action: PushAction, title: String? = nil) -> UNNotificationAction {
         let title = title ?? self.title(action)
         switch action {
@@ -230,6 +232,7 @@ public struct PushActions: Sendable {
             )
         }
     }
+    #endif
 }
 
 /// Settings → Require Face ID, shared with the content extension. The push

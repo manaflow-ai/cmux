@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import workflow_jobs
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -137,6 +139,15 @@ class ForbiddenLabelsAreCaught(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIsNotNone(forbidden_reason(label))
 
+    def test_a_per_run_grant_label_and_its_size_units_are_allowed(self) -> None:
+        # CI v2 (RFD 0106 steps 8/9): the controller grants cmux-<run>-<attempt>-mac with the job's units beside it
+        # (hq build-fleet/internal/sched grant.go SizeOf). None names a host; a fleet label beside them still does.
+        for label in ("cmux-46000000001-1-mac", "cmux-46000000001-2-linux", "cmux-size-6c", "cmux-mem-16g",
+                      "cmux-sim-1", "cmux-disk-80g"):
+            with self.subTest(label=label):
+                self.assertIsNone(forbidden_reason(label))
+        self.assertIsNotNone(forbidden_reason("cmux-46000000001-1-mac,glaeda-mini-7"))
+
     def test_an_approved_label_does_not_mask_a_forbidden_one(self) -> None:
         # Stripping the allow-list first is what lets blacksmith-6vcpu-macos-26
         # through; it must not also launder a fleet label sitting beside it.
@@ -190,11 +201,36 @@ class DriftReportingOverVariables(unittest.TestCase):
         self.assertEqual(drifted_runner_variables({"MACOS_RUNNER_15": None}), [])
 
 
+class RetiredXcodeRouting(unittest.TestCase):
+    """Keep retired runner labels out of active routing and preserve historical receipts."""
+
+    retired_label = re.compile(r"(?:-xcode-26\.6|glaeda-nightly-std-xcode-27\.2)(?![\d.])", re.I)
+
+    def test_workflow_runs_on_does_not_select_retired_labels(self) -> None:
+        stale = [
+            f"{path.name}: {name}"
+            for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+            for name, job in workflow_jobs.jobs(path).items()
+            if self.retired_label.search(workflow_jobs.runs_on(job))
+        ]
+        self.assertEqual(stale, [], "Use current pool labels in workflow runs-on")
+
+    def test_fallback_policy_does_not_declare_retired_labels(self) -> None:
+        policy = json.loads((ROOT / ".github" / "single-host-fallbacks.json").read_text())
+        labels = set(policy["labels"]) | set(policy["nightly_terminal_labels"])
+        for output in policy["nightly_job_outputs"].values():
+            labels.update(output["labels"])
+        stale = sorted(label for label in labels if self.retired_label.search(label))
+        self.assertEqual(stale, [], "Declare the current runner labels and picker outputs")
+
+
 HEALTH_REPORT_WORKFLOW = ROOT / ".github" / "workflows" / "ci-health-report.yml"
 # RUNNER_POOLS is a JSON map of pool -> label, read as fromJSON(vars.RUNNER_POOLS).<pool>; its labels are
 # checked by runner_pools.py --check on main, which writes it (as main's copy of this test says).
 # CI_RUNNER_STATE is an encoded observation, never a runs-on label.
-NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE"}
+# CMUX_TUI_UNASKED_PUSH_NO_RUNNER is a 0/1 switch in cmux-tui-artifacts.yml job conditions, not a label.
+NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE",
+                              "CMUX_TUI_UNASKED_PUSH_NO_RUNNER"}
 
 
 def reported_runner_variables() -> set[str]:
@@ -221,7 +257,7 @@ class TheReportSeesEveryRunnerVariable(unittest.TestCase):
         self.assertEqual(
             missing,
             set(),
-            f"add to CMUX_CI_RUNNER_VARIABLES in {HEALTH_REPORT_WORKFLOW.name} and ci-repo-variables.yml when it "
+            f"add to CMUX_CI_RUNNER_VARIABLES in {HEALTH_REPORT_WORKFLOW.name} when it "
             "is a runs-on label, or to NON_LABEL_RUNNER_VARIABLES here when it is not a label",
         )
 
@@ -276,6 +312,44 @@ class RunnerPoolsVariable(unittest.TestCase):
                     ["RUNNER_POOLS"],
                 )
 
+    def test_the_expected_wait_verdict_is_metadata(self) -> None:
+        # scripts/ci/expected_wait.py's `_admission` (label -> counts) and `hosted_saturated` (cmuxterm-hq#16113).
+        value = json.dumps({"linux": "blacksmith-4vcpu-ubuntu-2404", "hosted_saturated": True,
+                            "_admission": {"at": "2026-11-20T18:00:00Z", "target_s": 300,
+                                           "pools": {"ubuntu-24.04": {"queued": 400, "running": 20, "slots": 20,
+                                                                      "p50_s": 240, "wait_s": 5040,
+                                                                      "saturated": True}}}})
+        self.assertEqual(drifted_runner_variables({"RUNNER_POOLS": value}), [])
+
+    def test_hosted_saturated_is_true_false_or_a_time(self) -> None:
+        # The deployed spill writes the time it marked hosted saturated; expected_wait.py writes true or false.
+        for flag in ("true", "false", '"2026-11-21T00:02:24Z"'):
+            with self.subTest(flag=flag):
+                value = '{"linux":"blacksmith-4vcpu-ubuntu-2404","hosted_saturated":' + flag + "}"
+                self.assertEqual(drifted_runner_variables({"RUNNER_POOLS": value}), [])
+        for flag in ('"yes"', "1", "null", '"ubuntu-24.04"', '"2026-11-21T00:02:24"'):
+            with self.subTest(flag=flag):
+                value = '{"linux":"blacksmith-4vcpu-ubuntu-2404","hosted_saturated":' + flag + "}"
+                self.assertEqual([name for name, _, _ in drifted_runner_variables({"RUNNER_POOLS": value})],
+                                 ["RUNNER_POOLS"])
+
+    def test_spill_updated_and_raw_home_are_metadata_with_their_labels_checked(self) -> None:
+        # linux_pool_spill.py's `_spill` keeps an integer `running`; main's `_raw_home` holds {home, to} labels.
+        value = json.dumps({
+            "linux": "blacksmith-16vcpu-ubuntu-2404", "_updated": "2026-11-21T00:02:24Z",
+            "_spill": {"linux": {"from": "blacksmith-4vcpu-ubuntu-2404", "to": "blacksmith-16vcpu-ubuntu-2404",
+                                 "since": "2026-11-21T00:00:00Z", "running": 12}},
+            "_raw_home": {"LINUX_RUNNER": {"home": "blacksmith-4vcpu-ubuntu-2404",
+                                           "to": "blacksmith-16vcpu-ubuntu-2404"}}})
+        self.assertEqual(drifted_runner_variables({"RUNNER_POOLS": value}), [])
+        for bad in ({"_spill": {"linux": {"from": "blacksmith-4vcpu-ubuntu-2404", "to": "macos-15", "running": 1}}},
+                    {"_raw_home": {"LINUX_RUNNER": {"home": "macos-15", "to": "blacksmith-4vcpu-ubuntu-2404"}}},
+                    {"_spill": ["blacksmith-4vcpu-ubuntu-2404"]}, {"_spill": {"linux": 3}}):
+            with self.subTest(bad=bad):
+                value = json.dumps({"linux": "blacksmith-4vcpu-ubuntu-2404", **bad})
+                self.assertEqual([name for name, _, _ in drifted_runner_variables({"RUNNER_POOLS": value})],
+                                 ["RUNNER_POOLS"])
+
     def test_invalid_pool_json_fails_closed(self) -> None:
         self.assertEqual([name for name, _, _ in drifted_runner_variables({"RUNNER_POOLS": "not-json"})],
                          ["RUNNER_POOLS"])
@@ -288,7 +362,7 @@ class NightlyNextBuildVariable(unittest.TestCase):
                       "blacksmith-6vcpu-macos-26", ""):
             with self.subTest(label=label):
                 self.assertEqual(drifted_runner_variables({name: label}), [])
-        for label in ("glaeda-std-xcode-26.6", "glaeda-runner-cmux7s-mac-mini-nightly-next", "self-hosted",
+        for label in ("glaeda-std-xcode-26.6", "glaeda-runner-cmux67s-nightly-next", "self-hosted",
                       "glaeda-nightly-nonsense", "glaeda-nightly-std"):
             with self.subTest(label=label):
                 self.assertTrue(drifted_runner_variables({name: label}))
@@ -403,7 +477,7 @@ class TrustedPoolVariable(unittest.TestCase):
         self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_26_LARGE": "glaeda-trusted-std-xcode-26.6"}))
 
     def test_the_reports_check_it(self) -> None:
-        for workflow in ("ci-health-report.yml", "ci-repo-variables.yml"):
+        for workflow in ("ci-health-report.yml",):
             text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
             self.assertIn("CI_SEED_TRUSTED_POOL=${{ vars.CI_SEED_TRUSTED_POOL }}", text, workflow)
             self.assertIn("CI_NIGHTLY_TRUSTED_RUNNER=${{ vars.CI_NIGHTLY_TRUSTED_RUNNER }}", text, workflow)
@@ -412,16 +486,16 @@ class TrustedPoolVariable(unittest.TestCase):
 class NightlyRunnerVariable(unittest.TestCase):
     def test_only_a_runner_name_label_is_allowed(self) -> None:
         # nightly.yml asks for ["<CI_SEED_TRUSTED_POOL>", "<CI_NIGHTLY_TRUSTED_RUNNER>"]: one trusted runner.
-        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": "glaeda-runner-cmux15-glaeda"}), [])
+        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": "glaeda-runner-cmux75-glaeda"}), [])
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": ""}), [])
-        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-runner-", "glaeda-runner-CMUX15",
-                      'glaeda-runner-x", "self-hosted', "blacksmith-12vcpu-macos-26", "cmux15-glaeda"):
+        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-runner-", "glaeda-runner-CMUX75",
+                      'glaeda-runner-x", "self-hosted', "blacksmith-12vcpu-macos-26", "cmux75-glaeda"):
             with self.subTest(label=label):
                 self.assertEqual(
                     [name for name, _, _ in drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": label})],
                     ["CI_NIGHTLY_TRUSTED_RUNNER"],
                 )
-        self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_26_LARGE": "glaeda-runner-cmux15-glaeda"}))
+        self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_26_LARGE": "glaeda-runner-cmux75-glaeda"}))
 
     def test_nightly_uses_the_next_trusted_pair_only_through_the_picker(self) -> None:
         text = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")

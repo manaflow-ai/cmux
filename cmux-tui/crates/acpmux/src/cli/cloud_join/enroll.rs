@@ -80,6 +80,10 @@ pub(crate) enum EnrollOutcome {
     /// A relay the person set up holds config.json (a `tokenCommand`, a credential of its own,
     /// another hub's): no sign-in join replaces it, so none is made.
     OwnRelay,
+    /// The machine is pinned to a team (`TEAM_PIN_FILE`, written by the fleet's own join) and the
+    /// sign-in acts in another: no sign-in join is made, moved or left, so the machine stays in its
+    /// team.
+    TeamPinned,
     /// The hub did not answer, refused, or another join held this machine: nothing changed.
     Unavailable,
 }
@@ -198,7 +202,7 @@ pub(super) fn owner_among(recorded: Option<&str>, accounts: &[String]) -> Owner 
 
 /// The machine's name: its host name, with a DEV build's tag after it.
 fn enroll_name(build_tag: Option<&str>) -> String {
-    let base = crate::pairing::machine_name();
+    let base = crate::pairing::host_label();
     let tag: String = build_tag
         .unwrap_or_default()
         .chars()
@@ -214,6 +218,21 @@ fn enroll_name(build_tag: Option<&str>) -> String {
 
 /// A sign-out's leave, marked before it starts and cleared when it is done (or a sign-in comes).
 pub(super) const LEAVE_FILE: &str = "machine-join.leave.json";
+
+/// The team this machine belongs in, whoever signs the app in: `{"teamId": "team_..."}`, written by
+/// a team join (a team enrollment token). A machine the app's sign-in joined into a person's
+/// team instead is unreachable from its team's machines over the hub (`machine.unknown`). A
+/// sign-in in another team joins nothing here: a machine's name and route come from its own
+/// join, never from whoever is signed in on it.
+pub(crate) const TEAM_PIN_FILE: &str = "machine-join.team-pin.json";
+
+/// The team `TEAM_PIN_FILE` pins this machine to, if any. An unreadable pin reads as none.
+pub(crate) fn pinned_team(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join(TEAM_PIN_FILE)).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    let team = value.get("teamId")?.as_str()?.trim();
+    (!team.is_empty()).then(|| team.to_owned())
+}
 
 /// Queues `record`'s hub row, which the hub did not revoke, so it is revoked later; with
 /// `retry`, with its credential, so its own revoke is asked again. Never a match on the node key
@@ -283,7 +302,7 @@ fn read_mark(home: &Path) -> Option<LeaveMark> {
     std::fs::symlink_metadata(&path).ok()?;
     let mut mark: LeaveMark = crate::config::private_state_file(&path)
         .ok()
-        .and_then(|file| serde_json::from_reader(file).ok())
+        .and_then(|file| serde_json::from_reader(std::io::BufReader::new(file)).ok())
         .unwrap_or_default();
     mark.accounts.retain(|account| safe_id(account).as_deref() == Some(account.as_str()));
     Some(mark)
@@ -381,9 +400,13 @@ async fn record_leave_intent_at(
 ) -> Result<bool> {
     let at = signed_out_at.unwrap_or_else(now_ms);
     let account = safe_id(account.trim()).ok_or_else(|| anyhow!("the user id is malformed"))?;
-    let _lock = wait_for_lock(home)
-        .await
-        .ok_or_else(|| anyhow!("another join or leave holds this machine; try again"))?;
+    let _lock = wait_for_lock(home).await.ok_or_else(|| {
+        anyhow!(
+            "another join or leave has held this machine's join lock for {} s; it may be stuck: \
+                 `acpmux machine status` shows it",
+            LOCK_WAIT.as_secs()
+        )
+    })?;
     if signed_in_since(home, &account, at) {
         tracing::info!("sign-out intent: that account signed in again since; not recorded");
         return Ok(false);
@@ -421,6 +444,19 @@ pub(super) async fn enroll_at(
 ) -> EnrollOutcome {
     // No account: a join made now would be no one's, and one here is not known to be this one's.
     let Some(account) = user_id else { return EnrollOutcome::OwnerUnknown };
+    // A machine pinned to its fleet team stays there: a sign-in acting in another team (or naming
+    // none) neither joins it, moves its join, nor leaves one. Checked before anything is written.
+    if let Some(pinned) = pinned_team(home) {
+        let asked = port.person_team();
+        if asked.as_deref() != Some(pinned.as_str()) {
+            tracing::warn!(
+                pinned = %pinned,
+                asked = asked.as_deref().unwrap_or("none"),
+                "sign-in enroll: this machine is pinned to its team ({TEAM_PIN_FILE}); a sign-in in another team does not join it"
+            );
+            return EnrollOutcome::TeamPinned;
+        }
+    }
     // When this sign-in asked, before any wait: a sign-out after it, whose intent waits for the
     // lock this enroll holds, is still recorded.
     let asked_at = now_ms();
@@ -465,6 +501,11 @@ pub(super) async fn enroll_at(
     // began it, with nothing minted. One the hub never took waits for the mint below.
     if let Err(e) = port.resume().await {
         tracing::debug!("sign-in enroll: no join to finish: {e:#}");
+    }
+    // A proposal another account's sign-in left unfinished is set aside, so this join's mint and
+    // redeem make a proposal of their own, under this account.
+    if recovery::retire_other_account_pending_at(home, current, account).is_err() {
+        return EnrollOutcome::Unavailable;
     }
     let Ok(mut record) = load_at(home) else { return EnrollOutcome::Unavailable };
     // The last person's sign-in join, recorded under their account, and another person signs in
@@ -658,6 +699,33 @@ impl Platform {
     }
 }
 
+/// A single-use join token minted at `hub` by the person whose access token is `access`: the
+/// first half of every join, this machine's sign-in enroll and a browser's own device enroll
+/// (`server/web_device.rs`) alike.
+pub(crate) async fn mint_join_token(
+    hub: &str,
+    access: &Zeroizing<String>,
+    label: &str,
+) -> Result<Zeroizing<String>> {
+    let body: cmux_cloud_client::types::JoinTokenMint =
+        serde_json::from_value(json!({"label": label, "ttlSeconds": MINT_TTL_SECS}))?;
+    let minted = match hub_client(hub, Some(access))?.machine_join_mint(&body).await {
+        Ok(body) => serde_json::to_value(body.into_inner())?,
+        // What was sent where, never the token: the next probe row explains itself.
+        Err(error) => {
+            let sent = super::sent_credential::describe(access, now_ms() / 1000);
+            return Err(refused(error)
+                .await
+                .context(format!("POST {hub}/v1/machines/join-tokens with {sent}")));
+        }
+    };
+    let token = minted
+        .get("token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("the hub minted no token"))?;
+    Ok(Zeroizing::new(parse_token_text(token).map_err(|_| anyhow!("minted token malformed"))?))
+}
+
 /// A refusal's status and code only: its message may repeat what was sent.
 async fn refused(error: cmux_cloud_client::Error<cmux_cloud_client::ByteStream>) -> anyhow::Error {
     let error = cmux_cloud_client::ApiError::from_api(error).await;
@@ -711,23 +779,7 @@ impl EnrollHub for Platform {
     }
 
     async fn mint(&self, label: &str) -> Result<Zeroizing<String>> {
-        let body: cmux_cloud_client::types::JoinTokenMint =
-            serde_json::from_value(json!({"label": label, "ttlSeconds": MINT_TTL_SECS}))?;
-        let minted = match self.person()?.machine_join_mint(&body).await {
-            Ok(body) => serde_json::to_value(body.into_inner())?,
-            // What was sent where, never the token: the next probe row explains itself.
-            Err(error) => {
-                let sent = super::sent_credential::describe(&self.access, now_ms() / 1000);
-                return Err(refused(error)
-                    .await
-                    .context(format!("POST {}/v1/machines/join-tokens with {sent}", self.hub)));
-            }
-        };
-        let token = minted
-            .get("token")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("the hub minted no token"))?;
-        Ok(Zeroizing::new(parse_token_text(token).map_err(|_| anyhow!("minted token malformed"))?))
+        mint_join_token(&self.hub, &self.access, label).await
     }
 
     async fn redeem(
@@ -993,6 +1045,6 @@ where
     left(home, &removed, answer.map(|answer| answer.label()))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "enroll_tests.rs"]
 mod tests;

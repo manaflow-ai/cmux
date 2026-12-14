@@ -7,7 +7,7 @@ import Testing
 
 /// A ``PageWebView`` in Chromium mode, with a fake Chromium host: it sets the page up, loads the
 /// document there, takes the page's messages, and falls back to WebKit when Chromium fails.
-@MainActor @Suite(.closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct PageWebViewChromiumTests {
     private let root: URL
     private let descriptor = PageDescriptor(id: "test.chromium-page", resource: "chromium-page", namespaces: [])
@@ -83,6 +83,176 @@ struct PageWebViewChromiumTests {
         window.orderOut(nil)
         window.close()
         view.close()
+    }
+
+    /// Health times a page only while its document can beat. A Chromium page under a clear ancestor (the reserved Cmd-N
+    /// workspace) is told it is hidden, so its document stops beating; health read it as shown and silent, called it
+    /// stuck, reloaded it and restarted its renderer, again and again at idle (cmux20-bench, 2026-11-25: two hidden
+    /// agent pages reloaded every 10 s, their boot ops and DevTools replies about 1 wakeup/s of the app's 3.4).
+    @Test func aChromiumPageToldItIsHiddenIsNotShownForHealth() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: window.contentLayoutRect)
+        window.contentView = container
+        container.addSubview(view)
+        window.orderFrontRegardless()
+        let feed = RecordingHealthFeed()
+        view.healthFeed = feed
+        view.setChromiumVisibility(true)
+        #expect(view.chromiumShows)
+        let shownBefore = feed.visibilityChanges
+        container.alphaValue = 0
+        view.setChromiumVisibility(true)
+        #expect(!view.chromiumShows)
+        #expect(!view.isShownForHealth, "Chromium was told the page is hidden: its document sends no beats")
+        #expect(feed.visibilityChanges > shownBefore, "health hears that the page's visibility changed")
+        container.alphaValue = 1
+        view.setChromiumVisibility(true)
+        #expect(view.chromiumShows)
+        window.orderOut(nil)
+        window.close()
+        view.close()
+    }
+
+    /// A page out of sight (a New Tab spare or a kept closed chat in an off-screen parking) draws until it painted at
+    /// its size there, then reports hidden, so Chromium stops drawing it and it can be frozen and released (CMUX-571,
+    /// cmux#43767: 3 of 4 live pages reported visible 150 s after the last chat opened, the GPU process at 93
+    /// wakeups/s). Resized there or pictured it draws again; held away by its owner it keeps drawing; adopted on
+    /// screen it shows.
+    @Test func aPaintedPageOutOfSightReportsHiddenOnceItDrewThere() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { view.close(); window.close() }
+        let host = try #require(window.contentView)
+        let parking = PageOffscreenParking()
+        host.addSubview(parking)
+        parking.fit(to: NSSize(width: 400, height: 300))
+        view.frame = parking.bounds
+        parking.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.visibility.last == true, "a spare paints before it is adopted")
+
+        let painted: Bool? = await PageTestWait.value("paint") { done in
+            view.whenPainted { done(true) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall(["name": PagePaintProbe.handlerName, "body": 5])))
+        }
+        #expect(painted == true)
+        #expect(await Self.settles { page.visibility.last == false }, "drawn at its parked size, a page out of sight is hidden")
+
+        parking.fit(to: NSSize(width: 500, height: 300))
+        #expect(page.visibility.last == true, "resized out of sight, it draws at the new size")
+        #expect(await Self.settles { page.visibility.last == false })
+
+        let capture = VisibilityAtCall()
+        page.answer = { method, _ in
+            if method == "Page.captureScreenshot" { capture.visible = page.visibility.last }
+            return nil
+        }
+        _ = await view.snapshot()
+        #expect(capture.visible == true, "its picture (a spare's cover) is taken while it draws")
+        #expect(await Self.settles { page.visibility.last == false })
+
+        view.drawsWhileAway = true
+        #expect(page.visibility.last == true, "a page its owner holds away until it shows keeps drawing")
+        view.drawsWhileAway = false
+        #expect(page.visibility.last == false)
+
+        view.removeFromSuperview()
+        view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+        host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.visibility.last == true, "adopted on screen, it shows")
+    }
+
+    /// A page out of sight that never paints (a New Tab spare whose renderer hung, or whose document never painted)
+    /// used to report visible for as long as it stayed parked, keeping the GPU process drawing it and out of reach of
+    /// the hidden hung page bound. It draws ``PageAwayDrawing/unpaintedBound`` at most, then reports hidden; a hold
+    /// draws it again, and shown on screen it shows with the bound reset.
+    @Test func anUnpaintedPageOutOfSightReportsHiddenPastItsBound() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        view.awayDrawing.clock = PageTestClock.immediate
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { view.close(); window.close() }
+        let host = try #require(window.contentView)
+        let parking = PageOffscreenParking()
+        host.addSubview(parking)
+        parking.fit(to: NSSize(width: 400, height: 300))
+        view.frame = parking.bounds
+        parking.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.hasPainted)
+        #expect(await Self.settles { page.visibility.last == false }, "an unpainted page out of sight stops drawing past its bound")
+        #expect(view.awayDrawing.unpaintedExpired)
+
+        #expect(view.holdAwayDrawing())
+        #expect(page.visibility.last == true, "a frame wait or picture draws it again")
+        view.releaseAwayDrawing()
+        #expect(page.visibility.last == false)
+
+        view.removeFromSuperview()
+        view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+        host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.visibility.last == true, "adopted on screen, it shows")
+        #expect(!view.awayDrawing.unpaintedExpired, "shown, the next stay out of sight gets the whole bound")
+    }
+
+    /// The bound's clock that never ends: the unpainted page keeps drawing out of sight (the behavior before the bound).
+    @Test func anUnpaintedPageOutOfSightDrawsWithinItsBound() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        view.awayDrawing.clock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { view.close(); window.close() }
+        let host = try #require(window.contentView)
+        let parking = PageOffscreenParking()
+        host.addSubview(parking)
+        parking.fit(to: NSSize(width: 400, height: 300))
+        view.frame = parking.bounds
+        parking.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.visibility.last == true, "a spare paints before it is adopted")
+        #expect(view.awayDrawing.unpaintedTimer.isScheduled, "its bound runs while it draws unpainted out of sight")
+        #expect(!view.awayDrawing.unpaintedExpired)
+    }
+
+    /// The visibility the fake page had when a call reached it.
+    @MainActor private final class VisibilityAtCall {
+        var visible: Bool?
+    }
+
+    /// Whether `condition` holds within about 3 s (the page's frame wait and its visibility pass are tasks).
+    private static func settles(_ condition: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<300 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
     }
 
     @Test func anOffscreenPageStartsRenderingWhenItsFirstLayoutGivesItArea() async throws {
@@ -178,12 +348,64 @@ struct PageWebViewChromiumTests {
             view.onOpenExternal = { done($0) }
             page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
                 "name": PageChromiumDocumentScripts.navigateHandler,
-                "body": ["url": "https://example.com/a", "command": true],
+                "body": ["url": "https://example.com/a", "command": true, "shift": true],
             ])))
         }
         #expect(opened == URL(string: "https://example.com/a"))
-        #expect(view.externalLinkModifiers.contains(.command))
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.command, .shift])
         #expect(page.loaded.count == 1)
+        view.close()
+    }
+
+    @Test func aShiftMiddleClickDoesNotSynthesizeCommand() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let opened: URL? = await PageTestWait.value("open") { done in
+            view.onOpenExternal = { done($0) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler,
+                "body": ["url": "https://example.com/shift-middle", "command": false, "shift": true],
+            ])))
+        }
+        #expect(opened == URL(string: "https://example.com/shift-middle"))
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
+        view.close()
+    }
+
+    @Test func aShiftMiddleClickOnChromiumUsesTheSelectedBrowserInFront() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = LinkRouter.shared
+        let oldRouting = router.routing
+        let oldOpenInCmux = router.openInCmux
+        let oldSourceTab = router.sourceTab
+        defer {
+            router.routing = oldRouting
+            router.openInCmux = oldOpenInCmux
+            router.sourceTab = oldSourceTab
+        }
+        router.routing = { .fallback }
+        router.sourceTab = { _ in "source-tab" }
+        var opened: (URL, Bool, String?)?
+        router.openInCmux = { url, background, source in opened = (url, background, source) }
+
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+            "name": PageChromiumDocumentScripts.navigateHandler,
+            "body": ["url": "https://example.com/shift-middle-router", "command": false, "shift": true],
+        ])))
+
+        #expect(opened?.0 == URL(string: "https://example.com/shift-middle-router"))
+        #expect(opened?.1 == false, "Shift-middle opens the new tab in front")
+        #expect(opened?.2 == "source-tab", "Chromium preserves the clicked page as the source tab")
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
         view.close()
     }
 
@@ -308,9 +530,34 @@ extension PageWebViewChromiumTests {
         let page = try #require(hosting.made.first)
         #expect(view.router.userGestureEvent?() == nil)
         let uptime = ProcessInfo.processInfo.systemUptime
-        page.onEvent?(.userInput(uptime))
+        page.onEvent?(.userInput(uptime, press: true))
         #expect(view.lastUserEventUptime == uptime)
         #expect(view.router.userGestureEvent?() == uptime)
+        view.close()
+    }
+
+    /// #66860: App health times a page's input and reloads a page that has not answered it with a
+    /// beat in 10 s; the page's own listener answers only key downs and pointer downs it receives.
+    /// A release, a drag or a key the host kept is still the person's gesture, but timed as input it
+    /// went unanswered on a resting page, and agent chats and Settings reloaded (blank for a moment)
+    /// while the person used them.
+    @Test func onlyAPressThePageReceivesIsTimedAsItsInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let feed = RecordingHealthFeed()
+        view.healthFeed = feed
+        let uptime = ProcessInfo.processInfo.systemUptime
+        page.onEvent?(.userInput(uptime, press: false))
+        #expect(view.lastUserEventUptime == uptime, "a release is still the person's gesture")
+        #expect(feed.inputs == 0, "a release reaches no listener of the page: health must not wait for its answer")
+        page.onEvent?(.userInput(uptime + 1, press: true))
+        #expect(feed.inputs == 1, "a press the page receives is timed")
+        page.onEvent?(.filesChosen([]))
+        #expect(feed.inputs == 1, "a file chooser's choice is no press")
         view.close()
     }
 
@@ -434,4 +681,22 @@ private final class OneResource: PageDynamicResourceSource {
         default: return nil
         }
     }
+}
+
+/// Counts the page view's health reports (the App's feed is AppHealthPageFeed).
+@MainActor
+private final class RecordingHealthFeed: PageHealthFeed {
+    private(set) var visibilityChanges = 0
+    func pageBeat(_ page: PageWebView, handled: UInt64, resting: Bool) {}
+    var takesRestBeats: Bool { true }
+    private(set) var inputs = 0
+    func pageInput(_ page: PageWebView) { inputs += 1 }
+    func pageVisibilityChanged(_ page: PageWebView) { visibilityChanges += 1 }
+    func pageNavigationStarted(_ page: PageWebView) {}
+    func pageLoaded(_ page: PageWebView) {}
+    func pageLoadFailed(_ page: PageWebView) {}
+    func pageCrashed(_ page: PageWebView) {}
+    func pageBusy(_ page: PageWebView) {}
+    func pageRenderer(_ page: PageWebView, unresponsive: Bool) {}
+    func pageClosed(_ page: PageWebView) {}
 }

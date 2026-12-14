@@ -9,7 +9,7 @@ should offer it for codex too! ..." (and for the other harnesses people use).
 
 ## Names
 
-- A session acpmux starts has its acpmux name (`acpmux new -n NAME`).
+- A session started through the front door has its agent name (`cmux agent new -n NAME`).
 - A session acpmux did not start registers one from its own shell: `cmux agent register NAME`
   (`src/hub/register.rs`). That works for a Claude Code session (desktop or terminal). The daemon
   finds the session from the kernel's process tree of the caller: the nearest Claude Code process
@@ -18,11 +18,16 @@ should offer it for codex too! ..." (and for the other harnesses people use).
   (`~/.claude/sessions/<pid>.json`) is anyone's to write, so what it says is taken only from a
   process the kernel proves: Claude Code by its code signature (Anthropic's, checked on the live
   process with `codesign`), the listener on its inbox (peer credentials, this user), and the only
-  live claimant of its conversation. Then it takes two steps: `cmux agent register NAME` delivers a
-  one-time code into that inbox with the session's own token (only a genuine session accepts it,
-  and only its model reads it), and the session finishes with `cmux agent register NAME --code CODE`
-  within ten minutes. Otherwise `register.unproven`. An unregistered Claude Code chat's own
-  `cmux agent send` (no `--from`, no `ACPMUX_FROM`, not in an acpmux session, with the inbox
+  live claimant of its conversation. Then the chat has to be the one that asked. When the kernel
+  shows it ran the command itself (every process between the caller and the Claude Code process
+  is a shell run with `-c`, as its Bash tool runs one, or `cmux agent`'s own launcher), `cmux agent
+  register NAME` registers it in one step and tells it so in its inbox (`one_step`; how to use
+  it: [register.md](register.md)). Anything else the chat started (a script file, an
+  interpreter, a long-running loop that carries its environment) takes two steps: a one-time
+  code goes into that inbox with the session's own token (only a genuine session accepts it),
+  naming the process that asked, and the session finishes with `cmux agent register NAME --code
+  CODE` within ten minutes. Otherwise `register.unproven`. An unregistered Claude Code chat's own
+  `cmux agent send` (no `--from`, no `ACPMUX_FROM`, not in an cmux agent session, with the inbox
   variables set) takes the first step itself (`src/cli/reply_address.rs`, `auto`), under
   `claude-desktop-<first 8 of CLAUDE_CODE_SESSION_ID>` (`claude-vscode-`, `claude-code-`), and
   says on stderr that the receiver cannot reply until the chat runs the `--code` line it gets.
@@ -57,9 +62,9 @@ should offer it for codex too! ..." (and for the other harnesses people use).
   daemon's sessions. Bench round 6 (Claude Code 2.1.322): with that messaging on, an acpmux agent
   sent to another with `SendMessage`, the receiver (another permission class) held it silently,
   and `ListAgents` listed a session of another acpmux daemon. acpmux's PreToolUse gate refuses a
-  `SendMessage` to an acpmux session or a cross-session address, with the `cmux agent send` command
+  `SendMessage` to an cmux agent session or a cross-session address, with the `cmux agent send` command
   that delivers it. A message Claude Code still holds (a profile that turned the messaging back
-  on, or a Claude Code that ignores the switch) is in `heldMessages` and `acpmux pending`, in
+  on, or a Claude Code that ignores the switch) is in `heldMessages` and `cmux agent pending`, in
   memory only (a daemon restart forgets it). The switch is undocumented in Claude Code; the
   model probe (`src/live_models/mod.rs`) sets it too. If Claude Code renames it, the gate's
   refusal and `pending` still work; only the cross-daemon peer list comes back.
@@ -124,10 +129,18 @@ How it degrades:
 - The inbox is a symlink, or the connection fails: nothing is written, the outbox tries again.
 - The session holds or refuses inbound messages (`crossSessionInbound`): Claude Code applies its
   own rules; acpmux reports what it wrote, not what the model read.
-- A chat only the bridge setting listed (`agents.desktopBridge.enabled`, no register) still uses
-  the peer key Claude Code publishes beside its registry entry. That file is not documented, so
-  register is the supported path. Register itself refuses a shell without
-  `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
+- A live Claude desktop session is listed with no setting (`agents.desktopSessions.enabled`, on
+  by default; Codex desktop threads too): a row of `acpmux ls` and the sidebar under the
+  session's own name, read from its registry entry and transcript. A send to that name goes
+  into its inbox with no register (Leo, 2026-12-01: "cuz you can defo recieve messages from
+  claude cli sessions. why cant they just/we just/acpmux/cmux just do that?"), opened with the
+  peer key Claude Code publishes beside its registry entry, the key a Claude CLI session's own
+  `SendMessage` uses; the delivery says so (`bridge.token=peer-key`). Once the session
+  registers, its own token is used instead (Claude Code runs a message opened with it even in
+  `bypassPermissions`, where it may hold a peer's). A Codex desktop thread takes a send through
+  Codex's own queue. With `agents.desktopSessions.enabled` false, nothing is listed or
+  delivered unless the session registered.
+- Register itself refuses a shell without `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
 
 ## Tests
 

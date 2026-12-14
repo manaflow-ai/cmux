@@ -1,12 +1,19 @@
 // The thread minimap's model: one tick per user message at the pane's left edge
-// (the Codex desktop app's prompt rail). Pure functions, so geometry and previews need no DOM.
+// (Codex's prompt rail). Pure functions, no DOM.
 import { withoutRelayLabelOfMessage } from "../conversation/relayEnvelope";
 import { senderName } from "../conversation/senderIdentity";
-import { transcriptColumn, type AcpmuxRow } from "../model";
+import { transcriptColumn, type AcpmuxRow, sentByPerson } from "../model";
+import { keptPrefix } from "../conversation/prefixFlatMap";
+import { PromptHeads } from "../promptHeads";
 import { opensTurn } from "../turnStart";
 import { inboxCounts } from "../conversation/inboxNotice";
+import { promptPreview } from "../conversation/nextStepAsk";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import type { SenderReference } from "../senderIdentity";
+import { SUBAGENTS } from "../subagents/subagentFold";
+import { RAIL_SHOWS, type RailShow } from "./railShow";
+import { SUBAGENT_DONE, SUBAGENT_ROW, SUBAGENT_STARTED } from "../subagents/subagentRows";
+import { RowMemo } from "../../shared/rowMemo";
 
 export type ReplySpan = { text: string; bold: boolean; code?: true };
 export type ReplyBlock = { kind: "paragraph" | "item"; spans: ReplySpan[] };
@@ -18,94 +25,111 @@ export type MinimapTurnMetadata = {
   links: string[];
   failed?: boolean;
   failure?: string;
-  /** A received agent message keeps its identity; it is not labelled as the person's prompt. */
+  /// The turn started a subagent (group, line, or end).
+  subagents?: true;
   sender?: SenderReference;
 };
 export type MinimapTurn = {
-  /// The user row's index in the transcript rows (and in the layout's tops).
+  /// The user row's index in the transcript rows (and the layout's tops).
   index: number;
   id: string;
-  /// The turn's stable key (turnKey): session id and the prompt's promptId, else its row id, since
-  /// every session numbers its rows `user-<seq>` and a row's `at` is not stable across snapshots.
-  /// Bookmarks use the row id's seq instead (bookmarks.ts), which acpmux checks against its log.
+  /// The turn's stable key (turnKey): session id plus promptId, else row id (rows are `user-<seq>` per
+  /// session; `at` is unstable across snapshots). Bookmarks use the row id's seq (bookmarks.ts).
   key: string;
-  /// The prompt, preserving its line breaks for the card's bounded three-line title.
   prompt: string;
-  /// Who sent it, when it is another session's message and not the person's (promptSender): its
-  /// tick draws apart from the person's and its card names the sender.
+  /// Who sent it when it is another session's message (promptSender): its tick draws apart and its
+  /// card names the sender.
   from?: string;
+  /// The person did not type it (model.ts `sentByPerson`): agent message, notice, task result,
+  /// bookkeeping. The rail ticks only the person's prompts (`railEntries`).
+  others?: true;
   /// The start of the first reply after the prompt.
   reply: ReplyBlock[];
   metadata?: MinimapTurnMetadata;
-  /// A prompt the chat's count says exists but neither the rows nor the prompt index hold yet
-  /// (pendingTurn): it draws a resting tick in its final row so the rail is full length on its
-  /// first frame. Its jump loads history and its card stays blank until the prompt is known.
+  /// The turn's first reply row, where an agent tick lands (railEntries): index and id.
+  replyAt?: { index: number; id: string };
+  /// What the entry stands for: the prompt (absent) or the agent's reply (railEntries).
+  side?: "reply";
+  /// A reply entry's prompt turn.
+  turn?: MinimapTurn;
+  /// A prompt the chat's count says exists but neither rows nor prompt index hold yet (pendingTurn):
+  /// a resting tick keeps the rail full length on the first frame. Its jump loads history; its card
+  /// stays blank.
   pending?: true;
-  /// A run of other chats' messages folded into this one tick (`foldIncoming`): every message's row
-  /// id, the first (this turn's own) first. Absent for a tick of one prompt.
+  /// Other chats' messages folded into one tick (`foldIncoming`): every row id, this turn's own
+  /// first. Absent for a single prompt.
   members?: readonly string[];
 };
 
-/// The rail's geometry and timing, measured from 60 Hz recordings of the Codex desktop app's prompt
-/// rail (lane notes: minimap-ref/SPEC.md). CSS px and ms; the drawn sizes live in threadMinimap.css.
-/// Every prompt has a tick, even when the whole chat fits on one screen.
+/// Rail geometry and timing, measured from 60 Hz recordings of Codex's prompt rail (minimap-ref/SPEC.md).
+/// CSS px and ms; drawn sizes live in threadMinimap.css. Every prompt gets a tick, even if the chat
+/// fits one screen.
 export const MIN_PROMPTS = 1;
-/// One row per prompt: a fixed 10 px pitch (not proportional to the thread), 36 px wide to hit.
+/// One row per prompt: fixed 10 px pitch (not proportional), 36 px wide to hit.
 export const ROW_PITCH = 10;
 export const ROW_WIDTH = 36;
 /// The tick's line box; a tick draws `tickLength(progress)` of it from the left.
 export const TICK_BOX = 26;
-/// Pure pane-edge geometry. CSS spacing tokens are read by useRailPlacement, once per layout change.
-/// The inset is the widest spacing step whenever the pane's own gutter leaves the full rail room for
-/// it, so a pane that only grows or shrinks (the sidebar toggle) never moves the rail; it shrinks
-/// toward the narrowest step only once that gutter runs short (Leo, 2026-11-01: "the left side scroll
+
+/// The rail always has a painted surface, even when its ticks overlap transcript text. Occlusion only
+/// removes pointer capture until the edge strip, keyboard focus or an open card reveals the working rail.
+export function railVisibility(
+  overlapsText: boolean,
+  revealed: boolean,
+  focused: boolean,
+  cardOpen: boolean,
+  scrubbing: boolean,
+): { rendered: true; interactive: boolean; occluded: boolean } {
+  const interactive = !overlapsText || revealed || focused || cardOpen || scrubbing;
+  return { rendered: true, interactive, occluded: overlapsText && !interactive };
+}
+
+/// Pure pane-edge geometry; useRailPlacement reads CSS spacing tokens once per layout change.
+/// The inset is the widest spacing step while the pane's gutter leaves full room, so the sidebar
+/// toggle never moves the rail; it shrinks toward the narrowest only when the gutter runs short
+/// (Leo, 2026-11-01: "the left side scroll
 /// rail needs to not really get affected by most other layout things it shouldn't really shift much
-/// at all"). It reads the pane's width, never the chat column's (`textInset`), so Session Info pushing
-/// the column does not move it either; the column only compresses or occludes the rail.
+/// at all"). It reads the pane's width, not the chat column's (`textInset`), so Session Info
+/// pushing the column doesn't move it; the column only compresses or occludes the rail.
 export function railPlacement(
   paneWidth: number,
   textInset = transcriptColumn(paneWidth).inset,
   spacing: { min: number; max: number; compact: number; narrowest?: number } = { min: 8, max: 16, compact: 12 },
-  /// The `inset-first` arm (restTick.experiment.ts): the inset follows the text's own gutter too, so it
-  /// shrinks before the hit width where the text comes near (and moves the rail when Session Info pushes).
+  /// The `inset-first` arm (restTick.experiment.ts): the inset also follows the text's gutter, shrinking
+  /// before the hit width near the text (and moving when Session Info pushes).
   insetFirst = false,
 ): { left: number; width: number; overlapsText: boolean; gutter: number } {
   const paneInset = insetFirst
     ? Math.min(transcriptColumn(paneWidth).inset, textInset)
     : transcriptColumn(paneWidth).inset;
-  // The narrowest hit width: the compact step for the tight gutter (gutter.experiment.ts), so the
-  // resting rail fits the page edge; the inset plus that step for the edge strip.
+  // Narrowest hit width: the compact step for the tight gutter (gutter.experiment.ts); the inset plus
+  // that step for the edge strip.
   const minimumWidth = spacing.narrowest ?? spacing.min + spacing.compact;
-  // The tight gutter: a gutter too short for the widest step keeps up to the compact step of room left
-  // of the ticks, taken from the hit width down to its narrowest, before the inset drops toward the
-  // narrowest step (Lawrence via Leo, 2026-10-28: "needs more left padding"). The edge strip keeps its
-  // 2026-10-28 placement.
+  // Tight gutter: one too short for the widest step keeps up to the compact step left of the ticks,
+  // taken from hit width down to its narrowest, before the inset shrinks (Lawrence via Leo, 2026-10-28:
+  // "needs more left padding"). The edge strip keeps its 2026-10-28 placement.
   const roomy =
     spacing.narrowest === undefined ? spacing.min : Math.min(spacing.compact, Math.floor(paneInset - minimumWidth));
   const left = Math.min(spacing.max, Math.max(spacing.min, Math.floor(paneInset - ROW_WIDTH), roomy));
   const width = Math.min(ROW_WIDTH, Math.max(minimumWidth, textInset - left));
-  // `gutter` is the text's own inset, so the occluded rail's hover strip can stop at the text edge.
+  // `gutter` is the text's inset, so the occluded rail's hover strip stops at the text edge.
   return { left, width, overlapsText: left + width > textInset, gutter: Math.max(0, textInset) };
 }
 /// Height choices for the compact rail. The initial height keeps a short thread from looking like a
-/// transcript slice; the share and row cap let a long thread grow toward the pane's full height before
-/// its own list scrolls. The `fixed-*` arms are one height for every chat, the Codex rail's size: the
-/// prompt count, the window and the pane leave it alone, and past it the list scrolls (Leo,
-/// 2026-11-04: "the left side session rail should just be having a nicer max height instead of going
-/// all the way up and down. make it look like codex's size." and "the height of the left scroll rail
-/// should never be affected by anything"). Only a view too short to hold it still clips it
-/// (railRoom). A `fixed` arm is one height whatever the chat, window or bottom stack (Leo, 2026-11-04:
-/// "the height of the left scroll rail should never be affected by anything"): only a view too short
-/// for it clips it. `fixed-480` (twice the height and pitch) spread the ticks 20 px apart (Leo,
-/// 2026-11-05: "the rail, ok keep it at this max size, but don't reduce the density. y'all reduced the
-/// density"). A `fit` arm keeps that maximum as a slot and draws the ticks at the 10 px pitch in a rail
-/// as tall as they are inside it. `fit` says where the rail sits in its slot: at the slot's top it only
-/// grows down, so it never shifts as a chat grows (Leo, 2026-11-03: "i just don't like it when the
-/// thing shifts"). `fit-480` shipped that, but a chat short of 48 prompts then drew its rail above the
-/// view's middle. `fit-480-center` ships: the rail's middle is
-/// always the view's middle (Lucas, 2026-11-17: "the timeline ... is always vertically aligned, and is
-/// on the vertical center of the screen"); each new prompt grows it half a row at each end. The
-/// gallery compares the arms.
+/// slice; the share and row cap let a long thread grow toward full pane height before its list
+/// scrolls. `fixed-*` arms are one height for every chat, Codex's size, unaffected by prompt count,
+/// window or pane; past it the list scrolls (Leo, 2026-11-04: "the left side session rail should just
+/// be having a nicer max height instead of going all the way up and down. make it look like codex's
+/// size." and "the height of the left scroll rail should never be affected by anything"). Only a
+/// view too short clips it (railRoom). `fixed-480` (double height and pitch) spread ticks 20 px apart
+/// (Leo, 2026-11-05: "the rail, ok keep it at this max size, but don't reduce the density. y'all reduced the
+/// density"). `fit` arms keep that maximum as a slot and draw ticks at 10 px pitch in a rail as tall
+/// as they are. At the slot's top it only grows down, so it never shifts (Leo, 2026-11-03: "i just
+/// don't like it when the thing shifts"). `fit-480` shipped that, but a chat under 48 prompts drew
+/// above the view's middle. `fit-480-center` ships: the rail's middle is the view's middle (Lucas,
+/// 2026-11-17: "the timeline ... is always vertically aligned, and is
+/// on the vertical center of the screen"); each prompt grows it half a row per end. The gallery
+/// compares the arms.
 export type RailHeightConfig = {
   initial: number;
   maxRows: number;
@@ -133,15 +157,14 @@ export type RailHeightArm = keyof typeof RAIL_HEIGHTS;
 export const DEFAULT_RAIL_HEIGHT: RailHeightArm = "fit-480-center";
 /// The fisheye by row distance from the hovered (or scrubbed) row: 26, 20, 14, 10, then 6 px.
 const PROGRESS = [1, 0.7, 0.4, 0.2] as const;
-/// Space kept free above and below the card inside the transcript's viewport.
+/// Space kept free above and below the card in the transcript's viewport.
 export const EDGE_MARGIN = 8;
-/// A jump lands the top of the prompt's row (its sent images, else its bubble) this far below the
-/// top of the transcript's viewport.
+/// A jump lands the prompt row's top (sent images, else bubble) this far below the viewport top.
 export const LANDING_OFFSET = 35;
-/// The transcript thread's top padding (.acpmux-thread): row tops start this far down the scroller.
+/// The transcript thread's top padding (.acpmux-thread): row tops start this far down.
 export const THREAD_PADDING_TOP = 16;
-/// A bookmark jump's smooth scroll (Codex's Chromium smooth scroll, fitted), and a Previous or Next
-/// Turn step's. A click on the rail lands at once (ThreadMinimap.tsx `jump`).
+/// A bookmark jump's smooth scroll (Codex's Chromium curve, fitted) and a Previous/Next Turn step's.
+/// A rail click lands at once (ThreadMinimap.tsx `jump`).
 export const JUMP_CURVE = [0.35, 0.05, 0, 1] as const;
 export const STEP_CURVE = [0.3, 0.2, 0, 1] as const;
 export const STEP_MS = MOTION_MS.standard;
@@ -152,60 +175,58 @@ export const STEP_MS = MOTION_MS.standard;
 /// (ui/hoverIntent.ts).
 // hover-timing: the minimap is a scrubber, its card the point of hovering it (Leo 2026-10-29)
 export const CARD_DELAY = 0;
-/// When older turns load above the rail's rows and move them, the rail glides back over this long.
+/// When older turns load above and move the rows, the rail glides back over this long.
 export const SHIFT_MS = MOTION_MS.standard;
-/// A jump keeps correcting its landing for up to this many frames while the rows it crossed measure.
+/// A jump keeps correcting its landing for up to this many frames while crossed rows measure.
 export const SETTLE_FRAMES = 45;
 /// The landing highlight on the prompt's bubble.
 export const HIGHLIGHT_MS = 1400;
 export const HIGHLIGHT_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
-/// What of a reply the preview keeps: enough to fill the card's few lines at its widest (it clamps
-/// them, threadMinimap.css), held for every turn, so a short bounded excerpt.
+/// What of a reply the preview keeps: enough for the card's few lines at its widest (clamped in
+/// threadMinimap.css), for every turn, so a short bounded excerpt.
 export type PreviewLimits = { blocks: number; chars: number };
 const PREVIEW: PreviewLimits = { blocks: 6, chars: 480 };
-/// What the card shows once the pointer moves into it (PreviewCard `more`): read only for the card
-/// that opens it, from its reply's row, and still bounded, so its cost is the same in any chat.
+/// What the card shows once the pointer enters it (PreviewCard `more`): read only for the opened
+/// card, from its reply's row, still bounded, so cost is the same in any chat.
 const PREVIEW_MORE: PreviewLimits = { blocks: 24, chars: 2400 };
 const METADATA_TEXT_LIMIT = 1024;
 const PR_LINK = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:#[\w.-]+)?/g;
 
-/// How magnified a row is (0 to 1) at `distance` rows from the hovered one; undefined is no hover.
+/// Magnification (0 to 1) at `distance` rows from the hovered row; undefined is no hover.
 export function tickProgress(distance: number | undefined): number {
   if (distance === undefined) return 0;
   return PROGRESS[Math.abs(distance)] ?? 0;
 }
 
-/// The drawn length of a tick at `progress`: 6 px at rest, 26 px hovered.
+/// A tick's drawn length at `progress`: 6 px at rest, 26 px hovered.
 export const tickLength = (progress: number) => TICK_BOX * (0.2308 + 0.7692 * progress);
 
-/// The hover wave's shapes (wave.experiment.ts): how magnified a tick is (0 to 1) at `distance` rows
-/// from the pointer, measured from the tick's middle to the pointer's fractional row. Each is smooth
-/// and reaches 0 at its `reach`, so a tick past it rests.
+/// Hover wave shapes (wave.experiment.ts): magnification (0 to 1) at `distance` rows from the
+/// pointer's fractional row to the tick's middle. Each is smooth and 0 at its `reach`.
 export type WaveShape = { reach: number; at(distance: number): number };
 const SIGMA = 1.4;
 const bell = (distance: number) => Math.exp(-(distance * distance) / (2 * SIGMA * SIGMA));
 export const WAVE_SHAPES = {
   "cosine-4": { reach: 4, at: (distance: number) => 0.5 + 0.5 * Math.cos((Math.PI * distance) / 4) },
   "cosine-5": { reach: 5, at: (distance: number) => 0.5 + 0.5 * Math.cos((Math.PI * distance) / 5) },
-  // The bell less its value at the reach, scaled back to 1 at the peak, so it meets rest at 4.5 rows.
+  // The bell less its value at the reach, rescaled to 1 at the peak, so it meets rest at 4.5 rows.
   gaussian: { reach: 4.5, at: (distance: number) => (bell(distance) - bell(4.5)) / (1 - bell(4.5)) },
 } as const satisfies Record<string, WaveShape>;
 export type WaveShapeId = keyof typeof WAVE_SHAPES;
 
-/// How magnified the tick at `index` is with the pointer at fractional row `focus` (row `i` spans
-/// `i` to `i + 1`, its middle at `i + 0.5`), at `amplitude` of the full bump.
+/// Magnification of the tick at `index` with the pointer at fractional row `focus` (row `i` spans
+/// `i` to `i + 1`, middle `i + 0.5`), at `amplitude` of the full bump.
 export function waveProgress(shape: WaveShape, index: number, focus: number, amplitude = 1): number {
   const distance = Math.abs(index + 0.5 - focus);
   return distance >= shape.reach ? 0 : amplitude * shape.at(distance);
 }
 
-/// The wave's time constant as it follows the pointer: the bump closes 95% of the way to a still
-/// pointer in 3 of these (90 ms), inside the motion scale's micro step, so a sweep reads as one
-/// smooth wave and a flick never jumps.
+/// The wave's time constant following the pointer: it closes 95% of the way in 3 of these (90 ms),
+/// within the motion scale's micro step, so a sweep reads smooth and a flick never jumps.
 export const WAVE_FOLLOW_MS = 30;
-/// The rail's spring (threadMinimap.css `--acpmux-minimap-spring`) as points of progress over its
-/// duration: the wave grows in on it when the pointer arrives. It reaches full size at 58.75% and
-/// stays there: no point is over 1 (Lawrence: no bounce in any motion).
+/// The rail's spring (threadMinimap.css `--acpmux-minimap-spring`) as progress points over its
+/// duration: the wave grows in on it on arrival. Full size at 58.75%, then flat; no point exceeds 1
+/// (Lawrence: no bounce in any motion).
 const SPRING: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
   [0.1, 0.398],
@@ -228,41 +249,38 @@ export function waveAmplitude(elapsed: number): number {
   }
   return 1;
 }
-/// The pointer's fractional row a wave eases toward this frame, `elapsed` ms after the last.
+/// The fractional row a wave eases toward this frame, `elapsed` ms after the last.
 export function waveFollow(focus: number, target: number, elapsed: number): number {
   const next = focus + (target - focus) * (1 - Math.exp(-Math.max(0, elapsed) / WAVE_FOLLOW_MS));
-  // Within a hundredth of a row (0.1 px) it is there: the loop stops.
+  // Within 0.01 row (0.1 px) it is there: the loop stops.
   return Math.abs(target - next) < 0.01 ? target : next;
 }
 
-/// The zipper (wave.experiment.ts `zipper`, the default; Leo, 2026-11-03: "the in-between feels a
-/// bit strange and gooey i'd rather keep it per zipper rail thing"). Each tick has its own discrete
-/// length by whole rows from the hovered row, the stepped fisheye's 26, 20, 14, 10, then 6 px, which
-/// are ChatGPT's rail's own (52, 40, 28, 20 and 12 px in its 2x capture), and each tick runs its own
-/// ease to its new length when the hovered row changes, so a sweep zips down the rail tick by tick.
-/// A tick heading somewhere new starts from where it is, never from rest.
+/// The zipper (wave.experiment.ts `zipper`, default; Leo, 2026-11-03: "the in-between feels a
+/// bit strange and gooey i'd rather keep it per zipper rail thing"). Each tick has a discrete length
+/// by whole rows from the hovered row (26, 20, 14, 10, then 6 px, ChatGPT's rail's own: 52, 40, 28,
+/// 20, 12 px at 2x) and eases on its own when the hovered row changes, so a sweep zips tick by tick.
+/// A tick starts from where it is, never from rest.
 export type ZipMotion = { from: number; to: number; start: number; ms: number };
-/// A tick shrinking to its new length as the hovered row moves away: the zipper's trailing tail.
+/// A tick shrinking as the hovered row moves away: the zipper's trailing tail.
 export const ZIP_MS = MOTION_MS.standard;
-/// A tick growing: the hovered tick as the pointer arrives from off the rail, and every tick the bump
-/// moves onto. Growing over the quick step keeps the bump's leading side up with the pointer: over
-/// ZIP_MS a sweep left the hovered tick long and the rows ahead of it short, holes in the wave (Leo,
+/// A tick growing: the hovered tick on arrival, and every tick the bump moves onto. The quick step
+/// keeps the bump's leading side up with the pointer; over ZIP_MS a sweep left holes in the wave (Leo,
 /// 2026-11-04: "hovering across the session rail gets a bit laggy and the missing chunks of the wave
-/// bother me :( it needs to get faster"). On a move between rows the hovered tick is already longer
-/// than its old neighbours would allow it to wait, so it takes its full length at once (`zipStep`).
+/// bother me :( it needs to get faster"). Moving between rows, the hovered tick takes its full
+/// length at once (`zipStep`).
 export const ZIP_HOVER_MS = MOTION_MS.quick;
-/// The pointer leaving: every tick shrinks back to rest over the scale's ceiling (Leo, 2026-11-03:
+/// The pointer leaving: every tick shrinks to rest over the scale's ceiling (Leo, 2026-11-03:
 /// "chatgpt has an animation for when it shrinks").
 export const ZIP_RELEASE_MS = MOTION_MS.large;
-/// The zipper's ease: an ease-out cubic, fast off the mark and gentle into place, so it is never
-/// past its target and never turns back.
+/// Ease-out cubic: fast off the mark, gentle into place, never past its target or back.
 export const zipEase = (at: number) => 1 - (1 - Math.max(0, Math.min(1, at))) ** 3;
 /// A tick's magnification (0 to 1) `now` along its motion.
 export function zipValue(motion: ZipMotion, now: number): number {
   if (motion.ms <= 0 || now - motion.start >= motion.ms) return motion.to;
   return motion.from + (motion.to - motion.from) * zipEase((now - motion.start) / motion.ms);
 }
-/// Each tick's target with `hovered` the hovered row (undefined: the pointer left, all at rest).
+/// Each tick's target for `hovered` (undefined: pointer left, all at rest).
 export function zipTargets(hovered: number | undefined, rows: number): Map<number, number> {
   const targets = new Map<number, number>();
   if (hovered === undefined) return targets;
@@ -272,9 +290,8 @@ export function zipTargets(hovered: number | undefined, rows: number): Map<numbe
   }
   return targets;
 }
-/// Re-aims `motions` (by row) at the targets for `hovered`, `now`: a tick whose target changed starts
-/// a new motion from its current value; one already heading to its target keeps its own; one at rest
-/// and staying there is dropped.
+/// Re-aims `motions` (by row) at `hovered`'s targets, `now`: a changed target starts a new motion
+/// from its current value; one already heading there keeps its own; one at rest and staying is dropped.
 export function zipRetarget(
   motions: Map<number, ZipMotion>,
   hovered: number | undefined,
@@ -295,9 +312,9 @@ export function zipRetarget(
     motions.set(index, { from: value, to, start: now, ms });
   }
 }
-/// The ticks' values `now` by row. The hovered tick is always the single longest: if any other tick
-/// would draw as long as it this frame (the old hovered tick shrinking as the pointer moves on), it
-/// takes its full length at once, and its motion ends there.
+/// The ticks' values `now` by row. The hovered tick is always the single longest: if another tick
+/// would draw as long this frame (the old hovered one shrinking), it takes its full length at once,
+/// ending its motion.
 export function zipStep(
   motions: Map<number, ZipMotion>,
   hovered: number | undefined,
@@ -319,17 +336,16 @@ export function zipStep(
 export const zipSettled = (motions: Map<number, ZipMotion>, now: number) =>
   [...motions.values()].every((motion) => now - motion.start >= motion.ms);
 
-/// The transcript's soft edges (conversation.css `.acpmux-scroll[data-fade-*]`): its mask fades
-/// rows out over this many px under the top once scrolled from the start, and above the view's foot
-/// (the bottom stack's top) while more lies below. The composer edge has no band: rows keep full ink
-/// down to the stack's top, as the Codex app's do (Lucas, 2026-11-17), Jump to latest or not.
-/// The rail is inside the scroller, so the mask fades it too: its rows stay clear of both bands, at
-/// the widest they get, so the rail never moves as the bands come and go. A test reads the CSS.
-export const TRANSCRIPT_FADE_TOP = 18;
+/// The transcript's soft edges (conversation.css `.acpmux-scroll[data-fade-*]`): its mask fades rows
+/// over this many px under the top once scrolled, and above the view's foot (the bottom stack's top)
+/// while more lies below. The composer edge has no band: rows keep full ink to the stack's top, as in
+/// Codex (Lucas, 2026-11-17). The rail is inside the scroller, so its rows stay clear of both bands at
+/// their widest and never move as bands come and go. A test reads the CSS.
+export const TRANSCRIPT_FADE_TOP = 24;
 export const TRANSCRIPT_FADE_BOTTOM = 0;
-/// Where the rail's rows may sit, in px down the transcript's viewport: clear of the mask's bands by
-/// EDGE_MARGIN's half. `foot` is where the mask's view ends (the bottom stack's top), when it is
-/// above `viewportHeight` (a composer grown while the view follows the latest row).
+/// Where the rail's rows may sit, px down the viewport: clear of the mask's bands by EDGE_MARGIN's
+/// half. `foot` is where the mask's view ends (the bottom stack's top) when above `viewportHeight`
+/// (a composer grown while following the latest row).
 export function railRoom(viewportHeight: number, foot = viewportHeight): { top: number; bottom: number } {
   const clear = EDGE_MARGIN / 2;
   return {
@@ -338,14 +354,13 @@ export function railRoom(viewportHeight: number, foot = viewportHeight): { top: 
   };
 }
 
-/// The rail's height for `count` rows in a window `windowHeight` tall: every row up to 64 rows or
-/// 70% of the window, after which the rows scroll. It fits the room the transcript gives it
-/// (railRoom: its viewport less the mask's bands), so a short pane's rows all scroll into view and no
-/// tick sits under the transcript's fades (Leo 2026-10-22: "it wouldn't show the highlighted bottom
+/// The rail's height for `count` rows in a `windowHeight` window: every row up to 64 rows or 70% of
+/// the window, then rows scroll. It fits the room the transcript gives (railRoom), so a short pane's
+/// rows all scroll into view and no tick sits under the fades (Leo 2026-10-22: "it wouldn't show the highlighted bottom
 /// ... it just didn't go to the bottom"). A `fixed` arm is its one height, clipped only by that room
-/// (railSlot); a `fit` one is as tall as its rows, up to that slot.
-/// The others are never shorter than the band, the `band` prompts on screen: in a pane too short for
-/// both, the mask's clearance gives way first, up to the whole view.
+/// (railSlot); a `fit` one is as tall as its rows, up to the slot.
+/// Others are never shorter than the `band` prompts on screen: in a pane too short for both, the
+/// mask's clearance gives way first, up to the whole view.
 export function railHeight(
   count: number,
   windowHeight: number,
@@ -373,7 +388,7 @@ export function railHeight(
   return Math.max(0, height >= need ? height : Math.min(need, view));
 }
 
-/// A fixed arm's box: its one height, clipped only by the room the view gives the rail (railRoom).
+/// A fixed arm's box: its one height, clipped to the room the view gives the rail (railRoom).
 export function railSlot(config: RailHeightConfig, viewportHeight: number, foot = viewportHeight): number {
   const room = railRoom(viewportHeight, foot);
   return viewportHeight > 0
@@ -381,10 +396,7 @@ export function railSlot(config: RailHeightConfig, viewportHeight: number, foot 
     : config.initial;
 }
 
-/// The top of a rail `height` tall: a `top` or `bottom` fit arm's rail sits at that end of its slot,
-/// placed as the slot of its full height would be (railTop), so the rows it adds never move that end.
-/// A `center` one, and every other rail, is centered on the view itself (railTop): its middle stays
-/// the view's middle, and it moves off it only as little as it takes to stay in the room.
+/// The top of a rail `height` tall: a `top` or `bottom` fit arm sits at that end of its full-height slot (railTop), so added rows never move that end. A `center` one, and every other rail, is centered on the view, moving only as far as the room requires.
 export function railFitTop(
   height: number,
   viewportHeight: number,
@@ -398,9 +410,7 @@ export function railFitTop(
   return config.fit === "top" ? top : top + spare;
 }
 
-/// The rail's top in the transcript's viewport: centered on it, as the Codex rail is, then moved as
-/// little as it takes to keep the rail inside railRoom. A rail taller than that room (a tiny pane,
-/// railHeight) centers on it, inside the view.
+/// The rail's top: centered on the viewport like the Codex rail, moved as little as needed to stay inside railRoom. A rail taller than that room (tiny pane, railHeight) centers in the view.
 export function railTop(height: number, viewportHeight: number, foot = viewportHeight): number {
   const room = railRoom(viewportHeight, foot);
   const centered = Math.round((viewportHeight - height) / 2);
@@ -410,14 +420,7 @@ export function railTop(height: number, viewportHeight: number, foot = viewportH
   return Math.max(0, Math.min(Math.round((room.top + room.bottom - height) / 2), Math.floor(view - height)));
 }
 
-/// The rail's height over a bottom stack that reaches higher than the one its box was laid out for
-/// (a composer grown by a draft, a tray or bar opened over the view): the box keeps its top, so the
-/// rail does not move with the stack (Leo, 2026-11-01: "the left side scroll rail needs to not really
-/// get affected by most other layout things"), and its foot rises with the stack instead, so no tick
-/// runs under it (Leo, 2026-11-03: "this left scroll rail prob goes a little bit too far down now").
-/// A rail with room to spare under it keeps its height until the stack takes that room; past it the
-/// list scrolls in what is left. `restFoot` is the foot the box was laid out for, `liveFoot` the
-/// stack's top now, both in the rail's coordinates.
+/// The rail's height over a bottom stack higher than the one its box was laid out for (a draft-grown composer, an opened tray or bar): the box keeps its top so the rail does not move with the stack (Leo, 2026-11-01: "the left side scroll rail needs to not really get affected by most other layout things"), and its foot rises instead so no tick runs under it (Leo, 2026-11-03: "this left scroll rail prob goes a little bit too far down now"). Spare room keeps the height until the stack takes it; past that the list scrolls. `restFoot` is the foot the box was laid out for, `liveFoot` the stack's top now, both in rail coordinates.
 export function railClearHeight(
   height: number,
   top: number,
@@ -431,15 +434,13 @@ export function railClearHeight(
   return Math.max(0, Math.min(height, Math.max(clear, height - Math.ceil(grown))));
 }
 
-/// The fade a rail longer than its room draws at an edge with more rows past it: 2.5rem
-/// (threadMinimap.css `.acpmux-minimap__list[data-fade-*]`), and at most a quarter of a short rail.
+/// Fade at a list edge with more rows past it, for a rail longer than its room: 2.5rem (threadMinimap.css `.acpmux-minimap__list[data-fade-*]`), at most a quarter of a short rail.
 export const RAIL_FADE = 40;
 export const railFade = (height: number) => Math.max(0, Math.min(RAIL_FADE, Math.floor(height / 4)));
 
-/// Which of the list's edge fades draw at offset `top`: an edge with more rows past it fades, unless
-/// the fade would lie over the band (the prompts on screen), which always draws in full ink.
+/// Which list edge fades draw at offset `top`: an edge with more rows past it fades, unless following the transcript would put its highlighted prompts under the fade. A reader browsing the rail can scroll those out of view either way.
 export function railFades(
-  band: { first: number; last: number },
+  band: { first: number; last: number } | undefined,
   count: number,
   height: number,
   top: number,
@@ -447,16 +448,12 @@ export function railFades(
 ): { top: boolean; bottom: boolean } {
   const fade = railFade(height);
   return {
-    top: top > 0 && band.first * pitch - top >= fade,
-    bottom: count * pitch - top - height > 1 && (band.last + 1) * pitch - top <= height - fade,
+    top: top > 0 && (!band || band.first * pitch - top >= fade),
+    bottom: count * pitch - top - height > 0 && (!band || (band.last + 1) * pitch - top <= height - fade),
   };
 }
 
-/// How deep each edge fade of the list draws, 0 to 1 of its full size: none at the very end, growing
-/// with how far the list has scrolled from that end until it is full RAIL_FADE_RAMP fades on, so the
-/// rows roll under the edge like a wheel turning (Leo, 2026-11-07: "if you scroll to the very top, there
-/// should be no fade. But then as you scroll down, like gradually, there's more and more of a fade on
-/// the top edges" and, from the bottom, "the bottom should gradually have that same kind of fade").
+/// Depth of each list edge fade, 0 to 1: none at the very end, growing with distance scrolled from it until full at RAIL_FADE_RAMP fades, so rows roll under the edge like a wheel (Leo, 2026-11-07: "if you scroll to the very top, there should be no fade. But then as you scroll down, like gradually, there's more and more of a fade on the top edges" and, from the bottom, "the bottom should gradually have that same kind of fade").
 export const RAIL_FADE_RAMP = 2;
 export function railFadeReach(count: number, height: number, top: number, pitch = ROW_PITCH) {
   const ramp = Math.max(1, railFade(height) * RAIL_FADE_RAMP);
@@ -464,20 +461,12 @@ export function railFadeReach(count: number, height: number, top: number, pitch 
   return { top: reach(top), bottom: reach(count * pitch - top - height) };
 }
 
-/// The transcript's edge fades (conversation.css `--acpmux-fade-*-reach`) the same way: none at either
-/// end of the chat, full once the view is TRANSCRIPT_FADE_RAMP px from it.
+/// The transcript's edge fades (conversation.css `--acpmux-fade-*-reach`) likewise: none at either end of the chat, full at TRANSCRIPT_FADE_RAMP px from it.
 export const TRANSCRIPT_FADE_RAMP = 96;
 export const transcriptFadeReach = (distance: number) =>
   Math.max(0, Math.min(1, Math.round((distance / TRANSCRIPT_FADE_RAMP) * 100) / 100));
 
-/// Where the rail's list scrolls (its `scrollTop`) so the band, the prompts on screen (`first` to
-/// `last`), shows whole and clear of the fades: `current` while it already does; else the band's
-/// first row a third of the way down, as the Codex rail puts it, moved as little as it takes to show
-/// the whole band. In a rail too short for the band and the fades, the fades give way (railFades)
-/// and the band still shows whole. A band taller than the rail shows its first row, or its last when
-/// it holds the chat's last prompt. A band that holds the chat's last prompt scrolls the list to its
-/// end, which draws no bottom fade, so at the bottom of the chat the bottom ticks show lit (Leo
-/// 2026-10-22: "it wouldn't show the highlighted bottom ... it just didn't go to the bottom").
+/// The rail list's `scrollTop` so the band (prompts on screen, `first` to `last`) shows whole and clear of the fades: `current` if it already does; else the band's first row a third of the way down (as Codex), moved minimally. If the rail is too short for band and fades, the fades give way (railFades). A band taller than the rail shows its first row, or its last if it holds the chat's last prompt, which scrolls to the end with no bottom fade so the bottom ticks show lit (Leo 2026-10-22: "it wouldn't show the highlighted bottom ... it just didn't go to the bottom").
 export function railScrollTop(
   band: { first: number; last: number },
   count: number,
@@ -488,8 +477,7 @@ export function railScrollTop(
   const room = Math.max(0, count * pitch - height);
   if (room === 0) return 0;
   const clamp = (value: number) => Math.max(0, Math.min(room, value));
-  // The offsets that show the band whole: with the fades clear of it (the inner pair), or at all.
-  // An edge row of the list needs no clearance: the list at that end draws no fade there.
+  // Offsets that show the band whole: clear of the fades (inner pair), or at all. An edge row needs no clearance: that end draws no fade.
   const highest = band.first * pitch;
   const lowest = (band.last + 1) * pitch - height;
   if (lowest > highest) return clamp(band.last >= count - 1 ? room : highest);
@@ -502,47 +490,37 @@ export function railScrollTop(
   return clamp(Math.min(high, Math.max(low, band.first * pitch - height / 3)));
 }
 
-/// The card's top for a row centered at `center`: centered on it, kept inside the viewport.
+/// The card's top for a row centered at `center`, kept inside the viewport.
 export function cardOffset(center: number, cardHeight: number, viewportHeight: number): number {
   const top = center - cardHeight / 2;
   const max = viewportHeight - EDGE_MARGIN - cardHeight;
   return Math.max(EDGE_MARGIN, Math.min(top, max));
 }
 
-/// How long a bookmark jump's smooth scroll takes for `distance` px: about 200 ms for 150 px up to 400 ms
-/// for 650 px and more, as the recorded Chromium scrolls took.
+/// Duration of a bookmark jump's smooth scroll for `distance` px: ~200 ms at 150 px up to 400 ms at 650 px and more, matching recorded Chromium scrolls.
 export function jumpDuration(distance: number): number {
   const share = Math.min(1, Math.max(0, (Math.abs(distance) - 150) / 500));
   return Math.round(200 + 200 * share);
 }
 
-/// How many viewports of a long Jump to latest are glided; the rest is skipped at once.
+/// Viewports of a long Jump to latest that are glided; the rest is skipped.
 export const JUMP_GLIDE_VIEWPORTS = 1;
 
-/// Where Jump to latest's glide starts: from `from` when the end is within JUMP_GLIDE_VIEWPORTS,
-/// else that far above `target` (below it for a glide up, Jump up's). Gliding the whole way through a long chat mounted every row in
-/// between for a frame or two, drawn blank while they measured (Leo, 2026-10-28: "when I click the
-/// jump to bottom button, it should be, like, on the in-between. It shouldn't need to be doing that
-/// thing"). Skipping the middle draws only rows near the end.
+/// Where Jump to latest's glide starts: `from` if the end is within JUMP_GLIDE_VIEWPORTS, else that far above `target` (below it for a glide up). Gliding a long chat mounted every row between for a frame or two, drawn blank while measuring (Leo, 2026-10-28: "when I click the jump to bottom button, it should be, like, on the in-between. It shouldn't need to be doing that thing").
 export function jumpGlideStart(from: number, target: number, viewport: number): number {
   const span = Math.max(0, viewport) * JUMP_GLIDE_VIEWPORTS;
   if (target - from > span) return target - span;
   return from - target > span ? target + span : from;
 }
 
-/// Each prompt's turn and the reply it previews, by row object: rows are immutable, so a long
-/// chat's snapshot hashes and previews only the turns that changed.
-const turnsByPrompt = new WeakMap<AcpmuxRow, { turn: MinimapTurn; sessionId: string; reply?: AcpmuxRow }>();
+/// Each prompt's turn and previewed reply, by row object: rows are immutable, so a snapshot hashes and previews only changed turns.
+const turnsByPrompt = new RowMemo<AcpmuxRow, { turn: MinimapTurn; sessionId: string; reply?: AcpmuxRow }>();
 
-/// Each turn's reply row, for the longer excerpt the card reads only when the pointer moves into it
-/// (`replyMore`). Weak by the turn, so a turn that goes takes its entry with it.
+/// Each turn's reply row, for the longer excerpt (`replyMore`) read when the pointer enters the card. Weak by turn, so entries go with it.
 const replyRows = new WeakMap<MinimapTurn, AcpmuxRow>();
-/// The longer excerpt of a reply row's text, kept while the row's text is the same.
 const moreOf = new WeakMap<AcpmuxRow, { text: string; blocks: readonly ReplyBlock[] }>();
 
-/// The longer excerpt of `turn`'s reply that the card shows expanded: bounded (PREVIEW_MORE), read
-/// once per reply text, and only for the turn whose card the pointer moved into. A turn with no reply
-/// row (an earlier prompt the index names) keeps its own preview.
+/// The longer reply excerpt the expanded card shows: bounded (PREVIEW_MORE), read once per reply text, only for the hovered turn. A turn with no reply row (an earlier indexed prompt) keeps its own preview.
 export function replyMore(turn: MinimapTurn): readonly ReplyBlock[] {
   const row = replyRows.get(turn);
   const text = row?.text;
@@ -554,37 +532,42 @@ export function replyMore(turn: MinimapTurn): readonly ReplyBlock[] {
   return blocks;
 }
 
+/// A row that shows a subagent the turn started.
+const isSubagentRow = (row: AcpmuxRow) =>
+  row.kind === SUBAGENTS || row.kind === SUBAGENT_ROW || row.kind === SUBAGENT_STARTED || row.kind === SUBAGENT_DONE;
+
 type CardState = { metadata: MinimapTurnMetadata; files: ReadonlySet<string> };
 type CardContribution = {
+  /// The `minimapTurns` pass that last read it (`cardPass`).
+  pass: number;
   version: number;
   shape: string;
   before?: CardState;
   state: CardState;
   paths?: readonly string[];
 };
-// Contributions join during the existing row walk. An unchanged row and prefix reuse the whole
-// state, including its sets. turnView recreates live activity wrappers: source id/version, rather
-// than the wrapper's identity, keeps those contributions stable across reply tokens. Each prompt
-// owns one entry per row, replaced on revision; releasing the prompt releases the cache.
+// Contributions join during the row walk. An unchanged row and prefix reuse the whole state, sets included. turnView recreates live activity wrappers, so source id/version, not wrapper identity, keeps contributions stable across reply tokens. Each prompt owns one entry per row, replaced on revision; releasing the prompt releases the cache.
 const cardStates = new WeakMap<AcpmuxRow, Map<string, CardContribution>>();
 const noFiles: ReadonlySet<string> = new Set();
+/// Each `minimapTurns` pass's number. A never-ending turn (a coordinator's) keeps its prompt while its oldest rows leave for good (direct.ts `shedOlderHeld`), so its entry by row id kept a contribution for every row it ever had: ~5 MB at 100k records (chat-100k-flat running_x1). A turn read whole whose entries exceed twice the rows read drops those this pass did not read (`forgetLeftCards`).
+let cardPass = 0;
 
 function cardState(prompt: AcpmuxRow, row: AcpmuxRow, before?: CardState): CardState {
   let contributions = cardStates.get(prompt);
   if (!contributions) cardStates.set(prompt, (contributions = new Map()));
   const previous = contributions.get(row.id);
-  // Live runs and an ended turn's merged edits use different version arithmetic; the same numeric
-  // revision can name both. Their drawn shape separates those contributions without reading items.
+  // Live runs and an ended turn's merged edits use different version arithmetic, so one numeric revision can name both. The drawn shape tells them apart without reading items.
   const shape = `${row.kind}:${row.ended ?? ""}:${row.foldRun ?? ""}:${row.settled ?? ""}`;
   const cached = previous?.version === row.version && previous.shape === shape ? previous : undefined;
-  if (cached && cached.before === before) return cached.state;
+  if (cached && cached.before === before) {
+    cached.pass = cardPass;
+    return cached.state;
+  }
   let state = before ?? {
     metadata: {
       at: row.at,
       links: [],
-      // An app or persona label (`[from Muse]`), a Chief or a person names its own sender; the
-      // session it came through never replaces that name, so such a card keeps its "From <name>"
-      // line (IncomingMessageCard.tsx looks no chat up for these either).
+      // An app or persona label (`[from Muse]`), a Chief or a person names its own sender; the session never replaces it, so the card keeps its "From <name>" line (IncomingMessageCard.tsx looks up no chat either).
       ...(prompt.incoming?.kind === "message" &&
         !prompt.incoming.message.app &&
         !prompt.incoming.message.chief &&
@@ -600,8 +583,7 @@ function cardState(prompt: AcpmuxRow, row: AcpmuxRow, before?: CardState): CardS
   };
   let metadata = state.metadata;
   let files = state.files;
-  // A link discovered in a still-streaming reply is not stable yet. Read only its bounded prefix
-  // once it finishes; prompts are immutable and the row cache reads their links once.
+  // A link in a still-streaming reply is not stable. Read its bounded prefix once it finishes; prompts are immutable and the row cache reads their links once.
   if (!before || (row.kind === "assistant" && !row.streaming)) {
     const links = [...(row.text ?? "").slice(0, METADATA_TEXT_LIMIT).matchAll(PR_LINK)].map((match) => match[0]);
     const added = links.filter((link) => !metadata.links.includes(link));
@@ -617,6 +599,7 @@ function cardState(prompt: AcpmuxRow, row: AcpmuxRow, before?: CardState): CardS
       metadata = { ...metadata, fileCount: files.size };
     }
   }
+  if (!metadata.subagents && isSubagentRow(row)) metadata = { ...metadata, subagents: true };
   const failure = row.error || row.delivery?.error || row.delivery?.reason;
   const failed =
     row.failed ||
@@ -631,19 +614,24 @@ function cardState(prompt: AcpmuxRow, row: AcpmuxRow, before?: CardState): CardS
       ...(failure && { failure }),
     };
   if (metadata !== state.metadata || files !== state.files) state = { metadata, files };
-  contributions.set(row.id, { version: row.version, shape, before, state, paths });
+  contributions.set(row.id, { pass: cardPass, version: row.version, shape, before, state, paths });
   return state;
 }
 
-/// What a turn's tick on the rail shows: its prompt, by key. A tick changes only when its prompt
-/// does, not when the reply it previews streams on.
-export type MinimapTick = Pick<MinimapTurn, "key" | "id" | "prompt" | "from" | "members">;
+/// Count of row card contributions kept for the turn `prompt` opened (tests).
+export const cardEntries = (prompt: AcpmuxRow): number => cardStates.get(prompt)?.size ?? 0;
 
-/// Who sent a prompt that is not the person's (conversation/incomingMessage.ts): another session's
-/// message, or acpmux's inbox notice of several. The rail keeps their ticks, set apart from the
-/// person's own prompts (Leo, 2026-10-27: "Messages sent from other sessions, like do they really
-/// need to be forming a part of the side area? Like shouldn't they be designated as like a special
-/// sort of thing?").
+/// Drops `prompt`'s contributions this pass did not read once they exceed twice the `read` rows of its turn read whole (`cardPass`): O(entries) per as many departed rows, so O(1) a row.
+function forgetLeftCards(prompt: AcpmuxRow, read: number): void {
+  const contributions = cardStates.get(prompt);
+  if (!contributions || contributions.size <= 2 * read + 16) return;
+  for (const [id, contribution] of contributions) if (contribution.pass !== cardPass) contributions.delete(id);
+}
+
+/// What a turn's rail tick shows: its prompt, by key. It changes only when the prompt does, not as the previewed reply streams.
+export type MinimapTick = Pick<MinimapTurn, "key" | "id" | "prompt" | "from" | "others" | "members" | "side">;
+
+/// Who sent a prompt that is not the person's (conversation/incomingMessage.ts): another session's message, or acpmux's inbox notice of several. The rail keeps their ticks, set apart from the person's own (Leo, 2026-10-27: "Messages sent from other sessions, like do they really need to be forming a part of the side area? Like shouldn't they be designated as like a special sort of thing?").
 export function promptSender(row: AcpmuxRow): string | undefined {
   const incoming = row.incoming;
   if (incoming?.kind === "message") return senderName(incoming.message.name) || undefined;
@@ -652,27 +640,29 @@ export function promptSender(row: AcpmuxRow): string | undefined {
 }
 
 /// A turn's prompt as its tick shows it: another agent's message without the broker's label around
-/// it (conversation/relayEnvelope.ts), the person's as written.
+/// it (conversation/relayEnvelope.ts), the person's as written, an answer to an ask as the answer
+/// without its quote of the ask (conversation/nextStepAsk.ts `promptPreview`).
 function promptText(row: AcpmuxRow): string {
   const text = (row.text ?? "").trim();
-  return row.incoming?.kind === "message" ? withoutRelayLabelOfMessage(text).trim() : text;
+  return row.incoming?.kind === "message" ? withoutRelayLabelOfMessage(text).trim() : promptPreview(text);
 }
 
-/// The turns of `rows`, the ticks they draw, and the rows they were read from.
+/// The turns of `rows`, their ticks, and the rows they were read from.
 export type MinimapTurns = {
   rows: readonly AcpmuxRow[];
   sessionId: string;
   turns: readonly MinimapTurn[];
   ticks: readonly MinimapTick[];
-  /// Prompts indexed by the rail but not materialized in the transcript yet.
-  earlierRows?: readonly AcpmuxRow[];
-  /// The loaded portion is kept separately so prepending indexed prompts never changes the
-  /// incremental O(changed rows) work for a streamed reply.
+  /// Indexed prompts older than the held rows. Not in `turns` or `ticks`: the rail reads each from here only when drawing or looking one up (railRows.ts), so a long chat's index costs no object per prompt.
+  earlier?: PromptHeads;
+  /// The held turns and ticks: `turns` and `ticks` themselves.
   loadedTurns?: readonly MinimapTurn[];
   loadedTicks?: readonly MinimapTick[];
+  /// Rail row of the first held turn, past the indexed prompts (count-only ones come before both).
   loadedStart?: number;
-  earlierTurns?: readonly MinimapTurn[];
-  /// Historical prompts known only by count. They are not materialized in `turns` or `ticks`.
+  /// Prompts newer than the rows (the snapshot's `laterPrompts`, when the reader scrolled far up): rail rows after the held ones (railRows.ts), read like `earlier`.
+  later?: PromptHeads;
+  /// Historical prompts known only by count; not materialized in `turns` or `ticks`.
   pendingCount?: number;
   /// The list the next changed turns are written into (the one before `turns`), never `turns`.
   spare?: MinimapTurn[];
@@ -681,50 +671,29 @@ export type MinimapTurns = {
 /// For a list the next turns are written into, the list whose first `same` turns it holds.
 const agreed = new WeakMap<readonly MinimapTurn[], { list: readonly MinimapTurn[]; same: number }>();
 
-/// Where a rows snapshot first differs (by object) from the one before it, as the transcript finds
-/// it once per snapshot for everything that reads the rows (VirtualTranscript's arriving rows): the
-/// rows before `from` in `rows` are the rows of `base`.
+/// Where a rows snapshot first differs (by object) from the previous, found once per snapshot for all readers (VirtualTranscript's arriving rows): rows before `from` in `rows` are those of `base`.
 export type RowsChange = { base: readonly AcpmuxRow[]; rows: readonly AcpmuxRow[]; from: number };
-const EMPTY_EARLIER_ROWS: readonly AcpmuxRow[] = [];
 
-/// The transcript's turns. A turn that ends before the first row that differs from
-/// `previous.rows` (by object) is kept, and `turns` stays `previous.turns` when every turn is.
-/// `ticks` stays `previous.ticks` while the prompts are the same, so a token streaming into a reply
-/// leaves the rail's ticks alone (ThreadMinimap draws them from `ticks`). Only the turns from the
-/// first changed one on are read and compared: the ones before it are the previous ones.
+/// The transcript's turns. A turn ending before the first row differing from `previous.rows` (by object) is kept; `turns` stays `previous.turns` when all are. `ticks` stays `previous.ticks` while prompts are the same, so streaming tokens leave the rail's ticks alone (ThreadMinimap draws from `ticks`). Only turns from the first changed one on are read.
 ///
-/// `change`, when it is the step from `previous.rows` to `rows`, gives where they first differ, so a
-/// streamed token reads only the live turn's rows, however long the chat (#24058 review round 4).
-/// Without it (another session, a first read, a step the transcript did not see) the rows are
-/// compared from the start.
+/// `change`, if it is the step from `previous.rows` to `rows`, gives the first difference, so a streamed token reads only the live turn's rows however long the chat (#24058 review round 4). Without it (another session, first read, unseen step) rows are compared from the start.
 ///
-/// `previous` is left as it was: React can render with the next rows and drop that render, and the
-/// committed result must still be the rows it shows (#24058 review round 6). Changed turns go into
-/// `previous.spare`, the list before `previous.turns`, which holds every turn up to where the two
-/// last differed, so a streamed token writes the live turn alone and copies none of the others. The
-/// result before `previous` is spent: pass the committed result, or one read from it.
+/// `previous` is left untouched: React can render with next rows and drop it, and the committed result must still match its rows (#24058 review round 6). Changed turns go into `previous.spare`, which holds every turn up to where the two last differed, so a streamed token writes only the live turn. The result before `previous` is spent: pass the committed result or one read from it.
 export function minimapTurns(
   rows: readonly AcpmuxRow[],
   sessionId = "",
   previous?: MinimapTurns,
   change?: RowsChange,
-  earlierRows: readonly AcpmuxRow[] = EMPTY_EARLIER_ROWS,
+  earlier: PromptHeads = PromptHeads.EMPTY,
   promptCount = 0,
+  later: PromptHeads = PromptHeads.EMPTY,
 ): MinimapTurns {
   const prior = previous?.sessionId === sessionId ? previous : undefined;
-  const reuse = prior
-    ? {
-        ...prior,
-        turns: prior.loadedTurns ?? prior.turns.filter((turn) => turn.index >= 0),
-        ticks: prior.loadedTicks ?? prior.ticks.filter((_, index) => prior.turns[index]?.index >= 0),
-      }
-    : undefined;
+  const reuse = prior;
   let from = 0;
   if (reuse && change && change.base === reuse.rows && change.rows === rows) from = change.from;
   else if (reuse) while (from < rows.length && from < reuse.rows.length && rows[from] === reuse.rows[from]) from += 1;
-  // A kept turn's rows all come before `from`: the next turn's prompt is before it (a row
-  // inserted at that prompt's index joins the turn before). The turns are in row order: the last
-  // turn that starts before `from` is the first one read again.
+  // A kept turn's rows all come before `from`: the next turn's prompt precedes it (a row inserted at that prompt's index joins the turn before). Turns are in row order: the last turn starting before `from` is the first re-read.
   let keep = 0;
   if (reuse) {
     let low = 0;
@@ -736,14 +705,19 @@ export function minimapTurns(
     }
     keep = Math.max(0, Math.min(reuse.turns.length - 1, low - 1));
   }
-  // The turns read again, from `keep` on. The ones before are `reuse.turns`' own, never copied.
+  // Turns re-read, from `keep` on; the earlier ones are `reuse.turns`' own, never copied.
   const tail: MinimapTurn[] = [];
   let user: AcpmuxRow | undefined;
   let userIndex = 0;
   let reply: AcpmuxRow | undefined;
+  let replyIndex = 0;
   let details: CardState | undefined;
+  let cardsRead = 0;
+  cardPass += 1;
   const close = () => {
     if (!user) return;
+    forgetLeftCards(user, cardsRead);
+    cardsRead = 0;
     const kept = turnsByPrompt.get(user);
     const same = kept && kept.sessionId === sessionId && kept.turn.index === userIndex;
     const nextMetadata = details?.metadata;
@@ -751,9 +725,13 @@ export function minimapTurns(
       same &&
       (kept.reply === reply ||
         (reply?.text && kept.reply?.text && samePreview(kept.turn.reply, replyPreview(reply.text))));
-    if (sameReply && kept.turn.metadata === nextMetadata) {
-      // A reply streamed on past its preview (replyPreview stops once the preview is full): the
-      // turn is the same, so the list of turns can be too.
+    if (
+      sameReply &&
+      kept.turn.metadata === nextMetadata &&
+      kept.turn.replyAt?.id === reply?.id &&
+      kept.turn.replyAt?.index === (reply ? replyIndex : undefined)
+    ) {
+      // A reply streamed past its preview (replyPreview stops once full): the turn is the same, so the turn list can be too.
       kept.reply = reply;
       if (reply) replyRows.set(kept.turn, reply);
       tail.push(kept.turn);
@@ -762,12 +740,12 @@ export function minimapTurns(
         index: userIndex,
         id: user.id,
         key: turnKey(sessionId, user),
-        // Keep explicit prompt line breaks for the hover card; its CSS clamps the title without
-        // changing what the person wrote. Spaces are normalized by white-space: pre-line there.
+        // Keep explicit prompt line breaks for the hover card; its CSS clamps the title, and white-space: pre-line normalizes spaces.
         prompt: promptText(user),
         ...withSender(user),
         reply: sameReply ? kept.turn.reply : reply?.text ? replyPreview(reply.text) : [],
         metadata: nextMetadata,
+        ...(reply && { replyAt: { index: replyIndex, id: reply.id } }),
       };
       turnsByPrompt.set(user, { turn, sessionId, reply });
       if (reply) replyRows.set(turn, reply);
@@ -780,22 +758,46 @@ export function minimapTurns(
   const start = keep < (reuse?.turns.length ?? 0) ? reuse!.turns[keep]!.index : 0;
   for (let index = reuse && keep > 0 ? start : 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    // A "Worked for" that folds its turn's prompt (other agents' messages, conversation/turns.ts
-    // `shapedTurn`) starts the turn in the prompt's place, open or closed; the prompt's copy the
-    // open fold draws under it starts none. The turn keeps its tick, its key and its prompt.
+    // A "Worked for" folding its turn's prompt (other agents' messages, conversation/turns.ts `shapedTurn`) starts the turn in the prompt's place, open or closed; the prompt's copy drawn under an open fold starts none. The turn keeps its tick, key and prompt.
     const folded = row.foldedPrompt;
-    // A steer goes on with its turn (turnStart.ts): it starts no minimap turn.
-    if (folded || (opensTurn(row) && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
+    // Every prompt the person typed gets a rail tick, including steers and send-now continuations,
+    // so a visible user prompt bubble always has a tick that lights when on screen; carried hidden
+    // turn openers (`openCarriedTurn`, which keep the original steer row) stay folded onto the
+    // person steer they carry, while carried non-person openers and non-carried hidden openers
+    // still close the preceding turn so its summary/reply never leak across turns.
+    let continuesCarriedSteer = false;
+    if (row.incoming?.kind === "hidden" && row.carries !== undefined && user !== undefined) {
+      if (user.id === row.carries) {
+        continuesCarriedSteer = true;
+      } else if (user.steer !== undefined && sentByPerson(user)) {
+        for (let back = index - 1; back >= 0; back -= 1) {
+          const prior = rows[back]!;
+          if (prior.id === row.carries) {
+            continuesCarriedSteer = sentByPerson(prior);
+            break;
+          }
+          if (opensTurn(prior) && prior.steer === undefined) break;
+        }
+      }
+    }
+    const startsRailTurn = !continuesCarriedSteer && (opensTurn(row) || sentByPerson(row));
+    if (folded || (startsRailTurn && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
       close();
       user = folded ?? row;
       userIndex = index;
       details = cardState(user, user);
+      cardsRead = 1;
     } else if (user) {
       if (!reply && row.kind === "assistant" && row.text) {
         reply = row;
+        replyIndex = index;
         details = cardState(user, row, details);
+        cardsRead += 1;
       }
-      if (row.kind === "activity" || row.kind === "turnSummary") details = cardState(user, row, details);
+      if (row.kind === "activity" || row.kind === "turnSummary" || isSubagentRow(row)) {
+        details = cardState(user, row, details);
+        cardsRead += 1;
+      }
     }
   }
   close();
@@ -813,54 +815,35 @@ export function minimapTurns(
       (tick?.key !== turn.key && tick?.key !== repeatKey(turn)) ||
       tick.prompt !== turn.prompt ||
       tick.id !== turn.id ||
-      tick.from !== turn.from
+      tick.from !== turn.from ||
+      tick.others !== turn.others
     )
       sameTicks = false;
   }
-  // Changed turns go into the spare list, never into `old`: it holds `old`'s turns up to where the
-  // two last differed, so a streamed token whose reply preview is still filling writes the live turn
-  // alone, not a copy of every turn (#24058 review round 5), and `previous` stays the committed rows'
-  // (round 6). A dropped render wrote only the spare, and its agreement says how far it still holds.
-  // The indexed prompts older than the held rows go first, as turns with no row (index -1), so the
-  // rail lays out every turn from the first frame. The combined list is a new array whenever the
-  // earlier or the loaded turns change, never one a committed result still holds: the loaded turns'
-  // own lists stay `spare`'s alone. With no earlier prompts the loaded lists are the result's.
+  // Changed turns go into the spare list, never `old`: it holds `old`'s turns up to where the two last differed, so a streamed token with a filling reply preview writes only the live turn (#24058 review round 5), and `previous` stays the committed rows' (round 6). A dropped render wrote only the spare; its agreement says how far it holds.
+  // Indexed prompts older than the held rows (`earlier`) are not turns here: the rail reads them as its own rows before the held ones (railRows.ts), laying out every turn from the first frame with no object per prompt. The loaded turns' lists are the result's own.
   const withEarlier = (
     loadedTurns: readonly MinimapTurn[],
     loadedTicks: readonly MinimapTick[],
     spare?: MinimapTurn[],
   ): MinimapTurns => {
-    const base = { rows, sessionId, loadedTurns, loadedTicks, ...(spare ? { spare } : {}) };
-    // The prompts the count names that neither the rows nor the index hold yet. They draw as resting
-    // ticks above the held ones, so the rail has its final length and every tick its final row on the
-    // first frame; the index or a page then names them in place (Leo, 2026-11-03: "mostly i just
+    // Prompts the count names that neither rows nor index hold yet draw as resting ticks above the held
+    // ones, so the rail has its final length and every tick its final row on the first frame (Leo,
+    // 2026-11-03: "mostly i just
     // don't like it when the thing shifts and whatnot trying to center itself").
-    const pending = Math.max(0, promptCount - earlierRows.length - loadedTurns.length);
-    if (!earlierRows.length)
-      return { ...base, turns: loadedTurns, ticks: loadedTicks, loadedStart: 0, pendingCount: pending };
-    const sameEarlier = prior?.earlierRows === earlierRows && prior.earlierTurns !== undefined;
-    if (sameEarlier && prior!.loadedTurns === loadedTurns && prior!.loadedTicks === loadedTicks)
-      return { ...prior!, ...base, pendingCount: pending };
-    const earlier = sameEarlier
-      ? prior!.earlierTurns!
-      : earlierRows.map((row): MinimapTurn => ({
-          index: -1,
-          id: row.id,
-          key: turnKey(sessionId, row),
-          prompt: promptText(row),
-          ...withSender(row),
-          reply: [],
-        }));
-    const turns = [...earlier, ...loadedTurns];
+    const pending = Math.max(0, promptCount - earlier.length - loadedTurns.length - later.length);
     return {
-      ...base,
-      turns,
-      // A token streaming into a reply leaves the prompts, and so the ticks, as they were.
-      ticks: sameEarlier && prior!.loadedTicks === loadedTicks ? prior!.ticks : ticksOf(turns, prior?.ticks),
-      earlierRows,
-      earlierTurns: earlier,
-      pendingCount: pending,
+      rows,
+      sessionId,
+      turns: loadedTurns,
+      ticks: loadedTicks,
+      loadedTurns,
+      loadedTicks,
+      ...(spare ? { spare } : {}),
+      ...(earlier.length ? { earlier } : {}),
+      ...(later.length ? { later } : {}),
       loadedStart: earlier.length,
+      pendingCount: pending,
     };
   };
   if (!old) {
@@ -880,26 +863,24 @@ export function minimapTurns(
 }
 
 /// Whether `row` is the open fold's copy of `user`, the prompt the "Worked for" at `rows[at]` folds:
-/// the prompt itself, or a delivery its inbox notice draws as (laneNoticeBatches.ts).
+/// the prompt itself or its inbox-notice delivery (laneNoticeBatches.ts).
 const isFoldedPrompt = (row: AcpmuxRow, user: AcpmuxRow, at: number, rows: readonly AcpmuxRow[]) =>
   rows[at]?.foldedPrompt === user && (row.id === user.id || row.inboxSource === user.id);
 
-/// A turn's `from`, only when it has one, so a person's turn keeps the shape it had.
-function withSender(row: AcpmuxRow): Pick<MinimapTurn, "from"> {
+/// A turn's `from` when it has one, and `others` when the person did not type it; a person's turn keeps its old shape.
+function withSender(row: AcpmuxRow): Pick<MinimapTurn, "from" | "others"> {
   const from = promptSender(row);
-  return from !== undefined ? { from } : {};
+  return { ...(from !== undefined ? { from } : {}), ...(sentByPerson(row) ? {} : { others: true as const }) };
 }
 
-/// A turn's key: its prompt's promptId, which the row keeps from the moment this pane sends it
-/// (`local-<promptId>`, its delivery's) through acpmux's echo (`user-<seq>`) and every later read of
-/// the history (the `user_message` record's), else its row id. Never the prompt's text, which the
-/// row can show differently once more is known (a sender's address line, incomingMessage.ts): the
-/// tick stays one element and a jump or step that looks a turn up by key still finds it (Leo
+/// A turn's key: its prompt's promptId, kept from the pane's send (`local-<promptId>`) through acpmux's
+/// echo (`user-<seq>`) and later history reads (`user_message` record), else its row id. Never the
+/// prompt text, which can render differently later (sender address line, incomingMessage.ts): the tick
+/// stays one element and key lookups for jump or step still work (Leo
 /// 2026-10-25: "my latest prompt that I sent in ... should be able to go in at the bottom as well").
 ///
-/// A send that failed keys on its row: acpmux may still have taken it (a send that timed out), and
-/// the failed row stays beside acpmux's echo of it, anywhere in the list once the log is read again,
-/// so only the echo holds the promptId and every tick's key is its own.
+/// A failed send keys on its row: acpmux may still have taken it (timeout), and the failed row stays
+/// beside the echo, so only the echo holds the promptId and every tick's key is unique.
 export function turnKey(sessionId: string, user: AcpmuxRow): string {
   const promptId = user.promptId ?? (user.delivery?.state === "failed" ? undefined : user.delivery?.promptId);
   return `${sessionId}#${promptId ? `prompt-${promptId}` : user.id}`;
@@ -923,14 +904,13 @@ function samePreview(a: readonly ReplyBlock[], b: readonly ReplyBlock[]): boolea
   });
 }
 
-/// A tick's key when its turn's key is already taken: the turn's key and its row id.
+/// A tick's key when its turn's key is taken: the turn's key plus its row id.
 const repeatKey = (turn: Pick<MinimapTurn, "key" | "id">) => `${turn.key}#${turn.id}`;
 
-/// Each turn's tick, the previous one where its prompt is the same. Every tick's key is its own (the
-/// list's key, and the rail's focus, hover and card maps), and a tick keeps the key it had: two turns
-/// can share a key (a retried send beside acpmux's echo of it, one promptId), and the one that had it
-/// first keeps it wherever the other arrives (an older echo read in above it); the other keys on its
-/// row too. Built when the ticks change (a new prompt, older turns), never per token.
+/// Each turn's tick, reusing the previous one for the same prompt. Keys are unique (list key, rail
+/// focus/hover/card maps) and stable: two turns can share a key (a retried send beside acpmux's echo,
+/// one promptId); the one that had it first keeps it, the other keys on its row too. Built when ticks
+/// change (new prompt, older turns), never per token.
 function ticksOf(turns: readonly MinimapTurn[], previous: readonly MinimapTick[] = []): MinimapTick[] {
   const had = new Map(previous.map((tick) => [tick.id, tick.key]));
   const keys: (string | undefined)[] = [];
@@ -949,22 +929,44 @@ function ticksOf(turns: readonly MinimapTurn[], previous: readonly MinimapTick[]
       taken.add(key);
     }
     const tick = previous[index];
-    return tick && tick.key === key && tick.prompt === turn.prompt && tick.id === turn.id && tick.from === turn.from
+    return tick &&
+      tick.key === key &&
+      tick.prompt === turn.prompt &&
+      tick.id === turn.id &&
+      tick.from === turn.from &&
+      tick.others === turn.others
       ? tick
-      : { key, id: turn.id, prompt: turn.prompt, ...(turn.from !== undefined ? { from: turn.from } : {}) };
+      : {
+          key,
+          id: turn.id,
+          prompt: turn.prompt,
+          ...(turn.from !== undefined ? { from: turn.from } : {}),
+          ...(turn.others ? { others: turn.others } : {}),
+        };
   });
 }
 
 /// The turn the reader is in: the last prompt above a third of the way down the viewport.
 /// A row's layout top by index, undefined past the rows (an estimate's `tops[index]`, or a
-/// placement's index read for just the rows asked: the rail reads a few turns, never every row).
-export type RowTops = (index: number) => number | undefined;
+/// placement's index read for only the rows asked).
+export type RowTops = ((index: number) => number | undefined) & {
+  /// Where a row's own box ends: its top and its height, without the gap the next row takes over
+  /// itself. Absent on a reader of tops alone, where the next row's top stands in (`visibleTurns`).
+  end?: (index: number) => number | undefined;
+};
 
 /// RowTops over a placed layout's geometry.
-export const rowTopsOf =
-  (geometry: { count: number; topAt: (index: number) => number }): RowTops =>
-  (index) =>
-    index >= 0 && index < geometry.count ? geometry.topAt(index) : undefined;
+export const rowTopsOf = (geometry: {
+  count: number;
+  topAt: (index: number) => number;
+  heightAt?: (index: number) => number;
+}): RowTops => {
+  const tops: RowTops = (index) => (index >= 0 && index < geometry.count ? geometry.topAt(index) : undefined);
+  const { heightAt } = geometry;
+  if (heightAt)
+    tops.end = (index) => (index >= 0 && index < geometry.count ? geometry.topAt(index) + heightAt(index) : undefined);
+  return tops;
+};
 
 export function currentTurn(
   turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
@@ -980,19 +982,35 @@ export function currentTurn(
   low = firstLoaded;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if ((tops(turns.at(middle)!.index) ?? 0) <= anchor) low = middle + 1;
+    // A turn newer than the rows (railRows.ts `later`, index -1) has no top: it is below every held one.
+    // A held turn not yet placed reads as above.
+    const turn = turns.at(middle)!;
+    if ((tops(turn.index) ?? (turn.index < 0 ? Infinity : 0)) <= anchor) low = middle + 1;
     else high = middle;
   }
   return Math.max(firstLoaded, low - 1);
 }
 
 /// The turns on screen, first to last, as the Codex rail's IntersectionObserver sees them. Codex
-/// observes each turn's block, which starts LANDING_OFFSET (35 px) above its prompt's bubble (a jump
-/// puts the block's top at the view's top and the bubble 35 px down), with a -16 px top margin. So a
-/// turn stops counting once the next prompt's bubble is within 35 + 16 px of the top: a prompt just
-/// jumped to is the first lit turn, not the one above it. A bubble draws THREAD_PADDING_TOP below its
-/// layout top, so that is a layout top at or above `scrollTop + LANDING_OFFSET`. At the bottom a turn
-/// counts once its bubble is on screen: our turns have no block above the bubble to show first.
+/// observes each turn's block, which starts LANDING_OFFSET (35 px) above its bubble, with a -16 px top
+/// margin. So a turn stops counting once the next bubble is within 35 + 16 px of the top: a just-jumped
+/// prompt is the first lit turn. A bubble draws THREAD_PADDING_TOP below its layout top, so the cutoff
+/// is a layout top at or above `scrollTop + LANDING_OFFSET`. At the bottom a turn counts once its
+/// bubble is on screen: our turns have no block above the bubble.
+///
+/// `first` to `last` is where the reader is: the rail keeps that band in its own view. `lit` is the
+/// first of them whose own message is in the view, and the rail lights `lit` to `end`: a reader deep
+/// in a long reply sees no prompt, so no tick is lit (`lit` is past `last`). A message counts until
+/// its box (`RowTops.end`) leaves the view's top, `cover` px of which are under a floating tab row.
+/// So `first` can be out (with every prompt below the view too), and a prompt before `first` can be
+/// in: two short prompts sent one after the other both show above the landing line.
+///
+/// `end` is the last lit tick: the last prompt whose box starts above the view's foot, `seen` px under
+/// the scroller's top (the bottom stack's top). That is not `last`: the band ends above the room under
+/// the last row, which is more than the stack, so a prompt shows just above the composer before the
+/// band holds it; and a stack that grew covers a prompt the band still holds. No tick is lit when
+/// `lit` is past `end`.
+export type TurnBand = { first: number; last: number; lit: number; end: number };
 export function visibleTurns(
   turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
   tops: RowTops,
@@ -1000,17 +1018,49 @@ export function visibleTurns(
   scrollTop: number,
   viewportHeight: number,
   firstLoaded = 0,
-): { first: number; last: number } {
-  if (firstLoaded >= turns.length) return { first: 0, last: 0 };
+  cover = 0,
+  seen = viewportHeight,
+): TurnBand {
+  // No turn is loaded: no prompt is in the view, so no tick is lit.
+  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: -1 };
   const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
   const first = currentTurn(turns, tops, scrollTop + LANDING_OFFSET, 0, firstLoaded);
+  const topOf = (at: number) => tops(turns.at(at)!.index) ?? totalHeight;
   let last = first;
-  while (last + 1 < turns.length && (tops(turns.at(last + 1)!.index) ?? totalHeight) < bottom) last += 1;
-  return { first, last };
+  while (last + 1 < turns.length && topOf(last + 1) < bottom) last += 1;
+  // A row draws THREAD_PADDING_TOP under its layout top, so it starts in the view that much later.
+  const foot = scrollTop + seen - THREAD_PADDING_TOP;
+  let end = last;
+  while (end + 1 < turns.length && topOf(end + 1) < foot) end += 1;
+  while (end > first && topOf(end) >= foot) end -= 1;
+  const row = turns.at(first)!.index;
+  // As `currentTurn` reads a top: a turn newer than the rows is below them, a held one not placed yet is above.
+  const top = tops(row) ?? (row < 0 ? Infinity : 0);
+  // A row draws THREAD_PADDING_TOP under its layout top, so its end does too.
+  const edge = scrollTop + cover - THREAD_PADDING_TOP;
+  const endsInView = (at: number) => {
+    const index = turns.at(at)!.index;
+    return ((index < 0 ? undefined : (tops.end?.(index) ?? tops(index + 1))) ?? totalHeight) > edge;
+  };
+  if (top >= foot || !endsInView(first)) return { first, last, lit: first + 1, end };
+  let lit = first;
+  while (lit > firstLoaded && endsInView(lit - 1)) lit -= 1;
+  return { first, last, lit, end };
 }
 
-/// The scroll offset that lands a turn's prompt row (its images, else its bubble) LANDING_OFFSET
-/// below the viewport's top.
+/// The rows the rail's own list keeps in its view, clear of its fades (`railScrollTop`): the band, and
+/// a lit tick past either end of it. A prompt shows above the bottom stack before the band holds it,
+/// and its lit tick is not left in the list's bottom fade.
+export const keptBand = (band: TurnBand): { first: number; last: number } =>
+  band.lit > band.end
+    ? { first: band.first, last: band.last }
+    : { first: Math.min(band.first, band.lit), last: Math.max(band.last, band.end) };
+
+/// Whether two bands draw the same rail: the same place and the same lit ticks.
+export const sameBand = (a: TurnBand, b: TurnBand): boolean =>
+  a.first === b.first && a.last === b.last && a.lit === b.lit && a.end === b.end;
+
+/// The scroll offset that lands a turn's prompt row (images, else bubble) LANDING_OFFSET below the viewport top.
 export function turnScrollTop(turn: MinimapTurn, tops: RowTops): number {
   return Math.max(0, THREAD_PADDING_TOP + (tops(turn.index) ?? 0) - LANDING_OFFSET);
 }
@@ -1033,8 +1083,7 @@ export function replyPreview(markdown: string, limits: PreviewLimits = PREVIEW):
     if (paragraph.length) push("paragraph", paragraph.join(" "));
     paragraph = [];
   };
-  // A streaming reply previews again on every token: stop reading once the preview is full, and
-  // read line by line instead of splitting the whole reply.
+  // A streaming reply previews on every token: stop once the preview is full and read line by line, not by splitting the whole reply.
   for (let start = 0; start <= markdown.length;) {
     if (blocks.length >= maxBlocks || chars >= maxChars) break;
     const newline = markdown.indexOf("\n", start);
@@ -1091,19 +1140,16 @@ function inlineSpans(text: string): ReplySpan[] {
   return spans;
 }
 
-/// The rail's view of `turns` and `ticks` with each run of other chats' messages next to each other
-/// (two or more held turns with a sender, model.ts `promptSender`) folded into one tick (Leo,
+/// The rail's `turns` and `ticks` with each run of adjacent other-chat messages (two or more held
+/// turns with a sender, model.ts `promptSender`) folded into one tick (Leo,
 /// 2026-11-03: "i've always been on the fence about messages from other chats showing up in that
-/// prompt jump scroll rail individual elements"; incoming.experiment.ts). The folded tick is its
-/// first message's: its key, row and jump target, so it stays the same element as more messages
-/// join the run, and a bookmark on it marks that first message (ThreadMinimap `groupMarks`). Its
-/// card previews the run's last reply. Turns read from the prompt index (not held yet, index -1)
-/// are never folded, so `loadedStart` stays as it was.
+/// prompt jump scroll rail individual elements"; incoming.experiment.ts). The folded tick keeps the
+/// first message's key, row and jump target, so it stays one element as messages join, and a bookmark
+/// marks that first message (ThreadMinimap `groupMarks`). Its card previews the last reply. Index-read
+/// turns (index -1) are never folded, so `loadedStart` is unchanged.
 ///
-/// Built per change of `ticks` (a new prompt, older turns), never per streamed token: the run
-/// boundaries are read from the ticks, and with no run to fold both lists are returned as they are.
-/// With runs, a token rebuilds the turn list (one entry per tick) and reuses each folded turn while
-/// its members are the same objects.
+/// Built per change of `ticks`, never per token: with no run both lists return as they are. With runs,
+/// a token rebuilds the turn list and reuses each folded turn while its members are the same objects.
 export function foldIncoming(
   turns: readonly MinimapTurn[],
   ticks: readonly MinimapTick[],
@@ -1122,15 +1168,14 @@ export function foldIncoming(
   return { turns: folded, ticks: runs.ticks };
 }
 
-/// Whose prompts the rail shows, picked from its right-click menu (Leo, 2026-11-07: "when you
+/// Whose prompts the rail shows, set from its right-click menu (Leo, 2026-11-07: "when you
 /// right-click the left scroll rail, you should be able to ... filter out the other agent messages to
-/// only your own, or filtering out your own to only the agent messages"): every prompt, the person's
-/// own, or only other agents' messages (a tick with a sender, promptSender).
+/// only your own, or filtering out your own to only the agent messages"): all, the person's own, or
+/// only those they did not type (a tick's `others`: agent message, notice, task result).
 export type RailFilter = "all" | "mine" | "agents";
 
-/// The turns and ticks a filter keeps, in order, and where the loaded ones now start (`loadedStart`
-/// counts the earlier, indexed turns kept before it). Pending ticks are not here: they have no sender
-/// yet, so a filtered rail draws none (ThreadMinimap).
+/// The turns and ticks a filter keeps, in order, and the new `loadedStart` (counts earlier indexed
+/// turns kept). Pending ticks are dropped: they have no sender yet (ThreadMinimap).
 export function filterTurns(
   turns: readonly MinimapTurn[],
   ticks: readonly MinimapTick[],
@@ -1138,11 +1183,12 @@ export function filterTurns(
   filter: RailFilter,
 ): { turns: readonly MinimapTurn[]; ticks: readonly MinimapTick[]; loadedStart: number } {
   if (filter === "all") return { turns, ticks, loadedStart };
+  if (filter === "mine" && !ticks.some((tick) => tick.others)) return { turns, ticks, loadedStart };
   const keptTurns: MinimapTurn[] = [];
   const keptTicks: MinimapTick[] = [];
   let start = 0;
   for (let at = 0; at < ticks.length; at += 1) {
-    if ((ticks[at]!.from !== undefined) !== (filter === "agents")) continue;
+    if ((ticks[at]!.others === true) !== (filter === "agents")) continue;
     if (at < loadedStart) start += 1;
     keptTurns.push(turns[at]!);
     keptTicks.push(ticks[at]!);
@@ -1150,12 +1196,117 @@ export function filterTurns(
   return { turns: keptTurns, ticks: keptTicks, loadedStart: start };
 }
 
+/// Whether a turn has what a kind's choice keeps (`errors` and on).
+function turnHas(turn: MinimapTurn, show: RailShow): boolean {
+  const metadata = turn.metadata;
+  if (show === "errors") return metadata?.failed === true;
+  if (show === "edits") return (metadata?.fileCount ?? 0) > 0;
+  if (show === "tools") return (metadata?.toolCount ?? 0) > 0;
+  if (show === "subagents") return metadata?.subagents === true;
+  return false;
+}
+
+/// A turn's reply as its own rail entry: lands on the reply row, keeps the turn's card.
+const replyEntries = new WeakMap<MinimapTurn, MinimapTurn>();
+export function replyEntry(turn: MinimapTurn): MinimapTurn | undefined {
+  const at = turn.replyAt;
+  if (!at) return undefined;
+  const kept = replyEntries.get(turn);
+  if (kept) return kept;
+  const entry: MinimapTurn = {
+    ...turn,
+    index: at.index,
+    id: at.id,
+    key: `${turn.key}#reply`,
+    side: "reply",
+    turn,
+    members: undefined,
+  };
+  replyEntries.set(turn, entry);
+  return entry;
+}
+
+/// A reply entry's tick, kept per prompt tick while the reply row stays: a streamed token makes a new
+/// turn (the card reads it) but leaves the ticks alone, so the tick list renders nothing.
+const replyTicks = new WeakMap<MinimapTick, MinimapTick>();
+function replyTick(tick: MinimapTick, at: { id: string }): MinimapTick {
+  const kept = replyTicks.get(tick);
+  if (kept && kept.id === at.id) return kept;
+  const entry: MinimapTick = {
+    ...tick,
+    id: at.id,
+    key: `${tick.key}#reply`,
+    side: "reply",
+    from: undefined,
+    others: undefined,
+    members: undefined,
+  };
+  replyTicks.set(tick, entry);
+  return entry;
+}
+
+/// The entries `show` keeps, in transcript order, and the new `loadedStart` (as filterTurns). A reply
+/// entry is in both lists. Every choice but `received` ticks only the person's prompts (Leo, 2026-11-27:
+/// "honestly non-user messages shouldnt appear in the scroll rail
+/// anymore"); non-user replies keep theirs. Earlier indexed prompts follow `keepsIndexed` (others are
+/// dropped by `PromptHeads.persons`).
+export function railEntries(
+  turns: readonly MinimapTurn[],
+  ticks: readonly MinimapTick[],
+  loadedStart: number,
+  show: RailShow,
+): { turns: readonly MinimapTurn[]; ticks: readonly MinimapTick[]; loadedStart: number } {
+  if (show === "prompts" || show === "mine" || show === "received")
+    return filterTurns(turns, ticks, loadedStart, show === "received" ? "agents" : "mine");
+  const keptTurns: MinimapTurn[] = [];
+  const keptTicks: MinimapTick[] = [];
+  let start = 0;
+  for (let at = 0; at < turns.length; at += 1) {
+    const turn = turns[at]!;
+    const reply = replyEntry(turn);
+    const before = keptTurns.length;
+    const tick = ticks[at]!;
+    const replyRow = reply && turn.replyAt ? replyTick(tick, turn.replyAt) : undefined;
+    if (show === "everything") {
+      if (!tick.others) {
+        keptTurns.push(turn);
+        keptTicks.push(tick);
+      }
+      if (reply && replyRow) {
+        keptTurns.push(reply);
+        keptTicks.push(replyRow);
+      }
+    } else if (show === "replies") {
+      if (reply && replyRow) {
+        keptTurns.push(reply);
+        keptTicks.push(replyRow);
+      }
+    } else if (turnHas(turn, show)) {
+      keptTurns.push(reply ?? turn);
+      keptTicks.push(replyRow ?? tick);
+    }
+    if (at < loadedStart) start += keptTurns.length - before;
+  }
+  return { turns: keptTurns, ticks: keptTicks, loadedStart: start };
+}
+
+/// Whether `show` keeps the chat's indexed prompts (older than the held rows; railRows.ts).
+export const keepsIndexed = (show: RailShow) => show === "prompts" || show === "mine" || show === "everything";
+
+/// `next`, or `previous` when it holds the same entries, so a streamed token that changes no entry
+/// does not re-render ticks.
+export function sameEntries<T>(previous: readonly T[] | undefined, next: readonly T[]): readonly T[] {
+  if (!previous || previous.length !== next.length) return next;
+  for (let at = 0; at < next.length; at += 1) if (previous[at] !== next[at]) return next;
+  return previous;
+}
+
 const runsByTicks = new WeakMap<
   readonly MinimapTick[],
   { loadedStart: number; ranges: [number, number][]; ticks: readonly MinimapTick[] }
 >();
 
-/// The runs of two or more held ticks with a sender next to each other, and the folded ticks.
+/// The runs of two or more adjacent held ticks with a sender, and the folded ticks.
 function incomingRuns(ticks: readonly MinimapTick[], loadedStart: number) {
   const held = runsByTicks.get(ticks);
   if (held && held.loadedStart === loadedStart) return held;
@@ -1188,19 +1339,19 @@ function incomingRuns(ticks: readonly MinimapTick[], loadedStart: number) {
   return result;
 }
 
-/// The senders of a run, each once, in the order they first wrote.
+/// A run's senders, each once, in first-written order.
 const senders = (run: readonly Pick<MinimapTurn, "from">[]) =>
   [...new Set(run.map((turn) => turn.from).filter((from): from is string => from !== undefined))].join(", ");
 
 const foldedTurns = new WeakMap<MinimapTurn, { run: readonly MinimapTurn[]; turn: MinimapTurn }>();
 
-/// One turn for a run: the first message's place and key, the run's senders and every member's row,
-/// with the last message's reply and details (what the agent did once they were all in).
+/// One turn for a run: first message's place and key, the run's senders and all member rows, with the
+/// last message's reply and details.
 function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
   const first = run[0]!;
   const held = foldedTurns.get(first);
   const last = run.at(-1)!;
-  // The run's card expands to its last message's reply (`replyMore`), which streams on in place.
+  // The run's card expands to its last message's reply (`replyMore`), which streams in place.
   const lastReply = replyRows.get(last);
   if (held && held.run.length === run.length && held.run.every((turn, i) => turn === run[i])) {
     if (lastReply) replyRows.set(held.turn, lastReply);
@@ -1217,3 +1368,40 @@ function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
   foldedTurns.set(first, { run, turn });
   return turn;
 }
+
+/// The choices that keep something in this chat (others offered disabled); every prompt always.
+/// Kept as a running union (`offeredRuns`), so an update reads only turns after the last kept: reading
+/// whole walked every turn per streamed record (0.15 ms at 20,000 rows, bench/transcript-replay.bench.ts PROFILE=1).
+export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly MinimapTick[]): ReadonlySet<RailShow> {
+  const last = offeredRun;
+  const from = last ? Math.min(keptPrefix(last.turns, turns), keptPrefix(last.ticks, ticks)) : 0;
+  if (last && from === turns.length && from === last.turns.length) return last.offered;
+  const unions = new Uint16Array(turns.length);
+  if (from > 0) unions.set(last!.unions.subarray(0, from));
+  let union = from > 0 ? unions[from - 1]! : OFFERED_BIT.prompts;
+  for (let at = from; at < turns.length; at += 1) {
+    const turn = turns[at]!;
+    union |= OFFERED_BIT[ticks[at]?.others ? "received" : "mine"];
+    if (turn.replyAt) union |= OFFERED_BIT.replies | OFFERED_BIT.everything;
+    for (const kind of TURN_KINDS) if (turnHas(turn, kind)) union |= OFFERED_BIT[kind];
+    unions[at] = union;
+  }
+  const offered =
+    last && union === last.union
+      ? last.offered
+      : new Set<RailShow>(RAIL_SHOWS.filter((each) => (union & OFFERED_BIT[each]) !== 0));
+  offeredRun = { turns, ticks, unions, union, offered };
+  return offered;
+}
+const TURN_KINDS = ["errors", "edits", "tools", "subagents"] as const;
+const OFFERED_BIT = Object.fromEntries(RAIL_SHOWS.map((each, at) => [each, 1 << at])) as Record<RailShow, number>;
+/// The last turns `railShowsOffered` read, the running union of choices, and its answer.
+let offeredRun:
+  | {
+      turns: readonly MinimapTurn[];
+      ticks: readonly MinimapTick[];
+      unions: Uint16Array;
+      union: number;
+      offered: ReadonlySet<RailShow>;
+    }
+  | undefined;

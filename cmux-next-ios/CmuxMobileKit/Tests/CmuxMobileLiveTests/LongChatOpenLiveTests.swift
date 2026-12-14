@@ -135,7 +135,7 @@ import Testing
         _ = hub
         await Self.waitUntil { store.turns.last?.id == "t999" }
         // Let any further page reads of the open land before counting them.
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for an older page read, which must not come; load only shortens it
 
         #expect(store.turns.last?.id == "t999")
         #expect(store.hasEarlierHistory)
@@ -287,8 +287,11 @@ import Testing
             try await Task.sleep(for: .milliseconds(5)) // test: a scroll step's spacing
         }
         let reads = requests.count("_acpmux/events")
-        #expect(reads >= 2, "an ask after the delay never read again")
         #expect(reads <= 3, "\(reads) older reads in a second after a failure")
+        // The ask during the delay reads again once it ends. Waited for, not counted in the second: a
+        // loaded runner sent it after the second was over (T38: one read in the second).
+        await Self.waitUntil { requests.count("_acpmux/events") >= 2 }
+        #expect(requests.count("_acpmux/events") >= 2, "an ask after the delay never read again")
     }
 
     /// A chat that closes while an older read is on the wire (a slow link, a quiet Mac) stops
@@ -325,7 +328,7 @@ import Testing
         #expect(!store.hasEarlierHistory)
         let reads = requests.count("_acpmux/events")
         store.loadEarlier()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a read past the start, which must not come; load only shortens it
         #expect(requests.count("_acpmux/events") == reads, "read again past the start")
     }
 

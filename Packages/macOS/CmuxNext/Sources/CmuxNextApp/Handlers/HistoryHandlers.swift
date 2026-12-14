@@ -7,7 +7,7 @@ import CmuxNextWindowRules
 import Foundation
 
 /// History actions (plans/cmux-next/history.md): Go Back / Forward / Last
-/// on the location trail, the history page and palette pages, reopen,
+/// on the location trail, Go Back One Session on the agent chats' own trail, the history page and palette pages, reopen,
 /// resume, clear, and Undo Layout Change.
 enum HistoryHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
@@ -18,6 +18,7 @@ enum HistoryHandlers {
             let (direction, nowhere): (LocationTrailService.Direction, @MainActor () -> String) = switch walk.direction {
             case "forward": (.forward, { HistoryAppStrings.nothingForward })
             case "last": (.last, { HistoryAppStrings.nothingLast })
+            case "backSession": (.backSession, { HistoryAppStrings.nothingSession })
             default: (.back, { HistoryAppStrings.nothingBack })
             }
             registry.bind(ActionID(rawValue: walk.action), run: { _ in
@@ -65,11 +66,11 @@ enum HistoryHandlers {
         // entry is looked up from its owners, so a caller names it and never supplies its facts.
         registry.bind("history.open", run: { invocation in
             guard let id = invocation["id"]?.stringValue, !id.isEmpty else { return }
-            let newTab = invocation["newTab"]?.boolValue ?? false
+            let newTab = invocation["newTab"]?.boolValue ?? false, click = (button: invocation["button"]?.intValue ?? 0, command: invocation["command"]?.boolValue == true, shift: invocation["shift"]?.boolValue == true)
             services.registry.track(Task { @MainActor in
                 switch await services.history.lookup(id: id).opening {
                 case .success(let entry):
-                    HistoryRestorer(services: services).open(entry, newTab: newTab)
+                    HistoryRestorer(services: services).open(entry, newTab: newTab, click: click)
                     return nil
                 case .failure(let refusal):
                     return refusal

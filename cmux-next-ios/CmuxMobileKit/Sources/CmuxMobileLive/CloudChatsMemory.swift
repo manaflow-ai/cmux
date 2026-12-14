@@ -5,8 +5,7 @@ import Foundation
 /// The Cloud chats screens as this run last read them: each Mac's Cloud machines and each Cloud
 /// machine's chat list, so the sheet opened again draws them at once and reconciles in place,
 /// instead of "Loading Cloud chats…" and "Connecting to <machine> through <Mac>…" on every open.
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
-/// faster/percievably load faster". Memory only (as ``AgentChatsMemory``), bounded, the most
+/// Memory only (as ``AgentChatsMemory``), bounded, the most
 /// recently kept stay; sign-out forgets it (``removeAll()``).
 @MainActor
 public final class CloudChatsMemory {

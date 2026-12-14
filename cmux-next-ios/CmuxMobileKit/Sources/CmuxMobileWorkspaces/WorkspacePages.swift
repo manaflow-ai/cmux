@@ -8,6 +8,8 @@ import SwiftUI
 /// `WorkspaceScreen.body`, whose modifier chain is long enough for the type checker already.
 struct WorkspacePages: ViewModifier {
     let source: WorkspaceTabsSource
+    /// Developer > Command Palette Style: the sheet styles are drawn here, the others by `PaletteStyleHost`.
+    @AppStorage(PaletteStyle.key) private var paletteStyleName = DevSwitch.paletteStyle.defaultValue
 
     func body(content: Content) -> some View {
         content
@@ -20,10 +22,19 @@ struct WorkspacePages: ViewModifier {
             // Command Palette… (page menu, Cmd-Shift-P, Cmd-K). The picked row runs when the sheet's
             // content has disappeared: run from `onDismiss`, a row that opens another workspace's
             // page left the phone on this one (rig run, verify/parity/pq_palette.py searchtabs).
-            .sheet(item: Binding(get: { source.palette }, set: { source.palette = $0 })) { scope in
-                CommandPaletteSheet(source: source, scope: scope)
-                    .presentationDetents([.large])
-                    .onDisappear { source.paletteDismissed() }
+            // An overlay style draws the palette itself: the sheet stays down, and its dismissal
+            // (a style switched while it was up) leaves the palette open for the overlay.
+            .sheet(item: Binding(get: { PaletteStyle.named(paletteStyleName).usesSheet ? source.palette : nil },
+                                 set: { if PaletteStyle.named(paletteStyleName).usesSheet { source.palette = $0 } })) { scope in
+                Group {
+                    if PaletteStyle.named(paletteStyleName) == .detent {
+                        DetentPaletteSheet(source: source, scope: scope)
+                    } else {
+                        CommandPaletteSheet(source: source, scope: scope)
+                            .presentationDetents([.large])
+                    }
+                }
+                .onDisappear { source.paletteDismissed() }
             }
             .background { PaletteKeys(source: source) }
             .confirmationDialog("Fork Conversation", isPresented: Binding(

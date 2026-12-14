@@ -48,11 +48,58 @@ public nonisolated enum OmnibarRules {
         return String(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : Character($0) })
     }
 
+    /// Pasted text cleaned as Chromium `omnibox::SanitizeTextForPaste` does:
+    /// trims ends (all-whitespace becomes one space), removes line breaks when
+    /// no other whitespace appears (joining wrapped URLs) or collapses them to
+    /// a space otherwise, and strips leading `javascript:` schemes.
+    public static func sanitizedForPaste(_ text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        let scalars = Array(text.unicodeScalars)
+        let isWS: (Unicode.Scalar) -> Bool = { CharacterSet.whitespacesAndNewlines.contains($0) }
+        // Treat ASCII tab as line-break-like (stripped when joining URLs, or
+        // collapsed to a space in prose) so neither literal tabs nor `java\tscript:`
+        // survive paste into a single-line omnibar.
+        let isLineBreakOrTab: (Unicode.Scalar) -> Bool = { $0 == "\t" || $0 == "\n" || $0 == "\r" || CharacterSet.newlines.contains($0) }
+        guard var index = scalars.firstIndex(where: { !isWS($0) }) else { return " " }
+        var output = ""
+        output.reserveCapacity(text.utf8.count)
+        var seenNonLineBreakWS = false
+        var needsLineBreakFixup = false
+        while index < scalars.count {
+            let wordStart = index
+            while index < scalars.count, !isWS(scalars[index]) { index += 1 }
+            output.unicodeScalars.append(contentsOf: scalars[wordStart..<index])
+            guard index < scalars.count else { break }
+            let wsStart = index
+            var hasLineBreakOrTab = false
+            while index < scalars.count, isWS(scalars[index]) {
+                if isLineBreakOrTab(scalars[index]) { hasLineBreakOrTab = true }
+                index += 1
+            }
+            guard index < scalars.count else { break }
+            if hasLineBreakOrTab {
+                needsLineBreakFixup = true
+                output.append("\n")
+            } else {
+                seenNonLineBreakWS = true
+                output.unicodeScalars.append(contentsOf: scalars[wsStart..<index])
+            }
+        }
+        if needsLineBreakFixup {
+            output = output.replacingOccurrences(of: "\n", with: seenNonLineBreakWS ? " " : "")
+        }
+        return stripJavascriptSchemes(output)
+    }
+
     /// Text dropped on the omnibox, as Chromium `OmniboxViewViews::PerformDrop` cleans it: runs of
     /// whitespace become one space, the ends are trimmed, and leading `javascript:` schemes (any
     /// case, with the spaces after them) are stripped (`omnibox::StripJavascriptSchemas`).
     static func droppedText(_ text: String) -> String {
-        var cleaned = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        stripJavascriptSchemes(text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))
+    }
+
+    static func stripJavascriptSchemes(_ text: String) -> String {
+        var cleaned = text
         let scheme = "javascript:"
         while cleaned.lowercased().hasPrefix(scheme) {
             cleaned = String(cleaned.dropFirst(scheme.count)).trimmingCharacters(in: .whitespaces)

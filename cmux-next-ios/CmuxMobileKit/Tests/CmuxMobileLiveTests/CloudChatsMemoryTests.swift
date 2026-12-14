@@ -5,8 +5,7 @@ import Testing
 
 // The memory is iOS-only (as the Cloud chats screens): these run in the iOS simulator test pass.
 #if os(iOS)
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
-/// faster/percievably load faster". The Cloud chats sheet opened again draws the machines and
+/// The Cloud chats sheet opened again draws the machines and
 /// chats this run last listed at once, instead of a spinner and "Connecting to <machine> through
 /// <Mac>… Up to 40 s" on every open; the Mac's answer takes their place.
 @MainActor
