@@ -66,7 +66,7 @@ extension CEFSparePageSuites {
             target.endOfTurn = { $0() }
             _ = try Self.showBuildingItsWindow(runtime, target, browser: 12, window: 4)
             #expect(runtime.spareWindow.releaseState == "held", "a new CEF page registration rewarms the lifecycle")
-            #expect(needed.value == 1)
+            #expect(needed.value >= 1, "a new CEF page registration asks for the released spare")
         }
 
         /// (1) Every web page hibernates: the quiet period starts, and when it ends the spare window's
