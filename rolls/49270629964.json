@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49270629964",
+  "recorded_at": "2026-12-14T11:13:52Z",
+  "reason": "cmux-tui 36a60c64ce30 changes the image's cmux-tui (pinned b018b6e7762d)",
+  "dry_run": false,
+  "cmux_tui": "36a60c64ce30e8002c81addb6efe3628d66f61cd",
+  "fixes": [
+    {
+      "sha": "b9bba46b0215367bc2f2ff2bb978edfbcc1ff766",
+      "mergedAt": "2026-12-14T10:30:43Z",
+      "subject": "acpmux: a chat moved between your Macs runs on each Mac's own sign-in (#82731)"
+    },
+    {
+      "sha": "b903a48ce8303fd12a2b1de66fb31c0370d34476",
+      "mergedAt": "2026-12-14T10:29:03Z",
+      "subject": "refactor(tui): isolate startup timing receipts (#83101)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T11:13:52Z",
+    "snapshot_id": "sh-1fa50ad5425f4773b42f8d36c76044f0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49270629964): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0e31d1aadb7ad22826f3a6284caeaa2c0bb612af",
+    "image": "cloud-native-auto-36a60c64-49270629964-1",
+    "revision": "ci-49270629964-1",
+    "at": "2026-12-14T11:13:52Z"
+  },
+  "rolled_back": false
+}
