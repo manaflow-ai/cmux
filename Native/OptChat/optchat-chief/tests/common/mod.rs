@@ -747,7 +747,10 @@ pub fn catalog() -> Value {
 /// `claude` routed through the subrouter server.
 pub fn acpx_catalog() -> Value {
     let acp = "/Users/lawrence/.local/share/cmux-acp/current/bin/claude-acp";
-    let gateway = optchat_chief::harness_gate::TEAM_SUBROUTER_URLS[0];
+    // The old catalog used the migration controller's host on the gateway port.
+    let mut endpoint = url::Url::parse(optchat_chief::migrate_reach::FLEET_CONTROLLER).unwrap();
+    endpoint.set_port(Some(31415)).unwrap();
+    let gateway = endpoint.origin().ascii_serialization();
     json!({"harnesses": {
         "claude": {"argv": [acp], "fallback": "claude-sr", "description": "imported from ~/.acpx", "family": "claude"},
         "claude-sr": {"argv": [acp], "env": {"ANTHROPIC_BASE_URL": gateway}, "description": format!("Claude through the subrouter server {gateway}"), "family": "claude"},

@@ -19,16 +19,10 @@ fn assert_no_team_host(text: &str) {
             "689b97796a7846c3f5fc78730d8ecc6cb308c0dc5fe2918f460c83529e6e8392"
         );
     }
-    for host in team_hosts() {
-        assert!(!text.contains(&host), "unexpected team host {host}");
+    let controller = url::Url::parse(optchat_chief::migrate_reach::FLEET_CONTROLLER).unwrap();
+    for host in [controller.host_str().unwrap(), ".ts.net"] {
+        assert!(!text.contains(host), "unexpected team host {host}");
     }
-}
-
-fn team_hosts() -> impl Iterator<Item = String> {
-    optchat_chief::harness_gate::TEAM_SUBROUTER_URLS
-        .iter()
-        .map(|url| url::Url::parse(url).unwrap().host_str().unwrap().to_owned())
-        .chain(std::iter::once(".ts.net".to_owned()))
 }
 
 fn daemon_with_hermes() -> serde_json::Value {

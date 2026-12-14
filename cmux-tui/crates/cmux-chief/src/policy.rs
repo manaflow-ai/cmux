@@ -53,12 +53,6 @@ pub mod harness {
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
-    /// Addresses recognized by the Native adapter for existing profiles.
-    pub const TEAM_SUBROUTER_URLS: [&str; 1] = [
-        // Legacy numeric endpoint. DNS aliases are matched by fingerprint in the adapter.
-        "http://100.89.225.106:31415",
-    ];
-
     /// An admitted harness: the profile a session asks for and what acpmux
     /// says it runs.
     #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

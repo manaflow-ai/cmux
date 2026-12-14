@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -56,7 +58,7 @@ class TeamHosts(unittest.TestCase):
         root = repo({
             "docs/guide.md": "https://x.EXAMPLE.ts.net:8443/",
             "tests/fixtures/demo.log": "x.example.ts.net y.example.ts.net",
-            "other/config": "y.other.ts.net z.example-2.ts.net",
+            "other/config": "y.other.ts.net z.example-tailnet.ts.net",
         })
         self.assertEqual(private_tailnet_files(root, hashes), ["docs/guide.md", "tests/fixtures/demo.log"])
 
@@ -64,16 +66,18 @@ class TeamHosts(unittest.TestCase):
         self.assertEqual(private_tailnet_files(ROOT, check.TEAM_HOST_SHA256), [])
 
     def test_a_new_team_host_in_product_code_fails_and_known_ones_pass(self):
+        hashes = frozenset(hashlib.sha256(word).hexdigest() for word in (b"example-gateway", b"100.64.0.1"))
         root = repo({
-            "Native/OptChat/x/src/gate.rs": 'const URL: &str = "http://cmux-lawrences-mac-mini:31415";\n',
-            "cmux-tui/crates/y/src/ip.rs": 'let a = "100.89.225.106"; let b = "http://100.89.225.106:31415";\n',
-            "cmux-tui/crates/y/tests/z.rs": 'let a = "100.89.225.106";\n',
-            "cmux-tui/crates/y/src/z_tests.rs": 'let a = "cmux-lawrences-mac-mini";\n',
-            "Native/OptChat/x/README.md": "the team account gateway at cmux-lawrences-mac-mini\n",
-            "Native/OptChat/x/measure/m.py": 'URL = "http://100.89.225.106:31415"\n',
-            "other/src/a.rs": 'const U: &str = "cmux-lawrences-mac-mini";\n',
+            "Native/OptChat/x/src/gate.rs": 'const URL: &str = "http://example-gateway:31415";\n',
+            "cmux-tui/crates/y/src/ip.rs": 'let a = "100.64.0.1"; let b = "http://100.64.0.1:31415";\n',
+            "cmux-tui/crates/y/tests/z.rs": 'let a = "100.64.0.1";\n',
+            "cmux-tui/crates/y/src/z_tests.rs": 'let a = "example-gateway";\n',
+            "Native/OptChat/x/README.md": "the team account gateway at example-gateway\n",
+            "Native/OptChat/x/measure/m.py": 'URL = "http://100.64.0.1:31415"\n',
+            "other/src/a.rs": 'const U: &str = "example-gateway";\n',
         })
-        found = check.counts(root)
+        with patch.object(check, "matches", partial(check.matches, hashes=hashes)):
+            found = check.counts(root)
         self.assertEqual(found, {"Native/OptChat/x/src/gate.rs": 1, "cmux-tui/crates/y/src/ip.rs": 2})
         self.assertEqual(len(check.problems(found, {})), 2)
         self.assertEqual(check.problems(found, dict(found)), [])

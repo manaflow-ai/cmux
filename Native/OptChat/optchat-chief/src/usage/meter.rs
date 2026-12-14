@@ -289,10 +289,6 @@ mod tests {
             ("platform", "cmux-router")
         );
         assert_eq!(
-            payer_provider("native", Some(crate::harness_gate::TEAM_SUBROUTER_URLS[0])),
-            ("platform", "cmux-router")
-        );
-        assert_eq!(
             payer_provider("native", Some("https://coderouter.dev/v1")),
             ("platform", "cmux-router")
         );
