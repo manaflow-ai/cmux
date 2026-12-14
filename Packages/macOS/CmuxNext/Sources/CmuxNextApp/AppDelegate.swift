@@ -610,6 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.configActions.stop()
         services?.projectActions.stop()
         services?.globalHotKeys.stop()
+        services?.feed.stop()
         settings?.stop()
         services?.iphone.stop()
         services?.dockMenu.stop()
