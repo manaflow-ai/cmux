@@ -341,6 +341,26 @@ fn touch(path: &Path) {
         .and_then(|file| file.set_modified(std::time::SystemTime::now()));
 }
 
+/// Hashes exactly one architecture's bytes, optionally copying them to a
+/// writer, with memory independent of the size of the executable.
+fn hash_slice(
+    executable: &mut impl Read,
+    mut remaining: u64,
+    mut output: impl std::io::Write,
+) -> std::io::Result<String> {
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    while remaining > 0 {
+        let count = remaining.min(buffer.len() as u64) as usize;
+        let chunk = &mut buffer[..count];
+        executable.read_exact(chunk)?;
+        output.write_all(chunk)?;
+        digest.update(&*chunk);
+        remaining -= count as u64;
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 /// Copies a remote Mac's slice out of this client's universal executable into
 /// the cache, named by its SHA-256, and returns the copy. A cached copy is used
 /// only while it still matches the slice.
@@ -349,9 +369,7 @@ pub(crate) async fn extract_client_slice(slice: &ClientSlice) -> Result<PathBuf,
     tokio::task::spawn_blocking(move || -> std::io::Result<PathBuf> {
         let mut executable = std::fs::File::open(&slice.executable)?;
         executable.seek(SeekFrom::Start(slice.offset))?;
-        let mut bytes = vec![0_u8; usize::try_from(slice.size).map_err(std::io::Error::other)?];
-        executable.read_exact(&mut bytes)?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = hash_slice(&mut executable, slice.size, std::io::sink())?;
         let file_name = format!("{digest}-{}", slice.name);
         let path = slice.cache.join(&file_name);
         if file_sha256(&path).is_ok_and(|actual| actual == digest) {
@@ -365,9 +383,25 @@ pub(crate) async fn extract_client_slice(slice: &ClientSlice) -> Result<PathBuf,
         let extraction = EXTRACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let partial =
             slice.cache.join(format!("{file_name}.{}-{extraction}.partial", std::process::id()));
-        if let Err(error) =
-            std::fs::write(&partial, &bytes).and_then(|()| std::fs::rename(&partial, &path))
-        {
+        let mut staged = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)?;
+        let result = (|| {
+            executable.seek(SeekFrom::Start(slice.offset))?;
+            let copied = hash_slice(&mut executable, slice.size, &mut staged)?;
+            // The executable could change between the two reads. Never
+            // publish a copy under the digest of different bytes.
+            if copied != digest {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "SSH architecture slice changed during extraction",
+                ));
+            }
+            Ok(())
+        })();
+        drop(staged);
+        if let Err(error) = result.and_then(|()| std::fs::rename(&partial, &path)) {
             // Pruning keeps names that start with this build's, so a failed
             // copy would otherwise stay until the version changes.
             let _ = std::fs::remove_file(&partial);
