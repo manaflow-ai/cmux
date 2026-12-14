@@ -7,7 +7,7 @@ let questionCardModule: QuestionCardModule | undefined;
 let questionCardLoad: Promise<QuestionCardModule> | undefined;
 
 /** Fetches the interactive question card chunk once. */
-export const loadQuestionCard = lazyChunk((): Promise<QuestionCardModule> => {
+const loadQuestionCard = lazyChunk((): Promise<QuestionCardModule> => {
   questionCardLoad ??= import("../question/QuestionCard").then(
     (module) => (questionCardModule = module),
     (error: unknown) => {

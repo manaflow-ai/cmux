@@ -12,7 +12,7 @@ let permissionQuestionModule: PermissionQuestionModule | undefined;
 let permissionQuestionLoad: Promise<PermissionQuestionModule> | undefined;
 
 /** Fetches the agent question prompt chunk once. */
-export const loadPermissionQuestion = lazyChunk((): Promise<PermissionQuestionModule> => {
+const loadPermissionQuestion = lazyChunk((): Promise<PermissionQuestionModule> => {
   permissionQuestionLoad ??= import("../question/PermissionQuestion").then(
     (module) => (permissionQuestionModule = module),
     (error: unknown) => {
