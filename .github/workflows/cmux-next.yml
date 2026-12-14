@@ -6532,7 +6532,6 @@ jobs:
       id-token: write  # the fleet store signs the run-scoped app handoff by OIDC; no store key here
     steps:
       - name: Check out the crash gate
-        if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
