@@ -50,6 +50,12 @@ export class ChatAdapter {
   /// as each row is adapted, so a chat chosen before its list row is known learns it later: then
   /// every made row goes, and a decided ask's mode is named by that harness.
   #harness: string | undefined;
+  #projected?: {
+    held: ChatRowsSnapshot["rows"];
+    apart: ChatRowsSnapshot["apart"];
+    rows: AcpmuxRow[];
+    tailTurnId: string | undefined;
+  };
 
   constructor(readonly context: ChatRowsContext) {}
 
@@ -58,7 +64,26 @@ export class ChatAdapter {
     if (harness !== this.#harness) {
       this.#harness = harness;
       this.#made = new WeakMap();
+      this.#projected = undefined;
     }
+    const { rows, tailTurnId } = this.project(snapshot);
+    return {
+      rows,
+      tailTurnId,
+      // A cut entry's whole text is a `prompt:<id>` blob once read.
+      queue: snapshot.queue.entries.map((entry) => {
+        const whole = snapshot.bodies.get(`prompt:${entry.id}`);
+        return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
+      }),
+      canLoadOlder: snapshot.canLoadOlder,
+    };
+  }
+
+  private project(snapshot: ChatRowsSnapshot): Pick<AdaptedChat, "rows" | "tailTurnId"> {
+    // Queue and paging-only publications retain both source arrays. The group lookup and
+    // projection are unchanged too, so skip the historical rows and keep their array identity.
+    const previous = this.#projected;
+    if (previous?.held === snapshot.rows && previous.apart === snapshot.apart) return previous;
     const held = new Map<number, ChatRow>();
     for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
     for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
@@ -78,16 +103,9 @@ export class ChatAdapter {
         if (made.rows.length) tailTurnId = row.turn === undefined ? undefined : String(row.turn);
         rows.push(...made.rows);
       }
-    return {
-      rows,
-      tailTurnId,
-      // A cut entry's whole text is a `prompt:<id>` blob once read.
-      queue: snapshot.queue.entries.map((entry) => {
-        const whole = snapshot.bodies.get(`prompt:${entry.id}`);
-        return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
-      }),
-      canLoadOlder: snapshot.canLoadOlder,
-    };
+    const projected = { held: snapshot.rows, apart: snapshot.apart, rows, tailTurnId };
+    this.#projected = projected;
+    return projected;
   }
 }
 
