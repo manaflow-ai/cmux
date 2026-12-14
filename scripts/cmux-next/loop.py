@@ -3709,10 +3709,71 @@ def trim_disk(slots: list) -> dict:
                 continue
             trim_slot(p, report)
     trim_shared(slots, report)
+    evicted = evict_coldest(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
         disk_alarm(free, report)
-    return {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB, "trimmed": report}
+    return {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB, "trimmed": report,
+            "evicted": evicted}
+
+
+# Under the fleet floor CI scratch wins and the warm slots give way, coldest first. Leo, 2026-12-13: "i think a lot of
+# the m6s m4s m4 pros etc they can do more dev builds and have those warm... idk what they should be doing that can
+# sustainably have disk AND warm caching". On a small-disk Mac, other builds can shrink free disk under the floor, and
+# keep-warm was refused there, so the slot sat stale while still holding its disk. Now, after trimming, while the volume is under FLEET_FLOOR_GB: the unleased, idle slot used least
+# recently loses its build products (DerivedData, live build, cargo target), then the next. The checkout stays. The
+# slot reads `unhealthy` (product_missing), so no lease takes it, and keep-warm rebuilds it only once DISK_FLOOR_GB is
+# free again (the gap between the two floors keeps it from refilling straight back under). Detector:
+# scripts/cmux-next/tests/test_loop_evict.py.
+EVICT_PARTS = ("dd", "dd_debug", "build", "cargo", "rust")
+
+
+def evict_coldest(slots: list, report: list, free=None, now: float | None = None) -> list[str]:
+    free = free or free_gb
+    now = time.time() if now is None else now
+    if free() >= FLEET_FLOOR_GB:
+        return []
+    cands = []
+    for p in slots:
+        state = load_state(p)
+        if not state.get("ready") or not state.get("slot") or state.get("evicted"):
+            continue
+        lease = read_lease(p)
+        if lease and (lease.get("expires_at") or 0) > now:
+            continue
+        try:
+            since = last_use(p, state, None)
+        except Exception:  # noqa: BLE001  an unreadable use mark is "never used": coldest
+            since = None
+        cands.append((since or 0.0, p, state))
+    evicted = []
+    for _, p, state in sorted(cands, key=lambda c: c[0]):
+        before = free()
+        if before >= FLEET_FLOOR_GB:
+            break
+        with p["lock"].open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue  # building: never evicted mid-build
+            why = f"evicted: {before:.1f} GiB free, under the {FLEET_FLOOR_GB:g} GiB fleet floor (coldest slot first)"
+            stopped = None
+            if not state.get("stopped"):
+                try:
+                    stopped = stop_app(p, state, why)
+                except Exception as e:  # noqa: BLE001  a side app that will not stop still loses its files
+                    stopped = {"error": str(e)[-200:]}
+            for part in EVICT_PARTS:
+                if p[part].exists():
+                    drop(p[part], why, report)
+            fresh = load_state(p)
+            if stopped is not None:
+                fresh["stopped"] = state.get("stopped") or {"ts": now, "why": why}
+            fresh["evicted"] = {"ts": now, "free_gb": round(before, 1), "floor_gb": FLEET_FLOOR_GB}
+            save_state(p, fresh)
+            evicted.append(state["slot"])
+            report.append({"slot": state["slot"], "evicted": why})
+    return evicted
 
 
 WS_STATE = Path.home() / "Library/Caches/cmux-warm/windowserver.json"
@@ -3882,6 +3943,17 @@ def remote_keep_warm(args) -> int:
         if not ws["ok"]:
             report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
             continue
+        if state.get("evicted"):
+            # Evicted under the fleet floor (evict_coldest): rebuilt once the higher keep-warm floor is free again.
+            if disk["free_gb"] < DISK_FLOOR_GB:
+                report.append({"slot": slot, "skipped": f"evicted for disk; rebuilds once {DISK_FLOOR_GB:g} GiB "
+                                                        f"are free ({disk['free_gb']:g} now)"})
+                continue
+            fresh = load_state(p)
+            fresh.pop("evicted", None)
+            save_state(p, fresh)
+            state = fresh
+            forced = True
         if disk["low"]:
             # The floor warns and the slot still builds: disk floors warn, never refuse. A refused start left the warm
             # tree stale for every tip while a few GiB under the floor. The alarm row is already written (disk_alarm);
