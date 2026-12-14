@@ -162,8 +162,12 @@ export const answeredAsks = (): ReadonlySet<string> => answered;
 export function setAnswerState(key: string, state: AnswerState): void {
   if (!state.sending && !state.sent && !state.failed) answerStates.delete(key);
   else answerStates.set(key, state);
-  const keys = [...answerStates].filter(([, kept]) => givenAnswer(kept) !== undefined).map(([kept]) => kept);
-  if (keys.length !== answered.size || keys.some((kept) => !answered.has(kept))) answered = new Set(keys);
+  // Only this key can change membership. Keep the existing snapshot and avoid walking
+  // retained answers when a send settles or a failed answer's draft changes.
+  if (answered.has(key) !== (givenAnswer(answerState(key)) !== undefined)) {
+    const keys = [...answerStates].filter(([, kept]) => givenAnswer(kept) !== undefined).map(([kept]) => kept);
+    answered = new Set(keys);
+  }
   for (const listener of listeners) listener();
 }
 

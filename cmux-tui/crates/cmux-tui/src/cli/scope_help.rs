@@ -2,7 +2,7 @@
 //! `status` and `conversation`,
 //! kept out of `cli.rs` for its line budget.
 
-use super::{Surface, UsageError, completion, internal, listed_scope, suggestion};
+use super::{APP_ACTION_TOPIC, Surface, UsageError, app_action_help, completion, grammar_runs, internal, listed_scope, suggestion};
 
 pub(super) const BROWSER_HELP: &str = "\
 USAGE
@@ -466,5 +466,71 @@ mod scope_suggestion_tests {
         assert!(!error.0.contains("`projection`"), "{error}");
         let error = unknown_scope("projecton", Surface::CmuxTui);
         assert!(error.0.contains("`projection`"), "{error}");
+    }
+}
+
+/// Select the same existing resource help topic for prefix help and --help.
+/// This only chooses text; it never dispatches the requested command.
+pub(super) fn resource_topic(command_args: &[String], surface: Surface) -> Option<String> {
+    let words = command_args
+        .iter()
+        .take_while(|value| value.as_str() != "--")
+        .filter(|value| !value.starts_with('-'))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    match words.as_slice() {
+        ["server", action, ..]
+            if matches!(
+                *action,
+                "start" | "ensure" | "status" | "stats" | "stop" | "restart" | "reload-config"
+            ) =>
+        {
+            Some(format!("server {action}"))
+        }
+        [scope @ ("workspace" | "screen" | "pane" | "tab"), .., "rename"] => {
+            Some(format!("{scope} rename"))
+        }
+        ["machine", "ls" | "list"] => Some("machine ls".to_owned()),
+        // `cmux machine reconnect --help`: an app verb the grammar does not run gets its own
+        // help, not the scope's (the Cloud and remote command matrix).
+        [scope, verb]
+            if app_action_help::has_section(scope)
+                && app_action_help::verb_help(scope, verb).is_some()
+                && !grammar_runs(command_args, surface) =>
+        {
+            Some(format!("{scope} {verb}{APP_ACTION_TOPIC}"))
+        }
+        [scope, ..] if surface.accepts(scope) || app_action_help::has_section(scope) => {
+            Some((*scope).to_string())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod help_topic_parity_tests {
+    use super::*;
+    use crate::cli::{ParsedCommand, parse};
+
+    #[test]
+    fn prefix_help_matches_suffix_help_for_resource_verbs() {
+        for (words, expected) in [
+            (&["daemon", "stats"][..], "server stats"),
+            (&["workspace", "rename"][..], "workspace rename"),
+            (&["tab", "current", "rename"][..], "tab rename"),
+            (&["machine", "list"][..], "machine ls"),
+            (&["machine", "reconnect"][..], "machine reconnect app-action"),
+        ] {
+            let prefix = std::iter::once("help").chain(words.iter().copied())
+                .map(str::to_owned).collect::<Vec<_>>();
+            let suffix = words.iter().copied().chain(std::iter::once("--help"))
+                .map(str::to_owned).collect::<Vec<_>>();
+            for args in [prefix, suffix] {
+                let Ok(ParsedCommand::Help(Some(topic))) = parse(&args, Surface::Cmux) else {
+                    panic!("expected help for {args:?}");
+                };
+                assert_eq!(topic, expected, "{args:?}");
+            }
+        }
     }
 }
