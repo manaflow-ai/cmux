@@ -327,6 +327,47 @@ fn a_signalled_change_is_waited_for_until_it_shows() {
     assert_eq!(*d.captures.lock().unwrap(), 1 + 3);
 }
 
+/// Quiet accessibility evidence can finish an adaptive settle even when the
+/// window's pixels remain unchanged. The last read-back must still agree.
+#[test]
+fn quiet_semantic_settle_stops_repeated_unchanged_captures() {
+    for (watching, peek, final_read, already, waited, outcome) in [
+        (true, true, true, false, 120, "confirmed"),
+        (true, true, false, false, 120, "uncertain"),
+        (true, false, true, false, 1000, "confirmed"),
+        (true, true, true, true, 1000, "uncertain"),
+        (false, true, true, false, 1000, "confirmed"),
+    ] {
+        let mut d = FakeDesktop::standard();
+        d.scale = 1.0;
+        if watching {
+            *d.signals.lock().unwrap() = Some(crate::desktop::Signals {
+                in_window: 1,
+                since_last_ms: Some(QUIET_MS),
+                ..Default::default()
+            });
+        }
+        *d.holds_after_step.lock().unwrap() = Some(peek);
+        *d.reads_back.lock().unwrap() = Some(final_read);
+        *d.already.lock().unwrap() = already;
+        let d = Arc::new(d);
+        let (e, _) = settling_engine(d.clone());
+        assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
+        let out = e.call(
+            &ctx(None),
+            "type_text",
+            &json!({"window_id": "1", "text": "x"}),
+        );
+        assert!(!out.is_error, "{}", out.body);
+        assert_eq!(out.body["state"]["unchanged"], true, "{}", out.body);
+        assert_eq!(out.body["state"]["waited_ms"], waited, "{}", out.body);
+        assert_eq!(out.body["outcome"], outcome, "{}", out.body);
+        assert_eq!(*d.captures.lock().unwrap(), if waited == 120 { 2 } else { 11 });
+        assert!(out.png_base64.is_none());
+        assert_eq!(d.events().len(), 1, "the action is never repeated");
+    }
+}
+
 /// Bug 5 and the verified results: input the route only delivered, whose
 /// effect must show in the window (`shows`), after which nothing changed
 /// through a real settle wait (pixels, elements, windows of any process,
