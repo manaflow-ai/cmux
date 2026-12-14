@@ -2243,10 +2243,10 @@ svg[data-icon-fill] {
 .toolbar-submenu-anchor[data-submenu-open]::after {
   content: "";
   position: absolute;
-  top: -6px;
-  bottom: -6px;
+  top: -8px;
+  bottom: -8px;
   left: 100%;
-  width: 10px;
+  width: 8px;
 }
 .toolbar-submenu-anchor[data-submenu-open][data-submenu-side="left"]::after {
   left: auto;
