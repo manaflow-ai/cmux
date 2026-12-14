@@ -1830,3 +1830,83 @@ class NamespaceFailoverMainTests(unittest.TestCase):
         code, _, _ = run_main(env, FakeActions(self.blacksmith_down_namespace_up()), writer)
         self.assertEqual(code, 0)
         self.assertFalse({name for name, _ in writer.writes} & set(switch.OVERFLOW_VARIABLES))
+
+
+class PerSizeFailoverTests(unittest.TestCase):
+    """One Blacksmith size stalls while the others start: that size's overflow variable moves to Namespace alone.
+
+    2026-12-14 from about 22:40Z: blacksmith-16vcpu-ubuntu-2404 held 33 to 44 queued jobs (19 started an hour),
+    32 vCPU 6, while CI_OVERFLOW_LINUX_L and _XL kept sending jobs there and Namespace had 144 vCPU free: the 4 vCPU
+    probe started, so every pass ended partial and changed nothing.
+    """
+
+    STALLED = ("blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404")
+    ENV = NamespaceFailoverMainTests.OVERFLOW_ON_BLACKSMITH
+
+    @classmethod
+    def probes(cls, stalled: tuple[str, ...]) -> list[dict]:
+        started = probe_job(6, runner_name="r-1", status="in_progress")
+        return [{**(probe_job(6) if label in stalled else started), "name": switch.probe_job_name(label)}
+                for label in switch.HEALTH_LABELS]
+
+    def test_a_partial_stall_moves_the_stalled_sizes_overflow_to_namespace(self) -> None:
+        writer = FakeSwitch()
+        code, out, _ = run_main(self.ENV, FakeActions(self.probes(self.STALLED)), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=partial", out)
+        self.assertTrue(writer.writes, "a partial stall moved nothing")
+        self.assertEqual(writer.writes[0][0], switch.SIZE_VARIABLE)
+        saved = json.loads(str(writer.writes[0][1]))["changed"]
+        self.assertEqual({name: (entry["before"], entry["after"]) for name, entry in saved.items()},
+                         {"CI_OVERFLOW_LINUX_L": ("blacksmith-16vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-16x32"),
+                          "CI_OVERFLOW_LINUX_XL": ("blacksmith-32vcpu-ubuntu-2404",
+                                                   "nscloud-ubuntu-24.04-amd64-32x64")})
+        written = dict(writer.writes[1:])
+        self.assertEqual(written, {"CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32",
+                                   "CI_OVERFLOW_LINUX_XL": "nscloud-ubuntu-24.04-amd64-32x64"})
+
+    def test_runs_stuck_on_the_size_left_are_re_run(self) -> None:
+        stuck = {"id": 77, "name": "cmux-next fast gates", "event": "pull_request", "status": "queued",
+                 "created_at": ago(45), "run_attempt": 1}
+        job = {"name": "compile (changed cmux-tui crates)", "status": "queued", "created_at": ago(40),
+               "runner_name": None, "labels": ["blacksmith-16vcpu-ubuntu-2404"]}
+        nightly = {**stuck, "id": 78, "name": "nightly next", "event": "schedule"}
+        actions = FakeActions(self.probes(self.STALLED), runs=[stuck, nightly], jobs={77: [job], 78: [job]})
+        code, _, _ = run_main(self.ENV, actions, FakeSwitch())
+        self.assertEqual(code, 0)
+        self.assertIn(("force-cancel", 77), actions.calls)
+        self.assertIn(("rerun", 77), actions.calls)
+        self.assertNotIn(("force-cancel", 78), actions.calls)
+
+    def test_the_size_goes_back_once_it_starts_after_the_hold(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(40)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32"}
+        code, out, _ = run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=started", out)
+        self.assertEqual(writer.writes, [("CI_OVERFLOW_LINUX_L", "blacksmith-16vcpu-ubuntu-2404"),
+                                         (switch.SIZE_VARIABLE, None)])
+
+    def test_one_start_inside_the_hold_does_not_flip_it_back(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(10)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32"}
+        run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(writer.writes, [])
+
+    def test_a_hand_change_is_left_alone_and_dropped(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(40)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "blacksmith-8vcpu-ubuntu-2404"}
+        run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(writer.writes, [(switch.SIZE_VARIABLE, None)])
+
+    def test_overflow_left_off_stays_off(self) -> None:
+        env = {name: value for name, value in self.ENV.items() if not name.startswith("VAR_CI_OVERFLOW")}
+        writer = FakeSwitch()
+        run_main(env, FakeActions(self.probes(self.STALLED)), writer)
+        self.assertFalse({name for name, _ in writer.writes} & set(switch.OVERFLOW_VARIABLES))
