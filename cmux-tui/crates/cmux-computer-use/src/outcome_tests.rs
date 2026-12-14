@@ -127,3 +127,26 @@ fn attach_writes_the_outcome_and_keeps_the_older_marker_for_no_effect() {
     assert_eq!(body["evidence"], "delivered");
     assert_eq!(body["signals"]["in_window"], 2);
 }
+
+/// Keep the missing evidence and the retry warning, while bounding repeated prose.
+#[test]
+fn compact_uncertain_reason_retains_missing_evidence() {
+    let f = Facts::default();
+    let v = decide(&f);
+    assert_eq!(v.outcome, Outcome::Uncertain);
+    for evidence in [
+        "may not show",
+        "no settle wait",
+        "elements and pixels not compared",
+        "accessibility signals unwatched",
+        "other-process windows and pasteboard unread",
+        "did not answer",
+        "check before relying",
+    ] {
+        assert!(v.reason.contains(evidence), "missing {evidence}: {}", v.reason);
+    }
+    assert!(v.reason.len() <= 320, "{}", v.reason);
+    let no_effect = decide(&quiet());
+    assert_eq!(no_effect.outcome, Outcome::NoEffect);
+    assert!(no_effect.reason.len() <= 120, "{}", no_effect.reason);
+}
