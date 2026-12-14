@@ -1139,7 +1139,8 @@ def write_community_summary(digest, args):
 
 def commits_with_authors(since, head, limit=MAX_CHANGES):
     """(subject, author) of each non-merge commit in the span, newest first, at most `limit` (None: all)."""
-    return [(subject, author) for subject, author, _ in span_commits(since, head, limit)]
+    commits, _ = span_metadata(since, head)
+    return [(subject, author) for _, subject, author in commits if subject.strip()][:limit]
 
 
 def span_commits(since, head, limit=MAX_CHANGES):
@@ -1149,9 +1150,8 @@ def span_commits(since, head, limit=MAX_CHANGES):
     return [(subject, author, paths) for subject, author, paths, _ in span_details(since, head, limit)]
 
 
-def span_details(since, head, limit=MAX_CHANGES):
-    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
-    since feat-cmux-next lands squash commits."""
+def span_metadata(since, head):
+    """Shared commit metadata and redaction, without reading file diffs."""
     span = rev_range(since, head)
     commits, dates = [], {}
     for record in git("log", "--no-merges", "-z", "--format=%H%x1f%ct%x1f%an%x1f%s", span).split("\0"):
@@ -1163,6 +1163,14 @@ def span_details(since, head, limit=MAX_CHANGES):
             commits.append((sha, private_text(subject) or "", private_text(author) or ""))
             dates[sha] = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
                           if stamp.isdigit() else None)
+    return commits, dates
+
+
+def span_details(since, head, limit=MAX_CHANGES):
+    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
+    since feat-cmux-next lands squash commits."""
+    span = rev_range(since, head)
+    commits, dates = span_metadata(since, head)
     paths, current = {sha: [] for sha, _, _ in commits}, None
     # "-z --name-only": each commit's marked hash, then "\n" and its files, every field ended by NUL.
     # The marker (\x01) keeps a file named like a hash from passing for a commit.
@@ -1374,11 +1382,14 @@ def appcast(args):
     """Writes the build's short changelog into its item in every published appcast."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci"))
     from nightly_release_notes import update_appcasts
-    lines = summarize_changes(commit_subjects(args.since, args.head))
+    # Both outputs use the same immutable span. Read its paths once for the
+    # summary; the PR list uses only metadata and must still cover every commit.
+    commits = span_commits(args.since, args.head, limit=None)
+    lines = summarize_changes([subject for subject, _, paths in commits[:MAX_CHANGES] if not tooling_only(paths)])
     text = summary_text(lines) or "Maintenance and internal improvements."
     # The PR list rides in the item, beside its sourceCommit: the span is the feed's own (the previous item's source).
     numbers = list(dict.fromkeys(item["pr"] for item in (change_item(subject, author)
-                   for subject, author in commits_with_authors(args.since, args.head, limit=None)) if "pr" in item))
+                   for subject, author, _ in commits) if "pr" in item))
     since = args.since if re.fullmatch(r"[0-9a-f]{40}", args.since or "") else None
     update_appcasts(Path(args.appcasts), args.build, text, tuple(args.feeds), since=since, pull_requests=numbers)
     print(text)

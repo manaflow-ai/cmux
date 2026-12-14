@@ -1289,6 +1289,32 @@ def slot_rustup_home(p) -> str | None:
     return str(home)
 
 
+HELPER_SCRIPT = "scripts/cmux-next/build-screen-sharing-helper.sh"
+
+
+def helper_inputs(script_text: str) -> list[str]:
+    """The paths whose change changes the Screen Sharing helper (the script's inputs=( ... ) and stub_inputs=( ... ))."""
+    paths: list[str] = []
+    for name in ("inputs", "stub_inputs"):
+        match = re.search(rf"^{name}=\(([^)]*)\)", script_text, re.M)
+        if match:
+            paths += match.group(1).split()
+    return paths
+
+
+def helper_source_changed(p) -> bool:
+    """Whether the checkout's HEAD differs from the base branch in what the Screen Sharing helper is built from."""
+    try:
+        paths = helper_inputs((p["checkout"] / HELPER_SCRIPT).read_text(encoding="utf-8"))
+        if not paths:
+            return False
+        done = subprocess.run(["git", "-C", str(p["checkout"]), "diff", "--quiet", f"refs/remotes/origin/{BASE_BRANCH}",
+                               "HEAD", "--", *paths], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 1
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
@@ -1322,6 +1348,12 @@ def build_env(p, state) -> dict:
         env["CMUX_TUI_TREE_KEY"] = state["tui_key"]
         if state.get("acpmux_bin"):
             env["CMUX_NEXT_ACPMUX_BIN"] = state["acpmux_bin"]
+    # A change to the Computer Use helper's own crates gets its own helper in the slot's app (reload.sh builds it on a
+    # cache miss when this is set): without one the app runs Computer Use in the installed NIGHTLY's helper, so a
+    # lease could never prove the change (cmux#83668, 2026-12-14). Other changes keep the NIGHTLY fallback: a
+    # fat-LTO helper build is minutes.
+    if helper_source_changed(p):
+        env.setdefault("CMUX_NEXT_SCREEN_HELPER_BUILD", "1")
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
@@ -2764,6 +2796,26 @@ def descendants(root: int) -> list[int]:
     return out[::-1]
 
 
+def on_console_user() -> str:
+    """The account whose session is on the physical console (IOConsoleUsers entry with kCGSSessionOnConsoleKey true,
+    login done), "" at the login window or when ioreg does not answer.
+
+    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login moves it while the
+    build user keeps the console. The same read as bench_launch.console_user."""
+    import plistlib
+    done = run(["ioreg", "-n", "Root", "-d1", "-a"], check=False)
+    try:
+        data = plistlib.loads((done.stdout or "").encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - an unreadable answer is "no console user", never a crash of status
+        return ""
+    entries = data[0] if isinstance(data, list) and data else data
+    for entry in (entries or {}).get("IOConsoleUsers") or []:
+        if entry.get("kCGSSessionOnConsoleKey") and entry.get("kCGSessionLoginDoneKey", True):
+            name = entry.get("kCGSSessionUserNameKey") or ""
+            return "" if name == "loginwindow" else str(name)
+    return ""
+
+
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2782,7 +2834,7 @@ def remote_setup(args) -> int:
     phases = {}
     with Busy(p, state, f"setup by {os.environ.get('SSH_CLIENT', 'local').split()[0]}"):
         t = time.monotonic()
-        console = run(["stat", "-f", "%Su", "/dev/console"], check=False).stdout.strip()
+        console = on_console_user()
         sessions = run(["who"], check=False).stdout
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
@@ -3975,7 +4027,10 @@ def resolve_target(p, exact_tip: bool) -> dict:
         run(["git", "-C", str(wt), "update-ref", "--no-deref", "HEAD", tip])
         res = run([str(p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh"), "resolve-newest-published"],
                   check=False, cwd=wt, timeout=600)
-    except (RuntimeError, subprocess.TimeoutExpired) as e:
+    # OSError: a push left the checkout on a branch with no pin-cmux-tui.sh (a classic `main` push, 2026-12-14): the
+    # tip goes back on, whose tree has it. Raising here failed every keep-warm and refresh of that slot, and it read
+    # unhealthy (no side-instance.sh) for 19 h.
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
         out["why"] = str(e)[-300:]
         return out
     fields = dict(line.split("=", 1) for line in (res.stdout or "").splitlines() if "=" in line)
@@ -4539,6 +4594,7 @@ def release_lease(args) -> int:
 def remote_status(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     slots = []
+    console_now = on_console_user()
     for d in sorted(root.glob("slot-*")):
         p = slot_paths(d.name[len("slot-"):])
         state = load_state(p)
@@ -4554,6 +4610,8 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        # Live, not the value setup stored: a console that changed since (a login, a switch) changes capture.
+        state["console_user"] = console_now or "(no console session)"
         lease = read_lease(p)
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()

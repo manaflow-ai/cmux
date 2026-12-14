@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -110,16 +111,25 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
 def license_files(root: Path) -> list[Path]:
+    # Most package files are source files, not licenses. Filter their names
+    # before allocating Path objects, and never descend into excluded .git
+    # directories. Keep rglob's non-recursion into directory symlinks, the
+    # regular-file and byte-limit checks, and deterministic relative ordering.
+    if ".git" in root.parts or not root.is_dir():
+        return []
     result: list[Path] = []
-    for path in root.rglob("*"):
-        if (
-            LICENSE_NAME.match(path.name)
-            and ".git" not in path.parts
-            and path.is_file()
-            and path.stat().st_size <= MAX_LICENSE_BYTES
-        ):
-            result.append(path)
+    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        for name in files:
+            if LICENSE_NAME.match(name):
+                path = Path(directory) / name
+                if path.is_file() and path.stat().st_size <= MAX_LICENSE_BYTES:
+                    result.append(path)
     return sorted(result, key=lambda value: value.relative_to(root).as_posix())
 
 
