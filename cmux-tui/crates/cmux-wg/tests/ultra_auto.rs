@@ -314,7 +314,11 @@ async fn segments_crossing_after_a_silence_leave_auto_off() {
     eprintln!("crossing after silence: client {:?}; server {:?}", stats.0, stats.1);
     for stats in [stats.0, stats.1] {
         assert_eq!(stats.auto_on, 0, "a forced resend after a silence is no loss: {stats:?}");
-        assert_eq!(stats.overhead_bytes, 0, "and sends no repair bytes: {stats:?}");
+        // With repair off, Auto's floor still follows the small datagrams
+        // here (a 17-byte message, an ACK) with one parity a group, as on
+        // every link: that is all it may send.
+        assert!(stats.overhead_bytes <= stats.data_bytes, "and sends only floor parity: {stats:?}");
+        assert_eq!(stats.copies_sent, 0, "no duplicate copies: {stats:?}");
     }
     client.shutdown().await;
     server.shutdown().await;

@@ -1,0 +1,420 @@
+{
+  "about": "Workflows a feat-cmux-next push runs that reach no pull request, each with a kind and the reason it may stay so. tests/test_ci_push_workflows_have_pr_path.py is the detector: a new push-only workflow fails it until it gets a pull_request path or an entry here. Prefer a pull_request trigger on the workflow's paths or a pr-router.yml callee (scripts/ci/pr_router.json) to a new entry.",
+  "workflows": {
+    "acpmux-harness-parity-nightly.yml": {
+      "kind": "probe",
+      "why": "Nightly harness-overhead measurement on a quiet fleet Mac; a push to its file or budgets is its self-test, not a verdict on a change."
+    },
+    "agent-pane-acpmux-cache.yml": {
+      "kind": "seed",
+      "why": "Saves the base's acpmux cargo build under the key pull requests restore; a pull request may read caches, never write them."
+    },
+    "app-ffi-release.yml": {
+      "kind": "deploy",
+      "why": "Builds and publishes the app FFI release from the base; publishing needs release credentials."
+    },
+    "app-ffi-repin.yml": {
+      "kind": "deploy",
+      "why": "Pushes the pin to the newest published app FFI release; a write to the base."
+    },
+    "app-platform.yml": {
+      "kind": "step",
+      "step": "app-platform",
+      "why": "Pull requests run the same gate as the app-platform step (pr-pipeline.yml); this keeps the base and dispatch runs."
+    },
+    "app-pointer-shadow.yml": {
+      "kind": "advisory",
+      "why": "Shadow NIGHTLY pointer (RFD 0217): each landing writes one feed row from the newest notarized landed commit; it needs a landed commit, so a PR has nothing to point at, and nothing waits on it."
+    },
+    "app-store-shelf-cargo-seed.yml": {
+      "kind": "seed",
+      "why": "Saves the shelf check's compiled dependencies for pull requests to restore."
+    },
+    "app-store-shelf.yml": {
+      "kind": "step",
+      "step": "app-store-shelf",
+      "why": "Pull requests run the shelf check as the app-store-shelf step in pr-pipeline.yml's linux job."
+    },
+    "bench-baselines-nightly.yml": {
+      "kind": "probe",
+      "why": "Records the base's benchmark baselines that pull requests compare against; a record, not a verdict on a change."
+    },
+    "chat-move-nightly-readback.yml": {
+      "kind": "probe",
+      "why": "Reads back a published NIGHTLY's chat moves with a signed-in account; a push to its own file is the self-test."
+    },
+    "chat-size-ladder.yml": {
+      "kind": "probe",
+      "why": "Advisory before/after measurement of the infinite-chats ratio across a batch of merges (post-merge batch); gates nothing."
+    },
+    "chief-evals.yml": {
+      "kind": "cost-cut",
+      "decision": "CI cut 2026-11-24 (goal ci-runner-min-per-day-50k)",
+      "why": "Advisory evals taken off pull requests; a red shows on the base."
+    },
+    "cloud-devbox-image-rebake.yml": {
+      "kind": "deploy",
+      "why": "Rebakes and publishes the Cloud devbox image; needs image publishing credentials."
+    },
+    "cloud-machine-rollout-step.yml": {
+      "kind": "deploy",
+      "why": "Steps the Cloud machine channel's staged rollout; changes a live service."
+    },
+    "cloud-move-matrix.yml": {
+      "kind": "probe",
+      "why": "End-to-end Cloud move probe against a live backend with a test account; a push to its own file is the self-test."
+    },
+    "cloud-probes.yml": {
+      "kind": "probe",
+      "why": "Probes of the staging and development Cloud backends with their credentials."
+    },
+    "cloud-prod-test-sweep.yml": {
+      "kind": "deploy",
+      "why": "Deletes the production probe account's idle machines; changes a live service."
+    },
+    "cloud-selftest.yml": {
+      "kind": "probe",
+      "why": "Cloud self-test with throwaway accounts against a live backend; a push to its own file is the self-test."
+    },
+    "cloud-staging-test-sweep.yml": {
+      "kind": "deploy",
+      "why": "Deletes the staging test account's idle machines; changes a live service."
+    },
+    "cloud-vm-image-graduate.yml": {
+      "kind": "deploy",
+      "why": "Graduates Cloud VM image additions; changes a live service."
+    },
+    "cloud-vm-image-qcow2.yml": {
+      "kind": "deploy",
+      "why": "Exports a promoted Cloud VM image as qcow2 when the roll dispatches it; the push on its own path only registers the dispatch-only file, and no job runs on it."
+    },
+    "cloud-vm-image-roll.yml": {
+      "kind": "deploy",
+      "why": "Rolls a merged fix into the production Cloud VM boot image; changes a live service."
+    },
+    "cmux-art-publish.yml": {
+      "kind": "deploy",
+      "why": "Publishes backdrop art to the public file host; needs upload credentials."
+    },
+    "cmux-browser-host-chromium.yml": {
+      "kind": "advisory",
+      "why": "Results-only real-Chromium suite of cmux-browser-host; never a required check."
+    },
+    "cmux-config-ring.yml": {
+      "kind": "deploy",
+      "why": "Signs and publishes the config rings; needs signing keys."
+    },
+    "cmux-duress.yml": {
+      "kind": "advisory",
+      "why": "Tracks the offline duress simulator's scenario numbers push to push on the base; its cache writes are base-only."
+    },
+    "cmux-machine-channel-cargo-seed.yml": {
+      "kind": "seed",
+      "why": "Keeps the machine channel's cargo cache fresh from the base."
+    },
+    "cmux-mobile-ffi-release.yml": {
+      "kind": "deploy",
+      "why": "Publishes a cmux-mobile-ffi release and pins it; needs release credentials."
+    },
+    "cmux-mobile-ffi.yml": {
+      "kind": "cost-cut",
+      "decision": "CI cut 2026-11-24 (goal ci-runner-min-per-day-50k)",
+      "why": "Advisory mobile FFI build taken off pull requests; a red shows on the base."
+    },
+    "cmux-next-agent-conn-chaos.yml": {
+      "kind": "probe",
+      "why": "Agent connection chaos suite on a fleet display Mac, started by dispatch; a push to its own file is the self-test."
+    },
+    "cmux-next-base-autofix.yml": {
+      "kind": "deploy",
+      "why": "Repairs the base's mechanical reds by pushing a commit to the base; a write a pull request must not make."
+    },
+    "cmux-next-base-linux.yml": {
+      "kind": "pr-twin",
+      "twin": "pr-pipeline.yml",
+      "why": "The base's run of the step table's linux and web-browser jobs; pull requests run the same jobs in pr-pipeline.yml merged with their base. A red here is a merge skew or flake, named by culprit."
+    },
+    "cmux-next-base-tier-kick.yml": {
+      "kind": "dispatch",
+      "why": "Starts the base's tiered runs; runs nothing of its own."
+    },
+    "cmux-next-chromium-currency.yml": {
+      "kind": "step",
+      "step": "chromium-currency",
+      "why": "Pull requests run it as the chromium-currency step of ci/steps.toml (pr-pipeline.yml)."
+    },
+    "cmux-next-chromium-staleness.yml": {
+      "kind": "advisory",
+      "why": "Warns about the shipped Chromium's age with an annotation and one issue, never a red check."
+    },
+    "cmux-next-degenerate-lab-seed.yml": {
+      "kind": "seed",
+      "why": "Saves the degenerate lab's release test build for pull requests to restore."
+    },
+    "cmux-next-dev-kick.yml": {
+      "kind": "dispatch",
+      "why": "Asks the DEV dispatcher for the newest build after each merge."
+    },
+    "cmux-next-fast-tier-seed.yml": {
+      "kind": "seed",
+      "why": "Seeds the cache the fast tier restores."
+    },
+    "cmux-next-generated-catch-up.yml": {
+      "kind": "deploy",
+      "why": "Regenerates generated files on the base and pushes them; a write to the base."
+    },
+    "cmux-next-head-compile.yml": {
+      "kind": "pr-twin",
+      "twin": "cmux-next-compile-preflight.yml",
+      "why": "Compiles the merged head and names the merge that broke it; pull requests compile their own merge in the compile preflight. A red here is a merge skew."
+    },
+    "cmux-next-hourly-full-tier.yml": {
+      "kind": "dispatch",
+      "why": "Starts the hourly full tier for ready-to-land heads; runs nothing of its own."
+    },
+    "cmux-next-ios-gestures-tip.yml": {
+      "kind": "pr-twin",
+      "twin": "cmux-next-ios-gestures.yml",
+      "why": "The gesture matrix on the base tip; pull requests run it in cmux-next-ios-gestures.yml."
+    },
+    "cmux-next-ios-kit.yml": {
+      "kind": "step",
+      "step": "ios-kit",
+      "why": "Pull requests run these tests as the ios-kit step (pr-pipeline.yml's ios job)."
+    },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "seed",
+      "why": "Writes the DerivedData seed live code builds restore."
+    },
+    "cmux-next-objc-probe-heal.yml": {
+      "kind": "deploy",
+      "why": "Heals crash-class rule findings by pushing a fix to the base; a write a pull request must not make."
+    },
+    "cmux-next-package-deps-heal.yml": {
+      "kind": "deploy",
+      "why": "Heals package dependency drift from direct pushes by pushing a fix to the base."
+    },
+    "cmux-next-payload-advisories.yml": {
+      "kind": "advisory",
+      "why": "Goes red when upstream publishes an advisory for a pinned payload, not when a change lands; keeps one issue."
+    },
+    "cmux-next-remote-daemon.yml": {
+      "kind": "step",
+      "step": "remote-daemon-packaging",
+      "why": "Pull requests run the same commands as the remote-daemon-packaging step (pr-pipeline.yml)."
+    },
+    "cmux-next-shim-cpp.yml": {
+      "kind": "step",
+      "step": "shim-cpp",
+      "why": "Pull requests run the same scripts as the shim-cpp step of ci/steps.toml (pr-pipeline.yml)."
+    },
+    "cmux-next-tab-switch.yml": {
+      "kind": "cost-cut",
+      "decision": "2026-11-21 CI 10x: advisory, after-merge or path-gated",
+      "why": "Display-Mac tab switch measurement moved after merge; a budget miss shows on the base."
+    },
+    "cmux-next-terminal.yml": {
+      "kind": "cost-cut",
+      "decision": "CI cut 2026-11-24 (goal ci-runner-min-per-day-50k)",
+      "why": "Terminal stack tests taken off pull requests; a red shows on the base."
+    },
+    "cmux-next-tip-compile.yml": {
+      "kind": "pr-twin",
+      "twin": "cmux-next-fast-gates.yml",
+      "why": "Compiles the cmux-tui workspace at the tip and names the first merge that breaks it; pull requests compile Rust in the fast gates' compile-rust. A red here is a merge skew."
+    },
+    "cmux-next-web-bundle-publish.yml": {
+      "kind": "deploy",
+      "why": "Publishes the built web bundles; needs upload credentials."
+    },
+    "cmux-next-web-lint.yml": {
+      "kind": "seed",
+      "why": "Saves the lint tools and package caches pull requests restore."
+    },
+    "cmux-next-web-perf.yml": {
+      "kind": "probe",
+      "why": "Staged web perf measurement, manual runs only; a push to its own file is the self-test."
+    },
+    "cmux-patch-bundle.yml": {
+      "kind": "deploy",
+      "why": "Signs and publishes the patch bundles; needs signing keys."
+    },
+    "cmux-projection-publish.yml": {
+      "kind": "deploy",
+      "why": "Publishes a cmux-projection build; needs upload credentials."
+    },
+    "cmux-rd-release.yml": {
+      "kind": "deploy",
+      "why": "Publishes the cmux-rd release; needs release credentials."
+    },
+    "cmux-tui-artifacts.yml": {
+      "kind": "cost-cut",
+      "decision": "ci-min-per-pr-30: pull request heads publish their tree on request only",
+      "why": "Publishes the base's cmux-tui tree after the cmux_next_ daemon tests pass; a pull request runs the big members' daemon tests as the cmux-next-* member steps (ci/steps.toml) and the full set on request, so a break from a dependency shows on the base."
+    },
+    "cmux-tui-clippy-seed.yml": {
+      "kind": "seed",
+      "why": "Writes the base's clippy target that pull requests' clippy steps restore."
+    },
+    "cmux-tui-headless-debug.yml": {
+      "kind": "seed",
+      "why": "Builds the headless debug cmux-tui once per input key and stores it for later runs."
+    },
+    "cmux-tui-linux-bench.yml": {
+      "kind": "probe",
+      "why": "Times one cmux-tui Linux leg on a runner named at dispatch, build only; the push on its own path only registers the file and its build job skips on it."
+    },
+    "cmux-tui-team-signed.yml": {
+      "kind": "deploy",
+      "why": "Signs a base commit's cmux-tui build; needs signing keys."
+    },
+    "cmux-tui-tree-loop.yml": {
+      "kind": "dispatch",
+      "why": "The warm cmux-tui tree builder: each pass reads the newest feat-cmux-next tip and dispatches cmux-tui-artifacts.yml there when its tree is not published; it builds nothing of a change itself."
+    },
+    "cmux-tui-tree-request.yml": {
+      "kind": "dispatch",
+      "why": "Requests a cmux-tui tree build for a commit; runs no check."
+    },
+    "device-hub-logs.yml": {
+      "kind": "probe",
+      "why": "Reads the device hub's production logs; a push to its own file is the self-test."
+    },
+    "fleet-rd-host-macos.yml": {
+      "kind": "cost-cut",
+      "decision": "Tip, not pull request (2026-11-22)",
+      "why": "cmux-rd-host's macOS checks run at the tip; a red shows on the base."
+    },
+    "fresh-chief-eval.yml": {
+      "kind": "probe",
+      "why": "Evaluates the optchat chief on the base when its source changes; an eval score, not a verdict."
+    },
+    "gateway-e2e.yml": {
+      "kind": "probe",
+      "why": "A trip through a team's inference gateway on the development backend with its credentials."
+    },
+    "git-mirror-bundle.yml": {
+      "kind": "deploy",
+      "why": "Publishes a git bundle of the base branches; needs upload credentials."
+    },
+    "ios-fast-verdict-dispatch.yml": {
+      "kind": "dispatch",
+      "why": "Dispatches iOS fast verdict runs; runs no check of its own."
+    },
+    "ios-internal-nightly-trigger.yml": {
+      "kind": "dispatch",
+      "why": "Decides whether the base head ships to the internal iOS channel and dispatches it."
+    },
+    "ios-link-ffi-cache-seed.yml": {
+      "kind": "seed",
+      "why": "Seeds the cache entry iOS jobs restore the link FFI from."
+    },
+    "kache-store.yml": {
+      "kind": "deploy",
+      "why": "Manages the compile cache store; needs storage credentials."
+    },
+    "key-glass-probe.yml": {
+      "kind": "probe",
+      "why": "Key-to-glass latency probe on fleet hardware, by dispatch; a push to its own file is the self-test."
+    },
+    "leo-session-archive-bucket.yml": {
+      "kind": "deploy",
+      "why": "Manages a storage bucket; needs storage credentials."
+    },
+    "mac-move-matrix.yml": {
+      "kind": "probe",
+      "why": "Session move probe between fleet Macs; a push to its own file is the self-test."
+    },
+    "mobile-old-phones.yml": {
+      "kind": "probe",
+      "why": "Shipped iPhone builds against the deployed mobile API; probes a live service, not a change."
+    },
+    "mobile-worker-dev-deploy.yml": {
+      "kind": "deploy",
+      "why": "Deploys the mobile Worker to its dev environment."
+    },
+    "mobile-worker-prod-deploy.yml": {
+      "kind": "deploy",
+      "why": "Deploys the mobile Worker to production."
+    },
+    "nightly-golden-compile.yml": {
+      "kind": "pr-twin",
+      "twin": "cmux-next-compile-preflight.yml",
+      "why": "Release compile of each base push on the nightly's toolchain, recording a golden commit; pull requests compile their merge in the compile preflight. A red here is a merge skew or toolchain gap."
+    },
+    "pair-machine-join-check.yml": {
+      "kind": "probe",
+      "why": "Checks production join-token minting; a push to its own file is the self-test."
+    },
+    "pinned-files-mirror.yml": {
+      "kind": "deploy",
+      "why": "Mirrors pinned release files into storage; needs upload credentials."
+    },
+    "platform-billing-test-secrets.yml": {
+      "kind": "probe",
+      "why": "Billing in a payment provider's test mode with its credentials; a push to its own file is the self-test."
+    },
+    "platform-fleet-inventory.yml": {
+      "kind": "deploy",
+      "why": "Posts the fleet listing to the platform's inventory route; changes a live service."
+    },
+    "pq-crypto-watch.yml": {
+      "kind": "advisory",
+      "why": "Reports classical-only crypto past its window as an issue; never a verdict on a change."
+    },
+    "publish-extension-examples.yml": {
+      "kind": "deploy",
+      "why": "Publishes the example extensions to their branch; a write to the repository."
+    },
+    "punch-pair-staging.yml": {
+      "kind": "probe",
+      "why": "Measures direct-punch rates against staging; a push to its own file is the self-test."
+    },
+    "repo-archive-store.yml": {
+      "kind": "deploy",
+      "why": "Manages the repo archive store; needs storage credentials."
+    },
+    "risk-tier-tests.yml": {
+      "kind": "step",
+      "step": "risk-tier-tests",
+      "why": "Pull requests run them as the risk-tier-tests step in pr-pipeline.yml's linux job."
+    },
+    "rivals-nightly.yml": {
+      "kind": "probe",
+      "why": "Nightly comparison runs against other apps; a measurement, not a verdict on a change."
+    },
+    "screen-share-remote-commands-timing.yml": {
+      "kind": "probe",
+      "why": "Times remote commands on live machines; a push to its own file is the self-test."
+    },
+    "screen-share-ultra-presented.yml": {
+      "kind": "probe",
+      "why": "Measures key press to presented frame on a wired fleet Mac pair at dispatch; the push on its own path only registers the dispatch-only file."
+    },
+    "source-cas-cache.yml": {
+      "kind": "seed",
+      "why": "Source cache store marker; writes storage, never read as a verdict."
+    },
+    "static-analysis-daily.yml": {
+      "kind": "advisory",
+      "why": "Nightly advisory and license scan that files issues; never a pull request check by design."
+    },
+    "vault-edge-e2e.yml": {
+      "kind": "probe",
+      "why": "End-to-end secret delivery to a real Cloud VM; a push to its own file is the self-test."
+    },
+    "vm-image-rootfs-export.yml": {
+      "kind": "deploy",
+      "why": "Exports and publishes a VM image snapshot; needs upload credentials."
+    },
+    "web-bundle-matrix.yml": {
+      "kind": "pr-twin",
+      "twin": "cmux-next-fast-gates.yml",
+      "why": "Every way the web bundles can break, on the base; pull requests run its check:bundle-matrix in the fast gates merged with the current base."
+    },
+    "whats-new-gallery.yml": {
+      "kind": "deploy",
+      "why": "Renders and publishes What's New gallery states; needs upload credentials."
+    }
+  }
+}

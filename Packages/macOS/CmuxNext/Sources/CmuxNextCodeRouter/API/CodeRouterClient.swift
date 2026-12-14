@@ -60,17 +60,6 @@ public struct CodeRouterClient: Sendable {
         self.timeout = timeout
     }
 
-    /// Every account the team's CodeRouter holds that this user may see.
-    public func linkedAccounts() async throws -> [LinkedAccount] {
-        struct Native: Decodable { var accounts: [NativeAccountRow] }
-        struct Claude: Decodable { var accounts: [ClaudeAccountRow] }
-        async let native = decode(Native.self, try await send("GET", "/api/coderouter/accounts"))
-        async let claude = decode(Claude.self, try await send("GET", "/api/coderouter/claude-upstream"))
-        let labeler = await labeler()
-        return try await native.accounts.compactMap { LinkedAccount(native: $0, labeler: labeler) }
-            + claude.accounts.compactMap { LinkedAccount(claude: $0, labeler: labeler) }
-    }
-
     /// One control-plane request with an optional team override, returning
     /// the JSON body with every account identity redacted
     /// (``AccountJSONRedactor``). The `coderouter.*` socket methods pass

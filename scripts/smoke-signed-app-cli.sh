@@ -129,9 +129,28 @@ cleanup() {
       tail -n 60 "$startup_log" >&2 || true
     fi
   fi
+  # A late write can leave the private home nonempty after the app and
+  # daemons quit. Retry only this canary's directory. The last error stays fatal.
+  if [[ "$CANARY" == 1 ]]; then
+    local delay
+    for delay in 0.1 0.2 0.4; do
+      if rm -rf "$WORK_DIR" 2>/dev/null; then return "$status"; fi
+      sleep "$delay"
+    done
+  fi
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
+
+# The app socket alone does not isolate the daemon (DaemonLauncher.applyRuntimeScope).
+# Give the app, CLI and shutdown the same fresh runtime scope. macOS writes
+# crash reports to the console account even when the app has its own home.
+if [[ "$CANARY" == 1 ]]; then
+  REPORT_DIR="$HOME/Library/Logs/DiagnosticReports"
+  unset CMUX_NEXT_STATE_ROOT CMUX_TUI_STATE_DIR
+  export HOME="$WORK_DIR/home" CFFIXED_USER_HOME="$WORK_DIR/home" TMPDIR="$WORK_DIR/tmp/"
+  mkdir -p "$HOME/Library/Application Support" "$HOME/Library/Preferences" "$HOME/Library/Caches" "$HOME/Library/Logs" "$TMPDIR"
+fi
 
 fail() {
   echo "FAIL: $*" >&2
@@ -254,7 +273,13 @@ echo "ok: cmux app ping"
 
 # 3. Control socket protocol check.
 STEP="cmux app identify --json"
-IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"
+if ! IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"; then
+  # The app answered ping, so a silent identify is the app waiting on something:
+  # sample it, so the log shows what (2026-12-10: the daemon read barrier).
+  echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+  /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+  fail "cmux app identify --json did not answer"
+fi
 python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict) and d, d' < <(printf '%s\n' "$IDENTIFY_JSON") \
   || fail "cmux app identify --json returned no JSON object: $IDENTIFY_JSON"
 echo "ok: cmux app identify --json"
@@ -264,17 +289,24 @@ kill -0 "$APP_PID" 2>/dev/null || fail "app exited during the CLI smoke"
 
 if [[ "$CANARY" == 1 ]]; then
   STEP="canary: window, New Tab, agent prompt"
-  python3 "$SCRIPT_DIR/cmux-next/signed-app-canary-checks.py" \
+  if ! python3 "$SCRIPT_DIR/cmux-next/signed-app-canary-checks.py" \
     --socket "$SOCKET_PATH" --cli "$CLI_PATH" --acpmux-home "$ACPMUX_HOME_DIR" \
-    --harness "$CANARY_HARNESS" --cwd "$WORK_DIR/agent-cwd" \
-    || fail "a canary check failed"
+    --harness "$CANARY_HARNESS" --cwd "$WORK_DIR/agent-cwd"; then
+    # Capture the live app before the EXIT trap kills it. A New Tab timeout
+    # after a successful identify could be a daemon barrier or a UI stall.
+    if kill -0 "$APP_PID" 2>/dev/null; then
+      echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+      /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+    fi
+    fail "a canary check failed"
+  fi
 
   STEP="canary: ${CANARY_SECONDS}s with no crash"
   while (( SECONDS - LAUNCHED_AT < CANARY_SECONDS )); do
     kill -0 "$APP_PID" 2>/dev/null || fail "app exited $((SECONDS - LAUNCHED_AT))s after launch"
     sleep 1
   done
-  crashes="$(find "$HOME/Library/Logs/DiagnosticReports" -newer "$CRASH_MARKER" \
+  crashes="$(find "$REPORT_DIR" "$HOME/Library/Logs/DiagnosticReports" -newer "$CRASH_MARKER" \
     \( -name "${EXECUTABLE_NAME}*.ips" -o -name "${EXECUTABLE_NAME}*.crash" -o -name 'cmux*.ips' -o -name 'acpmux*.ips' \) 2>/dev/null || true)"
   if [[ -n "$crashes" ]]; then
     while IFS= read -r c; do echo "== $c" >&2; head -c 4000 "$c" >&2; echo >&2; done < <(printf '%s\n' "$crashes")

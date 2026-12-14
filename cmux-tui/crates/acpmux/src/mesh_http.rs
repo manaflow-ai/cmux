@@ -314,7 +314,7 @@ impl HttpHub {
             };
         }
         if self.credential.as_deref() == Some("join") {
-            let value = crate::cli::cloud_join::read_join_credential(&self.origin)
+            let value = crate::cloud_join::read_join_credential(&self.origin)
                 .map_err(|_| HubError::refused("machine credential is unavailable"))?;
             let token = Arc::new(Zeroizing::new(value));
             *held = Some((Arc::clone(&token), 0));
@@ -412,15 +412,15 @@ impl HttpHub {
                     // A rotation since this request left: the retired credential's 401 says
                     // nothing about the one on disk now, which is tried once before the relay
                     // ends. Only a 401 on the current credential is a revoke.
-                    let now = crate::cli::cloud_join::read_join_credential(&self.origin).ok();
+                    let now = crate::cloud_join::read_join_credential(&self.origin).ok();
                     if !retry && rotated_since(token.as_str(), now.as_deref()) {
                         continue;
                     }
-                    let _ = crate::cli::cloud_join::record_auth_result(token.as_str(), true, false);
+                    let _ = crate::cloud_join::record_auth_result(token.as_str(), true, false);
                     return Err(HubError::refused("revoked: run machine add again").from_hub());
                 }
                 if (200..300).contains(&status) && path == "/v1/mesh/heartbeat" {
-                    let _ = crate::cli::cloud_join::record_auth_result(token.as_str(), false, true);
+                    let _ = crate::cloud_join::record_auth_result(token.as_str(), false, true);
                 }
             }
 

@@ -23,8 +23,7 @@ nonisolated enum PageBackground {
 
     /// WebKit: whether a new page starts on the theme color: only a tab
     /// cmux opens (a new tab, before its first paint). A page a page opened
-    /// (a popup, target=_blank) takes WebKit's default at once. Chromium
-    /// does the same (`CEFTab.pastFirstRealPage`).
+    /// (a popup, target=_blank) takes WebKit's default at once.
     static func startsWithTheme(openedByPage: Bool) -> Bool { !openedByPage }
 
     /// Chromium's white default, 0xAARRGGBB.
@@ -197,8 +196,10 @@ nonisolated enum PageBackground {
     }
 
     /// Parses `[bg, chrome, hasViewport]`, `[bg, chrome]` from `appearanceScript`, or a legacy `backdropScript` answer.
+    /// A legacy `[r, g, b]` is three numbers, which the tuple shape never is (its `bg` is an array, a string or null), so
+    /// it reads as the color, not as a tuple whose `bg` is the number `r` (base red: a navy page settled white).
     static func parseAppearance(from value: BrowserJSValue, darkCanvasARGB: UInt32) -> ParsedAppearance {
-        if case .array(let pair) = value, pair.count >= 2 {
+        if case .array(let pair) = value, pair.count >= 2, rgbARGB(from: value) == nil {
             let bgVal = pair[0]
             let bg = rgbARGB(from: bgVal)
             let dark = canvasDark(from: bgVal)

@@ -6,12 +6,19 @@ public import CmuxNextIcons
 /// leading slot, which is for state only (Leo 2026-11-22, #50106). The badge's text still names it to VoiceOver
 /// ("on Cloud"), and its color stays the machine's pick (`machineName`).
 extension TabItem {
-    /// Badges the tab with the machine it runs on: `badge`, colored by `name`, or the cloud for a
-    /// `cloud` tab (a chat or terminal on a Cloud machine). A nil `badge` (this Mac) draws none.
+    /// Badges the tab with the machine it runs on: a computer glyph colored by `name`, its text naming it in the hover
+    /// card and to VoiceOver (a truncated "macbook-" read as a stray label, cmux#76980), or the cloud for a `cloud` tab
+    /// (a chat or terminal on a Cloud machine). A nil `badge` (this Mac) draws none.
     public mutating func setMachineBadge(_ badge: String?, name: String?, cloud: Bool) {
-        (machineBadge, machineName, machineBadgeIcon) = (badge, name, nil)
+        (machineBadge, machineName, machineBadgeIcon) = (badge, name, badge == nil ? nil : .machineRemote)
         guard cloud, badge != nil else { return }
         setCloudChatBadge(name: name)
+    }
+
+    /// Badges a browser tab with the machine whose localhost it sees (`text`, its hover `help`): the Mac glyph for this
+    /// Mac, else the computer (cmux#76980); `name` colors it.
+    public mutating func setBrowserMachineBadge(_ text: String, help: String?, name: String?, thisMac: Bool) {
+        (machineBadge, machineBadgeHelp, machineName, machineBadgeIcon) = (text, help, name, thisMac ? .machineLocal : .machineRemote)
     }
 
     /// Badges a tab of this Mac that is a Cloud chat (cmux#51000): one whose Send is starting it, whose start

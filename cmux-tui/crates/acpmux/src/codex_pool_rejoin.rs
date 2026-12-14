@@ -13,6 +13,12 @@
 //! retry fails too, the chat gets the turn's end as failed with [`INTERRUPTED`], never a hang.
 //! Any other unanswered request of the chat gets an error, except `thread/resume`, which is sent
 //! again.
+//!
+//! A resume refused (`active writer`) while the relay knows the thread's turn still runs (a chat
+//! woken during its own busy turn) waits for that turn's `turn/completed` and is sent once then,
+//! never on [`BUSY_EVERY`]'s clock: a timed retry fired into the running turn, was refused again
+//! and, past [`BUSY_WAIT`], reached the chat as an error while the turn was fine. The clock is
+//! left only for a writer the relay cannot see end (another server before it unloads the thread).
 
 use super::{OWN_ID, with_thread_env};
 use serde_json::{Map, Value, json};
@@ -32,6 +38,7 @@ pub const INTERRUPTED: &str = "The shared Codex app-server ended during this tur
      prompt again to continue.";
 
 /// What the chat is told of another request the server's end left unanswered.
+// retry-prompt-ok: trying again re-sends the turn to the model (a paid request), so the person chooses
 pub const UNANSWERED: &str = "The shared Codex app-server ended before answering; try again.";
 
 /// The params of a thread's opening request that its resume on a new server sends again.
@@ -101,6 +108,10 @@ pub struct Rejoin {
     busy: Vec<(Instant, Value)>,
     /// When each refused resume was first refused.
     busy_since: HashMap<String, Instant>,
+    /// Refused resumes held until their thread's running turn ends, by thread.
+    after_turn: HashMap<String, Vec<Value>>,
+    /// Threads with a turn the server said started (`turn/started`) and has not ended.
+    started: HashSet<String>,
     /// How many turns were retried and how many failed, over the relay's life.
     pub retried: u64,
     pub failed: u64,
@@ -183,6 +194,13 @@ impl Rejoin {
                 .is_some_and(|m| m.contains("active writer"));
             if writer_busy && request.get("method").and_then(Value::as_str) == Some("thread/resume")
             {
+                // The writer is the thread's own running turn: wait for its end, not a clock.
+                if let Some(tid) = thread_of(&request).filter(|t| self.turn_runs(t)) {
+                    self.busy_since.remove(&key);
+                    self.hold(tid, request.clone());
+                    self.requests.insert(key, request);
+                    return false;
+                }
                 let now = Instant::now();
                 let first = *self.busy_since.entry(key.clone()).or_insert(now);
                 if now.duration_since(first) < BUSY_WAIT {
@@ -242,12 +260,17 @@ impl Rejoin {
                     turn.progressed = true;
                 }
             }
+            "turn/started" => {
+                self.started.insert(tid);
+            }
             "turn/completed" => {
                 if let Some(done) = self.turns.remove(&tid)
                     && let Some(id) = done.turn
                 {
                     self.alias.retain(|_, old| *old != id);
                 }
+                self.started.remove(&tid);
+                self.release(&tid);
             }
             _ => {}
         }
@@ -259,17 +282,54 @@ impl Rejoin {
         self.busy.iter().map(|(at, _)| *at).min()
     }
 
-    /// The refused resumes due by `now`, to send again.
+    /// The refused resumes due by `now`, to send again. One whose thread's turn started since it
+    /// was refused is held for that turn's end instead of being sent into it.
     pub fn due(&mut self, now: Instant) -> Vec<Value> {
         let (due, later): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.busy).into_iter().partition(|(at, _)| *at <= now);
         self.busy = later;
-        due.into_iter().map(|(_, msg)| msg).collect()
+        let mut send = Vec::new();
+        for (_, msg) in due {
+            match thread_of(&msg).filter(|t| self.turn_runs(t)) {
+                Some(tid) => {
+                    if let Some(id) = msg.get("id") {
+                        self.busy_since.remove(&id.to_string());
+                    }
+                    self.hold(tid, msg);
+                }
+                None => send.push(msg),
+            }
+        }
+        send
+    }
+
+    /// Whether the relay knows a turn of thread `tid` still runs on the server.
+    fn turn_runs(&self, tid: &str) -> bool {
+        self.turns.contains_key(tid) || self.started.contains(tid)
+    }
+
+    /// Holds a refused resume of `tid` until its turn ends; a resend of one already held is
+    /// the same request, kept once.
+    fn hold(&mut self, tid: String, msg: Value) {
+        let held = self.after_turn.entry(tid).or_default();
+        if !held.iter().any(|h| h.get("id") == msg.get("id")) {
+            held.push(msg);
+        }
+    }
+
+    /// Thread `tid`'s turn ended: its held resumes are due now, once.
+    fn release(&mut self, tid: &str) {
+        if let Some(held) = self.after_turn.remove(tid) {
+            let now = Instant::now();
+            self.busy.extend(held.into_iter().map(|msg| (now, msg)));
+        }
     }
 
     /// The chat's thread `tid` ends its running turn as failed.
     fn fail(&mut self, tid: &str) -> Vec<Value> {
         let Some(turn) = self.turns.remove(tid) else { return Vec::new() };
+        self.started.remove(tid);
+        self.release(tid);
         self.failed += 1;
         let error = json!({"message": INTERRUPTED});
         match turn.turn {
@@ -329,6 +389,9 @@ impl Rejoin {
         self.retries.clear();
         self.busy.clear();
         self.busy_since.clear();
+        // Held resumes are still the chat's unanswered requests: sent again below.
+        self.after_turn.clear();
+        self.started.clear();
         self.resend = self.settings.keys().cloned().collect();
         let mut again: HashSet<String> = HashSet::new();
         let mut running: Vec<String> = self.turns.keys().cloned().collect();
@@ -377,4 +440,9 @@ impl Rejoin {
         }
         (server, chat)
     }
+}
+
+/// The thread a request names.
+fn thread_of(msg: &Value) -> Option<String> {
+    msg.pointer("/params/threadId").and_then(Value::as_str).map(str::to_owned)
 }

@@ -94,6 +94,31 @@ class Fetch(unittest.TestCase):
         self.assertIn("::error title=fleet client::", r.stderr)
         self.assertIn("sha256 mismatch", r.stderr)
 
+    def test_live_build_fetches_with_an_empty_worker_home(self):
+        client = b"""import os, pathlib, sys
+assert sys.argv[1:3] == ['artifact', 'exact-build']
+assert os.environ['CMUX_CI_CONTROLLER'].startswith('http://127.0.0.1:')
+pathlib.Path(sys.argv[3]).write_bytes(b'exact-build archive')
+"""
+        with tempfile.TemporaryDirectory() as home:
+            srv, url = serve({"ci-client.py": client})
+            dest = Path(home) / "app.zip"
+            try:
+                env = git_fixture_env.fixture_env({
+                    "HOME": home, "PATH": "/usr/bin:/bin", "CMUX_CI_STEP_KEY": "isolated",
+                    "CMUX_CI_CONTROLLER": url,
+                })
+                script = "import sys; sys.path.insert(0, sys.argv[1]); from live_build import fetch_build; fetch_build('exact-build', sys.argv[2])"
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", script, str(ROOT / "scripts/cmux-next"), str(dest)],
+                    env=env, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(dest.read_bytes(), b"exact-build archive")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
     def test_no_route_is_exit_7_and_keeps_the_address_out(self):
         url = f"http://127.0.0.1:{closed_port()}"
         r = run("fetch", str(self.tmp / "c"), url, "--tries", "2", "--sleep", "0")
@@ -136,7 +161,7 @@ class Fetch(unittest.TestCase):
 
 
 class ActionFailsFastWithNoRoute(unittest.TestCase):
-    """The action probes the controller (5 s, 2 tries) before the fetch. cmux18-glaeda-12 on mac-gateway has no route:
+    """The action probes the controller (5 s, 2 tries) before the fetch. A fleet mini's runner 12 on mac-gateway has no route:
     the fetch alone took ~105 s to say so (3 tries of a 30 s timeout plus sleeps) and the job ~3.5 min (job
     46559667654), so a no-route runner now exits 7 in seconds and the head is rerun elsewhere."""
 
@@ -238,6 +263,26 @@ class SparseCheckoutsCarryTheFetch(unittest.TestCase):
         self.assertTrue(_checkout_has("a\nscripts/ci/fleet_client_fetch.py\n", False, "scripts/ci/fleet_client_fetch.py"))
         self.assertTrue(_checkout_has("/scripts/ci/fleet_client_fetch.py", False, "scripts/ci/fleet_client_fetch.py"))
         self.assertTrue(_checkout_has("scripts/ci", True, "scripts/ci/fleet_client_fetch.py"))
+
+
+class ControllerClientWrappersCarrySiblingImports(unittest.TestCase):
+    """A fetched ci-client.py imports fleet_client.py beside it, including in Python isolated mode.
+
+    The packed controller-slot jobs use ``python3 -I`` so the runner's environment cannot leak into the client. A
+    wrapper that invokes the fetched script by path without restoring its directory then fails before submitting any
+    fleet work (``ModuleNotFoundError: No module named 'fleet_client'``).
+    """
+
+    def test_generated_wrappers_restore_the_client_directory(self):
+        wrapper = re.compile(r"printf '#!/bin/sh\\n(?:CMUX_CI_CONTROLLER=%q )?exec python3 -I %q")
+        bad = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            text = wf.read_text(encoding="utf-8")
+            for match in wrapper.finditer(text):
+                window = text[max(0, match.start() - 600):match.end() + 300]
+                if "sys.path.insert(0, d)" not in window or "runpy.run_path" not in window:
+                    bad.append(f"{wf.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}")
+        self.assertEqual(bad, [], "fetched ci-client.py wrappers must restore the sibling import path")
 
 
 if __name__ == "__main__":

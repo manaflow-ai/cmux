@@ -665,9 +665,7 @@ fn a_heartbeat_rewrites_the_credential_only_once_the_stored_one_ages() {
     // A clock that stepped back never pins an old heartbeat as fresh.
     assert!(!super::heartbeat_fresh(&at(Some(now + 5_000)), now));
     const {
-        assert!(
-            super::HEARTBEAT_PERSIST_MS * 2 < crate::cli::host_join_doctor::HEARTBEAT_WITHIN_MS
-        );
+        assert!(super::HEARTBEAT_PERSIST_MS * 2 < crate::host_join_doctor::HEARTBEAT_WITHIN_MS);
     }
 }
 

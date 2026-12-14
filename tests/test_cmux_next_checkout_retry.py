@@ -28,6 +28,9 @@ WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 REUSED = "Clear stale git locks (self-hosted reused workspace)"
 CHECKOUT = "actions/checkout@"
 FAILED = "steps.checkout.outcome == 'failure'"
+# The CI pool token helper (cmux#81195) is a sparse checkout of three scripts into its own directory, not the
+# workspace: it is no retried workspace checkout. tests/test_ci_infra_overlay_steps.py keeps the same set.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 FRESH = re.compile(r"cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|ubuntu-24\.04")
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
@@ -53,7 +56,8 @@ class CmuxNextCheckoutRetryTests(unittest.TestCase):
         self.assertIn("generated-files-linux", reused)
         for name, steps in reused.items():
             with self.subTest(job=name):
-                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))]
+                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))
+                             and (step.get("with") or {}).get("path") not in AUXILIARY_CHECKOUTS]
                 self.assertGreaterEqual(len(checkouts), 2, "one checkout and at least one retry")
                 first = steps[checkouts[0]]
                 self.assertEqual(first.get("id"), "checkout")

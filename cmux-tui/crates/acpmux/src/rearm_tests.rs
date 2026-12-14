@@ -27,18 +27,27 @@ fn rearm_parses_the_waits_and_writes_them_back_with_the_time_left() {
         "acpmux ci wait run 123456789 --repo octo/app --timeout 1800"
     );
 
-    let g = parse(
-        "glaeda-gh wait pr manaflow-ai/cmuxterm-hq#28390 --until done --sha abcdef1 --timeout 5400",
-        T0,
-    )
-    .unwrap();
-    assert_eq!((g.form, g.form.kind()), (Form::GlaedaPr, "pr_wait"));
+    let g =
+        parse("cmux-gh wait pr o/r#28390 --until done --sha abcdef1 --timeout 5400", T0).unwrap();
+    assert_eq!((g.form, g.form.kind()), (Form::CmuxPr, "pr_wait"));
     assert_eq!(
         g.command(T0).unwrap(),
-        "glaeda-gh wait pr manaflow-ai/cmuxterm-hq#28390 --until done --sha abcdef1 --timeout 5400"
+        format!("{} wait pr o/r#28390 --until done --sha abcdef1 --timeout 5400", wait_client())
     );
-    let run = parse("glaeda-gh wait run o/r/7 --timeout 60", T0).unwrap();
+    assert_eq!(g.to_json()["form"], "glaeda-wait-pr");
+    let run = parse("cmux-gh wait run o/r/7 --timeout 60", T0).unwrap();
+    assert_eq!(run.to_json()["form"], "glaeda-wait-run");
+    assert_eq!(parse("glaeda-gh wait run o/r/7 --timeout 60", T0).unwrap(), run);
+    assert_eq!(run.command(T0).unwrap(), format!("{} wait run o/r/7 --timeout 60", wait_client()));
     assert_eq!((run.form.kind(), run.repo.as_str(), run.number), ("ci_wait", "o/r", 7));
+}
+
+#[test]
+fn rearm_prefers_the_current_client_unless_only_the_old_one_is_installed() {
+    assert_eq!(select_wait_client(|_| true), "cmux-gh");
+    assert_eq!(select_wait_client(|_| false), "cmux-gh");
+    assert_eq!(select_wait_client(|name| name == "cmux-gh"), "cmux-gh");
+    assert_eq!(select_wait_client(|name| name == "glaeda-gh"), "glaeda-gh");
 }
 
 #[test]
@@ -49,7 +58,7 @@ fn rearm_refuses_what_is_not_a_wait_with_a_target_and_deadline() {
         "cmux-ci test -- cargo test",
         // No deadline.
         "acpmux pr-wait 1 --repo o/r",
-        "glaeda-gh wait pr o/r#1 --until done",
+        "cmux-gh wait pr o/r#1 --until done",
         // No named repo: the default reads this folder's origin.
         "acpmux pr-wait 1 --timeout 60",
         "acpmux ci wait pr 1 --timeout 60",
