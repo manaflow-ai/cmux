@@ -7,41 +7,46 @@
       "cmux": ["action", "run", "newTab", "--name", "Edited files collapse", "--focus", "--cwd", "/tmp"]
     },
     {"title": "Open the chat", "cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
-    {"title": "Wait for the chat page", "rpc": {"method": "debug.agent_pane", "params": {"action": "chat_state"}}},
+    {"title": "Wait for the chat page", "rpc": "debug.agent_pane", "params": {"action": "chat_state"}},
     {
       "title": "Seed a finished turn with three edited files",
-      "rpc": {"method": "debug.agent_pane", "params": {"action": "seed_rows", "fixture": "worked-turn"}},
+      "rpc": "debug.agent_pane",
+      "params": {"action": "seed_rows", "fixture": "worked-turn"},
       "record": true,
       "wait": 2
     },
-    {"title": "Closed edited-files pill", "shot": {"name": "closed"}, "wait": 0.5},
+    {"title": "Closed edited-files pill", "shot": "closed", "wait": 0.5},
     {
       "title": "Open the edited-files pill",
-      "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": ".acpmux-edited-toggle"}},
+      "rpc": "debug.agent_pane",
+      "params": {"action": "click", "selector": ".acpmux-edited-toggle"},
       "record": true,
       "wait": 1
     },
-    {"title": "Open edited-files pill", "shot": {"name": "open"}, "wait": 0.5},
+    {"title": "Open edited-files pill", "shot": "open", "wait": 0.5},
     {
       "title": "Close the edited-files pill",
-      "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": ".acpmux-edited-toggle"}},
+      "rpc": "debug.agent_pane",
+      "params": {"action": "click", "selector": ".acpmux-edited-toggle"},
       "record": true,
       "wait": 1
     },
-    {"title": "Closed after first cycle", "shot": {"name": "closed-again"}, "wait": 0.5},
+    {"title": "Closed after first cycle", "shot": "closed-again", "wait": 0.5},
     {
       "title": "Reopen the edited-files pill",
-      "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": ".acpmux-edited-toggle"}},
+      "rpc": "debug.agent_pane",
+      "params": {"action": "click", "selector": ".acpmux-edited-toggle"},
       "record": true,
       "wait": 1
     },
-    {"title": "Reopened edited-files pill", "shot": {"name": "reopened"}, "wait": 0.5},
+    {"title": "Reopened edited-files pill", "shot": "reopened", "wait": 0.5},
     {
       "title": "Close the edited-files pill again",
-      "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": ".acpmux-edited-toggle"}},
+      "rpc": "debug.agent_pane",
+      "params": {"action": "click", "selector": ".acpmux-edited-toggle"},
       "record": true,
       "wait": 1
     },
-    {"title": "Closed after second cycle", "shot": {"name": "final-closed"}, "wait": 0.5}
+    {"title": "Closed after second cycle", "shot": "final-closed", "wait": 0.5}
   ]
 }
