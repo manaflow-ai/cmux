@@ -1296,8 +1296,10 @@ async fn hub_carrier_machines_with_no_private_route_punch_a_direct_path() {
     assert_eq!(first["via"], "hub", "the first dial never waits on a punch: {first}");
     let mut ready = false;
     for _ in 0..100 {
-        // The pipe is bulk; only the calls lane punches, and bulk rides its connection.
-        if fixture.carrier_a.punch_ready(&b, acpmux::hub_carrier::CircuitLane::Cheap) {
+        // The pipe is bulk; only the calls lane punches, and bulk rides its connection. The
+        // punched connection is handshaken as soon as it connects, so it may already be kept.
+        let cheap = acpmux::hub_carrier::CircuitLane::Cheap;
+        if fixture.carrier_a.punch_ready(&b, cheap) || fixture.carrier_a.kept_direct_on(&b, cheap) {
             ready = true;
             break;
         }
