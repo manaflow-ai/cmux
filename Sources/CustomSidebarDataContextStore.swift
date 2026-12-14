@@ -27,6 +27,7 @@ final class CustomSidebarDataContextStore {
     @ObservationIgnored private var workspaceTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var workspaceIdentities: Set<ObjectIdentifier> = []
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
+    @ObservationIgnored private var refreshRequestedWhilePending = false
     @ObservationIgnored private var agentChangesTask: Task<Void, Never>?
     @ObservationIgnored private var agentServiceIdentity: ObjectIdentifier?
     @ObservationIgnored private var cachedAgentServiceIdentity: ObjectIdentifier?
@@ -174,7 +175,12 @@ final class CustomSidebarDataContextStore {
     private func scheduleRefresh() {
         // Fixed-window coalescing: a continuous burst cannot postpone publication
         // indefinitely as it would with a trailing debounce.
-        guard pendingRefresh == nil else { return }
+        guard pendingRefresh == nil else {
+            // A committed event can arrive while the scheduled refresh is
+            // publishing. Preserve one follow-up read so that event is not lost.
+            refreshRequestedWhilePending = true
+            return
+        }
         let delay = coalescingNanoseconds
         let clock = clock
         pendingRefresh = Task { @MainActor [weak self, clock] in
@@ -186,6 +192,10 @@ final class CustomSidebarDataContextStore {
             guard let self, !Task.isCancelled else { return }
             self.pendingRefresh = nil
             self.refresh()
+            if self.refreshRequestedWhilePending {
+                self.refreshRequestedWhilePending = false
+                self.scheduleRefresh()
+            }
         }
     }
 
