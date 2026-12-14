@@ -385,12 +385,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const pullingAll = useRef(false);
   // Guards async pull-all continuations if this chat's queue unmounts on a chat switch.
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   // Each row's latest Save: an older one settling after a newer began must not reopen superseded text.
   const saveGeneration = useRef(new Map<string, number>());
   // Unanswered Saves per row. Cancel and edit waits for them: a Save in flight changes the text it hands the composer, and one failing after the row was taken back would restore its text beside it.
@@ -911,6 +911,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const restoreEntry = async (entry: QueuedEntry) => {
     const local = readLocalDraft?.(entry.id);
     if (local) return local;
+    // A queue listing collapses whitespace even when the prompt fits on one line.
+    if (entry.previewOnly) return undefined;
     try {
       const restored = await queuedPromptRestore(entry, readImage);
       if (restored.unavailable !== undefined) {
@@ -934,7 +936,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
-      if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
+      if (
+        !now ||
+        theirs(now) ||
+        now.previewOnly ||
+        now.prompt !== entry.prompt ||
+        saveGeneration.current.get(entry.id) !== began
+      )
+        return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(list.current, entry.id));
       await act(entry.id, () => onCancelEdit(entry.id, restored.text, restored.attachments));
@@ -950,7 +959,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sideChat =
     onSideChat &&
     ((entry: QueuedEntry) =>
-      hasAttachments(entry) || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
+      entry.previewOnly || hasAttachments(entry) || entry.held
+        ? undefined
+        : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
   // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
   // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
   // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
@@ -1002,6 +1013,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               return Boolean(
                 now &&
                 !theirs(now) &&
+                !now.previewOnly &&
+                now.prompt === entry.prompt &&
                 !leavingNow.current.has(entry.id) &&
                 saveGeneration.current.get(entry.id) === began.get(entry.id),
               );
@@ -1120,7 +1133,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(index);
   };
   const save = (entry: QueuedEntry, text: string) => {
-    if (entry.author !== undefined) return cancel(shown.indexOf(entry));
+    if (entry.author !== undefined || entry.previewOnly) return cancel(shown.indexOf(entry));
     const images = entry.images ?? [];
     const kept = images.filter((image) => !dropped.has(image.id));
     draft.current = undefined;
@@ -1221,7 +1234,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           clientY: rect.bottom,
         }),
       );
-    } else if (event.key === "Enter" && plain && onChange && mine) {
+    } else if (event.key === "Enter" && plain && onChange && mine && !entry.previewOnly) {
       done();
       setEditing(entry.id);
     } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && event.altKey && move && mine) {
@@ -1299,7 +1312,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                     },
               ]
             : []),
-          ...(onChange ? [item("edit", t("composer.queueEditMessage"), "↩", () => setEditing(entry.id))] : []),
+          ...(onChange && !entry.previewOnly
+            ? [
+                item("edit", t("composer.queueEditMessage"), "↩", () => {
+                  const row = drawnRows.current.find((row) => row.id === entry.id);
+                  if (row && !row.previewOnly && canActOnRow(row)) setEditing(row.id);
+                }),
+              ]
+            : []),
           ...sideChatItem(entry),
           {
             id: "queueing",
@@ -1373,7 +1393,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             type="button"
             className="acpmux-queued-action"
             data-action="cancel-edit"
-            disabled={busy}
+            disabled={busy || entry.previewOnly}
             aria-label={t("message.edit")}
             title={t("message.edit")}
             onClick={() => void cancelEdit(entry)}
@@ -1418,7 +1438,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                   type="button"
                   className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
                   data-action="cancel-edit"
-                  disabled={busy}
+                  disabled={busy || entry.previewOnly}
                   aria-label={t("message.edit")}
                   title={t("message.edit")}
                   onClick={() => void cancelEdit(entry)}
@@ -1702,9 +1722,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             aria-keyshortcuts={
               !canActOnRow(entry)
                 ? undefined
-                : willStopTurn && canSendNow(entry)
-                  ? "Meta+Enter Enter Alt+ArrowUp Alt+ArrowDown Delete"
-                  : "Enter Alt+ArrowUp Alt+ArrowDown Delete"
+                : [
+                    willStopTurn && canSendNow(entry) && "Meta+Enter",
+                    !entry.previewOnly && "Enter",
+                    "Alt+ArrowUp Alt+ArrowDown Delete",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
             }
             {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
           >
