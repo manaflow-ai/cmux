@@ -53,6 +53,14 @@ def cli(repo, *args):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_documented_check_inventory_matches_recipe(self):
+        document = (ROOT / "docs/verification-receipts.md").read_text(encoding="utf-8")
+        _, marker, table = document.partition("| Check ID | Existing validation |")
+        self.assertTrue(marker, "verification guide is missing the check inventory")
+        rows = table.split("\n\n", 1)[0].splitlines()
+        documented = [row.split("`", 2)[1] for row in rows if row.startswith("| `")]
+        self.assertCountEqual(documented, [check[0] for check in verify.CHECKS])
+
     def test_real_wiring_failure_then_repair_without_native_execution(self):
         with repo_fixture() as repo:
             lint = repo / "scripts/lint-pbxproj-test-wiring.sh"
