@@ -17,6 +17,9 @@ mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
@@ -120,6 +123,7 @@ pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
 mod live_chat;
+mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -280,6 +284,7 @@ mod model_probe;
 mod models_view;
 mod muse_effort;
 mod outside_hooks;
+mod probe_retry;
 mod turn_terminal;
 use message_key::message_key;
 mod fork_lineage;
@@ -536,6 +541,7 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -1379,9 +1385,10 @@ pub struct Hub {
     pub(super) ends_moved: Notify,
     /// `npx -y PACKAGE` launches resolved to their bin: (npx, package) to path.
     pub(super) launchers: StdMutex<HashMap<(String, String), String>>,
-    /// Harnesses whose last model probe failed, with the reason; reported in
-    /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
-    pub probe_errors: StdMutex<HashMap<String, String>>,
+    /// Each harness's probe state behind one lock (`hub/probe_retry.rs`): failed probes retried
+    /// before the reason stands (`probeError` in `_acpmux/models` and `_acpmux/harnesses`), the
+    /// harness checking meanwhile, and chat-start refusals confirmed until an answer.
+    pub(super) probe_state: StdMutex<probe_retry::ProbeState>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
@@ -1633,6 +1640,9 @@ pub struct Hub {
     /// Active outbox attempts share a budget across replay, retries and reconnects. Waiters
     /// park before taking the journal lock or starting a blocking SSH carrier.
     pub(crate) outbox_attempts: tokio::sync::Semaphore,
+    /// The inbox reader's [`inbox::reader::SLOTS`] read slots (`inbox_reader.rs`): this hub's
+    /// alone, so two hubs (or two tests) never queue behind each other's reads.
+    pub(super) inbox_reads: tokio::sync::Semaphore,
     /// Per host, how long no ssh carry goes to it after one was not taken
     /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
@@ -1696,4 +1706,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;

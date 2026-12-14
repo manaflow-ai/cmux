@@ -23,6 +23,7 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
+      - "scripts/ci/gh_expressions.py"
       - "scripts/ci/cmux_tui_lib_changed_tests.py"
       - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"
@@ -88,6 +89,7 @@ on:
       - "webviews/src/pages/shared/generated/pageRouter.ts"
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
+      - ".github/actions/ci-infra-lay/**"
       - "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentChatStream/**"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentListStream/**"
@@ -148,6 +150,7 @@ on:
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -195,7 +198,7 @@ concurrency:
   group: cmux-tui-spec-${{ github.workflow }}-${{ github.ref }}-${{ inputs.commit }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A newer push to a pull request supersedes its run; base-branch pushes each finish
   # (the clippy job saves its cargo cache from them).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 permissions:
   contents: read
@@ -217,13 +220,6 @@ jobs:
   # dispatch of this workflow (run 48816414727) had no ci-infra-overlay-* artifact, every lay step downloaded nothing,
   # and jobs ran cmux's own scripts/ci: remote-web-interop failed on a missing scripts/ci/playwright-install.sh that
   # only ci-stable carries. Called from pr-router, the caller's overlay uploads first and this one's 409 keeps it.
-  ci-infra-overlay:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-tui-spec
-      public: true
-
   # The router (cmux-tui-spec-changed.py): on a pull request, whether its change touches
   # one of this workflow's `push` paths. A push or a dispatch always runs every job.
   changes:
@@ -286,6 +282,7 @@ jobs:
             /scripts/ci/*.json
             /scripts/ci/prefetch-sparse-checkout.sh
             /.gitmodules
+            .github/actions/ci-infra-lay
       - name: Pause before the checkout retry
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -378,10 +375,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml's changes job), with the same switches.
       # Its failure (continue-on-error) leaves skip empty: every job routes as before.
@@ -524,7 +519,7 @@ jobs:
   # a red when the new one raises or skips a job on a change to that job's own crate.
   router-replay:
     name: crate-graph router replay
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'router-replay') && (!cancelled() && needs.changes.outputs.router_changed == 'true'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-tui-spec/router-replay'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
@@ -537,10 +532,8 @@ jobs:
           fetch-depth: 40
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Replay merged pull requests through both routers
         run: |
@@ -548,7 +541,7 @@ jobs:
           python3 scripts/ci/affected_jobs_replay.py --base-ref HEAD^1 --limit 30 | tee -a "$GITHUB_STEP_SUMMARY"
 
   inventory:
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
@@ -601,7 +594,7 @@ jobs:
   # A daemon protocol change that can break an older or newer peer must ship
   # a compat rule (cmux-tui/crates/cmux-api-compat; spec/api-compat.json).
   api-compat:
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
@@ -618,10 +611,8 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (jobs 141004111691 and 6 more sampled
@@ -667,7 +658,7 @@ jobs:
   # none of acpmux's integration test binaries.
   acpmux-protocol-ir:
     name: acpmux protocol IR is current
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # By the crate graph (the changes job's graph step). A router that failed or was skipped never skips
     # the job (a skip passes a required check), and neither does a missing output.
     # A pull request whose files miss acpmux's own paths skips it even with full-ci (the post-merge batch and base
@@ -686,7 +677,7 @@ jobs:
     # Not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at CARGO_BUILD_JOBS=1,
     # incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB memory.max, so run
     # 46181076635 SIGKILLed it and these went red on base (cmux#65898: 19.04 GiB peak at -j1 on a pull request).
-    # Every same-repo run takes cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
+    # Same-repo runs used to take cmux-lane-host-linux, the agent hosts' own runners, the label the cmux-next.yml Linux
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
@@ -756,10 +747,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (jobs 141004111691 and 6 more sampled
@@ -924,7 +913,7 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   acpmux-tests:
     name: acpmux tests (lib, hub_integration)
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # By the crate graph (the changes job's graph step). A router that failed or was skipped never skips
     # the job (a skip passes a required check), and neither does a missing output.
     # On a pull request, only when acpmux's own paths change (the changes job's acpmux-own step), full-ci included:
@@ -939,7 +928,7 @@ jobs:
     # Not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at CARGO_BUILD_JOBS=1,
     # incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB memory.max, so run
     # 46181076635 SIGKILLed it and these went red on base (cmux#65898: 19.04 GiB peak at -j1 on a pull request).
-    # Every same-repo run takes cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
+    # Same-repo runs used to take cmux-lane-host-linux, the agent hosts' own runners, the label the cmux-next.yml Linux
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
@@ -1045,10 +1034,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
       - name: Install bubblewrap
@@ -1564,7 +1551,7 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   acpmux-sim:
     name: acpmux simulation (seeds)
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # By the crate graph (the changes job's graph step). A router that failed or was skipped never skips
     # the job (a skip passes a required check), and neither does a missing output.
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
@@ -1611,10 +1598,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (jobs 141004111691 and 6 more sampled
@@ -1734,7 +1719,7 @@ jobs:
   # (cmuxterm-hq cloud-chaos.yml, probe carrier-sim-no-lost-events) runs thousands of new seeds a day.
   carrier-sim:
     name: carrier simulation (seeds)
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # By the crate graph (the changes job's graph step). A router that failed or was skipped never skips
     # the job (a skip passes a required check), and neither does a missing output.
     # After merge (CI 10x, 2026-11-21: 1.02% of pull request runner-minutes, 0.05% of heads it alone caught): every
@@ -1765,10 +1750,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -1847,7 +1830,7 @@ jobs:
   # Rust and broke base `cargo fmt --check`. rustfmt alone on the packages the
   # change touches: no build and no dependency download.
   rustfmt:
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
@@ -1862,10 +1845,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
@@ -1936,7 +1917,7 @@ jobs:
   # (tree-result). A router that failed or was skipped never skips it, and neither does a missing output.
   remote-web-wasm:
     name: cmux remote web wasm
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # Tier rule first (head_tier.py, as clippy and acpmux-tests): `changes` is skipped for a cheap or landing head, and a skipped
     # router read as `result != 'success'` ran this on every head (273 runs in 40 min, 11-27 04Z). The post-merge batch
     # (suite cmux-tui-spec) and the feat-cmux-next push run it. Routed by the crate graph (scripts/ci/affected-jobs.json): it builds cmux-remote-web and what that reaches, so a
@@ -1964,10 +1945,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install the wasm compiler dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -2024,7 +2003,7 @@ jobs:
   # in a browser. By the crate graph: it runs when cmux-remote-web or anything it builds on changes.
   remote-web-interop:
     name: cmux remote web against the daemon
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # Tier rule first, as remote-web-wasm: a skipped router for a cheap or landing head must not run it on every head.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-interop') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_interop != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -2049,10 +2028,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -2163,7 +2140,7 @@ jobs:
   # site. A dispatch with `commit` replays a past head with this run's script.
   clippy:
     name: clippy (changed cmux-tui packages)
-    needs: [changes, ci-infra-overlay]
+    needs: [changes]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
@@ -2201,10 +2178,8 @@ jobs:
         run: echo "CLIPPY_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}

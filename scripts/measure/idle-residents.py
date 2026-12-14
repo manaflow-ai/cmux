@@ -11,7 +11,7 @@ environment, ACPMUX_SESSION_ID) it reads the process tree and the recorded harne
   cpu_s       the tree's CPU seconds so far
   pin         what holds a ready (no turn) harness up past acpmux's idle period (hub/idle.rs, 2 min):
               "wait"  only waits run under it besides its MCP servers (sleep, tail --pid, timeout,
-                      glaeda-gh wait, acpmux pr-wait, task-wait, wait_for), which hub/idle_wait.rs hands
+                      cmux-gh wait, acpmux pr-wait, task-wait, wait_for), which hub/idle_wait.rs hands
                       to the daemon so the harness hibernates;
               "work"  something else runs (a build, a test, a dev server);
               "none"  nothing does: it hibernates at its deadline.
@@ -31,7 +31,7 @@ import os
 import subprocess
 import time
 
-WAITS = ("sleep", "tail", "timeout", "task-wait", "wait_for", "glaeda-gh", "pr-wait", "acpmux")
+WAITS = ("sleep", "tail", "timeout", "task-wait", "wait_for", "cmux-gh", "glaeda-gh", "pr-wait", "acpmux")
 WRAPPERS = ("bash", "sh", "zsh", "env", "python3", "python")
 
 
@@ -73,11 +73,11 @@ def is_wait(cmd: str) -> bool:
         return True
     if name == "tail":
         return True
-    if any(w in text for w in (" wait ", "pr-wait", "task-wait", "wait_for", "glaeda-gh wait")):
+    if any(w in text for w in (" wait ", "pr-wait", "task-wait", "wait_for", "cmux-gh wait", "glaeda-gh wait")):
         return True
     if name in WRAPPERS:
         # A shell or python running a waiting tool is that wait (its child decides).
-        return any(w in cmd for w in ("glaeda-gh wait", "task-wait", "wait_for", "pr-wait")) or argv[1:2] == ["-c"]
+        return any(w in cmd for w in ("cmux-gh wait", "glaeda-gh wait", "task-wait", "wait_for", "pr-wait")) or argv[1:2] == ["-c"]
     return False
 
 

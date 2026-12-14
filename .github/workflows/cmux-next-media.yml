@@ -355,7 +355,7 @@ jobs:
     name: Tour the app
     needs: route
     if: ${{ needs.route.outputs.runs_on != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.route.outputs.runs_on }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || startsWith(needs.route.outputs.runs_on, '[') && fromJSON(needs.route.outputs.runs_on) || needs.route.outputs.runs_on }}
     # Cold, a tour builds base and head from scratch: the base alone took
     # 35 min to reach its web bundles (job 115856352658). A tour builds in the
     # slot it claims on the Mac, so it reuses that slot's warm DerivedData
@@ -571,7 +571,8 @@ jobs:
       # A pull request branched before slots checks out a head whose lock
       # script cannot claim, and whose prune knows no slots; this step comes
       # from the merge ref, so it takes both from that commit and hands the
-      # prune step their dir (MEDIA_CI_SCRIPTS).
+      # prune step their dir (MEDIA_CI_SCRIPTS). ci_process_tree.py rides
+      # along: the ci-stable prune imports it from its own dir.
       - name: Claim a tour slot on this Mac
         if: steps.scope.outputs.is_ui == 'true'
         run: |
@@ -582,7 +583,7 @@ jobs:
             git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
-            for script in media_tag_lock.py prune_media_derived_data.py; do
+            for script in media_tag_lock.py prune_media_derived_data.py ci_process_tree.py; do
               git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
             done
           fi
@@ -1059,6 +1060,7 @@ jobs:
             scripts/cmux-next/media/tour.py
             release-notes/next/clips
             .gitmodules
+            .github/actions/ci-infra-lay
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -1284,6 +1286,7 @@ jobs:
             scripts/cmux-next/flicker-check.py
             scripts/cmux-next/recording-shifts-report.py
             .gitmodules
+            .github/actions/ci-infra-lay
       - name: Checkout the publisher
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

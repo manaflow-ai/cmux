@@ -367,6 +367,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // ChiefAttachmentDiskTests: the kept files Chief's pictures are among.
+            "CmuxMobileArtifacts",
             // ChiefTabTests: the design module the Chief screens draw with.
             "CmuxMobileDesign",
             // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.

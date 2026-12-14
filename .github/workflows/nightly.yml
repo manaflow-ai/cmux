@@ -1,8 +1,8 @@
 name: Nightly macOS build
 # Why: name.md
 run-name: >-
-  ${{ inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
-      || inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+  ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+      || inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
       || github.event_name == 'schedule' && format('Nightly macOS build · {0}', github.event.schedule)
       || inputs.nightly_next_unsigned_run && format('Resume nightly-next run {0} attempt {1}', inputs.nightly_next_unsigned_run, inputs.nightly_next_unsigned_attempt)
       || inputs.nightly_next_loop_retry && format('Retry nightly-next ({0} of 2)', inputs.nightly_next_loop_retry)
@@ -1358,7 +1358,7 @@ jobs:
           POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: snapshot-read-token-mint
         if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))) && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -1397,7 +1397,7 @@ jobs:
         id: pick
         if: github.ref == 'refs/heads/nightly-next'
         continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-        timeout-minutes: 8
+        timeout-minutes: 4
         env:
           VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
@@ -1490,7 +1490,7 @@ jobs:
           # Why: 2026-11-30-ci-pool-tokens.md
         env: *nightly-env-dup-2
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token for the unsigned restore
+      - name: Mint the CI read token for the unsigned restore
         id: resume-read-token-mint
         if: ${{ ((inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -1835,7 +1835,7 @@ jobs:
 
       - &x18
         name: Fetch the resolved cmux-tui tree companions
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
@@ -2082,6 +2082,18 @@ jobs:
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
+      # Why: 2026-11-26-build-nightly-app-7.md
+      - name: Stop when the run can no longer publish (before the compile)
+        if: *same-if-1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &check-publish-peers |
+          # An older resolved build_sha may predate the check: fail open.
+          check=scripts/ci/stop_if_publish_doomed.py
+          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
+          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
+          python3 "$check" "${peers[@]}"
+
       # Why: 2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
@@ -2110,18 +2122,6 @@ jobs:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-
-      # Why: 2026-11-26-build-nightly-app-7.md
-      - name: Stop when the run can no longer publish (before the compile)
-        if: *same-if-1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: &check-publish-peers |
-          # An older resolved build_sha may predate the check: fail open.
-          check=scripts/ci/stop_if_publish_doomed.py
-          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
-          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
-          python3 "$check" "${peers[@]}"
 
       - name: Build nightly app (Release)
         if: *same-if-1
@@ -2159,8 +2159,7 @@ jobs:
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-cache-result.sh
 
-      - &x36
-        name: Save the OptChat Chief cache
+      - name: Save the OptChat Chief cache
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && steps.chief-cache-key.outputs.cache_key != '' && steps.chief-cache-result.outputs.rebuilt == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         uses: &a-cache-save actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -2179,7 +2178,7 @@ jobs:
       - &x37
         name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: python3 scripts/ci/nightly_build_state.py mark-built
+        run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
         if: *same-if-27
@@ -2711,7 +2710,7 @@ jobs:
           # Why: 2026-11-30-ci-pool-tokens.md
         env: *nightly-env-dup-2
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token for the build-commit choice
+      - name: Mint the CI read token for the build-commit choice
         id: choose-read-token-mint
         if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -3662,8 +3661,10 @@ jobs:
           CMUX_NEXT_LANGUAGE_PACKS_OUT: ${{ runner.temp }}/language-packs
           CMUX_NEXT_LANGUAGE_PACKS_BASE_URL: https://files-next.cmux.com/language-packs
           # Why: 2026-11-26-build-sign-notarize-nightly-4.md
-          CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && vars.CMUX_NEXT_TOOL_PACKS == '1' && '1' || '' }}
+          # Why: 2026-12-13-cloud-bridge-tool-pack-on.md
+          CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && (vars.CMUX_NEXT_TOOL_PACKS || '1') != '0' && '1' || '' }}
           CMUX_NEXT_TOOL_PACKS_BASE_URL: https://files-next.cmux.com/tool-packs
+          CMUX_NEXT_TOOL_PACKS_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS == '1' && '' || 'cmux-cloud-v2-bridge' }}
           CMUX_CEF_REUSE_FRAMEWORK: ${{ runner.temp }}/cef-reuse/Chromium Embedded Framework.framework
         run: |
           if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
@@ -4062,8 +4063,7 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
-      # A persistent Mac keeps the workspace between jobs: start both download directories empty, so a file an
-      # earlier job left there is never verified or published as this run's.
+      # Why: 2026-12-13-nightly-next-one-empty-downloads.md
       - name: Empty the signed app and daemon asset download directories
         run: rm -rf signed-app-handoff remote-daemon-assets
       - name: Download signed app (parallel ranges)
@@ -4999,6 +4999,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
@@ -5157,6 +5158,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/fuzz/macos-matrix/images.json
@@ -6725,6 +6727,8 @@ jobs:
       deployment: false
     runs-on: *nightly-control-runner
     timeout-minutes: 8
+    env:
+      GH_HTTP_DEADLINE_S: "90"
     permissions:
       actions: read
       contents: read
@@ -6900,7 +6904,6 @@ jobs:
       source: ${{ steps.source.outputs.source }}
       build: ${{ steps.source.outputs.build }}
       build_sha: ${{ steps.source.outputs.build_sha }}
-      compile_red: ${{ steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure' || steps.chief-bundle.outcome == 'failure' }}
       already_published: *same-already-published-65
       refused: *gate-refused-or-superseded
       refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
@@ -7175,6 +7178,12 @@ jobs:
             const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
+      # Actions requires a verified app. The standalone runner executes this job without a builder job.
+      - name: Stop when no prebuilt app arrived (the signer does not compile)
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && !(github.actor == 'nightly-one-mac' && startsWith(runner.name, 'nightly-one-mac-') && needs.nightly-next-build.result == 'skipped')
+        run: |
+          echo "::error title=nightly signer::no verified prebuilt app from nightly-next-build; the signer does not compile. Rerun the failed jobs."
+          exit 1
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         run: python3 scripts/ci/nightly_prebuild.py install
@@ -7184,7 +7193,6 @@ jobs:
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/prebuild-sign-store.sh
       - *x15
-      - *x16
       # Why: docs/ci/nightly-workflow-notes.md#note-15
       - &one-compile-deps
         name: Install compilation dependencies
@@ -7197,11 +7205,25 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      - *x18
+      # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
+      - name: Fetch the resolved cmux-tui tree companions
+        if: *fetch-tree-companions
+        timeout-minutes: 5
+        env:
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
+          CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
+        run: |
+          set -euo pipefail
+          scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
+          companion="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
+          test -x "$companion"
+          echo "CMUX_NEXT_ACPMUX_BIN=$companion" >> "$GITHUB_ENV"
       - *x19
-      - *tree-read-pool
-      - *x20
-      - *x21
+      - name: Prepare in-tree acpmux for the standalone build
+        if: *same-if-26
+        env:
+          CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
+        run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh build
       - *x22
       - *x23
       - *x24
@@ -7218,7 +7240,6 @@ jobs:
       - *x30
       - *x31
       - *x32
-      - *x33
       # Why: docs/ci/nightly-workflow-notes.md#note-48
       - &one-release-build
         name: Build nightly app (Release)
@@ -7236,23 +7257,39 @@ jobs:
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
-      - name: "Shadow: capture the fresh unsigned Release manifest"
-        id: golden-shadow-capture
-        if: steps.app-release-build.outcome == 'success' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh" capture
-      - *x34
-      - *x35
-      - *x36
-      - *mobile-host-save
+      - name: Bundle the OptChat Chief and the iPhone host
+        id: chief-bundle
+        if: *shared-if-7
+        run: |
+          set -euo pipefail
+          # A resumed Release can keep the app but lose any subset of the helper processes.
+          # Leave completed verdicts (including failures) for the normal bundle gates.
+          state="$RUNNER_TEMP/nightly-helper-builds"
+          ensure_helper() {
+            local name="$1" pid_file="$state/$1.pid" status="$state/$1.status"
+            shift
+            if [[ -f "$pid_file" ]] && ! kill -0 "$(cat "$pid_file")" 2>/dev/null && [[ ! -f "$status" ]]; then
+              mv "$pid_file" "$pid_file.interrupted"
+            fi
+            [[ -f "$pid_file" || -f "$status" ]] || python3 scripts/ci/background_build.py start --state "$state" "$name" -- \
+              nice -n 10 env "$@"
+          }
+          ensure_helper optchat-chief CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="$NIGHTLY_COMPILE_ARCHS" CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1 \
+            scripts/cmux-next/build-optchat-chief.sh --output "${CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN:?}"
+          ensure_helper mobile-host CMUX_NEXT_MOBILE_HOST_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
+            scripts/cmux-next/build-mobile-host.sh --output "${CMUX_NEXT_MOBILE_HOST_PENDING_BIN:?}"
+          ensure_helper screen-sharing-helper CMUX_NEXT_SCREEN_HELPER_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
+            scripts/cmux-next/build-screen-sharing-helper.sh --output "${CMUX_NEXT_SCREEN_HELPER_PENDING_BIN:?}"
+          bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - *x37
       # Why: docs/ci/nightly-workflow-notes.md#note-17
-      - &pb5
-        name: Finish the third-party notices
+      - name: Finish the third-party notices
         if: *same-if-62
         continue-on-error: true
-        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
+        run: |
+          # The next step regenerates notices when the handoff is missing.
+          [[ -f "$RUNNER_TEMP/nightly-helper-builds/notices.pid" ]] || exit 0
+          python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *x38
       - *x39
       - *x40
@@ -7389,17 +7426,18 @@ jobs:
           APP_NAME: *same-nightly-product-app-name-49
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" signed
+      - *x73
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-signer-shadow-parity.md
       - name: Compare the signer shadow with the live signed app
         if: *same-if-40
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           mode: compare
+          deadline: 5s
           app: ${{ env.CHANNEL_APP_PATH }}
-      - *x73
       - *x74
       - *x75
       - *x76
@@ -7460,10 +7498,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
-      # The size budget is advisory and runs beside the smoke; the stray-process fence below refuses any helper still
-      # running (runs 49006096952, 49012428062: the previous-DMG curl was still going, 5 processes). Join it here (bounded)
-      # and stop it on overrun; its red still shows in "Bundle size budget" after the feed.
-      # tests/test_nightly_helpers_joined_before_stray_fence.py
+      # Why: 2026-12-13-nightly-next-one-join-size-budget.md
       # Why: 2026-12-13-nightly-next-one-l7510.md
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
@@ -7617,15 +7652,6 @@ jobs:
           TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
-      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
-        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
@@ -7848,7 +7874,10 @@ jobs:
       - *mobile-host-save
       # Why: x37.md
       - *x37
-      - *pb5
+      - name: Finish the third-party notices
+        if: *same-if-62
+        continue-on-error: true
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *join-bash32-parse
       - *x38
       - *x39
@@ -8128,7 +8157,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TIP_SHA: *build-sha
           PRIMARY_HOST: ${{ needs.pick-nightly-next-signer.outputs.host }}
-          PRIMARY_COMPILE_RED: ${{ needs.nightly-next-one.outputs.compile_red }}
           PRIMARY_LEFT: ${{ needs.nightly-next-one.outputs.left }}
           PRIMARY_RESULT: ${{ needs.nightly-next-one.result }}
           HEDGE_HOST: ${{ needs.place-nightly-next-hedge.outputs.host }}
@@ -9185,7 +9213,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-24
   retry-nightly-next:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, nightly-next-one-presign, early-nightly-webviews]
-    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
+    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     environment: release-next
@@ -9277,7 +9305,11 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
-    environment: *routing-agent-environment
+    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: read
       issues: write

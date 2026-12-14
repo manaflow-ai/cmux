@@ -648,8 +648,9 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
 
 /// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
 /// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
-/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
-/// command that keeps its exit says nothing.
+/// runs, and its start says the exit may not be its own (`bg_exit_masking.rs`). Its end does
+/// not: the command wrote that status down itself (`check_end`, #77816), and its output shows it.
+/// A command that keeps its exit says nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
@@ -667,10 +668,8 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
     r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
     let end = &ends(&r.hub, &id)[0];
-    assert!(
-        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
-        "{end}"
-    );
+    assert!(end.contains("Background command finished: wrapped run (exit 0)"), "{end}");
+    assert!(!end.contains("may not be its own"), "{end}");
     assert!(end.contains("run exit 1"), "{end}");
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let tasks = list["tasks"].as_array().unwrap();
@@ -692,7 +691,13 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
 #[tokio::test]
 async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
-    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    // A runner of this test alone: the binary under its own path keys a supervisor of its own
+    // (`bg_supervisor::socket_for`). The rigs of this process share one home, so under the shared
+    // path the runner killed below would be the supervisor of every other test's tasks, which
+    // would all end lost at once.
+    let runner = r.dir.join("acpmux-runner-of-dead-tasks");
+    std::os::unix::fs::symlink(crate::daemon_env::bg_runner(), &runner).unwrap();
+    r.hub.set_bg_runner(runner, acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "dead-tasks").await;
     let dir = acpmux::config::home().join("bg").join(&id);
     let start = |description: &str| {
@@ -715,7 +720,8 @@ async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let expected = format!("Background command killed: killed task (signal {})", libc::SIGKILL);
     assert!(end.contains(&expected), "{end}");
 
-    // The lost task's runner is its parent; kill it, then its orphaned sleep.
+    // The lost task's runner (this test's own supervisor) is its parent; kill it, then its
+    // orphaned sleep.
     let task = pid(&lost);
     let ppid = std::process::Command::new("ps")
         .args(["-o", "ppid=", "-p", &task.to_string()])
