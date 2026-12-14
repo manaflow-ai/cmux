@@ -2158,7 +2158,7 @@ jobs:
       - &x46-mint
         name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
