@@ -19,11 +19,14 @@ producer, one of its needs, runs `init-submodule.sh ghostty-next` before
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text, write_out_step_aliases
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+from nightly_workflow_text import nightly_text, write_out_step_aliases  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-CHECKERS = ("verify-app-bundle-licenses.sh", "notarize-nightly-dmg.sh", "resume-nightly-notarization.sh")
+# recover-continue-pending-notarization.sh runs notarize-nightly-dmg.sh for each pending recovery.
+CHECKERS = ("verify-app-bundle-licenses.sh", "notarize-nightly-dmg.sh", "resume-nightly-notarization.sh",
+            "recover-continue-pending-notarization.sh")
 INIT = "init-submodule.sh ghostty-next"
 ADMIT = "name: Admit this run's signing scripts by their digest"
 FACTS = "verify-app-bundle-licenses.sh --source-facts"
@@ -32,7 +35,6 @@ EXEMPT: set[str] = set()
 text = write_out_step_aliases(nightly_text())
 jobs_text = text[text.index("\njobs:\n"):]
 blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", jobs_text, re.MULTILINE | re.DOTALL))
-
 
 
 def live_lines(body: str) -> list[str]:
@@ -82,8 +84,7 @@ for match in re.finditer(r"name: Initialize cmux-next notices submodule\n\s+(?:#
     if "rc/" not in match.group(1):
         failures.append(f"the ghostty-next init step is gated to `{match.group(1)}`; rc/** RC builds need it too")
 
-if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
-    if failures:
-        print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))
-        sys.exit(1)
-    print(f"PASS: nightly notices submodule ({', '.join(checked)})")
+if failures:
+    print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))
+    sys.exit(1)
+print(f"PASS: nightly notices submodule ({', '.join(checked)})")
