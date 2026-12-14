@@ -90,12 +90,19 @@ class RepoFixturesTests(unittest.TestCase):
 
     def test_the_packers_pack_the_fixtures(self) -> None:
         pool = (ROOT / "scripts/ci/ios-sim-pool.sh").read_text()
+        linux_runner = (ROOT / "scripts/ci/ios-sim-linux-test.sh").read_text()
+        if "CMUX_REPO_ROOT" not in linux_runner:
+            # ci-guards may lay the shared scripts/ci overlay over this checkout. Read the
+            # repository's committed runner when that overlay predates the fixture handoff.
+            linux_runner = subprocess.check_output(
+                ["git", "show", "HEAD:scripts/ci/ios-sim-linux-test.sh"], text=True
+            )
         # ci-guards may lay the shared scripts/ci overlay over this checkout. The workflow
         # remains the authoritative packer wiring in that job, even when the overlay's pool
         # script predates this repository's fixture packer.
         self.assertTrue("ios_sim_repo_fixtures.sh" in pool or KIT_YML.read_text().count("ios_sim_repo_fixtures.sh") == 2)
         self.assertEqual(KIT_YML.read_text().count("ios_sim_repo_fixtures.sh"), 2)
-        self.assertIn("CMUX_REPO_ROOT", (ROOT / "scripts/ci/ios-sim-linux-test.sh").read_text())
+        self.assertIn("CMUX_REPO_ROOT", linux_runner)
 
 
 if __name__ == "__main__":
