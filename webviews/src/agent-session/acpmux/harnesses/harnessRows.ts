@@ -43,14 +43,53 @@ const npmOrNative = (program: string, npmPackage: string, native: string, probe:
 const nativeAgent = (url: string, shell: string) =>
   withNetworkRetry(vendorScript(url, shell), { probeUrl: new URL(url).origin });
 
-function nodeAgent(packages: string, program: string) {
-  const install = npmInstall("--engine-strict " + packages, program);
-  const adapter = program === "pi" ? ' && test -x "$prefix/bin/pi-acp"' : "";
-  return withNetworkRetry(
-    `if ! command -v npm >/dev/null 2>&1; then brew install node || exit $?; fi
-     ${install}${adapter}`,
-    { probeUrl: "https://registry.npmjs.org" },
-  );
+/// Node for a Mac with no npm, from nodejs.org itself (install sweep 2026-12-13: `brew install node`
+/// fails on a Mac without Homebrew, and installing Homebrew needs an admin prompt Install cannot
+/// show). The current LTS for this Mac's CPU, its archive checked against the release's
+/// SHASUMS256.txt, unpacked into ~/.local/share/cmux-node (`current` links the version in use).
+/// It leaves `node_bin` set to Node's bin folder, first on PATH for the rest of the install.
+const NODE_HOME = "$HOME/.local/share/cmux-node";
+// l10n-allow: a shell command Install runs, never shown as text
+const nodeBootstrap = [
+  "node_bin=",
+  "if ! command -v npm >/dev/null 2>&1; then",
+  `  node_bin="${NODE_HOME}/current/bin"`,
+  `  if [ ! -x "$node_bin/npm" ]; then`,
+  `    case "$(uname -m)" in arm64|aarch64) node_arch=arm64 ;; x86_64) node_arch=x64 ;; *) echo "cmux-install: no Node build for this CPU" >&2; exit 1 ;; esac`,
+  `    node_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/cmux-node.XXXXXX") || exit 1`,
+  `    curl -fsSL https://nodejs.org/dist/index.tab -o "$node_tmp/index.tab" || exit $?`,
+  // The first release whose `lts` column (10th) names a line: the current LTS.
+  `    node_version=$(cut -f1,10 "$node_tmp/index.tab" | sed 1d | grep -v -e "-$" | sed -n 1p | cut -f1)`,
+  `    case "$node_version" in v[0-9]*) ;; *) echo "cmux-install: nodejs.org named no LTS release" >&2; exit 1 ;; esac`,
+  `    node_name="node-$node_version-darwin-$node_arch"`,
+  `    curl -fsSL "https://nodejs.org/dist/$node_version/$node_name.tar.gz" -o "$node_tmp/$node_name.tar.gz" || exit $?`,
+  `    curl -fsSL "https://nodejs.org/dist/$node_version/SHASUMS256.txt" -o "$node_tmp/SHASUMS256.txt" || exit $?`,
+  `    node_want=$(grep -e "  $node_name.tar.gz$" "$node_tmp/SHASUMS256.txt" | cut -d " " -f1)`,
+  `    node_got=$(shasum -a 256 "$node_tmp/$node_name.tar.gz" | cut -d " " -f1)`,
+  `    if [ -z "$node_want" ] || [ "$node_want" != "$node_got" ]; then echo "cmux-install: the Node archive did not match its checksum" >&2; exit 1; fi`,
+  `    mkdir -p "${NODE_HOME}" && tar -xzf "$node_tmp/$node_name.tar.gz" -C "${NODE_HOME}" || exit $?`,
+  `    ln -sfn "${NODE_HOME}/$node_name" "${NODE_HOME}/current" || exit $?`,
+  `    rm -rf "$node_tmp"`,
+  "  fi",
+  `  export PATH="$node_bin:$PATH"`,
+  "fi",
+].join("\n");
+
+/// After an install that used the Node above, links `programs` and Node itself into ~/.local/bin,
+/// which acpmux and the login shell search: an npm program starts with `env node`.
+function linkFromNode(programs: readonly string[]): string {
+  const names = ["node", ...programs].join(" ");
+  // l10n-allow: a shell command Install runs, never shown as text
+  return ` && { [ -z "$node_bin" ] || { mkdir -p "$HOME/.local/bin" && for p in ${names}; do ln -sf "$(npm prefix -g)/bin/$p" "$HOME/.local/bin/$p" || exit $?; done; }; }`;
+}
+
+/// An npm-installed harness: npm wherever it is, else Node from nodejs.org first (nodeBootstrap).
+function nodeAgent(packages: string, program: string, { strict = true, also = [] as string[] } = {}) {
+  const install = npmInstall((strict ? "--engine-strict " : "") + packages, program);
+  const adapter = also.map((bin) => ` && test -x "$prefix/bin/${bin}"`).join("");
+  return withNetworkRetry(`${nodeBootstrap}\n${install}${adapter}${linkFromNode([program, ...also])}`, {
+    probeUrl: "https://registry.npmjs.org",
+  });
 }
 
 const copilotInstall = nodeAgent("@github/copilot", "copilot");
@@ -83,27 +122,27 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   openrouter: openCodeInstall,
   "github-copilot-cli": copilotInstall,
   copilot: copilotInstall,
-  gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  // Google ships Gemini CLI through npm (and Homebrew): Node from nodejs.org when npm is missing.
+  gemini: nodeAgent("@google/gemini-cli", "gemini", { strict: false }),
   deepseek: nodeAgent("@deepseek-ai/dsh", "dsh"),
   prime: nativeAgent("https://app.primeintellect.ai/prime-agent/install.sh", "sh"),
   omp: nativeAgent("https://omp.sh/install", "sh"),
   hermes: nativeAgent(
     "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
-    "bash -s -- --non-interactive",
+    // The browser (Chromium, 191 MB) and computer use (cua-driver) are optional: `hermes pm
+    // install` adds them later.
+    "bash -s -- --non-interactive --skip-browser --skip-computer-use",
   ),
-  pi: nodeAgent("@earendil-works/pi-coding-agent pi-acp", "pi"),
+  pi: nodeAgent("@earendil-works/pi-coding-agent pi-acp", "pi", { also: ["pi-acp"] }),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
     vendorScript("https://antigravity.google/cli/install.sh", "bash"),
     { probeUrl: "https://antigravity.google" },
   ),
-  openclaw: npmOrNative(
-    "openclaw",
-    "openclaw",
-    vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
-    "https://openclaw.ai",
-  ),
+  // OpenClaw's own installer needs Homebrew (and installs it, behind an admin prompt): npm instead,
+  // with Node from nodejs.org when it is missing. `openclaw onboard` then starts its Gateway.
+  openclaw: nodeAgent("openclaw", "openclaw", { strict: false }),
   cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
   grok: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
