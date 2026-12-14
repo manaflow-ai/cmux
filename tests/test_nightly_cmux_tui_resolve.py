@@ -254,8 +254,9 @@ def run_checks() -> None:
               "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
               "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
               "publish-nightly-identity-legacy", "legacy-identity-target", "promote-nightly-next", "promote-nightly-next-acked",
-              # Builds the deltas after the feed from nightly-next-one's own build_sha (already the resolved commit).
-              "nightly-next-deltas",
+              # Build, sign and publish the deltas after the feed from nightly-next-one's own build_sha (already the
+              # resolved commit); cmux#81951 (RFD 0217) splits the job into prebuild, sign and publish.
+              "nightly-next-deltas-prebuild", "nightly-next-deltas", "nightly-next-deltas-publish",
               # Checks out only scripts/ (the R2 reader); its DMG is nightly-next-one's tested one, by digest.
               "nightly-next-variant-from-r2", *tool_checkouts}
     # publish-nightly checks out the build it selected: this run's resolved build

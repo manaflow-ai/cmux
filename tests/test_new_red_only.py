@@ -598,7 +598,7 @@ class OptOutsTest(unittest.TestCase):
         }
         # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
         # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.
-        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        lone = re.compile(r"\s*python3( -I)? (?:[\w.-]+/)+test_\w+\.py\s*")
         bare = [k for k, v in all_steps().items()
                 if v.get("land_gate") and k not in exempt and any(lone.fullmatch(line) for line in v["run"].splitlines())]
         self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
