@@ -125,6 +125,9 @@ function newChat(catalog: Snapshot["catalog"]): Snapshot {
 /// A New Tab's composer on the fake host `answer`. `relist` swaps acpmux's harness list (its
 /// rescan after an install).
 async function mount(answer: (call: Call, relist: (next: Snapshot["catalog"]) => void) => unknown) {
+  // The page loads the bundled catalog lazily (#82895); the rail's not-installed harnesses come from it.
+  const { loadBundledModelCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
+  await loadBundledModelCatalog();
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
