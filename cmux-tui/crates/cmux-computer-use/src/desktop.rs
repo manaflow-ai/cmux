@@ -132,6 +132,11 @@ pub struct RawFrame {
     pub origin: Point,
 }
 
+/// Maximum number of value characters retained by the macOS AX tree reader.
+/// Longer values append a display ellipsis. Until the observation protocol
+/// carries a separate completeness bit, the exact boundary is conservative.
+pub(crate) const MAX_AX_VALUE_CHARS: usize = 2000;
+
 /// One accessibility node. `id` is valid for the window's current tree
 /// generation; a stale id gives [`DesktopError::StaleElement`]. The engine
 /// gives agents small ids that stay the same across trees of a window
