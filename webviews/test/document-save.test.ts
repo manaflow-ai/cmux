@@ -43,9 +43,11 @@ test("replays the latest disk change against the saved hash before a queued save
   );
   save.setBaseline("old text", "old hash");
   let completed = false;
-  const first = save.write(client, path, "new text", () => "edited").then(() => {
-    completed = true;
-  });
+  const first = save
+    .write(client, path, "new text", () => "edited")
+    .then(() => {
+      completed = true;
+    });
   const queued = save.queueSave();
   expect(queued).toBeInstanceOf(Promise);
   save.receiveChange({ path, hash: "earlier hash", text: "earlier change" });
