@@ -69,6 +69,15 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
       - name: Verify phase ingress and serialization
         run: swift test --package-path Packages/Shared/CMUXMobileCore --filter TerminalWorkIntervalTests
+      - name: Resolve the package SDK pin (retries a timed-out binary download)
+        run: |
+          # sentry-cocoa's xcframework zips come from GitHub releases; a download timeout there failed runs 49144670671, 49114090797 and 47334099985 before any test ran.
+          for try in 1 2 3; do
+            if swift package resolve --package-path Packages/Shared/CmuxSentryTelemetry --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/resolve.log"; [ "${PIPESTATUS[0]}" = 0 ]; then exit 0; fi
+            grep -qE 'failed downloading .*(timed out|network connection was lost|connection reset)' "$RUNNER_TEMP/resolve.log" || exit 1
+            echo "swift package resolve: transient download failure, try $try of 3"; sleep $((try * 15))
+          done
+          exit 1
       - name: Verify attribution and privacy with the package SDK pin
         run: swift test --package-path Packages/Shared/CmuxSentryTelemetry --force-resolved-versions --filter 'TerminalWorkSentryContextTests|SentryEventScrubberTests|TransportSentryReporterTests'
       - name: Resolve the shipping SDK pin
