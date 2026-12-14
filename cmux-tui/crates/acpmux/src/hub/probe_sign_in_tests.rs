@@ -5,6 +5,7 @@
 //! models row that could not help, where a sign-in was the only fix.
 
 use super::*;
+use crate::config::StoreMode;
 
 async fn rows(h: &Hub) -> (Value, Value) {
     let models = h.models_catalog().await;
@@ -54,4 +55,43 @@ async fn a_probe_failure_no_login_clears_is_not_marked() {
         assert!(model_row.get("probeSignIn").is_none(), "_acpmux/models: {reason}");
         assert!(harness_row.get("probeSignIn").is_none(), "_acpmux/harnesses: {reason}");
     }
+}
+
+/// oh-my-pi with no model provider signed in (omp 19.6.0 on a Nightly, 2026-12-14): its ACP server
+/// answers `session/new` with only its mode and thinking options, no `model` option and no
+/// `models`, and the picker read "No models yet" with nothing to press. Its own "use existing local
+/// credentials" method makes it look signed in, so the probe is what learns it is not: it stands as
+/// a sign-in refusal (`probe_needs_person`), whose Sign In runs `omp login`.
+#[tokio::test]
+async fn an_omp_with_no_provider_lists_no_model_and_stands_as_a_sign_in() {
+    let script = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if i is None:
+        continue
+    if m == "initialize":
+        result = {"protocolVersion": 1, "agentInfo": {"name": "omp", "version": "19.6.0"}, "authMethods": [{"id": "agent", "name": "Use existing local credentials"}]}
+    elif m == "session/new":
+        result = {"sessionId": "s1", "configOptions": [
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default", "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]},
+            {"id": "thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "off", "options": [{"value": "off", "name": "Off"}, {"value": "auto", "name": "Auto"}]},
+        ], "modes": {"availableModes": [{"id": "default", "name": "Default"}], "currentModeId": "default"}}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+"#;
+    let mut cfg: Config = serde_json::from_value(json!({"harnesses": {"omp": {
+        "argv": ["python3", "-c", script], "family": "omp",
+    }}}))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let profile = hub.config.read().await.harnesses["omp"].clone();
+    let refused = hub.probe_one("omp", &profile).await.expect_err("no model is no working omp");
+    let message = refused.to_string();
+    assert!(crate::recovery::probe_needs_person(&message), "{message}");
+    assert!(message.contains("omp login"), "{message}");
 }
