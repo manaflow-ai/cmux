@@ -11,7 +11,6 @@ TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$TMP"'
 fail() { echo "FAIL: $*"; exit 1; }
 python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"; exit 0; }
 mkdir -p "$TMP/bin"
-ln -s "$(command -v python3)" "$TMP/bin/python3"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
 # rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
@@ -37,6 +36,9 @@ cat >"$TMP/bin/bun" <<STUB
 echo "bun \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/bin/"*
+# Linked after the chmod: chmod follows a symlink, so `chmod +x $TMP/bin/*` reached the runner's own python3 and
+# failed "Operation not permitted" wherever that file is not the runner user's (cmux#75908 put the link first).
+ln -s "$(command -v python3)" "$TMP/bin/python3"
 # A checkout with every input the modes read.
 W="$TMP/work"
 mkdir -p "$W/.github/workflows" "$W/Packages/Shared/Port/Tests" "$W/Packages/Shared/NoTests" "$W/.github/scripts" "$W/crates/ws" "$W/crates/pinned" "$W/crates/off" "$W/cmux-tui" "$W/scripts/cmux-next" "$W/web/scripts"

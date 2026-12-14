@@ -43,7 +43,7 @@ class MemoryStore:
     def __init__(self):
         self.records = {}
 
-    def read(self, key):
+    def read(self, key, **_kwargs):
         return self.records.get(key, (None, b"", 0))
 
     def put(self, key, body, *, etag, **_kwargs):

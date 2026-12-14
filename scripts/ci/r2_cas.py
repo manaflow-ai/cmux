@@ -143,12 +143,13 @@ def get(key: str) -> tuple[str | None, bytes]:
     return etag, body
 
 
-def put(key: str, body: bytes, *, etag: str | None, cache_control: str, content_type: str) -> bool:
+def put(key: str, body: bytes, *, etag: str | None, cache_control: str, content_type: str,
+        timeout: int = 300) -> bool:
     """Writes body while the object still has etag (None: while it does not exist)."""
     condition = {"if-match": etag} if etag else {"if-none-match": "*"}
     request = r2._build_signed_request(_target(key, cache_control, content_type), body, _now(), extra_headers=condition)
     try:
-        with r2._open_signed_request(request, timeout=300) as response:
+        with r2._open_signed_request(request, timeout=timeout) as response:
             response.read()
         return True
     except urllib.error.HTTPError as error:

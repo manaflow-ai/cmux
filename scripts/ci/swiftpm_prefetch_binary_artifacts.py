@@ -63,6 +63,7 @@ import pwd
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,13 @@ SEED_DOWNLOAD_WORKERS = 8
 # below 1 KB/s for two minutes is a stalled upstream, not useful progress.
 DOWNLOAD_LOW_SPEED_BYTES = "1000"
 GIT_HTTP_LOW_SPEED_TIME = "120"
+# A GitHub route that crawls is a failed route, not a slow success. On 2026-12-14 (cmux run 49372187640): the
+# golden compile pulled the 49 MB CCmuxAppFFI zip through api.github.com above the 1 KB/s stall floor for 1800 s
+# and the job timed out, while a fresh connection or another route would have taken under a minute. Each GitHub
+# try below this floor (1 MB/s for 30 s) ends, reconnects, then moves on to the next route; the last route keeps
+# the stall floor alone, so a link that is slow but working still finishes.
+DOWNLOAD_FLOOR_BYTES = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_BYTES") or str(1 << 20)
+DOWNLOAD_FLOOR_SECONDS = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_SECONDS") or "30"
 # A git fetch ends only on no byte at all: while GitHub builds a pack it sends only keepalives, and a 1 KB/s floor
 # kills a fetch that is working (hq#29032).
 GIT_HTTP_LOW_SPEED_LIMIT = "1"
@@ -507,6 +515,39 @@ def release_proxy_url(url: str, environ=os.environ) -> str | None:
 CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "4",
              "--retry-all-errors", "--connect-timeout", "30", "--max-time", "1800",
              "--speed-limit", DOWNLOAD_LOW_SPEED_BYTES, "--speed-time", GIT_HTTP_LOW_SPEED_TIME]
+FLOOR_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
+                   "--retry-all-errors", "--connect-timeout", "15", "--max-time", "600",
+                   "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", DOWNLOAD_FLOOR_SECONDS]
+FLOOR_TIMEOUT_SECONDS = 1900  # three tries of at most 600 s each
+
+
+def floor_try(run, source: str, destination: Path, config: str | None = None, proxy: str | None = None) -> bool:
+    """One route under the throughput floor: True when it downloaded, False on any failure, crawl or timeout."""
+    args = FLOOR_CURL_ARGS + (["--proxy", proxy] if proxy else []) + (["--config", "-"] if config else []) \
+        + ["--output", str(destination), source]
+    try:
+        done = run(args, **({"input": config, "text": True} if config else {}), timeout=FLOOR_TIMEOUT_SECONDS)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return False
+    return done.returncode == 0
+
+
+def egress_fronts(environ, connect=None) -> list[str]:
+    """The host's egress front (tools/vm_egress.py in cmux-infra: a CONNECT proxy that carries GitHub over the
+    fleet's kept pipes when the direct path stalls), when it accepts a connection now. The choice is measured,
+    not listed: a direct route that crawls falls to the front; no address is named here.
+    CMUX_CI_EGRESS_FRONT names another front, or "off" for none."""
+    front = (environ.get("CMUX_CI_EGRESS_FRONT") or "http://127.0.0.1:18430").strip()
+    match = re.match(r"https?://([^/:]+):(\d+)/?$", front)
+    if front == "off" or not match:
+        return []
+    try:
+        (connect or socket.create_connection)((match.group(1), int(match.group(2))), timeout=2).close()
+    except OSError:
+        return []
+    return [front]
+
+
 GITHUB_RELEASE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)$")
 
 
@@ -542,13 +583,23 @@ def github_download(url: str, destination: Path, environ=os.environ, run=subproc
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         warn(f"could not look up {url} through the API: {error}")
         asset = None
+    auth = f'header = "Authorization: Bearer {token}"\nheader = "Accept: application/octet-stream"\n'
+    for proxy in [None] + egress_fronts(environ):
+        via = f" through {proxy}" if proxy else ""
+        if asset:
+            if floor_try(run, asset, destination, auth, proxy):
+                return
+            warn(f"authenticated download of {url}{via} failed or ran under {DOWNLOAD_FLOOR_BYTES} B/s for "
+                 f"{DOWNLOAD_FLOOR_SECONDS} s; trying it anonymously")
+        if floor_try(run, url, destination, None, proxy):
+            return
+        warn(f"anonymous download of {url}{via} failed or ran under the floor")
+    warn(f"every route to {url} failed or crawled; last try with the stall bound alone")
     if asset:
-        done = run(CURL_ARGS + ["--config", "-", "--output", str(destination), asset],
-                   input=f'header = "Authorization: Bearer {token}"\nheader = "Accept: application/octet-stream"\n',
-                   text=True, timeout=1800)
+        done = run(CURL_ARGS + ["--config", "-", "--output", str(destination), asset], input=auth, text=True,
+                   timeout=1800)
         if done.returncode == 0:
             return
-        warn(f"authenticated download of {url} exited {done.returncode}; trying it anonymously")
     run(CURL_ARGS + ["--output", str(destination), url], check=True, timeout=1800)
 
 
@@ -687,7 +738,7 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     return entry
 
 
-def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=github_download) -> None:
+def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=None) -> None:
     """Prepare the golden workspace to resolve the current CCmuxAppFFI pin with checksum verification."""
     pin_path = package / "app-ffi-pin.json"
     pin_text = pin_path.read_text(encoding="utf-8")
@@ -702,7 +753,8 @@ def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=
     entry = cache / swiftpm_cache_key(url)
     if not entry.is_file() or entry.is_symlink() or sha256(entry) != checksum:
         # The checksum-keyed store also holds a locally built zip while its release is still unpublished.
-        link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+        # curl_download: the controller's release proxy first when the worker names one, then GitHub's routes.
+        link_into_cache(stored_artifact(url, checksum, store, download or curl_download), cache, url)
     say(f"verified {pin.TARGET} archive ({checksum[:12]}) in the golden package cache")
 
     # A local build can seed the same URL as its later release, with different bytes. SwiftPM rejects
