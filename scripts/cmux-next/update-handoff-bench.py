@@ -113,7 +113,14 @@ def show_scene(bench, want):
             rows = read_rows()
             target = next((w for w in rows if is_browser(w)), None)
     candidates = [{"id": w.get("id"), "key": w.get("key"), "label": label(w), "tabs": [t.get("kind") for t in tabs(w)]} for w in rows]
-    if target and target.get("id"):
+    if want == "home":
+        # Home is the sidebar's Home item (`home.show`), as a person reaches it: `workspace.select` on its row leaves
+        # the restored workspace (a browser round's workspace-1) in front.
+        try:
+            bench.rpc("action.run", {"action": "home.show", "origin": "script", "focus": True, "args": {}}, timeout=30)
+        except Exception as error:  # noqa: BLE001 - the round still records what was in front
+            print(f"SCENE-HOME-SHOW-FAILED {error}", flush=True)
+    elif target and target.get("id"):
         bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
                                  "target": f"workspace:{target['id']}", "args": {}}, timeout=30)
     # The browser scene's page tab in front: workspace-1 also holds a terminal tab, whose bare prompt reads as blank.
