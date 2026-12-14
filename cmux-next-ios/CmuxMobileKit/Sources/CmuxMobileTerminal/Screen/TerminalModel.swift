@@ -847,6 +847,12 @@ public final class TerminalModel {
         composerText = text
     }
 
+    /// The composer's text taken at the Send tap, while its attachments upload: still the draft
+    /// until it went (``draftToKeep``), and the person's again if the upload fails.
+    @ObservationIgnored var textGoingWithUpload: String? {
+        didSet { if oldValue != textGoingWithUpload { onDraftChange?() } }
+    }
+
     private func sendAttachments(pressReturn: Bool) {
         guard !isUploading else { return }
         guard let uploader else {
@@ -854,6 +860,12 @@ public final class TerminalModel {
             return
         }
         let pending = attachments
+        // The text that goes is the text at the tap, as in a send without attachments: a key
+        // that reaches the composer while the files upload is neither sent with them nor
+        // cleared after them (pair run V9: 79 of 80 keys beside an upload).
+        let text = composerText
+        textGoingWithUpload = text
+        composerText = ""
         isUploading = true
         attachmentError = nil
         uploadTask = Task { [weak self] in
@@ -865,14 +877,17 @@ public final class TerminalModel {
                     guard let self else { return }
                     self.isUploading = false
                     self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
+                    // Nothing went: the text is the person's again, ahead of what they typed since.
+                    self.textGoingWithUpload = nil
+                    if !text.isEmpty { self.putBackComposerText(text + self.composerText) }
                     return
                 }
             }
             guard let self else { return }
             self.isUploading = false
-            let submit = ComposerSubmit(attachmentPaths: paths, text: self.composerText, pressReturn: pressReturn)
+            let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
             self.controller?.surface.perform(submit)
-            self.composerText = ""
+            self.textGoingWithUpload = nil
             self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
         }
     }
