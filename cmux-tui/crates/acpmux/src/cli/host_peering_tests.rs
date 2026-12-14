@@ -425,9 +425,9 @@ async fn identity_passes_a_connected_peer_by_name() {
 async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_its_port() {
     // A peer `host setup --port 47900` made: doctor finds it by name.
     let fake = Fake::default();
-    fake.peers.borrow_mut().push(
-        json!({"name": "hb", "url": "ssh://box:47900", "connected": true, "githubBroker": true}),
-    );
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://huge-blue:47900", "connected": true, "githubBroker": true}));
     let t = PeerTarget { port: 47900, ..target(None) };
     let r = peer_with(&fake, &t, true).await;
     assert_eq!(
@@ -509,7 +509,7 @@ async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue:47900", "connected": false}));
+        .push(json!({"name": "hb", "url": "ssh://box:47900", "connected": false}));
     let r = peer_with(&fake, &listening, false).await;
     assert_eq!(r.state, StepState::Fail, "{r:?}");
     assert!(r.fix.as_deref().unwrap_or("").contains("--fix"), "{r:?}");
