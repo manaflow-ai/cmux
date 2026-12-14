@@ -127,6 +127,12 @@ def main(out_dir: str | None = None) -> int:
         if not cond:
             fails.append(what)
 
+    # Verify the loopback upload oracle, including same-named decoys and duplicate requests.
+    from .upload_fixture_test import UploadFixtureTests
+    import unittest
+    upload_tests = unittest.defaultTestLoader.loadTestsFromTestCase(UploadFixtureTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(upload_tests).wasSuccessful(), "file chooser upload oracle")
+
     # A setting read twice in the same state compares equal; a change does not (denied-os-appearance).
     from .platform_env import snapshot_text
     unset = "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"
@@ -210,6 +216,18 @@ def main(out_dir: str | None = None) -> int:
     tr = parse_claude_stream([json.dumps(e) for e in claude_sample])
     expect(tr.tool_calls[0]["outcome"] == "uncertain" and not tr.tool_calls[0]["no_effect"],
            "Claude also trusts the explicit outcome")
+
+    from .routing_metrics_test import RoutingMetricsTests
+    import unittest
+    route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                  "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
+                  "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
+    parsed = parse_codex_stream([json.dumps(codex_look)] * 2)
+    summary = metrics.trial_summary(parsed.tool_calls, parsed.turn_usage)
+    expect(summary["adjacent_unchanged_native_reads"] == 1 and summary["route_calls"]["native"] == 2,
+           "Codex direct tool results preserve unchanged metadata in trial summary")
 
     # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
     from . import platform_env as penv
@@ -314,6 +332,23 @@ def main(out_dir: str | None = None) -> int:
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
 
+    # Correct fixture state alone is insufficient if the action reported an error.
+    # Each requested effect still occurs; the fake server changes only the receipt.
+    os.environ["CUEVAL_FAKE_FAULTS"] = "error_after_effect"
+    try:
+        rs = tooltier.run("fake", os.path.join(out, "tool-error-after-effect"), fake=True, settle=0.05)
+    finally:
+        del os.environ["CUEVAL_FAKE_FAULTS"]
+    expected = {"click_exactly_once": "reported_errors=3",
+                "type_into_field": "reported_errors=2",
+                "press_key_in_window": "reported_errors=1",
+                "scroll_list": "reported_errors=1"}
+    rows_by_case = {r["case"]: r for r in rs}
+    for name, marker in expected.items():
+        row = rows_by_case.get(name, {})
+        expect(row.get("ok") is False and marker in row.get("detail", ""),
+               f"effect with failed receipt: {name} ({row.get('detail', '')[:120]})")
+
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
                          split="all", prereg=_prereg(out), fake=True)
@@ -351,6 +386,7 @@ def main(out_dir: str | None = None) -> int:
            and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
            f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
     summary = report.text_summary(os.path.join(out, "agent-retry"))
+    expect("Observed direct tool choices" in summary, "summary publishes direct route coverage")
     expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
            f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 
@@ -372,6 +408,37 @@ def main(out_dir: str | None = None) -> int:
     with open(page) as f:
         text = f.read()
     expect("Wilson" in text and "Tool tier" in text and "<script" not in text, f"report rendered: {page}")
+
+    # Agent-run filters apply equally to text and HTML; unrelated tool-tier
+    # results and historical rows must not enter the selected report.
+    scoped = os.path.join(out, "report-scoped")
+    os.makedirs(scoped)
+    selected_row = dict(rows[0], run_id="selected-run", task="selected-fixture", success=True)
+    other_row = dict(rows[0], run_id="other-run", task="other-fixture", success=False)
+    legacy_row = dict(other_row, task="legacy-fixture")
+    legacy_row.pop("run_id", None)
+    with open(os.path.join(scoped, "results.jsonl"), "w") as f:
+        for record in (selected_row, other_row, legacy_row):
+            f.write(json.dumps(record) + "\n")
+    with open(os.path.join(scoped, "tool-tier.jsonl"), "w") as f:
+        f.write(json.dumps({"arm": "fake", "case": "unscoped-tool-case", "ok": True, "detail": "fixture"}) + "\n")
+    with open(report.render(scoped)) as f:
+        unfiltered = f.read()
+    expect(all(name in unfiltered for name in ("selected-fixture", "other-fixture", "legacy-fixture", "unscoped-tool-case")),
+           "unfiltered HTML retains all runs and tool cases")
+    with open(report.render(scoped, run_ids=["selected-run"])) as f:
+        filtered = f.read()
+    summary = report.text_summary(scoped, ["selected-run"])
+    expect("selected-fixture" in filtered and "selected-fixture" in summary
+           and all(name not in filtered and name not in summary
+                   for name in ("other-fixture", "legacy-fixture", "unscoped-tool-case"))
+           and "Tool tier omitted" in filtered,
+           "selected run HTML and text exclude unrelated history and unscoped tool cases")
+    with open(report.render(scoped, run_ids=["missing-run"])) as f:
+        empty = f.read()
+    expect("No agent results for the selected run IDs." in empty and "unscoped-tool-case" not in empty
+           and report.text_summary(scoped, ["missing-run"]) == "no agent results",
+           "missing run selection cannot fall back to unrelated results")
 
     print(f"\nself-test: {'PASS' if not fails else 'FAIL'} ({len(fails)} failure(s)); output in {out}")
     return 1 if fails else 0
