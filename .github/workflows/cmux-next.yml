@@ -6536,7 +6536,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: "scripts/cmux-next\nscripts/ci/cmux-next-steps\n.github/actions/r2-artifact"
+          sparse-checkout: "scripts/ci\nscripts/cmux-next\n.github/actions/ci-infra-lay\n.github/actions/r2-artifact"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Take the app the compile built
         if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
         timeout-minutes: 5
