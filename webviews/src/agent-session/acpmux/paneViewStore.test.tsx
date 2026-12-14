@@ -9,7 +9,7 @@ import type { PageClient } from "../../pages/shared/pageClient";
 import { PaneViewContext, viewStore } from "./paneViewStore";
 import { paneNotices, setPaneNotices, usePaneNotices } from "./paneNoticeStore";
 import { headerState, resetHeaderStateForTests } from "./header/headerState";
-import { currentToolCards, setToolCards, useToolCards } from "./toolCards/toolCardStore";
+import { currentToolCards, setToolCards, useToolCards, type ToolCard } from "./toolCards/toolCardStore";
 import { floatingState } from "./floatingState";
 import {
   currentComputerUsePreview,
@@ -172,8 +172,8 @@ test("equivalent tool card pushes keep their snapshot and render no view", async
   const submit = { id: "submit", title: "Submit", hint: "Hint", submitsInput: true };
   const check = { id: "check", title: "Ask", check: false };
   const input = { placeholder: "Value", secure: true, maxBytes: 32 };
-  const card = { id: "card", state: "ask", text: "Prompt", actions: [submit, check], input };
-  const other = { id: "other", state: "done", text: "Done", actions: [] };
+  const card: ToolCard = { id: "card", state: "ask", text: "Prompt", actions: [submit, check], input };
+  const other: ToolCard = { id: "other", state: "done", text: "Done", actions: [] };
   setToolCards([card, other], "a");
   setToolCards([other], "b");
   root = createRoot(container);
@@ -206,7 +206,7 @@ test("equivalent tool card pushes keep their snapshot and render no view", async
   expect(currentToolCards("a")).toBe(snapshot);
   expect(renders).toEqual(before);
 
-  const changes = [
+  const changes: ToolCard[][] = [
     [{ ...card, state: "working" }, other],
     [{ ...card, text: "New prompt" }, other],
     [{ ...card, id: "new-id" }, other],
@@ -228,12 +228,20 @@ test("equivalent tool card pushes keep their snapshot and render no view", async
     await act(async () => setToolCards(next, "a"));
     expect(currentToolCards("a")).toEqual(next);
     expect(JSON.parse(container.querySelector("[data-label=a]")!.textContent!)).toEqual(next);
-    expect(renders.a).toBe(before.a + index + 1);
+    expect(renders.a).toBe(before.a + index * 2 + 1);
     expect(renders.b).toBe(before.b);
     expect(currentToolCards("b")).toBe(otherSnapshot);
+    // Reset to the baseline so every individual changed field must publish on its own.
+    await act(async () => setToolCards([card, other], "a"));
+    expect(currentToolCards("a")).toEqual([card, other]);
+    expect(renders.a).toBe(before.a + index * 2 + 2);
   }
   await act(async () => setToolCards([], "a"));
-  expect(renders.a).toBe(before.a + changes.length);
+  const empty = currentToolCards("a");
+  await act(async () => setToolCards([], "a"));
+  expect(currentToolCards("a")).toBe(empty);
+  expect(renders.a).toBe(before.a + changes.length * 2 + 1);
+  expect(renders.b).toBe(before.b);
 });
 
 test("a per-chat host event lands in the view whose subscription brought it", () => {
