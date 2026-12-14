@@ -48,7 +48,6 @@ src/agent-session/acpmux/run-board/variants/timeline/TimelineRunBoard.tsx	2
 src/agent-session/acpmux/session-info/AgentSideRows.tsx	1
 src/agent-session/acpmux/session-info/ContextSection.tsx	2
 src/agent-session/acpmux/session-info/IMessageConnector.tsx	1
-src/agent-session/acpmux/session-info/OutputsSection.tsx	1
 src/agent-session/acpmux/session-info/ReturnBrief.tsx	1
 src/agent-session/acpmux/session-info/WorkflowTasks.tsx	1
 src/agent-session/acpmux/SettledShelf.tsx	1
