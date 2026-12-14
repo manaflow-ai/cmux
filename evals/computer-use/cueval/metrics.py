@@ -65,6 +65,19 @@ def est_image_tokens(w: int | None, h: int | None) -> int | None:
     return int(round((w * scale) * (h * scale) / 750))
 
 
+IMAGE_PLACEHOLDER_RE = re.compile(r"<([0-9]+) base64 bytes(?:; ([0-9]+)x([0-9]+))?>")
+
+
+def _image_measurement(data: str) -> tuple[int, int | None, int | None]:
+    """Original encoded length and dimensions, even after stream redaction."""
+    match = IMAGE_PLACEHOLDER_RE.fullmatch(data)
+    if match:
+        size, width, height = match.groups()
+        return int(size), int(width) if width else None, int(height) if height else None
+    w, h = image_size(data) if data else (None, None)
+    return len(data), w, h
+
+
 def describe_images(blocks: list) -> list[dict]:
     out = []
     for b in blocks:
@@ -73,37 +86,47 @@ def describe_images(blocks: list) -> list[dict]:
         src = b.get("source") or {}
         data = src.get("data") if isinstance(src, dict) else None
         data = data or b.get("data") or ""
-        w, h = image_size(data) if data else (None, None)
-        out.append({"w": w, "h": h, "b64_bytes": len(data),
+        size, w, h = _image_measurement(data if isinstance(data, str) else "")
+        out.append({"w": w, "h": h, "b64_bytes": size,
                     "media": (src.get("media_type") if isinstance(src, dict) else None) or b.get("mimeType"),
                     "est_tokens": est_image_tokens(w, h)})
     return out
 
 
 def strip_images(line: str) -> str:
-    """The stream line with base64 image data replaced by its length (logs stay small)."""
-    if '"data"' not in line or len(line) < 2000:
+    """Replace typed image data with its encoded length and known dimensions."""
+    if '"data"' not in line:
         return line
     try:
         ev = json.loads(line)
     except ValueError:
         return line
 
+    changed = False
+
+    def strip_payload(obj):
+        nonlocal changed
+        data = obj.get("data")
+        if isinstance(data, str) and not IMAGE_PLACEHOLDER_RE.fullmatch(data):
+            size, w, h = _image_measurement(data)
+            dimensions = f"; {w}x{h}" if w is not None and h is not None else ""
+            obj["data"] = f"<{size} base64 bytes{dimensions}>"
+            changed = True
+
     def walk(o):
         if isinstance(o, dict):
             if o.get("type") == "image":
                 src = o.get("source")
-                if isinstance(src, dict) and isinstance(src.get("data"), str):
-                    src["data"] = f"<{len(src['data'])} base64 bytes>"
-                if isinstance(o.get("data"), str):
-                    o["data"] = f"<{len(o['data'])} base64 bytes>"
+                if isinstance(src, dict):
+                    strip_payload(src)
+                strip_payload(o)
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
     walk(ev)
-    return json.dumps(ev)
+    return json.dumps(ev) if changed else line
 
 
 def annotate_repeats(calls: list[dict]) -> None:
