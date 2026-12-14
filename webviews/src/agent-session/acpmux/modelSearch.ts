@@ -165,9 +165,18 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // Read from the rows that hold the typed words; a harness matched only by letters in order or a
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
     const text = words.join(" ");
+    const exact = new WeakMap<SearchRow<M, E>, boolean>();
+    const holds = (row: SearchRow<M, E>) => {
+      let value = exact.get(row);
+      if (value === undefined) {
+        value = this.text.holdsWords(row.at, text);
+        exact.set(row, value);
+      }
+      return value;
+    };
     const tierOf = new Map<E, number>();
     for (const row of matched) {
-      const tier = this.tier(row.at, query) + (this.text.holdsWords(row.at, text) ? 0 : FUZZY_TIER);
+      const tier = this.tier(row.at, query) + (holds(row) ? 0 : FUZZY_TIER);
       const was = tierOf.get(row.entry);
       if (was === undefined || tier < was) tierOf.set(row.entry, tier);
     }
@@ -176,7 +185,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
     const strength = (row: SearchRow<M, E>) =>
-      this.text.holdsWords(row.at, text) ? matchStrength(row.model.name, words) : 4;
+      holds(row) ? matchStrength(row.model.name, words) : 4;
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,
