@@ -48,7 +48,7 @@ FIXTURE_OVERLAY_REF = "a" * 40
 @functools.lru_cache(maxsize=None)
 def router_helper_files() -> tuple[tuple[str, str], ...]:
     """The detector and every scripts/ci module it imports, as (path, text). CI and the fleet lay cmux-infra's
-    scripts/ci over the checkout (.github/workflows/ci-infra-overlay.yml), and that detector imports
+    scripts/ci over the checkout (.github/actions/ci-infra-lay), and that detector imports
     ci_process_tree; a fixture repository holding the detector alone failed every detect step on import."""
     files: dict[str, str] = {}
     todo = [HELPER]
@@ -4132,9 +4132,7 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
-    # ci-infra-overlay only lays scripts/ci for the jobs after it (#78543): a
-    # job behind it still starts right after the entry jobs.
-    setup = {"ci-infra-overlay"}
+    setup: set[str] = set()
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
