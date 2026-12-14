@@ -283,7 +283,6 @@ mod model_hint;
 mod model_lists;
 mod model_options;
 mod model_probe;
-mod model_probe_efforts;
 mod models_view;
 mod muse_effort;
 mod outside_hooks;
@@ -1296,15 +1295,8 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
-    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
-    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
-    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
-    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
-    /// The auth files each ACP probe saw before it ran (`probe_one_at`), for a harness it left
-    /// with no list: a signed-out Grok lists nothing, so its `grok login` (an `auth.json` written)
-    /// probes it again on the next read (`changed_acp_fingerprints`), not only after Refresh.
-    pub(super) probed_auths:
-        StdMutex<HashMap<String, crate::harness_health::agent_files::AuthFingerprint>>,
+    /// What each ACP probe last ran and saw, for a harness it left with no list (`probe_stamps.rs`).
+    pub(super) probe_stamps: model_probe::probe_stamps::ProbeStamps,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,

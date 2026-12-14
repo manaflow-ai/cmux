@@ -86,6 +86,13 @@ fn running(
 }
 
 /// Adds the running model's levels to `value` (a `configOptions` list) as an effort option.
+/// Every effort option cmux adds to a session's own: Muse's (`muse_effort`), then the levels a
+/// model lists on itself (Grok, `options`).
+pub(super) fn synthetic_options(meta: &SessionMeta, value: &mut Value) {
+    super::muse_effort::options(meta, value);
+    options(meta, value);
+}
+
 pub(super) fn options(meta: &SessionMeta, value: &mut Value) {
     if let Some(opts) = value.as_array_mut() {
         opts.retain(|o| !synthetic(o));

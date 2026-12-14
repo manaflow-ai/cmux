@@ -6,6 +6,11 @@ use super::{channel, latest};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// `local_with` with no other subject to share a `--version` answer with.
+fn local(s: Subject, home: &std::path::Path) -> HarnessHealth {
+    super::local_with(s, home, &super::Versions::default())
+}
+
 /// Hermes keeps its provider and model in ~/.hermes: `hermes model` picks
 /// them (an API key or a provider sign-in), which is the sign-in a Chief on
 /// Hermes needs.
@@ -75,7 +80,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
             probe_error: None,
         };
     let home = std::path::Path::new("/nonexistent-home");
-    let login = |s| super::local(s, home).login;
+    let login = |s| local(s, home).login;
     assert_eq!(
         login(subject("codex-work", "codex", &[("CODEX_HOME", "/Users/me/.codex-work")], None)),
         Some("CODEX_HOME=/Users/me/.codex-work codex login".into())
@@ -520,7 +525,7 @@ fn pi_checks_the_cli_behind_the_adapter() {
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let profile = serde_json::from_value(json!({"argv": [adapter], "env":{"PATH":dir}})).unwrap();
-    let row = super::local(Subject::of("pi", &profile, None).unwrap(), dir);
+    let row = local(Subject::of("pi", &profile, None).unwrap(), dir);
     assert_eq!(row.version.as_deref(), Some("1.10.0"));
     assert_eq!(row.path.as_deref(), cli.to_str());
     assert_eq!(row.program, adapter.to_string_lossy());
@@ -706,22 +711,22 @@ fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
     let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
     // Fresh install: no openclaw.json yet. Signed out, whatever the probe said.
     for error in [None, Some("the harness exited before it answered initialize")] {
-        let row = super::local(subject("openclaw", error), &home);
+        let row = local(subject("openclaw", error), &home);
         assert_eq!(row.auth, Auth::SignedOut, "{error:?}");
         assert_eq!(row.login.as_deref(), Some("openclaw onboard"));
         assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
     }
     // Onboarded, but its Gateway is not running (`onboard --skip-daemon`): the bridge's refusal.
     std::fs::write(home.join(".openclaw/openclaw.json"), "{}").unwrap();
-    let row = super::local(subject("openclaw", Some(refused)), &home);
+    let row = local(subject("openclaw", Some(refused)), &home);
     assert_eq!(row.auth, Auth::SignedOut);
     assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
     // Onboarded with no error: nothing says it is signed out.
-    assert_ne!(super::local(subject("openclaw", None), &home).auth, Auth::SignedOut);
+    assert_ne!(local(subject("openclaw", None), &home).auth, Auth::SignedOut);
     // OpenClaw's own model provider refusing a turn is a provider failure, never setup.
     let provider = "API Error: Connection refused (ECONNREFUSED)";
-    assert_ne!(super::local(subject("openclaw", Some(provider)), &home).auth, Auth::SignedOut);
+    assert_ne!(local(subject("openclaw", Some(provider)), &home).auth, Auth::SignedOut);
     // Another harness's refused connection is a network failure, never a sign-in.
-    assert_ne!(super::local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
+    assert_ne!(local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
     let _ = std::fs::remove_dir_all(&root);
 }

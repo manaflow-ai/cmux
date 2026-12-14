@@ -643,7 +643,7 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
-        let walks = super::model_probe_efforts::probe_walks(name, profile);
+        let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
         let (binary, auth) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
@@ -652,20 +652,7 @@ impl Hub {
         })
         .await
         .unwrap_or((None, None));
-        // Kept whether or not this probe lists anything: a probe that fails records no list, and
-        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
-        if let Some(b) = &binary {
-            self.probed_binaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(name.to_owned(), b.clone());
-        }
-        if let Some(a) = &auth {
-            self.probed_auths
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(name.to_owned(), a.clone());
-        }
+        self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -697,11 +684,7 @@ impl Hub {
             }
             // A harness that names a model's levels only once it is selected (OpenCode): each
             // listed model's, asked on this session before it ends (`model_probe_efforts`).
-            let walked = if walks {
-                super::model_probe_efforts::walk(&child, &res).await
-            } else {
-                Default::default()
-            };
+            let walked = if walks { efforts::walk(&child, &res).await } else { Default::default() };
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -814,7 +797,7 @@ impl Hub {
                         // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
                         // that probe ran is the one an update replaces.
                         // The auth files it saw stand in too: a sign-in after it is seen at once.
-                        None => (self.probed_binary(name), self.probed_auth(name)),
+                        None => self.probed_stamps(name),
                     };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
@@ -853,29 +836,10 @@ impl Hub {
         let mut changed = std::collections::BTreeSet::new();
         for (harness, read_binary, current_binary, read_auth, current_auth) in now {
             if self.model_lists.acp_fingerprint(&harness).is_none() {
-                // No list to mark stale: claim the new binary here, once per update.
-                if current_binary.is_some() && current_binary != read_binary {
-                    let mut probed =
-                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
-                    if probed.get(&harness) == read_binary.as_ref() {
-                        if let Some(current) = current_binary {
-                            probed.insert(harness.clone(), current);
-                        }
-                        changed.insert(harness.clone());
-                    }
-                }
-                // And a sign-in (its auth files changed), once per change.
-                if read_auth.is_some() && current_auth != read_auth {
-                    let mut probed =
-                        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner);
-                    if probed.get(&harness) == read_auth.as_ref() {
-                        if let Some(current) = current_auth {
-                            probed.insert(harness.clone(), current);
-                        } else {
-                            probed.remove(&harness);
-                        }
-                        changed.insert(harness);
-                    }
+                // No list to mark stale: claim a new binary or a sign-in here, once per change.
+                let binaries = (read_binary, current_binary);
+                if self.claim_unlisted_change(&harness, binaries, (read_auth, current_auth)) {
+                    changed.insert(harness);
                 }
                 continue;
             }
@@ -890,19 +854,6 @@ impl Hub {
             }
         }
         changed
-    }
-
-    /// The auth files the last probe of `name` saw (`probed_auths`).
-    fn probed_auth(
-        &self,
-        name: &str,
-    ) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
-        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
-    }
-
-    /// The binary the last probe of `name` ran (`probed_binaries`).
-    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
-        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
     /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
@@ -1021,6 +972,11 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[path = "model_probe_efforts.rs"]
+mod efforts;
+#[path = "probe_stamps.rs"]
+pub(super) mod probe_stamps;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
