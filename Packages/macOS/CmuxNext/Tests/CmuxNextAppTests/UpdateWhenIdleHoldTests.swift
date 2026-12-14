@@ -23,17 +23,19 @@ import Testing
         #expect(hold.state?.reason == .notIdle)
 
         // Away long enough, but the agents' state is unread: still held, with the new reason.
+        // Two timers sleep on the clock, the recheck and the surface bound: advance only once both
+        // read `now`, and after it wait for the recheck to sleep again (the bound alone is asleep).
         gate.reason = .unknown
-        try await clock.waitForSleeper()
+        try await clock.waitForSleeper(count: 2)
         clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
-        try await clock.waitForSleeper()
+        try await clock.waitForSleeper(count: 2)
         #expect(installs == 0)
         #expect(hold.state?.reason == .unknown)
 
         // Read now; a draft is unsent.
         gate.reason = .unsentDraft
         clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
-        try await clock.waitForSleeper()
+        try await clock.waitForSleeper(count: 2)
         #expect(installs == 0)
         #expect(hold.state?.reason == .unsentDraft)
 
