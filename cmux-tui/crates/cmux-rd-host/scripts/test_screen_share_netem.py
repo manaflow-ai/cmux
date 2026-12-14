@@ -171,6 +171,50 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         ])
         self.assertEqual(netem.drop_gate(records[:2], 5_000), [])
 
+
+    def test_retains_latency_evidence_without_a_timing_log(self):
+        report = {
+            "g2g_ms": {"n": 2, "p50": 10, "p95": 100},
+            "g2g_with_lost_ms": {"n": 3, "lost": 1, "bound_ms": 1000, "p95": 1000},
+            "lost": 1, "input_sent": 3,
+            "sample_times": [
+                {"sent_ns": 1_000_000, "decoded_ns": 11_000_000, "frame": 3},
+                {"sent_ns": 20_000_000, "decoded_ns": 120_000_000, "frame": 4},
+            ],
+        }
+        rec = {}
+        netem.retain_latency_evidence(rec, report)
+        self.assertEqual(rec, {
+            "g2g_ms": report["g2g_ms"], "lost": 1, "input_sent": 3,
+            "g2g_with_lost_ms": report["g2g_with_lost_ms"], "g2g_samples_ms": [10.0, 100.0],
+        })
+
+    def test_all_lost_samples_keep_the_loss_aware_distribution(self):
+        report = {"g2g_ms": None, "lost": 2, "input_sent": 2, "sample_times": [],
+                  "g2g_with_lost_ms": {"n": 2, "lost": 2, "bound_ms": 1000, "p95": 1000}}
+        rec = {}
+        netem.retain_latency_evidence(rec, report)
+        self.assertEqual(rec["g2g_samples_ms"], [])
+        self.assertEqual(rec["g2g_with_lost_ms"], report["g2g_with_lost_ms"])
+        self.assertEqual(rec["input_sent"], 2)
+
+    def test_legacy_reports_keep_the_original_fields(self):
+        report = {"g2g_ms": {"n": 1, "p50": 10}, "lost": 0}
+        rec = {}
+        netem.retain_latency_evidence(rec, report)
+        self.assertEqual(rec, report)
+
+    def test_incomplete_or_invalid_samples_do_not_claim_a_distribution(self):
+        for samples in ([], [{"sent_ns": 2, "decoded_ns": 1}],
+                        [{"sent_ns": 1}], [{"sent_ns": 1, "decoded_ns": "2"}], [None]):
+            with self.subTest(samples=samples):
+                report = {"g2g_ms": {"n": 1}, "lost": 1, "input_sent": 2,
+                          "sample_times": samples}
+                rec = {}
+                netem.retain_latency_evidence(rec, report)
+                self.assertNotIn("g2g_samples_ms", rec)
+                self.assertEqual(rec["input_sent"], 2)
+
     def test_stage_join_splits_a_key_press_on_one_clock(self):
         # Viewer ns and host µs on one CLOCK_MONOTONIC: key sent at 1000 µs.
         sample = {"sent_ns": 1_000_000, "capture_us": 3_000, "complete_ns": 9_000_000,
