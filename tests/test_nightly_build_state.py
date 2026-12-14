@@ -449,6 +449,37 @@ class FlaggedBuilder(DedicatedBuilder):
         with mock.patch.object(state, 'live_worker', return_value=False):
             self.assertTrue(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
 
+    def test_split_builder_waits_two_minutes_at_most_without_taking_a_live_tree(self):
+        # Run 49299456368 on ultra2 slot 3 spent 600 s in preparation while slot 2 compiled.
+        tree = self.kept_tree()
+        tree.mkdir(parents=True)
+        lease = tree / state.ONE_JOB_LEASE
+        holder = {'tracking': 'other', 'run': '7', 'worker': 4242, 'deadline': 4600}
+        clock = mock.Mock(wraps=state.time)
+        env = {'GITHUB_JOB': 'nightly-next-build', 'RUNNER_TRACKING_ID': 'mine', 'GITHUB_RUN_ID': '8'}
+        for released, expected in ((None, 120), (60, 60)):
+            with self.subTest(released=released):
+                lease.write_text(json.dumps(holder))
+                now = 1000
+
+                def sleep(seconds):
+                    nonlocal now
+                    now += seconds
+
+                clock.time.side_effect = lambda: now
+                clock.sleep.side_effect = sleep
+                with mock.patch.dict(os.environ, env), mock.patch.object(state, 'time', clock), \
+                        mock.patch.object(state, 'worker_pid', return_value=99), \
+                        mock.patch.object(state, 'live_worker', lambda pid: released is None or now < 1000 + released):
+                    self.assertEqual(state.take_lease(tree), released is not None)
+                self.assertEqual(now - 1000, expected)
+                owner = json.loads(lease.read_text())
+                if released is None:
+                    self.assertEqual(owner, holder)
+                else:
+                    self.assertEqual(owner['tracking'], 'mine')
+                    self.assertEqual(owner['deadline'], 1000 + 60 * 60)
+
     def test_only_the_holder_releases_the_tree(self):
         with mock.patch.dict(os.environ, {'RUNNER_TRACKING_ID': 'mine'}):
             self.build()
