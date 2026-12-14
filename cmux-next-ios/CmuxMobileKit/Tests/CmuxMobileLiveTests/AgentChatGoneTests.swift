@@ -14,21 +14,27 @@ import Testing
 ///   makes no tab, and the person is told.
 /// - A tab whose chat is gone (deleted after it opened, or opened by another route) stops
 ///   asking for its history, says so once, and reports it so its tab can close.
-/// - A Mac that cannot say (no `info-rows-v1`) still ends: a history read refused as an
+/// - A Mac that cannot say (an older phone host) still ends: a history read refused as an
 ///   unresolved session a bounded number of times in a row is a chat that is gone.
+/// - Nothing but the Mac's own "gone" stops an open: an answer the phone cannot read opens the
+///   chat as before (real pair, 43a45600: every open ended in "Can't reach agents").
 ///
-/// The stand-in Mac (``Mac``) lists and answers only what the real one does: the first version
-/// of these tests had it list `session-list-ids-v1` and answer `_acpmux/sessions {ids}` with
-/// `missing`, which no Mac does, and they passed while the product spun for ever
-/// (``theStandInMacSaysOnlyWhatTheRealOneDoes()`` and acpmux's
-/// `the_phones_presence_check_hears_here_and_gone_from_this_daemon` hold both ends to one file).
+/// The stand-in Mac (``Mac``) is a phone's view of one: acpmux behind the Mac's phone host. It
+/// answers only what `phone-chat-presence.json` writes, the file acpmux's test
+/// (`the_phones_presence_check_hears_here_and_gone_from_this_daemon`) and the phone host's
+/// (`tests/chat_presence.rs`, through the real link and splice) hold their ends to. Two earlier
+/// stand-ins answered questions no Mac answers a phone (`_acpmux/sessions {ids}`, then rows by
+/// key), and these tests passed while the product failed on a real pair.
 @MainActor
 @Suite struct AgentChatGoneTests {
     typealias Seen = AgentChatsLiveTests.Seen
 
     /// The Mac's agent service as a phone reaches it (acpmux behind the Mac's phone host).
     struct Mac: Sendable {
-        /// What `initialize` lists. `tests/fixtures/phone-chat-presence.json` names them.
+        /// The phone host says when acpmux knows no such chat (`data.reason` `session.unknown`).
+        /// False: an older Mac, whose refusal of a chat that is gone reads as a slow service's.
+        var saysUnknown = true
+        /// What `initialize` lists. Rows by key are listed by every acpmux and refused to a phone.
         var capabilities = ["info-rows-v1"]
         /// The rows its list answers: `sess-stale` is a row that outlived its chat.
         var listed = ["sess-a", "sess-stale"]
@@ -37,18 +43,22 @@ import Testing
         /// Chats it has whose history read is refused all the same (a slow agent service is
         /// refused as an unresolved session too).
         var attachRefused: Set<String> = []
+        /// Chats it has whose info read is refused as unresolved, with no reason (slow service).
+        var infoRefused: Set<String> = []
         var whole = false
 
         static func row(_ id: String) -> String { #"{"sessionId":"\#(id)","harness":"claude","cwd":"/Users/me/src/app","status":"idle","lastSeq":0}"# }
-        /// The phone host's answer to a request whose session it cannot resolve (`services.rs`
-        /// `unresolved_reply`): a chat that is gone, and one whose `_acpmux/info` was slow.
+        /// The phone host's answer to a request whose session it could not resolve in time
+        /// (`services.rs` `unresolved_reply`; the fixture's `phone.unresolved`).
         static let unresolved = #"{"code":-32602,"message":"Session exposure could not be resolved"}"#
+        /// The same when acpmux said no session matches (the fixture's `phone.gone`).
+        static let unknown = #"{"code":-32602,"message":"Session exposure could not be resolved","data":{"reason":"session.unknown"}}"#
+        /// acpmux's refusal of rows by key on any connection but the Mac's own socket (the
+        /// fixture's `acpmux.rowsByKey`), which the phone host passes back as it is.
+        static let rowsByKey = #"{"code":-32602,"message":"sessionIds is read on this machine's socket only"}"#
 
-        /// `_acpmux/info {sessionIds, row: true}` (acpmux `info.rs` `rows_reply`).
-        func rows(_ keys: [String]) -> String {
-            let (known, missing) = (keys.filter(has.contains), keys.filter { !has.contains($0) })
-            return #"{"rows":[\#(known.map(Self.row).joined(separator: ","))],"missing":[\#(missing.map { #""\#($0)""# }.joined(separator: ","))],"rest":[]}"#
-        }
+        /// The refusal of a request that names chat `id`, which this Mac does not have.
+        var gone: String { saysUnknown ? Self.unknown : Self.unresolved }
     }
 
     nonisolated static func acpmux(_ seen: Seen, _ mac: Mac = Mac()) -> MockMacLink {
@@ -71,15 +81,12 @@ import Testing
                 // No Mac reads `ids`: it answers the list it was asked for, and no `missing`.
                 return [reply(#"{"sessions":[],"nextCursor":null}"#)]
             case "_acpmux/info":
-                if let keys = params["sessionIds"] as? [String] {
-                    guard mac.capabilities.contains("info-rows-v1"), params["row"] as? Bool == true else {
-                        return [refuse(#"{"code":-32602,"message":"missing sessionId"}"#)]
-                    }
-                    return [reply(mac.rows(keys))]
-                }
-                return [mac.has.contains(named) ? reply(Mac.row(named)) : refuse(Mac.unresolved)]
+                if params["sessionIds"] != nil { return [refuse(Mac.rowsByKey)] }
+                guard mac.has.contains(named) else { return [refuse(mac.gone)] }
+                return [mac.infoRefused.contains(named) ? refuse(Mac.unresolved) : reply(Mac.row(named))]
             case "_acpmux/attach":
-                guard mac.has.contains(named), !mac.attachRefused.contains(named) else { return [refuse(Mac.unresolved)] }
+                guard mac.has.contains(named) else { return [refuse(mac.gone)] }
+                guard !mac.attachRefused.contains(named) else { return [refuse(Mac.unresolved)] }
                 return [reply(#"{"events":[],"lastSeq":0,"hasMore":false}"#)]
             default:
                 return [reply("{}")]
@@ -121,8 +128,9 @@ import Testing
         AgentChatListing(id: id, title: "A chat", harness: "claude", cwd: "/x", status: "idle", updatedAt: nil, archived: false)
     }
 
-    static func asks(_ seen: Seen) -> [[String]] {
-        seen.acpmuxCalls.filter { $0.0 == "_acpmux/info" }.compactMap { $0.1["sessionIds"] as? [String] }
+    /// The chats the phone asked the Mac about, one id per `_acpmux/info` read.
+    static func asks(_ seen: Seen) -> [String] {
+        seen.acpmuxCalls.filter { $0.0 == "_acpmux/info" }.compactMap { $0.1["sessionId"] as? String }
     }
 
     static func attaches(_ seen: Seen, _ id: String) -> Int {
@@ -168,7 +176,7 @@ import Testing
             #expect(error.message == "This chat is no longer on your Mac.")
         }
         #expect(seen.mutations.isEmpty, "the Mac was asked for a tab of a chat it no longer has: \(seen.mutations)")
-        #expect(Self.asks(seen).contains(["sess-stale"]))
+        #expect(Self.asks(seen).contains("sess-stale"))
     }
 
     /// A chat the Mac has opens after one read by id, whether or not the phone holds its row.
@@ -178,7 +186,29 @@ import Testing
         let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
         _ = try await backend.openAgentChat(Self.chat("sess-b"), in: workspace)
         #expect(seen.mutations.map { $0["cmd"] as? String } == ["new-conversation-tab"])
-        #expect(Self.asks(seen).filter { $0 == ["sess-b"] }.count == 1)
+        #expect(Self.asks(seen).filter { $0 == "sess-b" }.count == 1)
+    }
+
+    /// Only the Mac's own "gone" stops an open. A live chat whose check is refused with no
+    /// reason, on a Mac that cannot say, or on a hub that is not connected, opens as it did
+    /// before the check existed: never "Can't reach agents" for a chat the list shows (real
+    /// pair, 43a45600: the check asked what the Mac refuses a phone, and no chat opened).
+    @Test func anAnswerThePhoneCannotReadNeverStopsAnOpen() async throws {
+        for mac in [Mac(infoRefused: ["sess-a", "sess-b"]), Mac(saysUnknown: false, infoRefused: ["sess-b"]), Mac(saysUnknown: false)] {
+            let seen = Seen()
+            let (backend, sync, _) = try await connected(seen, mac)
+            let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
+            _ = try await backend.openAgentChat(Self.chat("sess-b"), in: workspace)
+            #expect(seen.mutations.map { $0["cmd"] as? String } == ["new-conversation-tab"], "\(mac)")
+        }
+        // No rows-by-key read is ever sent: acpmux refuses it to a phone.
+        let seen = Seen()
+        let (backend, sync, hub) = try await connected(seen)
+        let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
+        _ = try await backend.openAgentChat(Self.chat("sess-a"), in: workspace)
+        _ = await hub.presence(of: "sess-gone")
+        #expect(!seen.acpmuxCalls.contains { $0.0 == "_acpmux/info" && $0.1["sessionIds"] != nil })
+        #expect(!seen.acpmuxCalls.contains { $0.0 == "_acpmux/sessions" && $0.1["ids"] != nil })
     }
 
     /// The hub's own word: the Mac's row is here, a chat it names missing and refuses is gone
@@ -193,11 +223,19 @@ import Testing
         await hub.bind(nil)
         #expect(await hub.presence(of: "sess-gone") == .unknown)
 
-        // A Mac from before rows by key: its refusal of a chat's info is a slow service's too.
+        // An older Mac: its refusal of a chat that is gone is a slow service's too.
         let old = Seen()
-        let (_, _, before) = try await connected(old, Mac(capabilities: []))
+        let (_, _, before) = try await connected(old, Mac(saysUnknown: false))
         #expect(await before.presence(of: "sess-a") == .here)
         #expect(await before.presence(of: "sess-gone") == .unknown)
+        // A chat the Mac has, refused with no reason (slow service): unknown, never gone.
+        let slow = Seen()
+        let (_, _, slowHub) = try await connected(slow, Mac(infoRefused: ["sess-b"]))
+        #expect(await slowHub.presence(of: "sess-b") == .unknown)
+        // acpmux's own not-found, with no phone host between, is gone; another error is not.
+        #expect(AcpmuxHub.saysGone(AcpmuxConnection.RPCError(code: -32002, message: #"no session matches "x""#, reason: nil)))
+        #expect(!AcpmuxHub.saysGone(AcpmuxConnection.RPCError(code: -32002, message: #"no peer "far""#, reason: nil)))
+        #expect(!AcpmuxHub.saysGone(AcpmuxConnection.RPCError(code: -32602, message: "sessionIds is read on this machine's socket only", reason: nil)))
     }
 
     /// A chat's tab: its source, which the hub holds only weakly (a chat nobody keeps goes away
@@ -249,13 +287,13 @@ import Testing
         #expect(heard.reported.count == 1)
     }
 
-    /// A Mac that cannot say whether it has the chat (from before rows by key): the history read
+    /// A Mac that cannot say whether it has the chat (an older phone host): the history read
     /// is refused as an unresolved session again and again. The phone stops after
     /// ``AcpmuxSessionSource/goneAfterRefusals`` in a row and says the chat is gone; it never
     /// asks for ever (verifier, 2026-12-13: nine reads in 47 s and counting).
     @Test(.timeLimit(.minutes(1))) func aTabOnAMacThatCannotSayStopsAfterABoundedNumberOfReads() async throws {
         let seen = Seen()
-        let (_, _, hub) = try await connected(seen, Mac(capabilities: []))
+        let (_, _, hub) = try await connected(seen, Mac(saysUnknown: false))
         let heard = Heard()
         let open = tab(of: "sess-gone", on: hub, heard)
         defer { open.close() }
@@ -286,46 +324,36 @@ import Testing
     }
 
     #if os(macOS)
-    /// The stand-in Mac and the hub against `phone-chat-presence.json`, the file acpmux's own
-    /// test runs on the real daemon: the stand-in lists exactly the capabilities written there
-    /// and answers here and gone as written, and the hub's two questions are the ones written.
+    /// The hub and the stand-in Mac against `phone-chat-presence.json`, the file acpmux's test
+    /// and the phone host's test hold their ends to: the hub sends exactly the request written
+    /// there and no other, and the stand-in's refusals are the ones written there.
     /// macOS only: the file is read from the checkout.
     @Test func theStandInMacSaysOnlyWhatTheRealOneDoes() async throws {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root.deleteLastPathComponent() }
         let text = try String(contentsOf: root.appendingPathComponent("cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json"), encoding: .utf8)
-        func written(_ key: String) throws -> NSDictionary {
-            try #require(try JSONSerialization.jsonObject(with: Data(text.replacingOccurrences(of: "$KEY", with: key).utf8)) as? NSDictionary)
-        }
         func parsed(_ json: String) throws -> NSDictionary {
             try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
         }
-        let mac = Mac()
-        let listed = try written("")["capabilities"] as? [String]
-        #expect(mac.capabilities == listed)
-        let here = try parsed(mac.rows(["sess-a"]))
-        let wantHere = try #require(try written("sess-a")["here"] as? NSDictionary)
-        #expect(((here["rows"] as? [NSDictionary])?.map { $0["sessionId"] as? String }) == ((wantHere["rows"] as? [NSDictionary])?.map { $0["sessionId"] as? String }))
-        #expect(here["missing"] as? [String] == wantHere["missing"] as? [String])
-        #expect(here["rest"] as? [String] == wantHere["rest"] as? [String])
-        let gone = try parsed(mac.rows(["sess-gone"]))
-        let wantGone = try written("sess-gone")["gone"] as? NSDictionary
-        #expect(gone == wantGone)
+        let written = try parsed(text.replacingOccurrences(of: "$KEY", with: "sess-gone"))
+        let phone = try #require(written["phone"] as? NSDictionary)
+        let acpmux = try #require(written["acpmux"] as? NSDictionary)
+        let (gone, unresolved, rows) = (try parsed(Mac.unknown), try parsed(Mac.unresolved), try parsed(Mac.rowsByKey))
+        #expect(gone == phone["gone"] as? NSDictionary)
+        #expect(unresolved == phone["unresolved"] as? NSDictionary)
+        #expect(rows == acpmux["rowsByKey"] as? NSDictionary)
+        let reason = ((phone["gone"] as? NSDictionary)?["data"] as? NSDictionary)?["reason"] as? String
+        #expect(reason == AcpmuxHub.unknownSessionReason)
 
         let seen = Seen()
         let (_, _, hub) = try await connected(seen)
         let before = seen.acpmuxCalls.count
         #expect(await hub.presence(of: "sess-gone") == .gone)
-        let sent = seen.acpmuxCalls.dropFirst(before).filter {
-            $0.0 == "_acpmux/info" && ($0.1["sessionIds"] as? [String] == ["sess-gone"] || $0.1["sessionId"] as? String == "sess-gone")
-        }
-        let want = try written("sess-gone")
-        let (ask, confirm) = (try #require(want["ask"] as? NSDictionary), try #require(want["confirm"] as? NSDictionary))
-        #expect(sent.map(\.0) == ["_acpmux/info", "_acpmux/info"])
-        #expect(ask["method"] as? String == "_acpmux/info" && confirm["method"] as? String == "_acpmux/info")
-        let (first, last) = (sent.first.map { $0.1 as NSDictionary }, sent.last.map { $0.1 as NSDictionary })
-        #expect(first == ask["params"] as? NSDictionary)
-        #expect(last == confirm["params"] as? NSDictionary)
+        let sent = Array(seen.acpmuxCalls.dropFirst(before))
+        let ask = try #require(written["ask"] as? NSDictionary)
+        #expect(sent.map(\.0) == [ask["method"] as? String])
+        let params = sent.first.map { $0.1 as NSDictionary }
+        #expect(params == ask["params"] as? NSDictionary)
     }
     #endif
 }

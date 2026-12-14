@@ -2535,10 +2535,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// A request refused because its chat could not be resolved: the Mac's phone host's answer
     /// for a chat acpmux no longer has, and for one its agent service was slow to name
-    /// (`services.rs` `unresolved_reply`); acpmux's own answer for an id it does not know.
+    /// (`services.rs` `unresolved_reply`).
     static func isUnresolved(_ error: (any Error)?) -> Bool {
         guard let error = error as? AcpmuxConnection.RPCError, error.code == -32602 else { return false }
-        return error.message == "Session exposure could not be resolved" || error.message.hasPrefix("unknown session")
+        return error.message == "Session exposure could not be resolved"
     }
 
     /// The chat is gone from the Mac: the history read stops for good, the loading state ends,
