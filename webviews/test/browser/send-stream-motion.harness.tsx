@@ -128,7 +128,7 @@ export type Sample = {
   lag: number;
   scrollTop: number;
   /// The live line's gap under the nearest drawn row above it, px (NaN: no live line drawn).
-  liveGap: number;
+  liveGap?: number;
   liveRows?: string;
   /// Scroll offset's distance from the scroller's end, px.
   fromEnd: number;
