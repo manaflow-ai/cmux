@@ -11,6 +11,8 @@ from __future__ import annotations
 BROWSER_REPL = {"browser_repl_open", "browser_repl_eval", "browser_repl_list",
                 "browser_repl_reset", "browser_repl_close", "browser_repl_guide"}
 NATIVE_LOOKS = {"screenshot", "get_ui_tree"}
+# run_codex replaces hyphens in MCP server names with underscores.
+NATIVE_SERVERS = {"cmux-computer-use", "cmux_computer_use", "cua-driver", "cua_driver"}
 
 
 def _qualified(name: str) -> tuple[str, str]:
@@ -33,7 +35,7 @@ def route_summary(calls: list[dict]) -> dict:
             route = "browser"
         elif server == "cmux" and tool == "cmux_exec":
             route = "opaque"
-        elif (server == "cmux" and tool.startswith("cu_")) or server in ("cmux-computer-use", "cua-driver"):
+        elif (server == "cmux" and tool.startswith("cu_")) or server in NATIVE_SERVERS:
             route = "native"
         else:
             route = "other"
