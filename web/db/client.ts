@@ -56,8 +56,12 @@ export function createAwsRdsIamPool(
 
 type CancellablePostgresQuery = {
   cancel(): unknown;
+  canceller?: ((query: unknown) => unknown) | null;
   then: Promise<unknown>["then"];
 };
+
+export const POSTGRES_JS_CANCEL_RESEND_MS = 100;
+export const POSTGRES_JS_CANCEL_RESENDS = 30;
 
 function installPostgresJsQueryCancellation(sql: Sql): void {
   const originalUnsafe = sql.unsafe;
@@ -91,7 +95,7 @@ function installPostgresJsQueryCancellation(sql: Sql): void {
  * on that connection hangs), so an abort that arrives first is held until
  * postgres.js sends the query, and only then cancels it.
  */
-function watchPostgresJsQuery(
+export function watchPostgresJsQuery(
   query: CancellablePostgresQuery,
   signal: AbortSignal,
 ): void {
