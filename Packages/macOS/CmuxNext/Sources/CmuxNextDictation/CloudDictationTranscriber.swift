@@ -163,8 +163,9 @@ public actor CloudDictationTranscriber: SpeechTranscribing {
         await audioCapture.stop()
 
         // task-owner: stored in uploadTask; cancelled immediately by cancelTranscribing()
-        let task = Task { [weak self] in
-            await self?.finalizeAndUpload()
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.finalizeAndUpload()
         }
         uploadTask = task
         await task.value
