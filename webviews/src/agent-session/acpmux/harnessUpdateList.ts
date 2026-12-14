@@ -9,7 +9,7 @@
 // `harness.update {id}`; nothing of its runs here, so no restart follows.
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { agentKey } from "../shared/agentKey";
-import { type HarnessHealth, skipped, type UpdateOffer } from "./harnessHealthNoticeModel";
+import { type HarnessHealth, skipped, type UpdateOffer, updatedVersion } from "./harnessHealthNoticeModel";
 import { installName, oneRowPerInstall, sameInstall } from "./harnessInstalls";
 
 /// One agent CLI with an update, as a menu row shows it.
@@ -109,7 +109,7 @@ export function useHarnessUpdateList({
 }): HarnessUpdates | undefined {
   const [progress, setProgress] = useState<Progress>({});
   const start = useCallback(
-    (id: string, latest: string, reply?: Promise<unknown>) => {
+    (id: string, latest: string, previous: string, reply?: Promise<unknown>) => {
       setProgress((now) => ({ ...now, [id]: { latest, phase: "updating" } }));
       // The row says the update failed in plain words; the updater's own text goes to the log.
       const failed = (error: unknown) => {
@@ -119,7 +119,7 @@ export function useHarnessUpdateList({
       (reply ?? native("harness.update", { id })).then(
         (value) => {
           const reply = record(value);
-          if (reply.ok !== true) return failed(reply.error);
+          if (!updatedVersion(reply, previous)) return failed(reply.error);
           setProgress((now) => ({ ...now, [id]: { latest, phase: "done" } }));
           onUpdated();
         },
@@ -156,8 +156,8 @@ export function useHarnessUpdateList({
         version: health.version ?? "",
         latest,
         ...(state ? { phase: state.phase } : {}),
-        update: () => start(id, latest),
-        updateWith: (reply) => start(id, latest, reply),
+        update: () => start(id, latest, health.version ?? ""),
+        updateWith: (reply) => start(id, latest, health.version ?? "", reply),
       });
     }
     return distinctNames(out);
