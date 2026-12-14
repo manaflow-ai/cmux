@@ -2159,6 +2159,16 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
+# same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
+# to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 keeps them on for one Debug build.
+reload_disables_explicit_modules() {
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 ]]
+}
+if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
+  XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
+fi
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
@@ -2609,6 +2619,13 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       plist_edit set-string CMUXCommit "$build_commit"
       plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
+    # Which branch or PR and when: a DEV build's window names its build (DevBuildMark). CMUX_BUILD_BRANCH names it
+    # where the checkout is detached (a warm slot builds a detached commit; loop.py passes the slot's branch).
+    plist_edit delete CMUXBranch
+    plist_edit delete CMUXBuildTime
+    build_branch="${CMUX_BUILD_BRANCH:-$(git symbolic-ref --short -q HEAD 2>/dev/null || true)}"
+    [[ -n "$build_branch" ]] && plist_edit set-string CMUXBranch "$build_branch"
+    plist_edit set-string CMUXBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
       CMUXD_SOCKET="${APP_SUPPORT_DIR}/cmuxd-dev-${TAG_SLUG}.sock"
@@ -3138,4 +3155,27 @@ fi
 
 if [[ -n "${TAG_SLUG:-}" ]]; then
   print_tag_cleanup_reminder "$TAG_SLUG" "$DERIVED_DATA"
+fi
+
+# Best-effort, detached post-build disk housekeeping on developer Macs:
+# prunes expired idle dev bundles/DerivedData older than CMUX_DEV_BUILD_TTL_HOURS
+# (default 72h, keeping CMUX_DEV_BUILD_KEEP_NEWEST newest, default 3) and
+# APFS clone-deduplicates remaining idle dev bundles against NIGHTLY and each
+# other. Never runs in CI or --build-only mode; set CMUX_DEV_BUILD_AUTO_CLEANUP=0
+# to disable.
+if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
+  if [[ -f "$SCRIPT_DIR/dev-build-dedup.py" ]]; then
+    _hk_args=(
+      housekeep --apply --detach
+      --ttl-hours "${CMUX_DEV_BUILD_TTL_HOURS:-72}"
+      --keep-newest "${CMUX_DEV_BUILD_KEEP_NEWEST:-3}"
+    )
+    if [[ -n "${TAG_SLUG:-}" ]]; then
+      _hk_args+=(--keep "$TAG_SLUG")
+    fi
+    if [[ -n "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS:-}" ]]; then
+      _hk_args+=(--compress-cold-hours "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS}")
+    fi
+    python3 "$SCRIPT_DIR/dev-build-dedup.py" "${_hk_args[@]}" </dev/null >/dev/null 2>&1 || true
+  fi
 fi

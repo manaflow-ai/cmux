@@ -275,7 +275,13 @@ public final class LinkController {
         let wasBackgrounded = machine.isBackgrounded
         let wasConnected = machine.phase.isConnected
         let heldStandby = machine.standby != nil
+        let before = machine.phase
         let effects = machine.handle(event)
+        // One row per event: what restarted a dial is read from the log, not inferred from timing.
+        if !event.isRoutine || !effects.isEmpty || before != machine.phase {
+            let did = effects.isEmpty ? "nothing" : effects.map(\.logName).joined(separator: " ")
+            log.info("link event \(event.logName, privacy: .public) in \(before.logName, privacy: .public): \(did, privacy: .public)")
+        }
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
             if wasConnected, !machine.phase.isConnected {
