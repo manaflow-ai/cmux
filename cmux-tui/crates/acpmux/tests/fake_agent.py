@@ -2346,6 +2346,14 @@ def handle_prompt(rid, params):
     # "work-for: S" is a task that takes S seconds of wall clock (RFD 0135's lid-close gate): one
     # finished tool call a second, each titled with the unix ms it ran at, so a reader can tell
     # whether the work went on through a window or stopped in it. A session/cancel ends it.
+    # An interactive render followed by work, for comparing the running and settled transcript.
+    if text.startswith("render-then-work:"):
+        page = """<title>Demo card</title><button onclick="this.textContent='Replayed'">Replay</button>"""
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "demo-render", "title": "mcp__cmux__render",
+                     "kind": "other", "status": "in_progress", "rawInput": {"html": page}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "demo-render", "status": "completed",
+                     "rawOutput": {"rendered": True}})
+        text = "work-for:" + text.split(":", 1)[1]
     if text.startswith("work-for:"):
         seconds = float(text.split(":", 1)[1].strip() or "0")
         deadline, n = time.monotonic() + seconds, 0
