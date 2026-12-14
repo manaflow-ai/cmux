@@ -46,7 +46,8 @@ async fn a_hub_move_carries_the_folders_files_bundle_and_uncommitted_work() {
     let bytes = archive(&members).unwrap();
     let handed = dir.path().join(format!("{PAYLOAD_PREFIX}x.tar"));
     std::fs::write(&handed, &bytes).unwrap();
-    let meta = json!({"files": true, "bundle": {"commit": "b".repeat(40)}, "carry": {"base": carry.base}});
+    let meta =
+        json!({"files": true, "bundle": {"commit": "b".repeat(40)}, "carry": {"base": carry.base}});
     let reference = adopt(dir.path(), "t-1", &handed, Some(&meta)).unwrap();
     assert!(!handed.exists(), "the daemon keeps the payload in the move's directory");
     assert_eq!(reference["bytes"], json!(bytes.len()));
@@ -56,7 +57,10 @@ async fn a_hub_move_carries_the_folders_files_bundle_and_uncommitted_work() {
     assert_eq!(payload.files.as_deref(), Some(files.as_slice()));
     assert_eq!(payload.bundle, Some(("b".repeat(40), b"bundle-bytes".to_vec())));
     let got = payload.carry.unwrap();
-    assert_eq!((got.base, got.patch, got.staged_patch), (carry.base, carry.patch, carry.staged_patch));
+    assert_eq!(
+        (got.base, got.patch, got.staged_patch),
+        (carry.base, carry.patch, carry.staged_patch)
+    );
     assert_eq!(got.affected_paths, carry.affected_paths);
 }
 

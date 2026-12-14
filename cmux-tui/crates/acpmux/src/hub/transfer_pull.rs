@@ -47,10 +47,10 @@ use super::*;
 use cmux_json::JsonSet as _;
 use futures::future::BoxFuture;
 
-#[path = "transfer_inline.rs"]
-mod transfer_inline;
 #[path = "transfer_folder_pull.rs"]
 pub(crate) mod folder_pull;
+#[path = "transfer_inline.rs"]
+mod transfer_inline;
 pub use folder_pull::{FOLDER_PULL_WIRE_VERSION, MAX_FOLDER_PULL, PAYLOAD_PREFIX};
 
 /// The file in a move's directory naming the target daemon of a hub move.
@@ -986,8 +986,12 @@ impl Hub {
         // target to pull, and named in the body, whose version an older target refuses.
         let folder_pulled = match params.get("folderPayload").and_then(Value::as_str) {
             Some(path) => {
-                let reference =
-                    folder_pull::adopt(&dir, transfer_id, Path::new(path), params.get("folderPull"))?;
+                let reference = folder_pull::adopt(
+                    &dir,
+                    transfer_id,
+                    Path::new(path),
+                    params.get("folderPull"),
+                )?;
                 body.set("folderPull", reference);
                 body.set("version", json!(FOLDER_PULL_WIRE_VERSION));
                 true
@@ -1059,7 +1063,9 @@ impl Hub {
                      update it (`acpmux machine update {host}`)"
                 ),
             )
-            .with_data(json!({"refused": true, "reason": "transfer.target_too_old", "detail": why}))),
+            .with_data(
+                json!({"refused": true, "reason": "transfer.target_too_old", "detail": why}),
+            )),
             Err(why) => Err(pulled
                 .then(|| too_old(&why, &host, inline_bytes))
                 .flatten()
