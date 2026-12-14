@@ -2092,7 +2092,7 @@ impl Engine {
             OriginKind::Remote { machine, .. } => format!("remote:{machine}"),
         };
         let mut line = json!({
-            "ts": ts as u64, "session": ctx.session, "agent": ctx.label, "origin": origin,
+            "ts": ts as u64, "session": ctx.session, "agent": safe_label(&ctx.label), "origin": origin,
             "tool": tool, "app": app.map(|a| a.id.clone()),
             "ok": !out.is_error, "code": out.code,
             "route": out.body.get("route"),
