@@ -167,13 +167,7 @@ case "${1:-}" in
   source)
     [[ "$NIGHTLY_BUILD" =~ ^[0-9]+$ && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $NIGHTLY_BUILD at $BUILD_SHA" >&2; exit 1; }
     # nightly-out (and cef-runtime, language-packs): what publish-nightly downloads, from this workspace.
-    mkdir -p nightly-out publish-handoff
-    # RFD 0217 (Leo, 2026-12-11: "signer only signs, compile anywhere"): nightly-next-one-publish publishes on a pool
-    # runner from the hand-off artifact. It gets these outputs and the build's NIGHTLY_*/CHANNEL_* job environment
-    # (one line each, no key, token or secret names) from here.
-    env | LC_ALL=C sort | grep -E '^(NIGHTLY|CHANNEL)_[A-Z0-9_]*=' \
-      | grep -vE '^[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|P12)[A-Z0-9_]*=' \
-      | grep -vE '^(NIGHTLY_NEXT_PREBUILT|CHANNEL_APP_PATH)=' > publish-handoff/publish.env || true
+    mkdir -p nightly-out
     cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
     if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
     # The packs and their pin only (not the split's stage/), as the language-packs artifact carries.
@@ -189,7 +183,7 @@ case "${1:-}" in
     printf '%s\n' source=own "build=$NIGHTLY_BUILD" "build_sha=$BUILD_SHA" "build_short_sha=${BUILD_SHA:0:7}" \
       "tip_sha=$TIP_SHA" "behind=$BEHIND" "behind_hours=$BEHIND_HOURS" "variant_pattern=cmux-nightly-variant-*" \
       "tested_pattern=cmux-nightly-tested-*" run_id= "cef=$CEF" "language_packs=${LANGUAGE_PACKS:-false}" \
-      language_packs_run= "source_archive=$SOURCE_ARCHIVE" | tee -a "$GITHUB_OUTPUT" > publish-handoff/source-outputs
+      language_packs_run= "source_archive=$SOURCE_ARCHIVE" >> "$GITHUB_OUTPUT"
     ;;
   wipe)
     tmp="${RUNNER_TEMP:-}"
@@ -226,7 +220,7 @@ case "${1:-}" in
       fi
       bash "$(dirname "$0")/nightly-keep-prune.sh" "$keep_root" || true
     fi
-    rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs publish-handoff
+    rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta
     python3 "$(dirname "$0")/../nightly_build_state.py" release || true
     ;;
