@@ -1568,6 +1568,23 @@ impl Engine {
         typed: bool,
         watch: Option<&dyn Watch>,
     ) -> Option<u64> {
+        self.attach_state_with_image(ctx, window_id, app, out, mode, typed, watch, true)
+    }
+
+    /// Internal batch steps compare fresh captures but never return their
+    /// image bytes. Everything else follows the same settling path.
+    #[allow(clippy::too_many_arguments)] // each argument is one fact of the call
+    fn attach_state_with_image(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        app: &TargetApp,
+        out: &mut ToolOutput,
+        mode: SettleMode,
+        typed: bool,
+        watch: Option<&dyn Watch>,
+        include_image: bool,
+    ) -> Option<u64> {
         let s = self.settle;
         let start = (self.clock)();
         let args = json!({"window_id": window_id});
@@ -1597,7 +1614,14 @@ impl Engine {
                     }
                     let config = self.config();
                     captures += 1;
-                    match self.capture_for(&config, ctx, &args, false, Check::StillAllowed(app)) {
+                    match self.capture_for_with_image(
+                        &config,
+                        ctx,
+                        &args,
+                        false,
+                        Check::StillAllowed(app),
+                        include_image,
+                    ) {
                         Ok((shot, _)) => {
                             let elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
@@ -1648,8 +1672,15 @@ impl Engine {
                 }
                 captures = 1;
                 let config = self.config();
-                self.capture_for(&config, ctx, &forced, false, Check::StillAllowed(app))
-                    .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
+                self.capture_for_with_image(
+                    &config,
+                    ctx,
+                    &forced,
+                    false,
+                    Check::StillAllowed(app),
+                    include_image,
+                )
+                .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
             }
         };
         let (shot, elapsed) = match shot {
@@ -1835,6 +1866,18 @@ impl Engine {
         look: bool,
         check: Check<'_>,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
+        self.capture_for_with_image(config, ctx, args, look, check, true)
+    }
+
+    fn capture_for_with_image(
+        &self,
+        config: &PolicyConfig,
+        ctx: &CallContext,
+        args: &Value,
+        look: bool,
+        check: Check<'_>,
+        include_image: bool,
+    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
         // A window capture that holds only its window's pixels needs that
         // window alone; everything else needs every window, to paint or leave
@@ -1969,9 +2012,12 @@ impl Engine {
             }
         }
         let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
-        let encoded =
+        let encoded = if include_image {
             frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-                .map_err(|e| ToolOutput::error("failed", e))?;
+        } else {
+            frame::process_observation_metadata(raw, &redact, frame::DEFAULT_MAX_EDGE, previous)
+        }
+        .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {

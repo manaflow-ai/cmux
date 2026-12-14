@@ -667,7 +667,7 @@ impl Engine {
                 self.settle_mode(&step)
             };
             pixel.before_settle(self);
-            let settled = self.attach_state(
+            let settled = self.attach_state_with_image(
                 ctx,
                 window_id,
                 app,
@@ -675,6 +675,7 @@ impl Engine {
                 mode,
                 name == "type_text",
                 watch.as_deref(),
+                false,
             );
             pixel.after_settle(self);
             let state = done.body.as_object_mut().and_then(|b| b.remove("state"));

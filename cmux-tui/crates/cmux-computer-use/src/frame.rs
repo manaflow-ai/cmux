@@ -175,6 +175,19 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
+enum ImageOutput {
+    IfChanged,
+    Force,
+    Omit,
+}
+
+impl ImageOutput {
+    fn requested(force: bool) -> Self {
+        if force { Self::Force } else { Self::IfChanged }
+    }
+}
+
 /// Runs the pipeline. `previous`: the digest this session last saw of the
 /// same target; `force` sends the image even when unchanged.
 pub fn process(
@@ -184,7 +197,7 @@ pub fn process(
     previous: Option<u64>,
     force: bool,
 ) -> Result<Encoded, String> {
-    process_inner(frame, redact_rects, max_edge, previous, None, force)
+    process_inner(frame, redact_rects, max_edge, previous, None, ImageOutput::requested(force))
 }
 
 /// An agent observation is unchanged only when both its pixels and its
@@ -202,7 +215,25 @@ pub(crate) fn process_observation(
         max_edge,
         previous.map(|(_, digest)| digest),
         previous.map(|(geometry, _)| geometry),
-        force,
+        ImageOutput::requested(force),
+    )
+}
+
+/// A batch step needs the same redacted pixels, digest and coordinate
+/// mapping as an observation, but never delivers an image of its own.
+pub(crate) fn process_observation_metadata(
+    frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<(Geometry, u64)>,
+) -> Result<Encoded, String> {
+    process_inner(
+        frame,
+        redact_rects,
+        max_edge,
+        previous.map(|(_, digest)| digest),
+        previous.map(|(geometry, _)| geometry),
+        ImageOutput::Omit,
     )
 }
 
@@ -212,8 +243,12 @@ fn process_inner(
     max_edge: u32,
     previous: Option<u64>,
     previous_geometry: Option<Geometry>,
-    force: bool,
+    image: ImageOutput,
 ) -> Result<Encoded, String> {
+    // Reject empty frames even when no PNG encoder will be invoked.
+    if frame.width == 0 || frame.height == 0 {
+        return Err("the desktop returned an empty frame".into());
+    }
     if frame.rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
         return Err(format!(
             "the desktop returned {} bytes for a {}x{} frame",
@@ -229,10 +264,12 @@ fn process_inner(
     let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
     let unchanged =
         previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
-    let png_base64 = if unchanged && !force {
-        None
-    } else {
-        Some(base64::engine::general_purpose::STANDARD.encode(encode_png(w, h, &pixels)?))
+    let png_base64 = match image {
+        ImageOutput::Omit => None,
+        ImageOutput::IfChanged if unchanged => None,
+        ImageOutput::IfChanged | ImageOutput::Force => {
+            Some(base64::engine::general_purpose::STANDARD.encode(encode_png(w, h, &pixels)?))
+        }
     };
     Ok(Encoded { png_base64, geometry, digest, unchanged, redacted })
 }
