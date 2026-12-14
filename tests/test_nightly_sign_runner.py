@@ -140,11 +140,10 @@ SIGNING_MATERIAL_UNPICKED = {
     "promote-nightly-next": "a main dispatch the signer refuses; its own route ends on the nightly slot "
                             "(test_nightly_trusted_routing.test_no_signing_job_reads_an_owned_runner_variable)",
     "promote-nightly-next-acked": "retired (if: false) twin of promote-nightly-next, same route",
-    "nightly-next-one": "builds and signs in one job on cmux15's signer label, a literal with no pick "
+    "nightly-next-one": "builds and signs in one job on the signer Mac's label, a literal with no pick "
                         "(tests/test_nightly_next_one_job.py)",
     "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
                                    "with no pick (pick-nightly-sign-runner retired: nightly-next-one signs nightly-next)",
-    "verify-signed-nightly": "a secret-free verify after build-sign-notarize-nightly on the owned nightly chain, no pick",
     "generate-nightly-deltas": "signs the deltas on the signer's label as a literal with no pick",
     "nightly-next-pkg": "signs the pkg on the signer's label as a literal with no pick",
     "sign-live-code-variant": "signs nightly-next-one's live code variant after it on the same signer label, a literal "
@@ -175,7 +174,7 @@ def linux_snapshot(waits: dict[str, int], age_minutes: int = 2) -> dict:
 def job_limit(job: dict) -> int:
     """The job's timeout-minutes with one-mini mode off: the smaller limit, the one that must hold.
 
-    One-mini mode adds room for glaeda's capacity wait on cmux15 (tests/test_nightly_mini_gate_timeouts.py)."""
+    One-mini mode adds room for glaeda's capacity wait on the signer Mac (tests/test_nightly_mini_gate_timeouts.py)."""
     value = job["timeout-minutes"]
     return min(int(n) for n in re.findall(r"\b\d+\b", value)) if isinstance(value, str) else int(value)
 
@@ -697,9 +696,11 @@ class SnapshotReadToken(unittest.TestCase):
     # picks the visual gate's idle owned Mac with it (docs/ci/nightly-next-visual-gate.md).
     # build-nightly-app mints a read token from it for the unsigned restore, and decide mints a spare read
     # token from the same read-only routing App. pick-nightly-next-signer reads the signer pick with it first,
-    # so a second push takes the idle signer (#56394).
+    # so a second push takes the idle signer (#56394). resolve-nightly-cmux-tui-client mints a contents: read
+    # token for the build-commit choice (#78248).
     KEYED_JOBS = {"decide", "pick-nightly-build-runner", "route-visual-gate-nightly",
-                  "build-nightly-app", "find-nightly-next-recovery", "pick-nightly-next-signer"}
+                  "build-nightly-app", "find-nightly-next-recovery", "pick-nightly-next-signer",
+                  "resolve-nightly-cmux-tui-client"}
 
     def test_each_snapshot_read_uses_the_read_token_with_the_github_token_fallback(self) -> None:
         for name in self.PICKERS:
@@ -745,6 +746,20 @@ class SnapshotReadToken(unittest.TestCase):
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ci-routing-agent", "deployment": False})
                 budget = sum(int(step.get("timeout-minutes", 0)) for step in job["steps"])
                 self.assertGreaterEqual(job_limit(job), budget)
+
+    def test_the_build_commit_choice_mints_only_contents_read(self) -> None:
+        job = WORKFLOW["jobs"]["resolve-nightly-cmux-tui-client"]
+        steps = {step.get("id"): step for step in job["steps"]}
+        mint = steps["choose-read-token-mint"]
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+                         {"permission-contents": "read"})
+        # A failed mint never blocks the choice, and only the mint step reads the key.
+        self.assertTrue(mint["continue-on-error"])
+        self.assertEqual(int(mint["timeout-minutes"]), 1)
+        self.assertEqual([step.get("id") for step in job["steps"] if workflow_jobs.reads_secret({"steps": [step]}, self.KEY)],
+                         ["choose-read-token-mint"])
+        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
 
     def test_no_other_job_gains_the_routing_app_key(self) -> None:
         keyed = {name for name, job in WORKFLOW["jobs"].items() if workflow_jobs.reads_secret(job, self.KEY)}

@@ -7,6 +7,8 @@ use crate::model::*;
 
 #[rustfmt::skip]
 pub static TAB_CYCLE_ALIASES: &[Binding] = &[
+    Binding { keys: &[Shortcut { key: "]", modifiers: CMD }], command: "nextSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
+    Binding { keys: &[Shortcut { key: "[", modifiers: CMD }], command: "prevSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
     Binding { keys: &[Shortcut { key: "]", modifiers: SHIFT | CMD }], command: "nextSurface", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "[", modifiers: SHIFT | CMD }], command: "prevSurface", argument: None, arguments: &[], when: None, source: "default" },
 ];
@@ -53,6 +55,7 @@ pub static PANE_RESIZE_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "\u{f703}", modifiers: CTRL | CMD }], command: "resizePaneRight", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f700}", modifiers: CTRL | CMD }], command: "resizePaneUp", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f701}", modifiers: CTRL | CMD }], command: "resizePaneDown", argument: None, arguments: &[], when: None, source: "default" },
+    Binding { keys: &[Shortcut { key: "=", modifiers: CTRL | CMD }], command: "equalizeSplits", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]

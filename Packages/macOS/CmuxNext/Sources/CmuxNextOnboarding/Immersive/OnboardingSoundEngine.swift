@@ -17,6 +17,10 @@ import os
 @MainActor
 public final class OnboardingSoundEngine {
     public enum Cue: String, CaseIterable, Sendable {
+        case angelicWake
+        case cursorBlink
+        case splashKeystroke
+        case splashReturn
         case arrival
         case typingSplash
         case keystroke
@@ -26,6 +30,7 @@ public final class OnboardingSoundEngine {
         case textBreak
         case bezelDrop
         case logoSwoosh
+        case splashReveal
         case hover
         case stepForward
         case stepBack
@@ -42,6 +47,10 @@ public final class OnboardingSoundEngine {
 
         public var label: String {
             switch self {
+            case .angelicWake: "Angelic Wake"
+            case .cursorBlink: "Cursor Blink"
+            case .splashKeystroke: "Splash Key"
+            case .splashReturn: "Splash Return"
             case .arrival: "Arrival"
             case .typingSplash: "Splash Typing"
             case .keystroke: "Keystroke"
@@ -51,6 +60,7 @@ public final class OnboardingSoundEngine {
             case .textBreak: "Text Break"
             case .bezelDrop: "Bezel Drop"
             case .logoSwoosh: "Logo Swoosh"
+            case .splashReveal: "App Reveal"
             case .hover: "Hover"
             case .stepForward: "Next"
             case .stepBack: "Back"
@@ -96,6 +106,8 @@ public final class OnboardingSoundEngine {
     private var lastHoverTime: TimeInterval = 0
     private var lastKeystrokeTime: TimeInterval = 0
     private var keystrokeCounter: Int = 0
+    private var splashKeystrokeCounter: Int = 0
+    private var cursorBlinkCounter: Int = 0
     private var hasStartedSampleLoad = false
     private var ringOutTask: Task<Void, Never>?
 
@@ -392,6 +404,74 @@ public final class OnboardingSoundEngine {
 
         let now = ProcessInfo.processInfo.systemUptime
         switch cue {
+        case .angelicWake:
+            // Reset per-sequence counters on every fresh Splash wake so keystrokes pan cleanly.
+            cursorBlinkCounter = 0
+            splashKeystrokeCounter = 0
+            // Exact `v88` (`snapshot/splash-real-handoff-v88`) ethereal rising Cmaj9 glass chord
+            // bloom: warm crystalline entrance with zero sawtooth swell or air-swoosh riser.
+            synth.trigger([
+                VoiceSpec(freq: 261.63, amp: 0.11, attack: 0.09, decay: 2.6, delay: 0.00, overtone: 0.18, pan: -0.25), // C4
+                VoiceSpec(freq: 392.00, amp: 0.10, attack: 0.11, decay: 2.5, delay: 0.06, overtone: 0.22, pan: 0.20),  // G4
+                VoiceSpec(freq: 493.88, amp: 0.08, attack: 0.12, decay: 2.4, delay: 0.13, overtone: 0.25, pan: -0.15), // B4
+                VoiceSpec(freq: 587.33, amp: 0.07, attack: 0.10, decay: 2.2, delay: 0.21, overtone: 0.30, pan: 0.30),  // D5
+                VoiceSpec(freq: 659.25, amp: 0.07, attack: 0.08, decay: 2.6, delay: 0.30, overtone: 0.20, pan: 0.0),   // E5
+            ])
+
+        case .cursorBlink:
+            // Intentionally silent on cursor blink so the felt wake breathes cleanly into typing.
+            cursorBlinkCounter &+= 1
+
+        case .splashKeystroke:
+            // Frame-locked cinema foley keystrokes: real bundled mechanical keys pitched gently warmer
+            // (`0.87..0.93` for deeper thock) sweeping left-to-right with subtle warm mid-room air.
+            let idx = splashKeystrokeCounter
+            splashKeystrokeCounter &+= 1
+            let rates: [Double] = [0.89, 0.915, 0.885, 0.925, 0.865, 0.91, 0.92, 0.88, 0.912, 0.895, 0.922, 0.89]
+            let gains: [Double] = [0.36, 0.34, 0.33, 0.37, 0.30, 0.38, 0.34, 0.35, 0.33, 0.36, 0.34, 0.38]
+            let haloFreqs: [Double] = [261.63, 293.66, 329.63, 392.00] // C4, D4, E4, G4 (in key with v88 Cmaj9 entrance)
+            let r = rates[idx % rates.count]
+            let g = gains[idx % gains.count]
+            let pan = -0.16 + Double(idx % 12) * 0.028
+            if !tactile.triggerKeystrokeSample(index: idx, rate: r, gain: g, pan: pan) {
+                tactile.triggerThock(
+                    startFreq: 220.0 * r,
+                    endFreq: 98.0 * r,
+                    bodyAmp: 0.072,
+                    clickAmp: 0.020,
+                    clickCutoff: 1650.0 * r,
+                    decay: 0.020,
+                    delay: 0,
+                    pan: pan
+                )
+            }
+            synth.trigger([
+                VoiceSpec(
+                    freq: haloFreqs[idx % haloFreqs.count],
+                    amp: 0.008,
+                    attack: 0.006,
+                    decay: 0.16,
+                    delay: 0,
+                    overtone: 0.05,
+                    pan: pan
+                ),
+            ])
+
+        case .splashReturn:
+            // Pure crisp Return keystrike with zero synth bloom so `"cmux welcome"` renders silently.
+            if !tactile.triggerReturnSample(gain: 0.44, pan: 0.08) {
+                tactile.triggerThock(
+                    startFreq: 165.0,
+                    endFreq: 78.0,
+                    bodyAmp: 0.095,
+                    clickAmp: 0.024,
+                    clickCutoff: 1600.0,
+                    decay: 0.030,
+                    delay: 0,
+                    pan: 0.08
+                )
+            }
+
         case .hover:
             guard now - lastHoverTime > 0.065 else { return }
             lastHoverTime = now
@@ -400,7 +480,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .arrival:
-            // Ethereal rising Cmaj9 glass chord bloom
+            // Ethereal rising Cmaj9 glass chord bloom (exact base).
             synth.trigger([
                 VoiceSpec(freq: 261.63, amp: 0.11, attack: 0.09, decay: 2.6, delay: 0.00, overtone: 0.18, pan: -0.25), // C4
                 VoiceSpec(freq: 392.00, amp: 0.10, attack: 0.11, decay: 2.5, delay: 0.06, overtone: 0.22, pan: 0.20),  // G4
@@ -438,7 +518,7 @@ public final class OnboardingSoundEngine {
             }
 
         case .keyReturn:
-            // Clean isolated Return key strike balanced with soft composer keystrokes
+            // Clean isolated Return key strike balanced with soft composer keystrokes (exact base).
             if !tactile.triggerReturnSample(gain: 0.34, pan: 0.10) {
                 tactile.triggerThock(
                     startFreq: 185.0,
@@ -472,31 +552,37 @@ public final class OnboardingSoundEngine {
             }
 
         case .terminalPrint:
-            // Delicate, rapid dry micro-tick cascade as the welcome banner prints
-            tactile.triggerThock(startFreq: 960, endFreq: 720, bodyAmp: 0.024, clickAmp: 0.014, clickCutoff: 2800, decay: 0.014, delay: 0.000, pan: -0.18)
-            tactile.triggerThock(startFreq: 1120, endFreq: 860, bodyAmp: 0.022, clickAmp: 0.012, clickCutoff: 3000, decay: 0.014, delay: 0.034, pan: -0.04)
-            tactile.triggerThock(startFreq: 1280, endFreq: 980, bodyAmp: 0.020, clickAmp: 0.011, clickCutoff: 3200, decay: 0.015, delay: 0.068, pan: 0.08)
-            tactile.triggerThock(startFreq: 1460, endFreq: 1120, bodyAmp: 0.018, clickAmp: 0.010, clickCutoff: 3400, decay: 0.016, delay: 0.105, pan: 0.18)
+            // Intentionally silent: `"cmux welcome"` renders with no sound effect.
+            break
 
         case .textBreak:
-            // Real recorded stereo domino cascade (`text-break.wav`, 952 ms) spanning the entire
-            // glyph detach, fall, bezel bounce, and settle naturally.
-            _ = tactile.triggerTextBreakSample(gain: 0.54)
+            // Pure recorded stereo domino cascade (`text-break.wav`, 952 ms), lowered -8 dB to sit softly under typing.
+            _ = tactile.triggerTextBreakSample(gain: 0.22)
 
         case .bezelDrop:
-            // Handled naturally by the middle swell of `text-break.wav`; stay quiet so nothing
-            // artificial layers over the real domino cascade.
+            // Handled naturally by `text-break.wav`.
             break
 
         case .logoSwoosh:
-            // Clean silk-smooth Apple-style harmonic glass glide + velvet low-passed air breath (zero harsh static)
-            tactile.triggerCleanSwoosh(span: 0.28, amp: 0.12)
+            // Cinema Whip swoosh on the logo icon slice: reverse air pull accelerating into a
+            // crisp stereo whip pass (160 -> 2600 -> 340 Hz) + chest sub-thump apex.
+            tactile.triggerCleanSwoosh(span: 0.46, amp: 0.36)
+
+        case .splashReveal:
+            // Higher-register crystalline Glass Lift in Cmaj9 (lifting cleanly a full octave above
+            // the v88 Cmaj9 opening so the real app arrives bright and cohesive with the rest of onboarding).
             synth.trigger([
-                VoiceSpec(freq: 1318.51, amp: 0.022, attack: 0.014, decay: 0.30, delay: 0.13, overtone: 0.18, pan: 0.16), // E6 glass lock-in
+                VoiceSpec(freq: 261.63, amp: 0.095, attack: 0.014, decay: 2.2, delay: 0.000, overtone: 0.08, pan: 0.00),  // C4 warm anchor
+                VoiceSpec(freq: 392.00, amp: 0.100, attack: 0.014, decay: 2.3, delay: 0.000, overtone: 0.26, pan: -0.34), // G4
+                VoiceSpec(freq: 493.88, amp: 0.092, attack: 0.014, decay: 2.3, delay: 0.036, overtone: 0.28, pan: -0.20), // B4
+                VoiceSpec(freq: 587.33, amp: 0.084, attack: 0.014, decay: 2.3, delay: 0.072, overtone: 0.28, pan: -0.07), // D5
+                VoiceSpec(freq: 659.25, amp: 0.078, attack: 0.014, decay: 2.3, delay: 0.108, overtone: 0.28, pan: 0.07),  // E5
+                VoiceSpec(freq: 783.99, amp: 0.070, attack: 0.014, decay: 2.3, delay: 0.144, overtone: 0.28, pan: 0.20),  // G5
+                VoiceSpec(freq: 1046.50, amp: 0.058, attack: 0.014, decay: 2.3, delay: 0.180, overtone: 0.26, pan: 0.34), // C6 upper glass air
             ])
 
         case .stepForward:
-            // Silky ascending fifth + ninth glass swell
+            // Silky ascending fifth + ninth glass swell (exact base).
             synth.trigger([
                 VoiceSpec(freq: 392.00, amp: 0.085, attack: 0.015, decay: 0.65, delay: 0.00, overtone: 0.22, pan: -0.18), // G4
                 VoiceSpec(freq: 587.33, amp: 0.090, attack: 0.018, decay: 0.85, delay: 0.055, overtone: 0.28, pan: 0.14), // D5
@@ -504,7 +590,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .stepBack:
-            // Soft descending warm interval
+            // Soft descending warm interval (exact base).
             synth.trigger([
                 VoiceSpec(freq: 587.33, amp: 0.075, attack: 0.014, decay: 0.50, delay: 0.00, overtone: 0.18, pan: 0.15),  // D5
                 VoiceSpec(freq: 440.00, amp: 0.080, attack: 0.018, decay: 0.70, delay: 0.06, overtone: 0.16, pan: -0.15), // A4
@@ -512,9 +598,9 @@ public final class OnboardingSoundEngine {
 
         case .tourBeat1:
             synth.trigger([
-                VoiceSpec(freq: 523.25, amp: 0.085, attack: 0.010, decay: 0.90, delay: 0.00, overtone: 0.28, pan: -0.25), // C5
-                VoiceSpec(freq: 659.25, amp: 0.075, attack: 0.012, decay: 1.00, delay: 0.07, overtone: 0.26, pan: 0.05),  // E5
-                VoiceSpec(freq: 783.99, amp: 0.065, attack: 0.015, decay: 1.15, delay: 0.14, overtone: 0.22, pan: 0.28),  // G5
+                VoiceSpec(freq: 261.63, amp: 0.068, attack: 0.008, decay: 0.72, delay: 0.000, overtone: 0.14, pan: -0.18), VoiceSpec(freq: 329.63, amp: 0.074, attack: 0.007, decay: 0.65, delay: 0.000, overtone: 0.22, pan: -0.12), // C4+E4 warm upbeat attack
+                VoiceSpec(freq: 392.00, amp: 0.084, attack: 0.007, decay: 0.78, delay: 0.042, overtone: 0.26, pan: 0.04), VoiceSpec(freq: 523.25, amp: 0.092, attack: 0.008, decay: 0.96, delay: 0.084, overtone: 0.30, pan: 0.16), // G4 -> C5 lively lift
+                VoiceSpec(freq: 587.33, amp: 0.060, attack: 0.011, decay: 1.15, delay: 0.126, overtone: 0.22, pan: 0.24), VoiceSpec(freq: 659.25, amp: 0.058, attack: 0.013, decay: 1.25, delay: 0.132, overtone: 0.20, pan: 0.28), // D5+E5 sunny bloom
             ])
 
         case .tourBeat2:
@@ -539,7 +625,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .notification:
-            // Signature cmux angelic completion bell
+            // Signature cmux angelic completion bell (exact base).
             synth.trigger([
                 VoiceSpec(freq: 783.99, amp: 0.10, attack: 0.006, decay: 1.10, delay: 0.00, overtone: 0.34, pan: -0.14),  // G5
                 VoiceSpec(freq: 1174.66, amp: 0.095, attack: 0.006, decay: 1.50, delay: 0.095, overtone: 0.30, pan: 0.18), // D6
@@ -547,14 +633,14 @@ public final class OnboardingSoundEngine {
             ])
 
         case .interact:
-            // Warm tactile glass droplet
+            // Warm tactile glass droplet (exact base).
             synth.trigger([
                 VoiceSpec(freq: 880.00, amp: 0.075, attack: 0.005, decay: 0.38, delay: 0.00, overtone: 0.26, pan: -0.08), // A5
                 VoiceSpec(freq: 1318.51, amp: 0.045, attack: 0.007, decay: 0.50, delay: 0.03, overtone: 0.18, pan: 0.10), // E6
             ])
 
         case .granted:
-            // Radiant ascending major-9 triumph bloom
+            // Radiant ascending major-9 triumph bloom (exact base).
             synth.trigger([
                 VoiceSpec(freq: 523.25, amp: 0.090, attack: 0.012, decay: 1.30, delay: 0.00, overtone: 0.26, pan: -0.25), // C5
                 VoiceSpec(freq: 659.25, amp: 0.085, attack: 0.012, decay: 1.40, delay: 0.065, overtone: 0.26, pan: -0.08), // E5
@@ -564,7 +650,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .nudge:
-            // Soft muted double-tap glass knock when a gated step is still required
+            // Soft muted double-tap glass knock when a gated step is still required (exact base).
             synth.trigger([
                 VoiceSpec(freq: 329.63, amp: 0.085, attack: 0.004, decay: 0.14, delay: 0.00, overtone: 0.10, pan: -0.08),
                 VoiceSpec(freq: 293.66, amp: 0.075, attack: 0.004, decay: 0.18, delay: 0.075, overtone: 0.08, pan: 0.08),
@@ -581,7 +667,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .finale:
-            // Majestic Apple-like resolving Cmaj9 chord bloom
+            // Majestic Apple-like resolving Cmaj9 chord bloom (exact base).
             synth.trigger([
                 VoiceSpec(freq: 130.81, amp: 0.11, attack: 0.08, decay: 3.2, delay: 0.00, overtone: 0.10, pan: 0.0),   // C3
                 VoiceSpec(freq: 196.00, amp: 0.09, attack: 0.09, decay: 3.0, delay: 0.04, overtone: 0.14, pan: -0.22), // G3
@@ -592,6 +678,37 @@ public final class OnboardingSoundEngine {
                 VoiceSpec(freq: 587.33, amp: 0.065, attack: 0.11, decay: 2.7, delay: 0.25, overtone: 0.25, pan: 0.28), // D5
                 VoiceSpec(freq: 783.99, amp: 0.060, attack: 0.12, decay: 3.0, delay: 0.31, overtone: 0.22, pan: 0.0),  // G5
             ])
+        }
+    }
+
+    private func triggerFeltChord(
+        _ notes: [(freq: Double, amp: Double, attack: Double, decay: Double, delay: Double, pan: Double, bright: Double)]
+    ) {
+        let specs = notes.map { note in
+            VoiceSpec(
+                freq: note.freq,
+                amp: note.amp,
+                attack: note.attack,
+                decay: note.decay,
+                delay: note.delay,
+                overtone: 0.0,
+                pan: note.pan,
+                timbre: .felt,
+                bright: note.bright
+            )
+        }
+        synth.trigger(specs)
+        for note in notes {
+            tactile.triggerThock(
+                startFreq: min(340.0, note.freq * 0.75 + 90.0),
+                endFreq: 75.0,
+                bodyAmp: note.amp * 0.24,
+                clickAmp: 0.0,
+                clickCutoff: 900.0,
+                decay: 0.018,
+                delay: note.delay,
+                pan: note.pan
+            )
         }
     }
 }
@@ -670,6 +787,11 @@ private nonisolated struct LoadedSFXBank: Sendable {
     let textBreak: StereoSample?
 }
 
+private nonisolated enum VoiceTimbre: Sendable {
+    case chime
+    case felt
+}
+
 private nonisolated struct VoiceSpec: Sendable {
     let freq: Double
     let amp: Double
@@ -678,6 +800,30 @@ private nonisolated struct VoiceSpec: Sendable {
     let delay: Double
     let overtone: Double
     let pan: Double
+    let timbre: VoiceTimbre
+    let bright: Double
+
+    init(
+        freq: Double,
+        amp: Double,
+        attack: Double,
+        decay: Double,
+        delay: Double,
+        overtone: Double,
+        pan: Double,
+        timbre: VoiceTimbre = .chime,
+        bright: Double = 2.4
+    ) {
+        self.freq = freq
+        self.amp = amp
+        self.attack = attack
+        self.decay = decay
+        self.delay = delay
+        self.overtone = overtone
+        self.pan = pan
+        self.timbre = timbre
+        self.bright = bright
+    }
 }
 
 /// Lock-protected real-time polyphonic chime + evolving ambient pad renderer.
@@ -697,12 +843,46 @@ private nonisolated final class SynthCore: Sendable {
         var overtone: Double = 0.2
         var panL: Double = 0.707
         var panR: Double = 0.707
+        var timbre: VoiceTimbre = .chime
+        var bright: Double = 2.4
+        var lp1: Double = 0
+        var lp2: Double = 0
         var active: Bool = false
+    }
+
+    private struct CinemaSwell {
+        var active: Bool = false
+        var age: Double = 0
+        var buildDur: Double = 0.95
+        var totalDur: Double = 3.35
+        var filterStart: Double = 115
+        var filterPeak: Double = 2250
+        var noteCount: Int = 6
+        var freqs: [Double] = [92.50, 138.59, 185.00, 233.08, 277.18, 369.99]
+        var phaseA: [Double] = Array(repeating: 0, count: 6)
+        var phaseB: [Double] = Array(repeating: 0, count: 6)
+        var lpL: Double = 0
+        var bpL: Double = 0
+        var lpR: Double = 0
+        var bpR: Double = 0
+        var airLp: Double = 0
+        var airBp: Double = 0
+        var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
+
+        mutating func nextNoise() -> Double {
+            var x = rng
+            x ^= x << 13
+            x ^= x >> 7
+            x ^= x << 17
+            rng = x
+            return (Double(x & 0xFFFF_FFFF) / Double(UInt32.max)) * 2.0 - 1.0
+        }
     }
 
     private struct State {
         var voices: [ActiveVoice] = Array(repeating: ActiveVoice(), count: 32)
         var nextVoiceIndex = 0
+        var swell = CinemaSwell()
         var padPhaseL: [Double] = Array(repeating: 0, count: 6)
         var padPhaseR: [Double] = Array(repeating: 0, count: 6)
         var padFreqCurrent: [Double] = SynthCore.chords[0]
@@ -743,7 +923,26 @@ private nonisolated final class SynthCore: Sendable {
             for i in s.voices.indices {
                 s.voices[i].active = false
             }
+            s.swell.active = false
             s.ambientGain = 0
+        }
+    }
+
+    func triggerMonolithSwell(notes: [Double], buildDur: Double, filterStart: Double, filterPeak: Double) {
+        state.withLock { s in
+            let count = min(6, notes.count)
+            var freqs = Array(repeating: 0.0, count: 6)
+            for i in 0..<count { freqs[i] = notes[i] }
+            s.swell = CinemaSwell(
+                active: true,
+                age: 0,
+                buildDur: max(0.2, buildDur),
+                totalDur: max(0.2, buildDur) + 2.4,
+                filterStart: filterStart,
+                filterPeak: filterPeak,
+                noteCount: count,
+                freqs: freqs
+            )
         }
     }
 
@@ -766,6 +965,10 @@ private nonisolated final class SynthCore: Sendable {
                     overtone: spec.overtone,
                     panL: cos(angle),
                     panR: sin(angle),
+                    timbre: spec.timbre,
+                    bright: spec.bright,
+                    lp1: 0,
+                    lp2: 0,
                     active: true
                 )
             }
@@ -786,7 +989,7 @@ private nonisolated final class SynthCore: Sendable {
 
         // NEVER block CoreAudio's real-time IO thread; output clean silence on a rare lock collision.
         let rendered: Void? = state.withLockIfAvailable { s in
-            var anyActive = s.ambientGain > 0.0005 || s.ambientTarget > 0.0005
+            var anyActive = s.ambientGain > 0.0005 || s.ambientTarget > 0.0005 || s.swell.active
             if !anyActive {
                 for i in 0..<s.voices.count where s.voices[i].active {
                     anyActive = true
@@ -862,22 +1065,138 @@ private nonisolated final class SynthCore: Sendable {
                     }
 
                     let f = s.voices[i].freq
-                    s.voices[i].phase1 += twoPi * f * dt
-                    s.voices[i].phase2 += twoPi * (f * 2.0) * dt
-                    s.voices[i].phase3 += twoPi * (f * 2.998) * dt
-                    if s.voices[i].phase1 > twoPi { s.voices[i].phase1 -= twoPi }
-                    if s.voices[i].phase2 > twoPi { s.voices[i].phase2 -= twoPi }
-                    if s.voices[i].phase3 > twoPi { s.voices[i].phase3 -= twoPi }
+                    let sample: Double
+                    switch s.voices[i].timbre {
+                    case .chime:
+                        s.voices[i].phase1 += twoPi * f * dt
+                        s.voices[i].phase2 += twoPi * (f * 2.0) * dt
+                        s.voices[i].phase3 += twoPi * (f * 2.998) * dt
+                        if s.voices[i].phase1 > twoPi { s.voices[i].phase1 -= twoPi }
+                        if s.voices[i].phase2 > twoPi { s.voices[i].phase2 -= twoPi }
+                        if s.voices[i].phase3 > twoPi { s.voices[i].phase3 -= twoPi }
 
-                    let overtoneDecay = exp(-age * 4.2)
-                    let sample = (
-                        sin(s.voices[i].phase1)
-                        + s.voices[i].overtone * overtoneDecay * sin(s.voices[i].phase2)
-                        + (s.voices[i].overtone * 0.35) * overtoneDecay * sin(s.voices[i].phase3)
-                    ) * s.voices[i].amp * env
+                        let overtoneDecay = exp(-age * 4.2)
+                        sample = (
+                            sin(s.voices[i].phase1)
+                            + s.voices[i].overtone * overtoneDecay * sin(s.voices[i].phase2)
+                            + (s.voices[i].overtone * 0.35) * overtoneDecay * sin(s.voices[i].phase3)
+                        ) * s.voices[i].amp * env
+
+                    case .felt:
+                        // Acoustic unison detuned triangle + sine pair through a dynamic warm 2-pole lowpass.
+                        s.voices[i].phase1 += twoPi * max(20.0, f - 0.28) * dt
+                        s.voices[i].phase2 += twoPi * (f + 0.28) * dt
+                        if s.voices[i].phase1 > twoPi { s.voices[i].phase1 -= twoPi }
+                        if s.voices[i].phase2 > twoPi { s.voices[i].phase2 -= twoPi }
+
+                        let tri = 1.0 - 2.0 * abs(s.voices[i].phase1 / Double.pi - 1.0)
+                        let raw = (0.46 * tri + 0.62 * sin(s.voices[i].phase2)) * s.voices[i].amp * env
+
+                        let startFc = min(2600.0, f * s.voices[i].bright)
+                        let endFc = max(260.0, f * 1.4)
+                        let sweepSpan = max(0.05, min(s.voices[i].decay, 0.65))
+                        let u = min(1.0, age / sweepSpan)
+                        let fc = startFc * pow(endFc / max(1.0, startFc), u)
+                        let alpha = 1.0 - exp(-twoPi * fc * dt)
+                        s.voices[i].lp1 += (raw - s.voices[i].lp1) * alpha
+                        s.voices[i].lp2 += (s.voices[i].lp1 - s.voices[i].lp2) * alpha
+                        sample = s.voices[i].lp2
+                    }
 
                     outL += sample * s.voices[i].panL
                     outR += sample * s.voices[i].panR
+                }
+
+                if s.swell.active {
+                    let age = s.swell.age
+                    s.swell.age = age + dt
+                    if age >= s.swell.totalDur {
+                        s.swell.active = false
+                    } else {
+                        let build = s.swell.buildDur
+                        // Exponential cinema crescendo build-up peaking at `build`, then smooth hall decay
+                        let env: Double
+                        if age < build * 0.45 {
+                            let u = age / (build * 0.45)
+                            env = 0.001 * pow(0.08 / 0.001, u)
+                        } else if age < build {
+                            let u = (age - build * 0.45) / (build * 0.55)
+                            env = 0.08 * pow(0.42 / 0.08, u)
+                        } else {
+                            let rel = max(0, age - build - 0.04)
+                            env = 0.42 * exp(-rel / 0.72)
+                        }
+
+                        // Sweeping resonant lowpass (`filterStart -> filterPeak -> 340 Hz`)
+                        let fc: Double
+                        if age < build {
+                            let u = age / build
+                            fc = s.swell.filterStart * pow(s.swell.filterPeak / s.swell.filterStart, u)
+                        } else {
+                            let u = min(1.0, (age - build) / 1.8)
+                            fc = s.swell.filterPeak * pow(340.0 / s.swell.filterPeak, u)
+                        }
+
+                        var rawL = 0.0
+                        var rawR = 0.0
+                        let nCount = s.swell.noteCount
+                        for idx in 0..<nCount {
+                            let baseFreq = s.swell.freqs[idx]
+                            let fA = baseFreq * (1.0 - 0.00264)
+                            let fB = baseFreq * (1.0 + 0.00264)
+                            var pA = s.swell.phaseA[idx] + fA * dt
+                            var pB = s.swell.phaseB[idx] + fB * dt
+                            if pA >= 1.0 { pA -= 1.0 }
+                            if pB >= 1.0 { pB -= 1.0 }
+                            s.swell.phaseA[idx] = pA
+                            s.swell.phaseB[idx] = pB
+
+                            let sawA = 2.0 * pA - 1.0
+                            let oscB: Double = idx < 2 ? (2.0 * pB - 1.0) : (1.0 - 4.0 * abs(pB - 0.5))
+                            let weight = idx == 0 ? 0.24 : (idx < 3 ? 0.17 : 0.13)
+                            let voiceVal = (sawA + oscB) * 0.5 * weight
+                            let spread = nCount > 1 ? (Double(idx) / Double(nCount - 1)) * 2.0 - 1.0 : 0.0
+                            let panAngle = (spread * 0.45 + 1.0) * 0.25 * Double.pi
+                            rawL += voiceVal * cos(panAngle)
+                            rawR += voiceVal * sin(panAngle)
+                        }
+
+                        let fSvf = min(0.38, 2.0 * sin(Double.pi * fc / sampleRate))
+                        let damp = 0.625 // Q = 1.6
+                        let hpL = rawL * env - s.swell.lpL - damp * s.swell.bpL
+                        s.swell.bpL += fSvf * hpL
+                        s.swell.lpL += fSvf * s.swell.bpL
+
+                        let hpR = rawR * env - s.swell.lpR - damp * s.swell.bpR
+                        s.swell.bpR += fSvf * hpR
+                        s.swell.lpR += fSvf * s.swell.bpR
+
+                        outL += s.swell.lpL
+                        outR += s.swell.lpR
+
+                        // Reverse-air dark cinema riser sweeping into the peak at `build`
+                        if age < build + 0.40 {
+                            let airEnv: Double
+                            let airFc: Double
+                            if age < build {
+                                let u = age / build
+                                airEnv = 0.001 * pow(0.14 / 0.001, u)
+                                airFc = 110.0 * pow(1450.0 / 110.0, u)
+                            } else {
+                                let u = min(1.0, (age - build) / 0.38)
+                                airEnv = 0.14 * pow(0.001 / 0.14, u)
+                                airFc = 1450.0 * pow(240.0 / 1450.0, min(1.0, (age - build) / 0.35))
+                            }
+                            let wn = s.swell.nextNoise()
+                            let af = min(0.34, 2.0 * sin(Double.pi * airFc / sampleRate))
+                            let ahp = wn - s.swell.airLp - 0.667 * s.swell.airBp
+                            s.swell.airBp += af * ahp
+                            s.swell.airLp += af * s.swell.airBp
+                            let airOut = s.swell.airBp * airEnv
+                            outL += airOut * 0.72
+                            outR += airOut * 0.72
+                        }
+                    }
                 }
 
                 left[frame] = Float(tanh(outL) * s.startupRamp)
@@ -924,16 +1243,19 @@ private nonisolated final class TactileCore: Sendable {
     }
 
     private struct CleanSwoosh {
+        enum Mode { case swoosh, monolithSub }
         var active: Bool = false
+        var mode: Mode = .swoosh
         var age: Double = 0
-        var span: Double = 0.28
-        var amp: Double = 0.12
-        var phase1: Double = 0
-        var phase2: Double = 0
-        var lp1: Double = 0
-        var lp2: Double = 0
-        var hpPrev: Double = 0
-        var hpOut: Double = 0
+        var span: Double = 0.46
+        var buildDur: Double = 0.95
+        var subFreq: Double = 46.25
+        var amp: Double = 0.36
+        var subPhase: Double = 0
+        var lpL: Double = 0
+        var bpL: Double = 0
+        var lpR: Double = 0
+        var bpR: Double = 0
     }
 
     private struct State {
@@ -1111,16 +1433,27 @@ private nonisolated final class TactileCore: Sendable {
 
     func triggerCleanSwoosh(span: Double, amp: Double) {
         state.withLock { s in
-            s.swoosh.active = true
-            s.swoosh.age = 0
-            s.swoosh.span = max(0.10, span)
-            s.swoosh.amp = amp
-            s.swoosh.phase1 = 0
-            s.swoosh.phase2 = 0
-            s.swoosh.lp1 = 0
-            s.swoosh.lp2 = 0
-            s.swoosh.hpPrev = 0
-            s.swoosh.hpOut = 0
+            s.swoosh = CleanSwoosh(
+                active: true,
+                mode: .swoosh,
+                age: 0,
+                span: max(0.14, span),
+                amp: amp
+            )
+        }
+    }
+
+    func triggerMonolithSub(buildDur: Double, subFreq: Double, amp: Double) {
+        state.withLock { s in
+            s.swoosh = CleanSwoosh(
+                active: true,
+                mode: .monolithSub,
+                age: 0,
+                span: max(0.2, buildDur) + 1.9,
+                buildDur: max(0.2, buildDur),
+                subFreq: subFreq,
+                amp: amp
+            )
         }
     }
 
@@ -1274,39 +1607,87 @@ private nonisolated final class TactileCore: Sendable {
                 }
 
                 if s.swoosh.active {
-                    let u = s.swoosh.age / s.swoosh.span
+                    let age = s.swoosh.age
+                    let span = s.swoosh.span
                     s.swoosh.age += dt
-                    if u >= 1.0 {
+                    if age >= span {
                         s.swoosh.active = false
                     } else {
-                        let ease = u < 0.5 ? 2.0 * u * u : 1.0 - pow(-2.0 * u + 2.0, 2.0) / 2.0
-                        let bell = pow(max(0.0, sin(u * Double.pi)), 1.75)
+                        switch s.swoosh.mode {
+                        case .swoosh:
+                            // Cinema Whip (1:1 from approved Splash Cinema Sound Lab):
+                            // reverse suction -> crisp stereo whip pass (160 -> 2600 -> 340 Hz) + sub chest thump
+                            let u = age / span
+                            let apex = span * (0.27 / 0.46)
+                            let nL = s.nextWhiteNoise()
+                            let nR = s.nextWhiteNoise()
+                            let fc: Double
+                            let env: Double
+                            if age < apex {
+                                let au = age / apex
+                                fc = 160.0 * pow(2600.0 / 160.0, au)
+                                env = 0.001 * pow(1.0 / 0.001, au)
+                            } else {
+                                let ru = min(1.0, (age - apex) / max(0.02, span - apex))
+                                fc = 2600.0 * pow(340.0 / 2600.0, ru)
+                                env = pow(0.001, ru)
+                            }
+                            let fL = min(0.38, 2.0 * sin(Double.pi * (fc * 0.97) / sampleRate))
+                            let fR = min(0.38, 2.0 * sin(Double.pi * (fc * 1.03) / sampleRate))
+                            let damp = 0.54 // Q ~= 1.85
+                            let hpL = nL - s.swoosh.lpL - damp * s.swoosh.bpL
+                            s.swoosh.bpL += fL * hpL
+                            s.swoosh.lpL += fL * s.swoosh.bpL
+                            let hpR = nR - s.swoosh.lpR - damp * s.swoosh.bpR
+                            s.swoosh.bpR += fR * hpR
+                            s.swoosh.lpR += fR * s.swoosh.bpR
 
-                        let f1 = 290.0 + 590.0 * ease
-                        let f2 = f1 * 1.5
-                        s.swoosh.phase1 += twoPi * f1 * dt
-                        s.swoosh.phase2 += twoPi * f2 * dt
-                        if s.swoosh.phase1 > twoPi { s.swoosh.phase1 -= twoPi }
-                        if s.swoosh.phase2 > twoPi { s.swoosh.phase2 -= twoPi }
-                        let harmonic = (sin(s.swoosh.phase1) * 0.68 + sin(s.swoosh.phase2) * 0.24) * 0.52
+                            let pan = -0.55 + 1.10 * u
+                            let angle = (pan + 1.0) * 0.25 * Double.pi
+                            let airAmp = s.swoosh.amp * env
+                            outL += s.swoosh.bpL * airAmp * cos(angle) * 1.15
+                            outR += s.swoosh.bpR * airAmp * sin(angle) * 1.15
 
-                        let white = s.nextWhiteNoise()
-                        let hpAlpha = 0.972
-                        let hp = hpAlpha * (s.swoosh.hpOut + white - s.swoosh.hpPrev)
-                        s.swoosh.hpPrev = white
-                        s.swoosh.hpOut = hp
+                            // Tight chest sub-thump peaking right at the whip apex (0.14 s .. 0.46 s)
+                            let subStart = span * (0.14 / 0.46)
+                            if age >= subStart {
+                                let su = min(1.0, (age - subStart) / max(0.02, span - subStart))
+                                let subFreq = 115.0 * pow(44.0 / 115.0, su)
+                                s.swoosh.subPhase += twoPi * subFreq * dt
+                                if s.swoosh.subPhase > twoPi { s.swoosh.subPhase -= twoPi }
+                                let subEnv: Double
+                                if age < apex {
+                                    let a = (age - subStart) / max(0.01, apex - subStart)
+                                    subEnv = 0.001 * pow(1.0 / 0.001, a)
+                                } else {
+                                    let r = min(1.0, (age - apex) / max(0.02, span - apex))
+                                    subEnv = pow(0.001, r)
+                                }
+                                let subOut = sin(s.swoosh.subPhase) * 0.24 * subEnv
+                                outL += subOut
+                                outR += subOut
+                            }
 
-                        let airCutoff = 420.0 + 1230.0 * pow(max(0.0, sin(u * Double.pi)), 1.2)
-                        let lpAlpha = min(0.32, twoPi * airCutoff * dt / (1.0 + twoPi * airCutoff * dt))
-                        s.swoosh.lp1 += lpAlpha * (hp - s.swoosh.lp1)
-                        s.swoosh.lp2 += lpAlpha * (s.swoosh.lp1 - s.swoosh.lp2)
-                        let air = s.swoosh.lp2 * 0.42
-
-                        let sample = (harmonic + air) * s.swoosh.amp * bell
-                        let pan = -0.46 + 0.92 * ease
-                        let angle = (pan + 1.0) * 0.25 * Double.pi
-                        outL += sample * cos(angle)
-                        outR += sample * sin(angle)
+                        case .monolithSub:
+                            // Dry F#1 sub-bass gravity rise (43.48 -> 46.25 Hz over 0.95 s, 1.9 s decay)
+                            let build = s.swoosh.buildDur
+                            let freq: Double
+                            let env: Double
+                            if age < build {
+                                let u = age / build
+                                freq = (s.swoosh.subFreq * 0.94) * pow(1.0 / 0.94, u)
+                                env = 0.001 * pow(1.0 / 0.001, u)
+                            } else {
+                                let u = min(1.0, (age - build) / max(0.1, span - build))
+                                freq = s.swoosh.subFreq
+                                env = pow(0.001, u)
+                            }
+                            s.swoosh.subPhase += twoPi * freq * dt
+                            if s.swoosh.subPhase > twoPi { s.swoosh.subPhase -= twoPi }
+                            let subOut = sin(s.swoosh.subPhase) * s.swoosh.amp * env
+                            outL += subOut
+                            outR += subOut
+                        }
                     }
                 }
 

@@ -41,3 +41,16 @@ nonisolated extension RefusalStrings {
         text("handlers.refusal.chiefDockUnavailable", "The Chief can't dock yet. Open Home first.")
     }
 }
+
+// The Dock sidebar (cmux#74660): Toggle Right Dock (Cmd-Opt-B) seeds a new right dock from dock.json or classic's Dock.
+nonisolated extension RefusalStrings {
+    /// dock.json is there but does not load (bad JSON, a control with no id or command): says the Dock opened one terminal.
+    public static var dockConfigBroken: String {
+        text("handlers.refusal.dockConfigBroken", "dock.json has an error, so the Dock opened with one terminal.")
+    }
+
+    /// The name of the workspace Toggle Right Dock opens on an empty right edge (the Dock sidebar).
+    public static var dockWorkspaceName: String {
+        text("windowDock.dockWorkspaceName", "Dock")
+    }
+}
