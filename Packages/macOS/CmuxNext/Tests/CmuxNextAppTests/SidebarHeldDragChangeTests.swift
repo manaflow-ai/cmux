@@ -193,8 +193,12 @@ import Testing
 
         let key = SidebarRowKey.workspace(WorkspaceID("w2"))
         let old = list.displayed.row(for: key)?.content
-        try #require(list.model.patchWorkspaces([SidebarWorkspace(id: WorkspaceID("w2"), title: "renamed")]),
-                     "fixture: the row was not patched in place")
+        // A row's content carries no title (the row view reads it from the workspace), so a rename alone leaves the
+        // content equal; the patch also tints the row (the default glass style), which the content carries at the
+        // same height.
+        var renamed = SidebarWorkspace(id: WorkspaceID("w2"), title: "renamed")
+        renamed.color = .red
+        try #require(list.model.patchWorkspaces([renamed]), "fixture: the row was not patched in place")
         let patched = list.displayed.row(for: key)?.content
         try #require(patched != nil && patched != old, "fixture: the patch did not change what the row shows")
 

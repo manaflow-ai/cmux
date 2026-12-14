@@ -6,7 +6,7 @@
 
 // Files that were their own binaries each load the shared helpers they use (`support/app_ws.rs`,
 // `durable_watch_lifecycle/*.rs`) as their own module, kept so each file still reads alone.
-#![allow(clippy::duplicate_mod)]
+#![allow(clippy::duplicate_mod, clippy::needless_borrow)]
 
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;

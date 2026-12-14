@@ -241,6 +241,11 @@ impl HubCarrier {
         self.direct.kept.live(daemon).len()
     }
 
+    /// Whether the kept direct circuit to `daemon` on `lane` is open now.
+    pub fn kept_direct_on(&self, daemon: &str, lane: crate::hub_carrier::CircuitLane) -> bool {
+        self.direct.kept.has_live(daemon, lane)
+    }
+
     /// The direct address to try for `daemon` now, if any.
     pub(crate) async fn direct_address(&self, daemon: &str) -> Option<SocketAddr> {
         if self.direct.held_off(daemon) {

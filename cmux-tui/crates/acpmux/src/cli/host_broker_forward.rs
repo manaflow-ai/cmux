@@ -262,18 +262,50 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
     if owners.is_empty() {
         return Err(anyhow!("broker-forward needs at least one OWNER"));
     }
-    let listener = bind(&socket)?;
+    // The build before this one handed its listening socket over when an update replaced it
+    // (`exe_handover.rs`): take that one, so no connect found the socket gone.
+    let listener = match crate::exe_handover::inherited_listener(&socket) {
+        Some(handed) => UnixListener::from_std(handed).context("the handed-over socket")?,
+        None => bind(&socket)?,
+    };
     let owners = Arc::new(Owners::new(&owners, Some(records_file(&socket))));
     eprintln!(
         "broker-forward: {} reaches the lane-gh broker of {} over the carrier",
         socket.display(),
         owners.order().join(", then ")
     );
-    serve(listener, owners, crate::config::socket_path()).await
+    let daemon = crate::config::socket_path();
+    let watch = crate::exe_handover::ExeWatch::current();
+    let listener = serve_watching(listener, owners.clone(), daemon.clone(), watch.as_ref()).await?;
+    let (Some(watch), Ok(handed)) = (watch, listener.into_std()) else {
+        return Err(anyhow!("broker-forward: the listener could not be handed over"));
+    };
+    owners.save();
+    eprintln!("broker-forward: the binary was replaced; the new build takes {}", socket.display());
+    let why = crate::exe_handover::exec_keeping(&watch, &handed, &socket);
+    // The new build did not start: serve on, on this one.
+    eprintln!("broker-forward: the new build did not start ({why}); serving on");
+    let listener = UnixListener::from_std(handed).context("the listener kept")?;
+    serve(listener, owners, daemon).await
 }
+
+/// How long a replaced forward waits for its calls in flight before it hands the socket over;
+/// connections that come meanwhile wait in the socket's queue for the new build.
+const DRAIN_BOUND: Duration = Duration::from_secs(120);
 
 /// The checks every [`HEALTH_EVERY`] and one task per connection, until the listener fails.
 async fn serve(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> Result<()> {
+    serve_watching(listener, owners, daemon, None).await.map(|_| ())
+}
+
+/// [`serve`], until the binary `watch` names is replaced: then the listener, for the new build.
+pub(crate) async fn serve_watching(
+    listener: UnixListener,
+    owners: Arc<Owners>,
+    daemon: PathBuf,
+    watch: Option<&crate::exe_handover::ExeWatch>,
+) -> Result<UnixListener> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     // The checks and one task per connection, owned by this call: they end when it does.
     let tasks = cmux_scope::Scope::new("machine broker-forward");
     {
@@ -286,15 +318,33 @@ async fn serve(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> 
             }
         });
     }
+    let inflight = Arc::new(AtomicUsize::new(0));
     loop {
-        let (conn, _) = listener.accept().await.context("accept")?;
-        let owners = owners.clone();
-        let daemon = daemon.clone();
-        tasks.spawn_until_cancelled("broker-forward connection", async move {
-            if let Err(e) = carry_any(conn, &owners, &daemon).await {
-                eprintln!("broker-forward: {e:#}");
+        let accepted =
+            tokio::time::timeout(crate::exe_handover::EXE_CHECK, listener.accept()).await;
+        let replaced = watch.is_some_and(crate::exe_handover::ExeWatch::replaced);
+        if let Ok(accepted) = accepted {
+            let (conn, _) = accepted.context("accept")?;
+            let owners = owners.clone();
+            let daemon = daemon.clone();
+            let inflight = inflight.clone();
+            inflight.fetch_add(1, Ordering::SeqCst);
+            tasks.spawn_until_cancelled("broker-forward connection", async move {
+                if let Err(e) = carry_any(conn, &owners, &daemon).await {
+                    eprintln!("broker-forward: {e:#}");
+                }
+                inflight.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        if replaced {
+            // No more accepts here: the calls in flight finish on this build, and the
+            // connections that come meanwhile wait in the queue for the next one.
+            let deadline = Instant::now() + DRAIN_BOUND;
+            while inflight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        });
+            return Ok(listener);
+        }
     }
 }
 
