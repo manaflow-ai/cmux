@@ -42,6 +42,14 @@ export const nextEditionPrefix = "/next";
  */
 const ownPathPattern = /^\/(?:docs(?:\/.*)?|pricing)?$/u;
 
+/**
+ * Paths (without a locale or /next) of pages both editions share that also answer under /next
+ * after launch: /next/blog serves /blog with cmux NEXT's links. Classic-only pages (the dashboard,
+ * billing, downloads, sign-in) are not here, so /next/<them> redirects to the root page.
+ */
+const sharedPathPattern =
+  /^\/(?:blog|community|assets|art|jobs|guides|compare|support|enterprise|wall-of-love|privacy-policy|terms-of-service|eula)(?:\/.*)?$/u;
+
 /** The URL prefix of classic cmux's home page after launch (cmux.com/classic). */
 export const classicEditionPrefix = "/classic";
 
@@ -101,6 +109,11 @@ function launchedRoute(
     const path = trimTrailingSlash(underNext);
     // cmux NEXT's docs and pricing keep their /next URLs; the root ones stay classic cmux's.
     if (path !== "/" && ownPathPattern.test(path)) return { kind: "pass", noindex: false };
+    // Pages both editions share (blog, community, ...) also answer under /next, so cmux NEXT's
+    // header and footer stay on cmux NEXT. The root URL is the one search engines index.
+    if (sharedPathPattern.test(path)) {
+      return { kind: "rewrite", pathname: `/${locale ?? defaultLocale}${path}`, locale, noindex: true };
+    }
     return { kind: "redirect", pathname: localized(locale, path) };
   }
   const underClassic = stripPrefix(rest, classicEditionPrefix);
@@ -167,8 +180,8 @@ export function nextEditionRoute(
 }
 
 /**
- * The href of a page in the cmux NEXT copy of the site: under /next (`/next/docs`), except the
- * home page, which is `/` after launch.
+ * The href of a page in the cmux NEXT copy of the site: under /next (`/next/docs`, `/next/blog`),
+ * except the home page, which is `/` after launch.
  */
 export function nextEditionHref(path: string, launched: boolean = nextEditionLaunched): string {
   if (path === "/") return launched ? "/" : nextEditionPrefix;
@@ -190,4 +203,23 @@ export function classicEditionHref(path: string, launched: boolean = nextEdition
  */
 export function isNextEditionPath(path: string, launched: boolean = nextEditionLaunched): boolean {
   return launched && (path === "/" || stripPrefix(path, nextEditionPrefix) !== null);
+}
+
+/**
+ * Where an internal link on a page goes, so a cmux NEXT page under /next keeps its links on
+ * cmux NEXT: from /next/blog, a link to /blog/zen-of-cmux becomes /next/blog/zen-of-cmux.
+ * Classic pages, links to pages without a /next copy, and anything before launch are unchanged.
+ *
+ * @param currentPath the current page's path without its locale.
+ * @param href the link's target path.
+ */
+export function editionLinkHref(
+  currentPath: string,
+  href: string,
+  launched: boolean = nextEditionLaunched,
+): string {
+  if (!launched || stripPrefix(currentPath, nextEditionPrefix) === null) return href;
+  if (!href.startsWith("/") || stripPrefix(href, nextEditionPrefix) !== null) return href;
+  const path = href.split(/[?#]/u)[0];
+  return sharedPathPattern.test(trimTrailingSlash(path)) ? `${nextEditionPrefix}${href}` : href;
 }

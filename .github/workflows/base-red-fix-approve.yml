@@ -49,6 +49,7 @@ jobs:
     name: judge base-red fixes
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (vars.BASE_RED_FIX_APPROVE || '1') != '0'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     env:
       # A pass that waits out a rate limit past 10 min ends; the next 15-minute tick judges every pull request again.
@@ -93,14 +94,30 @@ jobs:
           JOB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/job_token_floor.py base-red-fix-approve/judge
 
+      # Each GET's last ETag and body, kept between passes: a later pass asks with If-None-Match, and an unchanged
+      # pull request, file list or check-run page comes back 304, which the shared hour does not count
+      # (scripts/ci/base_red_fix_qualifier.py ETAG_DIR_ENV). A new key each run saves this pass's; the newest restores.
+      - name: Restore the judge's ETags
+        if: steps.job-floor.outputs.held != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/qualifier-etags
+          key: base-red-qualifier-etags-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: base-red-qualifier-etags-
+
       - name: Judge the candidates
         id: judge
         if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
+          QUALIFIER_ETAG_DIR: ${{ runner.temp }}/qualifier-etags
         run: |
           set -euo pipefail
+          # Bodies no pass read for two days go, so the kept set follows the open pull requests.
+          mkdir -p "$QUALIFIER_ETAG_DIR" && find "$QUALIFIER_ETAG_DIR" -type f -mtime +2 -delete
           if [[ -n "${PR:-}" ]]; then
             [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
             prs="$PR"

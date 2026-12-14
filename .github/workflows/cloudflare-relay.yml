@@ -28,6 +28,11 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
+  # A new npm advisory turns `npm audit` red with no change here, and push runs
+  # only happen when the relay changes. The weekly run finds it on its own run,
+  # before an unrelated relay push inherits the red.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -48,6 +53,7 @@ jobs:
   cloudflare-relay:
     name: Cloudflare Durable Object relay
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 30
     permissions:
       contents: read

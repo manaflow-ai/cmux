@@ -61,8 +61,8 @@ test("locale switch preserves a nested route after client-side navigation", asyn
   await page.goto("/ko");
   await page.waitForLoadState("load");
   await page.evaluate(() => Reflect.set(window, "localeNavigationMarker", true));
-  await page.locator('a[href="/ko/blog"]').first().click();
-  await expect(page).toHaveURL((url) => url.pathname === "/ko/blog");
+  await page.locator('a[href="/ko/next/blog"]').first().click();
+  await expect(page).toHaveURL((url) => url.pathname === "/ko/next/blog");
   await expect(page.getByRole("heading", { name: "블로그", exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "localeNavigationMarker"))).toBe(true);
 
@@ -70,7 +70,7 @@ test("locale switch preserves a nested route after client-side navigation", asyn
   await page.evaluate((value) => history.replaceState(null, "", location.pathname + value), suffix);
   await page.waitForLoadState("load");
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
-  await expect(page).toHaveURL((url) => url.pathname === "/blog" && url.search + url.hash === suffix);
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog" && url.search + url.hash === suffix);
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toHaveValue("en");
@@ -79,7 +79,7 @@ test("locale switch preserves a nested route after client-side navigation", asyn
     .find((cookie) => cookie.name === "NEXT_LOCALE")?.value).toBe("en");
   const title = await page.title();
   await page.reload();
-  await expect(page).toHaveURL((url) => url.pathname === "/blog" && url.search + url.hash === suffix);
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog" && url.search + url.hash === suffix);
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   await expect(page).toHaveTitle(title);
 });
@@ -87,18 +87,18 @@ test("locale switch preserves a nested route after client-side navigation", asyn
 test("an old-locale background request cannot undo an explicit language switch", async ({ page }) => {
   test.setTimeout(60_000);
   const oldPage = await page.context().newPage();
-  await oldPage.goto("/ko/blog");
+  await oldPage.goto("/ko/next/blog");
   await page.goto("/ko");
-  await page.locator('a[href="/ko/blog"]').first().click();
+  await page.locator('a[href="/ko/next/blog"]').first().click();
   await expect(page.getByRole("heading", { name: "블로그", exact: true })).toBeVisible();
 
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
-  await expect(page).toHaveURL((url) => url.pathname === "/blog");
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog");
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   // An older tab still has Korean links. Complete its background request after
   // the new tab selects English, using the real server and shared browser cookies.
   const status = await oldPage.evaluate(async () => {
-    const prefetch = await fetch("/ko/blog", {
+    const prefetch = await fetch("/ko/next/blog", {
       cache: "no-store",
     });
     await prefetch.text();
@@ -109,6 +109,6 @@ test("an old-locale background request cannot undo an explicit language switch",
     .find((cookie) => cookie.name === "NEXT_LOCALE")?.value).toBe("en");
   await oldPage.close();
   await page.reload();
-  await expect(page).toHaveURL((url) => url.pathname === "/blog");
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog");
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
 });

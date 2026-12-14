@@ -138,5 +138,147 @@ class Refusals(unittest.TestCase):
         self.assertFalse(v.qualifies)
 
 
+class ConditionalReads(unittest.TestCase):
+    """A pass every 15 minutes re-read about 150 unchanged resources on the shared GITHUB_TOKEN hour (run
+    48867937634: 88 check-run pages, 52 file lists, 50 pull requests). With QUALIFIER_ETAG_DIR a later pass asks
+    with the last ETag, and GitHub answers an unchanged resource 304, which its rate limit does not count."""
+
+    def test_a_later_pass_sends_the_etag_and_reuses_the_body_on_304(self):
+        import os
+        import subprocess
+        import tempfile
+        calls: list[list[str]] = []
+
+        def fake(argv, **_):
+            calls.append(list(argv))
+            if any(a.startswith("If-None-Match:") for a in argv):
+                return subprocess.CompletedProcess(argv, 1, 'HTTP/2.0 304 Not Modified\r\nEtag: W/"e1"\r\n\r\n', "")
+            if "-i" in argv:
+                return subprocess.CompletedProcess(argv, 0, 'HTTP/2.0 200 OK\r\nEtag: W/"e1"\r\n\r\n{"n": 7}', "")
+            return subprocess.CompletedProcess(argv, 0, '{"n": 7}', "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for _ in range(2):  # two passes: each process starts with an empty in-memory cache
+                    q._CACHE.clear()
+                    self.assertEqual(q.gh_api("repos/o/r/pulls/1", 0), {"n": 7})
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(any(a.startswith("If-None-Match:") for a in calls[0]))
+        self.assertIn('If-None-Match: W/"e1"', calls[1])
+
+    def passes(self, paths: list[str], n: int, fake) -> list[list[str]]:
+        """Run `n` passes reading `paths` against `fake` with a kept store; return each gh argv."""
+        import os
+        import tempfile
+        calls: list[list[str]] = []
+
+        def recording(argv, **kw):
+            calls.append(list(argv))
+            return fake(argv, **kw)
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = recording
+            try:
+                for _ in range(n):
+                    q._CACHE.clear()
+                    for p in paths:
+                        q.gh_api(p, 0)
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        return calls
+
+    def test_a_compare_of_two_commits_is_read_once_ever(self):
+        """compare/A...B between two full shas never changes, yet each pass re-asked it (62 of run 49157430878's
+        330 logged reads). A kept answer is used with no request at all."""
+        import subprocess
+
+        def fake(argv, **_):
+            if any(a.startswith("If-None-Match:") for a in argv):
+                return subprocess.CompletedProcess(argv, 1, 'HTTP/2.0 304 Not Modified\r\nEtag: W/"c"\r\n\r\n', "")
+            return subprocess.CompletedProcess(argv, 0, 'HTTP/2.0 200 OK\r\nEtag: W/"c"\r\n\r\n{"status": "ahead"}', "")
+
+        a, b = "a" * 40, "b" * 40
+        calls = self.passes([f"repos/o/r/compare/{a}...{b}?per_page=1"], 3, fake)
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_a_pass_reports_charged_and_free_reads(self):
+        """The shared gh log counts a 304 as a call, so the pass itself says how many reads the hour was charged."""
+        import contextlib
+        import io
+        import subprocess
+
+        def fake(argv, **_):
+            if any(a.startswith("If-None-Match:") for a in argv):
+                return subprocess.CompletedProcess(argv, 1, 'HTTP/2.0 304 Not Modified\r\nEtag: W/"e"\r\n\r\n', "")
+            return subprocess.CompletedProcess(argv, 0, 'HTTP/2.0 200 OK\r\nEtag: W/"e"\r\n\r\n{"n": 1}', "")
+
+        q.READS.clear()
+        self.passes(["repos/o/r/pulls/1", "repos/o/r/pulls/2"], 2, fake)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            q.report_reads()
+        self.assertIn("conditional reads: charged=2 not_modified=2 kept=0", err.getvalue())
+
+    def test_a_pull_requests_files_are_read_once_per_head(self):
+        """Every pass re-read each candidate's file list (52 of run 49176584180's 294 charged reads) though most
+        heads had not moved, and no ETag kept from an earlier job's token ever came back 304 (not_modified=0).
+        The files of one head commit on one base commit never change, so they are read again only when the head
+        (or the base) moves."""
+        import os
+        import subprocess
+        import tempfile
+        head = {"sha": "a" * 40}
+        calls: list[str] = []
+
+        def fake(argv, **_):
+            path = argv[-1]
+            calls.append(path)
+            if "/files" in path:
+                body = json.dumps([f("tests/test_x.py")])
+            elif "/check-runs" in path:
+                body = json.dumps({"check_runs": [{"name": "fast gates", "conclusion": None}]})
+            else:
+                body = json.dumps({**pr(1), "head": {"sha": head["sha"], "repo": {"full_name": "manaflow-ai/cmux"}},
+                                   "base": {"ref": "main", "sha": "c" * 40, "repo": {"full_name": "manaflow-ai/cmux"}}})
+            return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for sha in ("a" * 40, "a" * 40, "a" * 40, "b" * 40, "b" * 40):
+                    head["sha"] = sha
+                    q._CACHE.clear()
+                    v = q.judge_pr("manaflow-ai/cmux", 1, None, 0)
+                    self.assertEqual(v.head_sha, sha)
+                    self.assertTrue(v.in_scope, v.reasons)
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertEqual(sum("/files" in c for c in calls), 2, calls)
+        self.assertEqual(sum(c.endswith("/pulls/1") for c in calls), 5, calls)
+
 if __name__ == "__main__":
     unittest.main()

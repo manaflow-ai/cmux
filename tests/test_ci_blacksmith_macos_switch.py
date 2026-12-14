@@ -70,7 +70,7 @@ SWITCH = ("vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' &
           "fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
 # What a workflow writes: the rescue's escape (escape()) still takes the paid label.
 GATED_SWITCH = ("vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || "
-                "github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+                "!contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
 SIDE = "glaeda-side-std-xcode-26.6"
 LIGHT = "glaeda-side-light-xcode-26.6"
 RUNNER_POOLS = json.dumps({
@@ -436,7 +436,7 @@ class BlacksmithMacosSwitch(unittest.TestCase):
         pools = "${{ fromJSON(vars.RUNNER_POOLS).macos_26_large }}"
         self.assertEqual(labels(pools, context), ["blacksmith-12vcpu-macos-26"])
         shard = ("${{ fromJSON(needs.late-placement.outputs.runners || '{}')[format('shard-{0}', matrix.shard)] || "
-                 "(github.run_attempt > 2 && github.triggering_actor == 'github-actions[bot]') && "
+                 "(github.run_attempt > 2 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && "
                  "inputs.pr_retry_runner || inputs.pr_shard_runner }}")
         self.assertIsNone(blacksmith_route("x.yml", shard))
         escaping = switched.replace(SWITCH, GATED_SWITCH)

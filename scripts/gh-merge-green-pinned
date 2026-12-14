@@ -22,23 +22,36 @@ export GH_MERGE_GREEN_NO_AUTO_UPDATE=1
 
 pinned_paths=(scripts/gh-merge-green scripts/ci scripts/gh-merge-green-pinned scripts/install-gh-merge-green.sh)
 diff_status=0
-git -C "$snap" diff --quiet HEAD -- "${pinned_paths[@]}" 2>/dev/null || diff_status=$?
+if [ -f "$snap/.gh-merge-green-release.json" ]; then
+  # An unpacked release bundle (no git): every file against release.json's SHA-256.
+  python3 -I "$snap/scripts/ci/gh_merge_green_bundle.py" verify "$snap" 2>/dev/null || diff_status=1
+  short="$(python3 -I "$snap/scripts/ci/gh_merge_green_bundle.py" sha "$snap" 2>/dev/null | cut -c1-10)"
+else
+  git -C "$snap" diff --quiet HEAD -- "${pinned_paths[@]}" 2>/dev/null || diff_status=$?
+  short="$(git -C "$snap" rev-parse --short HEAD 2>/dev/null || true)"
+fi
+short="${short:-$snap}"
 if [ "$diff_status" -gt 1 ]; then
   printf 'gh-merge-green: cannot verify the pinned install %s against git (git diff exited %s); reinstall with: %s install --force\n' \
     "$snap" "$diff_status" "$installer" >&2
   exit 1
 fi
 if [ "$diff_status" = 1 ]; then
-  printf 'gh-merge-green: warning: the pinned install %s was edited in place; restoring it from git. Change gh-merge-green in a worktree and land it on main instead.\n' "$snap" >&2
+  printf 'gh-merge-green: warning: the pinned install %s was edited in place; restoring it. Change gh-merge-green in a worktree and land it on main instead.\n' "$snap" >&2
   if ! "$installer" repair "$snap" >&2; then
     printf 'gh-merge-green: cannot restore %s; reinstall with: %s install --force\n' "$snap" "$installer" >&2
     exit 1
+  fi
+  # A bundle is restored by installing it again, into a new directory: run that one.
+  if [ -f "$snap/.gh-merge-green-release.json" ] && [ -z "${GH_MERGE_GREEN_RESTORED:-}" ]; then
+    export GH_MERGE_GREEN_RESTORED=1
+    exec "$GH_MERGE_GREEN_HOME/current/scripts/gh-merge-green-pinned" "$@"
   fi
 fi
 
 if [ -f "$GH_MERGE_GREEN_HOME/failed" ]; then
   printf 'gh-merge-green: warning: origin/main %s failed the gh-merge-green tests, so this run uses %s (see %s/update.log)\n' \
-    "$(cut -c1-10 "$GH_MERGE_GREEN_HOME/failed")" "$(git -C "$snap" rev-parse --short HEAD 2>/dev/null || echo "$snap")" "$GH_MERGE_GREEN_HOME" >&2
+    "$(cut -c1-10 "$GH_MERGE_GREEN_HOME/failed")" "$short" "$GH_MERGE_GREEN_HOME" >&2
 fi
 
 case "${1:-}" in
@@ -52,7 +65,7 @@ stale_days="${GH_MERGE_GREEN_STALE_DAYS:-3}"
 if [ "$stale_days" != 0 ] && [ -f "$GH_MERGE_GREEN_HOME/checked" ] &&
    [ -n "$(find "$GH_MERGE_GREEN_HOME/checked" -mtime +"$stale_days" 2>/dev/null)" ]; then
   printf 'gh-merge-green: warning: this install (%s) was last confirmed current against origin/main more than %s days ago; its updater last said: %s. Fix the updater, or reinstall: %s install --force\n' \
-    "$(git -C "$snap" rev-parse --short HEAD 2>/dev/null || echo "$snap")" "$stale_days" \
+    "$short" "$stale_days" \
     "$(tail -n 1 "$GH_MERGE_GREEN_HOME/update.log" 2>/dev/null || echo '(no update.log)')" "$installer" >&2
 fi
 

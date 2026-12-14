@@ -37,8 +37,12 @@ DEFAULT_PROCESSING_TIMEOUT_SECONDS = 1800
 # App Store Connect can answer 404 NOT_FOUND when a build is attached to a beta
 # group in the minutes after the build first reads processingState=VALID (seen
 # on main 2026-12-09: assigned 14 min after upload -> 404, assigned 80 min after
-# upload -> OK). The assign retries 404 and 5xx answers for this long.
-DEFAULT_ASSIGN_RETRY_SECONDS = 900
+# upload -> OK). The assign retries 404 and 5xx answers for this long. On
+# 2026-12-11 (runs 48783650384, 48802724379) the 404 outlasted 15 minutes while
+# the same build assigned on the first POST three hours later, so the window is
+# 30 minutes, and the assign first waits while buildBetaDetail reads
+# internalBuildState=PROCESSING (the beta side lags processingState=VALID).
+DEFAULT_ASSIGN_RETRY_SECONDS = 1800
 RETRYABLE_ASSIGN_STATUSES = frozenset({404, 500, 502, 503, 504})
 
 
@@ -190,6 +194,34 @@ def _find_build(token: str, app_id: str, build_number: str) -> Optional[Tuple[st
         return None
     attrs = data[0].get("attributes") or {}
     return data[0]["id"], str(attrs.get("processingState") or "")
+
+
+def _internal_build_state(token: str, build_id: str) -> str:
+    status, body = _request(token, "GET", f"/v1/builds/{build_id}/buildBetaDetail")
+    if status != 200:
+        return f"unreadable (HTTP {status}, code={_asc_error_code(body)})"
+    attrs = (body.get("data") or {}).get("attributes") or {}
+    return str(attrs.get("internalBuildState") or "")
+
+
+def _wait_internal_beta_ready(
+    build_id: str,
+    deadline: float,
+    poll_seconds: int = 20,
+    token_fn=None,
+    sleep=time.sleep,
+    now=time.time,
+) -> str:
+    """Wait while the build's internalBuildState is PROCESSING, up to deadline.
+
+    Returns the last state read; the assign's own 404 retry covers whatever is left.
+    """
+    token_fn = token_fn or _token
+    while True:
+        state = _internal_build_state(token_fn(), build_id)
+        if state != "PROCESSING" or now() >= deadline:
+            return state
+        sleep(max(1, min(poll_seconds, deadline - now())))
 
 
 def _list_beta_groups(token: str, app_id: str) -> List[Dict]:
@@ -371,6 +403,11 @@ def main() -> int:
         _write_state(args.state_out, "already_assigned")
         return 0
 
+    beta_state = _wait_internal_beta_ready(build_id, deadline, poll_seconds=args.poll_seconds)
+    print(
+        f"asc_assign_internal_testflight_group: build {args.build_number} ({build_id}) "
+        f"internalBuildState={beta_state or '<none>'}; assigning"
+    )
     _assign_build(
         target_group["id"],
         build_id,

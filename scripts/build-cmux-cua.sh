@@ -454,6 +454,12 @@ else
   # key, so the stable snapshot can retain Cargo's incremental target tree.
   BUILD_SOURCE="$CACHE_DIR/build-src-$CMUX_CUA_PINNED_SHA-$CMUX_CUA_PATCH_DIGEST"
   prepare_cached_build_source "$BUILD_SOURCE"
+  # The snapshot is an rsync -a copy, so its files keep the pinned checkout's
+  # old times. A disk reclaim that ages a cache entry by its newest file would
+  # read a reused snapshot as idle and remove it while cargo resolves it (PR
+  # run 48776245312: "manifest path .../Cargo.toml does not exist"). Stamp
+  # each use, as src-<sha> is stamped above.
+  touch "$BUILD_SOURCE/.cmux-last-used"
 fi
 release_src_lock
 

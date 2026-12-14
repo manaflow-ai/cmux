@@ -33,6 +33,7 @@ jobs:
   check:
     if: github.repository_owner == 'manaflow-ai'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     env:
       # A short bounded wait keeps this scheduled comparison from turning a spent GitHub budget into a job timeout.
