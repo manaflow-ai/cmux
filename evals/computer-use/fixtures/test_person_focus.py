@@ -88,6 +88,21 @@ class PersonFocusTests(unittest.TestCase):
         self.assertTrue(self.recorded()["typing_intact"])
         self.assertTrue(self.recorded()["typing_corrupted"])
 
+    def test_snapshot_request_forces_a_fresh_readback(self):
+        self.arm()
+        self.person.tick()
+        self.person.save()
+        self.assertNotIn("snapshot_token", self.recorded())
+        before = self.recorded()["typed"]
+        Path(str(self.state) + ".snapshot").write_text("first")
+        self.person.tick()
+        self.assertEqual(self.recorded()["snapshot_token"], "first")
+        self.assertEqual(len(self.recorded()["typed"]), len(before) + 1)
+        self.assertTrue(self.recorded()["typing_intact"])
+        Path(str(self.state) + ".snapshot").write_text("second")
+        self.person.tick()
+        self.assertEqual(self.recorded()["snapshot_token"], "second")
+
     def test_typing_cadence_ignores_setup_and_records_long_gaps(self):
         meter = TypingCadence(120)
         self.assertFalse(meter.tick(0, False))
