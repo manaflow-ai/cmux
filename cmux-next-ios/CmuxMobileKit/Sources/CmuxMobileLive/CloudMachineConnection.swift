@@ -19,9 +19,14 @@ public final class CloudMachineConnection {
         case unavailable
     }
 
+    public enum Failure: Equatable, Sendable {
+        case noMac
+        case unreachable
+    }
+
     public private(set) var relay: CloudChatRelay?
     /// The connect failed (nil while it may still finish).
-    public private(set) var error: String?
+    public private(set) var error: Failure?
     /// ``CloudChatsMemory/generation`` when `relay`'s connect began: its lists are kept only while
     /// no sign-out has come since.
     public private(set) var relayGeneration: Int?
@@ -40,7 +45,7 @@ public final class CloudMachineConnection {
         task?.cancel()
         error = nil
         guard let connect else {
-            error = "Connect your Mac."
+            error = .noMac
             return
         }
         let generation = CloudChatsMemory.shared.generation
@@ -52,7 +57,7 @@ public final class CloudMachineConnection {
                 relay = opened
             } catch {
                 guard let self, !Task.isCancelled, self.attempt == attempt else { return }
-                self.error = "Couldn't connect. Try again."
+                self.error = .unreachable
             }
         }
     }

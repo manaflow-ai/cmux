@@ -39,8 +39,12 @@ import Testing
         let kept = [try #require(AcpmuxSession(.object(["sessionId": .string("shared"), "name": .string("vm"),
                                                         "harness": .string("fake")])))]
         // The list's `.task`: it starts the connect, then is cancelled by the push.
-        let listTask = Task { connection.open(attempt: 0, connect: mac.connect) }
-        await listTask.value
+        let listTask = Task {
+            let generation = CloudChatsMemory.shared.generation
+            connection.open(attempt: 0, connect: mac.connect)
+            return generation
+        }
+        let openingGeneration = await listTask.value
         for _ in 0..<1000 where mac.gate == nil { await Task.yield() }
         let gate = try #require(mac.gate)
         // Tapped now: the pushed screen waits for the channel.
@@ -60,7 +64,7 @@ import Testing
         store.send(prompt: "hello after the wait")
         #expect(await until { !store.turns.isEmpty })
         #expect(mac.wire.sent.contains { $0.0 == "vm" && $0.1 == "shared" && $0.2 == "hello after the wait" })
-        #expect(connection.relayGeneration == CloudChatsMemory.shared.generation)
+        #expect(connection.relayGeneration == openingGeneration)
         mac.relay.disconnect()
     }
 
@@ -74,7 +78,7 @@ import Testing
         struct Offline: Error {}
         let failing = Task { connection.open(attempt: 0, connect: { throw Offline() }) }
         failing.cancel()  // the push cancels the list's `.task`
-        #expect(await until { connection.error != nil })
+        #expect(await until { connection.error == .unreachable })
         guard case .unavailable = connection.destination(for: "shared", kept: kept) else {
             Issue.record("a failed connect does not leave the tapped chat waiting"); return
         }
@@ -118,7 +122,7 @@ import Testing
     @Test func noMacToConnectThroughSaysSo() {
         let connection = CloudMachineConnection()
         connection.open(attempt: 0, connect: nil)
-        #expect(connection.error == "Connect your Mac.")
+        #expect(connection.error == .noMac)
         guard case .unavailable = connection.destination(for: "shared", kept: nil) else {
             Issue.record("no chat opens without a Mac"); return
         }
