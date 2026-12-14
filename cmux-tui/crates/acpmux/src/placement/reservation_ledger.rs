@@ -36,10 +36,13 @@ pub const ENV: &str = "ACPMUX_RESERVATION_LEDGER";
 /// How long one answer stands before the next read starts.
 pub const TTL: Duration = Duration::from_secs(60);
 /// The longest one read may take (the reader's own controller deadline is 45 s).
+// timeout: one ledger read is a bounded controller call; a hung read must not stall machine picks.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a daemon with no answer yet waits for its first one.
+// timeout: the daemon starts picks without the ledger past this; the next read refreshes it.
 pub const DAEMON_WAIT: Duration = Duration::from_secs(5);
 /// How long a command-line `new --machine HOST` waits for an answer before it starts.
+// timeout: a command-line start proceeds without the ledger past this rather than hang.
 pub const CLI_WAIT: Duration = Duration::from_secs(30);
 /// How far a question's time may be from the clock and still be about now.
 const NOW_SLACK_MS: u64 = 5 * 60 * 1000;
