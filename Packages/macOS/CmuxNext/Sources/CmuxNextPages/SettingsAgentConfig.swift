@@ -27,7 +27,7 @@ public final class SettingsAgentConfig: PageProvider {
     nonisolated static let timeout: Duration = .seconds(30)
 
     /// One CLI run: arguments in, exit status, stdout and stderr out.
-    public typealias Runner = @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    public typealias Runner = @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     /// Opens one existing file in the person's default app.
     public typealias Opener = @MainActor (URL) -> Void
     /// Whether a file exists (off the main thread in the app's).
@@ -91,7 +91,8 @@ public final class SettingsAgentConfig: PageProvider {
 
     private func runJSON(_ arguments: [String]) async throws -> JSONValue {
         guard let binary = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
-        let (status, stdout, stderr) = try await runCLI(binary, arguments, ProcessInfo.processInfo.environment)
+        let environment = ProcessInfo.processInfo.environment
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(binary, arguments, environment) })
         // A refusal is the CLI's envelope on stderr (`code`, `message`): the page shows its words.
         return (try? JSONValue.parse(status == 0 ? stdout : stderr)) ?? .object([:])
     }

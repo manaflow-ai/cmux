@@ -31,6 +31,8 @@ function idleFields(): Record<string, unknown> {
     },
     queue: [],
     queueWithdrawn: [],
+    // The `untilRuns` waits every publish asks again (`emit`).
+    runWaits: new Set<() => void>(),
     waitingSteers: [],
     listener: () => undefined,
     // The request check a reset clears (`resetRequestCheck`, from `rejectPending` and a socket open).

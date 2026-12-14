@@ -2,6 +2,7 @@ public import CmuxNextAgentPane
 import CmuxNextAgentUpdates
 import CmuxNextCompat
 import CmuxNextDaemonService
+import CmuxNextDesign
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -112,8 +113,12 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
+            // Usage read for sign-ins that are no listed account (Antigravity's own login), by id.
+            "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
+                accountUsage[id].map { (id, $0) }
+            })),
             // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
-            "harnesses": .array(rows.filter { !$0.isCloudBridge }.map { row -> JSONValue in
+            "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
                     guard let command = plan["command"]?.stringValue else { return nil }

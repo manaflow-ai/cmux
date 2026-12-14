@@ -72,9 +72,19 @@ wait_for_mirror() {
     sleep 5
   done
 }
+# The fleet mirror is an optimization only. A commit it already holds is read from it; a commit it lacks is
+# fetched from origin at once, and the mirror's pass is started in the background for the next job, never waited
+# on. Run 48480828322 (2026-12-10) waited 300 s here, then 90 s more in glaeda's git shim, while every mirror
+# fetch on the host failed. Leo: "stop having all these processes that need so many things to go right".
+# CHECKOUT_MIRROR_WAIT_SECONDS > 0 brings the old wait back.
 started=$SECONDS
-if wait_for_mirror "${CHECKOUT_MIRROR_WAIT_SECONDS:-300}" && from_mirror; then
+if in_mirror "$BUILD_SHA" && from_mirror; then
   echo "$BUILD_SHA is in the fleet mirror: read in $((SECONDS - started)) s, no fetch from origin"
+elif [ "${CHECKOUT_MIRROR_WAIT_SECONDS:-0}" -gt 0 ] && wait_for_mirror "$CHECKOUT_MIRROR_WAIT_SECONDS" && from_mirror; then
+  echo "$BUILD_SHA is in the fleet mirror after a wait: read in $((SECONDS - started)) s, no fetch from origin"
+elif [ -n "$mirror_ok" ] && [ -x "$mirror_tool" ]; then
+  echo "the mirror lacks $BUILD_SHA: fetching from origin now; a mirror pass starts in the background for later jobs"
+  ( env -u GIT_TRACE2_EVENT "$mirror_tool" --apply > "$RUNNER_TEMP/git-mirror-pass.log" 2>&1 & )
 fi
 fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"
 rm -f "$fetch_retry"
@@ -104,7 +114,7 @@ if [ -z "$source" ] && [ -z "${FETCH_TOKEN:-}" ]; then
   exit 1
 fi
 if [ -z "$source" ]; then
-  echo "::warning title=warm checkout::the mirror lacks $BUILD_SHA after the wait; fetching only that commit from GitHub"
+  echo "::notice title=warm checkout::the mirror lacks $BUILD_SHA; fetching only that commit from GitHub"
   for delay in ${CHECKOUT_FETCH_BACKOFF_SECONDS:-0 30 60 120 240}; do
     if [ "$delay" -gt 0 ]; then echo "backing off $delay s, then the mirror first"; sleep "$delay"; fi
     if in_mirror "$BUILD_SHA" && from_mirror; then break; fi

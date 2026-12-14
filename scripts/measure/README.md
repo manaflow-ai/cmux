@@ -66,7 +66,9 @@ The bench starts with empty DerivedData, immediately rebuilds it without
 changes, then edits a private Swift function body and rebuilds it again.
 The final build uses fresh DerivedData after the machine has seen the same
 inputs. Fleet compiler caching is disabled for this experiment. Dependency
-and filesystem caches are left as the worker provides them. The checkout
+and filesystem caches are left as the worker provides them. Whole-output
+restoration is also disabled; every successful phase must include an actual
+xcodebuild success log. Version 2 receipts require that producer proof. The checkout
 must be disposable. The bench restores the Swift edit and keeps per-phase
 Xcode logs and build metrics under `.build/native-app-build`.
 
@@ -127,6 +129,7 @@ job phases, the bundle-size bench, and tagged runtime benchmarks.
 | dev-loop | `dev-loop-ceiling.sh` (`dev-loop/<loop>.sh`, `dev-loop/bound.py`) on a fleet Mac | Edit to running for web swap, daemon restart, Swift inject and the startup loop, each over its simulated stage-floor bound; worst ratio (goal dev-loop-ceiling). |
 | app-try-plan | `app-try-plan.py` (hot-verify.py's snapshot(), the dir: source half of plan, in process, three arms alternated) on a fleet Mac or any checkout | The plan phase of a repeat `cmux app try dir:` of an unchanged tree: a throwaway index copy, the kept one with a bare `add -A`, and the kept one with status naming the paths (goal team-dev-build-is-swap). |
 | agent-class-duress | `agent-class-duress.sh` (`agent-class-duress/work.c`, `spin.c`, `probe.c`) on a fleet Mac | An agent's tool loop (parallel CPU work plus uncached reads) idle, at 80% and at full load from default-priority threads, in background class (the old static default) and at the dynamic class's normal tier; and the dynamic controller's own reading per load (busy, interactive-thread lateness, share of seconds it would demote). |
+| warm-build-duress | `warm-build-duress.sh` on Linux CI | Warm acpmux build and the published eight-chat live soak, plus an offline long `chat-sim` run with no agent; each mode prints exact `Duress:` values and a JSON receipt. |
 | coord-sim | `coord-sim-linux.sh` (crate `cmux-tui/crates/coord-sim`) on Linux CI; also the perf cron's coord-sim part | Several synthetic coordinator chats at once into a release acpmux: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, history paging, prompt ack and echo, daemon RSS and its slope, memory and CPU per chat. |
 | projection-way-back | `a_bench_of_bring_back` (`cmux-tui/crates/cmux-tui/tests/link_project_back.rs`) on Linux CI | Bring Back of a projected folder against today's pull (`seed pull --or-copy`) at N files and 50 edits, over a 50 ms RTT link; the plan step and the pure plan's cost. |
 | app-stream-bytes | `app-stream-bytes.sh` (`cmux-tui/crates/acpmux/tests/app_stream_bytes.rs`) | Bytes a second acpmux sends the app's chat panes while chats stream, by kind, shown and hidden panes apart, and its CPU. |

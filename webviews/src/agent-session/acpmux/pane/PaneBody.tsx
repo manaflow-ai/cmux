@@ -19,7 +19,7 @@ import { BrowserSidebar } from "../browser/BrowserSidebar";
 import { Activity } from "react";
 import { ChatViewParked } from "../pickerOpeners";
 import { LivePresenceStack, LiveTypingLine } from "../multiplayer/LivePresence";
-import { ShareDialogHost } from "../share/ShareControl";
+import { CloudStartView, ShareDialogHost } from "../lazyScreens";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
@@ -84,7 +84,6 @@ import { ThreadTitle } from "../header/ThreadTitle";
 import { setHeaderState } from "../header/headerState";
 import { tabRowStyle, type TabRow } from "../header/tabRow";
 import { cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
-import { CloudStartView } from "../CloudStartView";
 import { configureQuickActions, quickActions, type QuickActionMode } from "../header/quickActions";
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
@@ -230,8 +229,6 @@ export type PaneBodyDeps = NewTabShown &
     newTabGeneration: number;
     setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
     newTabAdoptions: number;
-    setupContinuation: React.RefObject<((harness: string) => void) | undefined>;
-    setHarnessesOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleCmuxCommand: (
       command: CmuxCommand,
       typedArgs?: string,
@@ -581,8 +578,6 @@ export function drawPaneBody({
   newTabGeneration,
   setNewTabAppGone,
   newTabAdoptions,
-  setupContinuation,
-  setHarnessesOpen,
   handleCmuxCommand,
   importFile,
   importError,
@@ -974,10 +969,6 @@ export function drawPaneBody({
                         )
                       }
                       {...(newTabAbove ? { above: newTabAbove } : {})}
-                      onSetup={(resume) => {
-                        setupContinuation.current = resume;
-                        setHarnessesOpen(true);
-                      }}
                       onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
                       onImportFile={importFile}
                       importError={importError}
@@ -1205,7 +1196,12 @@ export function drawPaneBody({
                       // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
                       // host's sandbox check still out included (newTabProjectPick); a home or root answer
                       // asks nothing here (the local start still asks on Return).
-                      {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
+                      {...newTabProjectPick(
+                        callNative,
+                        cloudOfferable,
+                        cloudFolderGrant.granting,
+                        !quick && !remoteChat && !newTab.startsRemote && !snapshot.sessionId,
+                      )}
                       {...(!handshaken ? { startPending: true } : {})}
                       {...(newTabChatsPending ? { chatsPending: true } : {})}
                       {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}

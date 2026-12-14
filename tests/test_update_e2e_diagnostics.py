@@ -30,6 +30,25 @@ class App:
         return {"error": "check refused"}
 
 
+class ClickStartItemTests(unittest.TestCase):
+    def test_two_item_feed_reuses_the_older_build(self):
+        target, previous = {"build": "300"}, {"build": "200"}
+        self.assertEqual(replay.click_start_item([target, previous], previous, target), previous)
+
+    def test_three_item_feed_prefers_a_distinct_older_build(self):
+        target, previous, oldest = ({"build": build} for build in ("300", "200", "100"))
+        self.assertEqual(replay.click_start_item([target, previous, oldest], previous, target), oldest)
+
+    def test_explicit_older_target_cannot_use_a_newer_click_source(self):
+        newest, target, previous = ({"build": build} for build in ("300", "200", "100"))
+        self.assertEqual(replay.click_start_item([newest, target, previous], previous, target), previous)
+
+    def test_no_older_build_fails_the_requested_click_leg(self):
+        newest, target = {"build": "300"}, {"build": "200"}
+        with self.assertRaisesRegex(ValueError, "no older build"):
+            replay.click_start_item([newest, target], newest, target)
+
+
 class StagingEvidenceTests(unittest.TestCase):
     def run_stage(self, states, expected_build=None, installed="old", label="quit path"):
         def wait(predicate, *_):
@@ -123,6 +142,41 @@ class PublishMidRunTests(unittest.TestCase):
     def test_the_recorded_build_still_passes(self):
         ok, _ = self.check(self.RECORDED, self.RECORDED, self.feed(self.RECORDED))
         self.assertTrue(ok)
+
+    def test_exact_receipt_fails_if_the_relaunched_build_was_superseded(self):
+        with patch.object(replay.opts, "exact_to_build", self.RECORDED, create=True):
+            ok, row = self.check(self.PUBLISHED, self.PUBLISHED, self.feed(self.PUBLISHED, self.RECORDED))
+        self.assertFalse(ok, row)
+        self.assertEqual(row[1], "FAIL")
+
+    def test_exact_receipt_accepts_the_requested_running_and_installed_build(self):
+        with patch.object(replay.opts, "exact_to_build", self.RECORDED, create=True):
+            ok, row = self.check(self.RECORDED, self.RECORDED, self.feed(self.RECORDED))
+        self.assertTrue(ok, row)
+
+    def test_explicit_empty_exact_target_is_invalid(self):
+        stderr = io.StringIO()
+        with patch.object(sys, "argv", [str(SCRIPT), "--exact-to", ""]), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as failed:
+                spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        self.assertEqual(failed.exception.code, 2)
+        self.assertIn("--exact-to requires a numeric build", stderr.getvalue())
+
+    def test_exact_receipt_stops_before_install_if_the_feed_already_advanced(self):
+        with patch.object(replay.opts, "exact_to_build", self.RECORDED, create=True), \
+                patch.object(replay, "preflight"), \
+                patch.object(replay, "feed_items", return_value=self.feed(self.PUBLISHED, self.RECORDED)), \
+                patch.object(replay, "snapshot", side_effect=AssertionError("setup began")):
+            with self.assertRaisesRegex(SystemExit, f"feed offers {self.PUBLISHED}"):
+                replay.main()
+
+    def test_exact_receipt_with_one_item_requires_an_explicit_older_build(self):
+        with patch.object(replay.opts, "exact_to_build", self.RECORDED), \
+                patch.object(replay, "preflight"), \
+                patch.object(replay, "feed_items", return_value=self.feed(self.RECORDED)), \
+                patch.object(replay, "snapshot", side_effect=AssertionError("setup began")):
+            with self.assertRaisesRegex(SystemExit, "pass --from with an older published build"):
+                replay.main()
 
     def test_no_update_still_fails(self):
         ok, row = self.check(self.START, self.START, self.feed(self.PUBLISHED, self.RECORDED))

@@ -111,7 +111,7 @@ const FROZEN_NAME: &str = "journal-frozen";
 const UNAPPLIED_DIR: &str = "journal-unapplied";
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(30);
 /// Journal bytes past the last checkpoint that wake the checkpointer at once.
-const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
 /// The end of a repair file's name in `journal-unapplied/` ([`Inner::keep_for_repair`]).
 const REPAIR_SUFFIX: &str = ".repair.ndjson";
 /// In the name of a kept file's temporary copy, before its rename (`Inner::write_kept`).
@@ -949,6 +949,16 @@ impl Store for JournalStore {
     ) -> Result<Vec<TurnOffset>> {
         self.inner
             .fenced(id, || Store::turn_offsets_before(&self.inner.local, id, before, max_turns))
+    }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.inner.fenced(id, || {
+            Store::warm_turn_offsets_before(&self.inner.local, id, before, max_turns)
+        })
     }
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         self.inner.fenced(id, || Store::turn_offset_at_or_before(&self.inner.local, id, seq))

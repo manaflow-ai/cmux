@@ -204,7 +204,9 @@ class App:
         self.bundle_id, self.executable = smoke.bundle_info(__import__("pathlib").Path(bundle))
         self.aside = None
         self.process = None
-        self.acpmux_home = None
+        self.acpmux_home = os.path.join(root, "acpmux")
+        self.acpmux_socket = acpmux_socket_for(self.acpmux_home)
+        self.acpmux_cli = None
 
     def launch(self):
         from pathlib import Path
@@ -228,8 +230,8 @@ class App:
         env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # the window is in front on the worker's display: the capture reads it
         env.update({"CMUX_NEXT_SKIP_ONBOARDING": "1", "CMUX_NEXT_TEST_WINDOW_FRAME": WINDOW_FRAME,
                     "CMUX_NEXT_DOWNLOADS_DIR": os.path.join(self.root, "downloads")})
-        if self.acpmux_home:
-            env["ACPMUX_HOME"] = self.acpmux_home
+        env.update(ACPMUX_HOME=self.acpmux_home, ACPMUX_SOCKET=self.acpmux_socket)
+        self.acpmux_env = env
         os.makedirs(env["CMUX_NEXT_DOWNLOADS_DIR"], exist_ok=True)
         binary = os.path.join(self.bundle, "Contents/MacOS", self.executable)
         self.log = open(os.path.join(self.root, "app.log"), "a")
@@ -255,6 +257,15 @@ class App:
                 self.process.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 pass
+        if self.acpmux_cli and os.path.exists(self.acpmux_socket):
+            try:
+                stopped = subprocess.run([self.acpmux_cli, "daemon", "shutdown", "--end-agents"],
+                                         capture_output=True, text=True, timeout=60, env=self.acpmux_env)
+                if stopped.returncode and os.path.exists(self.acpmux_socket):
+                    say(f"acpmux shutdown: {stopped.stderr.strip()[-400:]}")
+            except (OSError, subprocess.TimeoutExpired) as error:
+                say(f"acpmux shutdown: {error}")
+        if self.process is not None:
             mac_helpers()[0].end_bundle(self.bundle)  # this run's copy: every process of it is this run's
         if self.aside is not None:
             self.aside.__exit__(None, None, None)
@@ -390,57 +401,6 @@ def fnv1a64(text):
     return digest
 
 
-def daemon_home_for(socket_path, user_home, uid=None):
-    """The acpmux home of the app's daemon that listens on `socket_path`, among the homes a build under `user_home` picks
-    (NIGHTLY `~/.acpmux`, any other build `~/.acpmux/builds/<key>`), each as given and resolved (/tmp is /private/tmp);
-    None when none matches."""
-    if not socket_path:
-        return None
-    roots = []
-    for base in (user_home, os.path.realpath(user_home)):
-        root = os.path.join(base, ".acpmux")
-        if root in roots:
-            continue
-        roots.append(root)
-    for root in roots:
-        candidates = [root]
-        try:
-            candidates += [os.path.join(root, "builds", name) for name in sorted(os.listdir(os.path.join(root, "builds")))]
-        except OSError:
-            pass
-        for home in candidates:
-            if acpmux_socket_for(home, uid) == socket_path:
-                return home
-    return None
-
-
-def daemon_home_from_lock(socket_path, rows, open_files=None):
-    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
-    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
-    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
-    in for lsof in tests."""
-    if not socket_path:
-        return None
-    want = {socket_path, os.path.realpath(socket_path)}
-    if open_files is None:
-        def open_files(pid):
-            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
-            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
-    for pid, _ppid, cmd in rows:
-        if " daemon run" not in cmd:
-            continue
-        try:
-            names = open_files(pid)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if not any(name in want or os.path.realpath(name) in want for name in names):
-            continue
-        for name in names:
-            if os.path.basename(name) == "daemon.lock":
-                return os.path.dirname(name)
-    return None
-
-
 def seed_long_chat(seeder, home, rows, cwd):
     harness, script = TURNS_AGENT
     try:
@@ -466,41 +426,37 @@ class Agents:
 
     def __init__(self, app, bundle):
         self.app, self.bundle = app, bundle
-        bm, icl = mac_helpers()
-        self.cli = icl.bundled_acpmux(bundle)
-        for agent_id, script in (TURNS_AGENT, STREAM_AGENT):
-            for _ in range(6):
-                added = app.control.action("agent.harness.add", focus=False, id=agent_id, name=agent_id,
-                                           command=sys.executable, args=shlex.quote(script), protocol="acp",
-                                           replace="true")
-                if "timeout" not in json.dumps(added):
-                    break
-                time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        seeded_home = getattr(app, "acpmux_home", None)
-        socket_path = (bm.FakeChats.acpmux_socket(bundle, home=seeded_home) if seeded_home
-                       else bm.FakeChats.acpmux_socket(bundle))
-        self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
-        # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
-        # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
-        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
-        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
-        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
-        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
-        read_home = getattr(bm, "acpmux_daemon_home", None)
-        tried = {"daemon env": read_home(socket_path) if read_home else None}
-        home = tried["daemon env"]
-        if not home and hasattr(bm, "process_table"):
-            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
-        if not home and getattr(app, "root", None):
-            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
-        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
-        say(f"acpmux {self.home_lookup}")
-        if seeded_home and (not home or os.path.realpath(home) != os.path.realpath(seeded_home)):
-            raise Unmeasurable(f"expected the seeded acpmux home {seeded_home}: {self.home_lookup}")
-        if home:
-            self.env["ACPMUX_HOME"] = home
+        self.cli = app.acpmux_cli = mac_helpers()[1].bundled_acpmux(bundle)
+        self.env = app.acpmux_env
+        self.daemon_location = f"socket {app.acpmux_socket}, home {app.acpmux_home}"
+        say(f"acpmux {self.daemon_location}")
+        # The app's harness action needs a running daemon. Start the same private daemon the app
+        # will use if it has yet to open a chat.
+        self.daemon_command("start")
+        fixtures = (TURNS_AGENT, STREAM_AGENT)
+        for agent_id, script in fixtures:
+            added = app.control.action("agent.harness.add", focus=False, id=agent_id, name=agent_id,
+                                       command=sys.executable, args=shlex.quote(script), protocol="acp",
+                                       replace="true")
+            if added.get("error") or added.get("code") or added.get("ok") is False:
+                raise Unmeasurable(f"registering {agent_id} ({self.daemon_location}): {json.dumps(added)}")
+        catalog = json.loads(self.daemon_command("harnesses", "--json"))["harnesses"]
+        for agent_id, _ in fixtures:
+            if agent_id not in catalog:
+                raise Unmeasurable(f"{agent_id} is absent from the acpmux catalog ({self.daemon_location})")
+            if reason := catalog[agent_id].get("unavailable"):
+                raise Unmeasurable(f"{agent_id} is unavailable ({self.daemon_location}): {reason}")
+        say(f"verified acpmux fixtures: {', '.join(agent_id for agent_id, _ in fixtures)}")
         self.streaming = []
         self.new_argvs = new_session_argvs(self.help_text())
+
+    def daemon_command(self, *args):
+        result = subprocess.run([self.cli, "daemon", *args], capture_output=True, text=True,
+                                timeout=90, env=self.env)
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip()[-600:]
+            raise Unmeasurable(f"acpmux daemon {args[0]} ({self.daemon_location}): {detail}")
+        return result.stdout
 
     def help_text(self):
         try:
@@ -520,7 +476,7 @@ class Agents:
             if made.returncode == 0 and session:
                 return session
             tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
+        raise Unmeasurable(f"new session on {agent_id} ({self.daemon_location}): "
                            + " | ".join(tried))
 
     def long_chat(self, turns):
@@ -1064,9 +1020,10 @@ class Harness:
 
     # -- scenarios ---------------------------------------------------------------------------------------------
 
-    def judge(self, frames, mark, reference=None, strip=None):
+    def judge(self, frames, mark, reference=None, strip=None, *, lossy_content=False):
         return judge.judge_switch(frames, mark, self.rec.w, self.content, self.rec.frame_ms, reference=reference,
-                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
+                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance,
+                                  lossy_content=lossy_content)
 
     def write_png(self, png, label):
         folder = os.path.join(self.args.out, "sheets")
@@ -1352,7 +1309,7 @@ class Harness:
                     switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
                                                     min_px=max(4, int(4 * self.rec.scale))))
             else:
-                switch = self.judge(window, mark, reference=reference, strip=strip)
+                switch = self.judge(window, mark, reference=reference, strip=strip, lossy_content=kind == "return")
             if kind == "close":
                 switch["neighbor"] = item.get("neighbor")
             if item.get("strip") == "sidebar" and getattr(self, "sidebar", None):
@@ -1665,10 +1622,7 @@ def main(argv=None):
                                                  capture_output=True, text=True).stdout.strip()
         app = App(bundle, root, smoke)
         scale_ids = []
-        if scale or needs_long_chat:
-            # An explicit home outside ~/.acpmux works for NIGHTLY and tagged apps alike.
-            app.acpmux_home = os.path.join(root, "acpmux")
-            os.makedirs(app.acpmux_home)
+        os.makedirs(app.acpmux_home, mode=0o700)
         if scale:
             scale_ids = matrix.seed_home(args.seeder, app.acpmux_home, scale[0], say)
             if len(scale_ids) != scale[0]:
@@ -1742,18 +1696,22 @@ def main(argv=None):
         traceback.print_exc()
         extra["error"] = f"{type(error).__name__}: {error}"
     finally:
+        timing = {"run_started_unix_s": started, "cleanup_started_unix_s": time.time()}
         if watch is not None:
             watch.close()
         if recorder is not None:
             recorder.close()
             extra.setdefault("capture", {})["retained"] = recorder.retained
         if app is not None:
+            timing["app_quit_started_unix_s"] = time.time()
             app.end()
+            timing["app_quit_ended_unix_s"] = time.time()
         dialog.__exit__(None, None, None)
         shutil.rmtree(root, ignore_errors=True)
     # Which process crashed during the run, if one did (the dialog is off, the report is on disk).
     reports = foreign.crash_reports(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/Logs/DiagnosticReports"), started)
     extra["crash_reports"] = reports
+    extra["crash_report_timing"] = timing
     for report in reports:
         say(f"crash report during the run: {json.dumps(report)}")
     lost, total, share = foreign.excluded_share(rows)

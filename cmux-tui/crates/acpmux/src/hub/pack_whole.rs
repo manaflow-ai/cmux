@@ -57,11 +57,12 @@ impl Hub {
         let params = pack::Params::default();
         let files = vec![lines.to_path_buf()];
         let (mut after_seq, mut after_line, mut piece) = (0u64, 0u64, whole_piece());
+        let stamp = self.store.log_stamp(&session.id)?;
         let mut total = pack::PackStats::default();
         let mut first = true;
         loop {
             let (last, digest, capped) =
-                self.write_lines_capped(session, after_seq, through, lines, piece)?;
+                self.write_lines_capped(session, after_seq, through, lines, piece, stamp)?;
             if !capped {
                 anyhow::ensure!(last == through, "the log here holds no record at seq {through}");
             }
@@ -107,11 +108,12 @@ impl Hub {
         through: u64,
         lines: &Path,
         cap: u64,
+        stamp: u64,
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
         let mut out = Counted(std::io::BufWriter::new(crate::home_fs::create_file(lines)?), 0);
         let (last, digest, capped) =
-            self.emit_lines_capped(session, after, through, &mut out, cap)?;
+            self.emit_lines_capped_at_stamp(session, after, through, &mut out, cap, stamp)?;
         out.flush()?;
         Ok((last, digest, capped))
     }

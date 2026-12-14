@@ -76,9 +76,13 @@ export DEBIAN_FRONTEND=noninteractive
 # jobs 147536483084 and 147566106785, 2026-12-08: both stopped after the last index Get). Bound every apt-get: a
 # 20 s network timeout, 3 retries, and a hard `timeout` per attempt, with a second attempt of each.
 apt_opts=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
+# Through scripts/ci/timeout.sh: a bare `timeout` is GNU's on Linux and missing on a Mac, so cmux's
+# CiScriptsCallPortableTimeout guard refuses it (tests/test_cmux_next_fast_gates.py). A copy kept without timeout.sh
+# beside it runs unbounded, still under apt's own network limits above.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bounded() {
   local limit="$1"; shift
-  if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$limit" "$@"; else "$@"; fi
+  if [ -f "$here/timeout.sh" ]; then bash "$here/timeout.sh" --kill-after=5 "$limit" "$@"; else "$@"; fi
 }
 updated=0
 for attempt in 1 2; do

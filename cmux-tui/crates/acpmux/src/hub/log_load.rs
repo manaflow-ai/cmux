@@ -335,9 +335,9 @@ impl Hub {
             );
         }
         loaded.done();
-        // Its inbox, read now in the background, apart from the log load: a god chat's inbox
-        // history is read once, and never ahead of its first prompt (`Session::inbox`).
+        // Warm live chats' inboxes in the background; closed chats stay lazy (`Session::inbox`).
         if session.hub_ref.get().is_some()
+            && session.status() != SessionStatus::Closed
             && !session.inbox_loaded.load(Ordering::Acquire)
             && tokio::runtime::Handle::try_current().is_ok()
         {
@@ -876,4 +876,22 @@ struct OpenTurn {
     prompt_id: Value,
     trigger: bool,
     hidden: bool,
+}
+
+/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
+/// leaves the daemon on the session list and whatever the load finished before the panic
+/// (the logs on disk are untouched; the next start reads them again), and says so in the
+/// daemon log: an answer from that state beats `attach` and prompts that never answer.
+struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
+
+impl Drop for LogsReady<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            tracing::error!(
+                "reading the chat logs panicked; chats answer from the session list without \
+                 the rest of the load (queues, cut-off turns, log tails)"
+            );
+        }
+        self.0.send_replace(true);
+    }
 }

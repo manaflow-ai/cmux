@@ -35,7 +35,23 @@ impl Hub {
                 .or_else(|| self.resolve_former_here(rest))
                 .unwrap_or(found);
         }
-        found
+        // A session that named an answering session and runs no turn (nobody reads its inbox),
+        // or a name such a session had before it was deleted: its answering session
+        // (`reply_to.rs`). Never for its own exact id: a caller holding the id means that
+        // session. Chief ends each kept turn session by id (`_acpmux/kill`); this sent the
+        // kill to `chief` instead, so the turn sessions piled up and `chief` was closed and
+        // made again every turn.
+        let answerer = match &found {
+            Err(e) if e.code == RpcError::not_found("").code => self.answerer_for_name(key),
+            Ok(s)
+                if !names_its_id(key, &s.id)
+                    && s.read_meta(|m| crate::reply_to::is_resting(m.status.as_str())) =>
+            {
+                self.answerer_of(s)
+            }
+            _ => None,
+        };
+        answerer.map_or(found, Ok)
     }
 
     /// [`Self::resolve`] for a caller that is told why it failed: a key no session here or on a
@@ -108,6 +124,12 @@ pub(super) fn is_own_machine_name(host: &str) -> bool {
     static NAME: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(crate::pairing::machine_name);
     NAME.as_str() != "host" && host.eq_ignore_ascii_case(&NAME)
+}
+
+/// Whether `key` is session `id` itself: the bare id, or `HOST/ID` (any host part; the
+/// resolver already found this session for it).
+fn names_its_id(key: &str, id: &str) -> bool {
+    key == id || key.rsplit_once('/').is_some_and(|(_, rest)| rest == id)
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

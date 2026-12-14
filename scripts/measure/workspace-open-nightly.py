@@ -138,7 +138,8 @@ def wait_for_paint(events, session, begin, deadline):
         forced_reveal = FORCED_REVEAL in message
         if not forced_reveal and session_field not in message.split():
             continue
-        when = datetime.fromisoformat(packet["timestamp"]).timestamp()
+        # Unified log timestamps use a compact UTC offset, such as +0000.
+        when = datetime.strptime(packet["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
         if when < begin:
             if not forced_reveal and PAINT.search(message):
                 last_mark = "session painted before selection"
@@ -750,7 +751,7 @@ def measure_copy(args):
             with launch() as launcher:
                 if launcher.wait(timeout=120):
                     raise RuntimeError("could not launch the side instance")
-            subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
+            # The side CLI is ready. measure() starts and verifies its own chat harness.
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
                     relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer,
@@ -762,6 +763,28 @@ def measure_copy(args):
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
                 subprocess.run(command, env=env, check=True)
+
+
+def run_measurement(args):
+    try:
+        if args.side:
+            measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
+                    cold_peer=args.cold_peer, registry_fill=args.registry_fill, native_frame=args.native_frame)
+        else:
+            measure_copy(args)
+    except Exception as error:
+        if not args.report.exists():
+            with args.report.open("x") as handle:
+                json.dump({
+                    "status": "failed",
+                    "requested_build": args.build,
+                    "expected_source": args.source,
+                    "artifact_sha256": args.sha256,
+                    "error": {"type": type(error).__name__, "message": str(error), "traceback": traceback.format_exc()},
+                }, handle, indent=2)
+                handle.write("\n")
+        raise
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -808,8 +831,4 @@ if __name__ == "__main__":
     elif args.sha256 or args.source:
         parser.error("--sha256 and --source apply to a managed build")
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    if args.side:
-        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
-                cold_peer=args.cold_peer, registry_fill=args.registry_fill, native_frame=args.native_frame)
-    else:
-        measure_copy(args)
+    run_measurement(args)

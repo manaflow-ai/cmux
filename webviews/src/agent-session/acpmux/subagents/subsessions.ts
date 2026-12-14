@@ -536,6 +536,24 @@ export class SubsessionStore {
     if (!rows) return undefined;
     const replaced = replacedSince(last, sessions);
     if (replaced) return { removed: [], upserts: replaced.map((at) => sessions[at]!) };
+    // A purge usually removes one entry while preserving every other object and its order. The
+    // general path allocates an id set and scans both lists, so recognize that shape without the
+    // temporary set. A duplicate id cannot reach this path because `rows` is undefined for such a
+    // list.
+    if (last && rows.size === last.length && sessions.length + 1 === last.length) {
+      let at = 0;
+      while (at < sessions.length && sessions[at] === last[at]) at++;
+      if (at < last.length) {
+        let shifted = true;
+        for (let next = at; next < sessions.length; next++) {
+          if (sessions[next] !== last[next + 1]) {
+            shifted = false;
+            break;
+          }
+        }
+        if (shifted) return { removed: [last[at]!.sessionId], upserts: [] };
+      }
+    }
     // Chats listed after the last list (new ones): the earlier ones are the same objects.
     if (last && sessions.length > last.length && rows.size === last.length) {
       let at = 0;

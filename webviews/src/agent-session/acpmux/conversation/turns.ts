@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -123,7 +123,7 @@ export function liveLineFrame(prompt: AcpmuxRow): string {
 }
 /// The older live line at a running turn's bottom (`below`, WorkingFor.tsx). The turn's header is a running-phase WORKED row (`turnHeaderId`), never this kind.
 export const WORKING = "working";
-/// Row per render call of an ended turn (renderCall.ts), above its answer: the render card with the call as its item.
+/// Row per completed render call (renderCall.ts), above its answer: the render card with the call as its item.
 export const RENDER = "render";
 /// Row for an ended turn whose answer ends on one tagged ask (nextStepAsk.ts): a card with buttons (NextStepCard.tsx) under the answer, which drops the ask's lines. `nextStep` carries the ask; `settleNextSteps` adds a later prompt's pick or folds it when a later card takes over.
 export const NEXT_STEP = "nextStep";
@@ -279,6 +279,8 @@ const footerSays = (row: AcpmuxRow) =>
 /// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
+  // The turn that just ended keeps the live line's slot until it is off screen (turnEndKeep.ts).
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
@@ -790,6 +792,30 @@ export function turnViewFrom(
     // A turn paged in without its prompt ends on acpmux's bare summary, with no answer: give its footer
     // the reply and turn to copy that `shapeTurn` gives once the prompt pages in, so paging the prompt in
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
+    const end = out.findIndex((row) => row.kind === "turnSummary");
+    const turnId = out[end]?.turnId;
+    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.foldId !== undefined)) {
+      const anchor: AcpmuxRow = {
+        id: `row-${turnId}`,
+        turnId,
+        version: 1,
+        at: out[0]!.at,
+        kind: "user",
+      };
+      const body = shapeTurn(
+        anchor,
+        out.slice(0, end + 1),
+        expanded,
+        expanded.has(turnHeaderId(anchor.id)),
+        false,
+        end === rows.length - 1,
+        false,
+        false,
+        clockOffset,
+        agentFamily,
+      );
+      out = [...body, ...withRenderRows(out.slice(end + 1))];
+    } else out = withRenderRows(out);
     out = foldBackgroundRuns(foldBackgroundTurns(withTailAnswers(out, NO_ENDED_BACKGROUND), expanded), expanded);
     lead = index;
     starts = [];
@@ -1142,8 +1168,7 @@ const wentOn = (row: AcpmuxRow) =>
 /// A call or a thought with text: the model answering (a late result held for an unseen call is not).
 const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
-  for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
@@ -2503,7 +2528,7 @@ function shapeTurn(
           drawnTurn(expanded, live),
         )
       : last
-        ? turn.flatMap(withoutDrafts)
+        ? withRenderRows(turn.flatMap(withoutDrafts))
         : settledWithoutSummary(turn);
   // A live pass of an ended turn draws the agent's own tail (`liveTurn` below), and the pane's bypass
   // compares its drawing with this shape. Without noting it, the shape was the running prompt's ("Working
@@ -2903,10 +2928,12 @@ function shapeTurn(
             // quiet (Leo, 2026-10-29: replies keep their action row).
             ...(replies.has(row.id) && row !== said && !flat && { foldedReply: true }),
             // A folded run draws otherwise, so its version moves (memos compare versions).
-            ...(row.kind === "activity" && {
-              foldRun: true,
-              version: row.version * RUN_STATES + 3,
-            }),
+            // A call row the turn's end keeps (turnEndKeep.ts) draws as the live turn drew it until off screen.
+            ...(row.kind === "activity" &&
+              row.turnEndKept !== true && {
+                foldRun: true,
+                version: row.version * RUN_STATES + 3,
+              }),
             // A steered turn's run lines open with its Worked for (`runsOpen`): the open fold's state doubled,
             // so the run redraws without a sixth `RUN_STATES` (`OPEN_RUN_STATES`).
             ...(runsOpen &&
@@ -2934,8 +2961,10 @@ function shapeTurn(
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
               // and an Agent call whose subagent's row is in sight draws as that row alone.
               unlabeled
-              ? withoutDrafts(row).filter((part) => !isEdit(part) && !onlySpawnsShownAgents(part, shown))
-              : renderRows([row], version),
+              ? withRenderRows(
+                  withoutDrafts(row).filter((part) => !isEdit(part) && !onlySpawnsShownAgents(part, shown)),
+                )
+              : renderRows(row),
       );
     // Closed over a turn that spoke before its answer, `answer` folds those replies with the work;
     // `replies` keeps them in order under Worked for, as chatgpt.com does: no tool call shows beside a
@@ -3393,6 +3422,7 @@ function endedTail(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
       items.length > 0 &&
       !items.some((item) => awaitsPermission(item.tool) || (keepsOwnRow(item.tool) && isRunning(item.tool!)));
     for (const drawn of folds ? earlierRun(row, undefined) : withoutDrafts(row)) out.push(drawn);
+    if (row.kind === "activity") out.push(...renderRows(row));
   }
   return out;
 }
@@ -3536,25 +3566,38 @@ function workKey(runs: readonly AcpmuxActivity[]): number {
   return 1 + ((hash >>> 0) % (WORK_SPAN - 1));
 }
 
-/// One render card per render call in `body`, in call order.
-function renderRows(body: readonly AcpmuxRow[], version: number): AcpmuxRow[] {
-  return body.flatMap((row) =>
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item, index) =>
-          item.tool && renderCall(item.tool)
-            ? [
-                {
-                  id: `${RENDER}-${item.tool.id || `${row.id}-${index}`}`,
-                  version,
-                  at: row.at,
-                  kind: RENDER,
-                  items: [item],
-                },
-              ]
-            : [],
-        )
-      : [],
-  );
+// A live turn can revisit the same long run on every token. Keep its cards (including an
+// empty result) with the immutable activity row, independent of how its work is folded.
+const cardsByActivity = new WeakMap<AcpmuxRow, AcpmuxRow[]>();
+function renderRows(row: AcpmuxRow): AcpmuxRow[] {
+  if (row.kind !== "activity") return [];
+  const cached = cardsByActivity.get(row);
+  if (cached) return cached;
+  const cards: AcpmuxRow[] = [];
+  row.items?.forEach((item, index) => {
+    if (!item.tool || !renderCall(item.tool)) return;
+    cards.push({
+      id: `${RENDER}-${item.tool.id || `${row.id}-${index}`}`,
+      version: row.version,
+      at: row.at,
+      kind: RENDER,
+      items: [item],
+    });
+  });
+  cardsByActivity.set(row, cards);
+  return cards;
+}
+
+function withRenderRows(rows: AcpmuxRow[]): AcpmuxRow[] {
+  let out: AcpmuxRow[] | undefined;
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at]!;
+    out?.push(row);
+    if (row.kind !== "activity") continue;
+    const cards = renderRows(row);
+    if (cards.length) (out ??= rows.slice(0, at + 1)).push(...cards);
+  }
+  return out ?? rows;
 }
 
 /// One edited-files card per ended turn: its edit rows merged into the first (keeps its id so View
@@ -3630,7 +3673,10 @@ const backgroundTurnRows = new PrefixFilter<AcpmuxRow>((row) => row.kind === BAC
 /// messages"). Its edits still close as one card with Undo.
 function settledWithoutSummary(turn: AcpmuxRow[]): AcpmuxRow[] {
   const rows = turn.filter((row) => row.kind !== "typing");
-  return [...rows.filter((row) => !isEdit(row)).flatMap(withoutDrafts), ...editsCard(rows.filter(isEdit))];
+  return [
+    ...withRenderRows(rows.filter((row) => !isEdit(row)).flatMap(withoutDrafts)),
+    ...editsCard(rows.filter(isEdit)),
+  ];
 }
 
 /// The person's own message into a running turn that the agent took (a landed steer, or one sent
@@ -3967,7 +4013,9 @@ function shapeLiveTurn(
   workOpen = false,
 ): AcpmuxRow[] {
   const all = turn.filter((row) => row.kind !== "typing" && !isVisiblyEmptyMessage(row) && !hidesEveryCall(row));
-  const kept = withoutReadWork(all);
+  // Cards are output, even when reopening hides the calls read at attach. Project them
+  // before that filter and the live work fold, using the same keys as the settled turn.
+  const kept = withoutReadWork(withRenderRows(all));
   const worked = all.some((row) => row.kind === "activity" && row.inBackground === undefined);
   // The agent's wrap-up call draws as its card the moment the call returns, not once the turn ends:
   // the turn ends only after one more model request (6 s and more), and the card waited that long
@@ -4089,11 +4137,11 @@ function shapeLiveRows(
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
 ): AcpmuxRow[] {
-  // A started chat's card with no row after it is not the latest step. That step is read before the
+  // A started chat or render card is output, not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
   let last: AcpmuxRow | undefined;
   for (let index = drawn.length - 1; index >= 0 && !last; index -= 1)
-    if (drawn[index]!.kind !== STARTED_SESSIONS) last = drawn[index];
+    if (drawn[index]!.kind !== STARTED_SESSIONS && drawn[index]!.kind !== RENDER) last = drawn[index];
   // The Codex-style live line names the call in flight; a command still running in an earlier run
   // (a parallel `cp`) leaves its run for the line too.
   const named = last ? lineCall(drawn, last) : undefined;
@@ -5143,8 +5191,11 @@ function latestRunSteps(
     // A thought that is the run's first step waits out its first chunks (FIRST_THOUGHT_MS, by their
     // own times): its run arrives with the Working line (`shapeLiveTurn`) and the reply's last text,
     // and both rows landing in one frame moved rows above by 29 px (test/turn-transition-jumps.test.ts
-    // burst-thought). One step later it arrives alone.
-    (steps(false).length > 0 || (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS);
+    // burst-thought). One step later it arrives alone. A single-chunk structured thought summary
+    // (Gemini's `**Heading**` emitted in one chunk, duration 0) arrives complete and draws at once.
+    (steps(false).length > 0 ||
+      (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS ||
+      (thoughtDuration(tail) === 0 && hasThoughtHeading(tail.text)));
   return steps(thinking);
 }
 
@@ -5371,7 +5422,10 @@ export function mergeShortNotes(
   edits = false,
   joinNotes = true,
 ): AcpmuxRow[] {
-  const run = (row: AcpmuxRow | undefined) => isRun(row) || (edits && row?.kind === "activity");
+  // A call row the turn that just ended keeps as its live turn drew it (turnEndKeep.ts) joins no run
+  // until it is off screen: the join took a line out from under the reader.
+  const run = (row: AcpmuxRow | undefined) =>
+    row?.turnEndKept !== true && (isRun(row) || (edits && row?.kind === "activity"));
   const out: AcpmuxRow[] = [];
   // The stretch being joined at `out`'s end: its calls and member ids grow in place and go on its row
   // once it ends, so a live turn copies each call once, not once per note.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from pathlib import Path
 
 from benchlib.bench import Bench, BenchError, Context
@@ -18,7 +19,7 @@ class NativeAppBuild(Bench):
     owner = "cmux NEXT compilation performance"
     hosts = ("fleet",)
     harness = HARNESS
-    version = "1"
+    version = "2"
 
     def run(self, ctx: Context) -> None:
         result = ctx.fleet_step(
@@ -38,6 +39,8 @@ class NativeAppBuild(Bench):
                 rows = list(csv.DictReader(source, delimiter="\t"))
             if [row["phase"] for row in rows] != PHASES or any(row["result"] != "0" for row in rows):
                 raise ValueError("expected four successful phases in order")
+            if any(row["producer"] != "xcodebuild" or row["cache_policy"] != "disabled" for row in rows):
+                raise ValueError("expected a verified xcodebuild producer and disabled caches in every phase")
             configurations = {row["configuration"] for row in rows}
             if len(configurations) != 1 or not configurations <= {"release", "nightly", "debug"}:
                 raise ValueError("expected one supported configuration")
@@ -45,7 +48,8 @@ class NativeAppBuild(Bench):
                 (row, float(row["wall_s"]), float(row["cpu_s"]), int(row["max_rss_bytes"]))
                 for row in rows
             ]
-            if any(wall <= 0 or cpu < 0 or rss <= 0 for _, wall, cpu, rss in measurements):
+            if any(not math.isfinite(wall) or not math.isfinite(cpu) or wall <= 0 or cpu < 0 or rss <= 0
+                   or not math.isfinite(cpu / wall) for _, wall, cpu, rss in measurements):
                 raise ValueError("missing or invalid resource measurement")
         except (OSError, KeyError, TypeError, ValueError) as error:
             raise BenchError(f"{self.name}: invalid receipt {path}: {error}") from error
