@@ -429,6 +429,10 @@ class Sim:
                         self._release(js.group)
             self._release_runner(js)
             js.state, js.result, js.end = "done", "cancelled", t
+            # Outputs were computed at simulated job start. A job which
+            # never reached completion has no modeled completed receipt.
+            # Keep outputs of previously completed jobs intact.
+            js.outputs = {}
             js.why = reason
 
     def _release_runner(self, js: JobState) -> None:
