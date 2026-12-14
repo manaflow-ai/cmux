@@ -1132,12 +1132,16 @@ pub(super) fn big_left_here(len: u64, sent: &mut u64) -> Option<String> {
     None
 }
 
+/// [`submodules`]' answer: the seedable submodules, the work it cannot seed, and the index
+/// listing it read.
+type SubmoduleScan = (Vec<Submodule>, Vec<Skipped>, Vec<u8>);
+
 /// Each submodule with the commit checked out in it, and the submodules
 /// whose uncommitted changes stay on this Mac (the machine gets the
 /// commit). One whose commit is not on its remote-tracking refs is local
 /// work this plan cannot seed: the machine could not fetch it. The `ls-files -z -s` it read
 /// comes along, for [`attribute_files`].
-fn submodules(repo: &Repo) -> Result<(Vec<Submodule>, Vec<Skipped>, Vec<u8>), Fallback> {
+fn submodules(repo: &Repo) -> Result<SubmoduleScan, Fallback> {
     let staged = git::output(git::at(&repo.top).args(["ls-files", "-z", "-s"]))
         .map_err(|error| failed("listing the index", error))?;
     let mut found = Vec::new();

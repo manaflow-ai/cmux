@@ -17,6 +17,9 @@ mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
@@ -538,6 +541,7 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -790,10 +794,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
 
-/// How long a session's harness may sit unused (no turn, nothing queued, no
-/// question waiting, no activity) before it hibernates: it exits and the
-/// session resumes on its next prompt (`idle.rs`).
-pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+pub use idle::IDLE_CHILD;
 
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
@@ -1702,4 +1703,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;

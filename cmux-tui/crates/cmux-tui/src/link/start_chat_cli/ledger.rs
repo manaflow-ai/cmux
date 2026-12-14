@@ -168,18 +168,6 @@ impl Ledger {
         self.entry(send).map(|entry| entry.machine_id.clone())
     }
 
-    /// The machines `account`'s sends ran on, the most recent first, each once.
-    pub(crate) fn recent_machines(&self, account: &str) -> Vec<String> {
-        let account = account.to_lowercase();
-        let mut machines: Vec<String> = Vec::new();
-        for entry in self.entries.iter().rev().filter(|entry| entry.account == account) {
-            if !machines.contains(&entry.machine_id) {
-                machines.push(entry.machine_id.clone());
-            }
-        }
-        machines
-    }
-
     pub(crate) fn pending_create(&self, send: &Send) -> Option<PendingCreate> {
         self.pending_creates.iter().rev().find(|pending| pending.is(send)).cloned()
     }
@@ -376,12 +364,6 @@ impl Ledger {
 
     /// The App's pin of `send` to `machine` (`start-chat pin`): made for the send when its create was
     /// pending ([`Self::begin_create`]), the App's create; a repick's machine, chosen, never is.
-    pub(crate) fn record_pin(&mut self, machine: &str, send: &Send) {
-        let made = self.pending_create(send).is_some_and(|pending| !pending.refused);
-        let provider = self.pending_create(send).and_then(|p| p.provider);
-        self.record_made_with_provider(machine, send, made, provider.as_deref());
-    }
-
     pub(crate) fn record_pin_with_provider(
         &mut self,
         machine: &str,

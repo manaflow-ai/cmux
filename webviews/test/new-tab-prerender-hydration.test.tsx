@@ -198,6 +198,24 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
     }
   });
 
+  // Leo: "on loading agent chats, the center new tab page composer is there for a while until the transcript
+  // properly loads. so you get an invisible text area there, and the focus is also there; the caret blinks in the center."
+  // A document that became a chat and reloads still gets a New Tab context from the host's commit; its boot must
+  // neither show nor take focus.
+  test("a reloaded document that became a chat leaves #nt-boot hidden and unfocused", () => {
+    const { win, doc, posted, flushRaf } = makeBootDom({
+      context: { template: "minimal", inputToken: "tok-chat" },
+      bridge: "cmuxPage",
+    });
+    win.sessionStorage.setItem("__cmuxBecameChat", "1");
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    flushRaf();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(doc.documentElement.dataset.ntBootActive).toBeUndefined();
+    expect(doc.activeElement).not.toBe(doc.getElementById("nt-boot-input"));
+    expect(posted).toEqual([]);
+  });
+
   test("cold minimal New Tab reveals #nt-boot, focuses input, and sends early inputReady + boot paint", () => {
     const { win, doc, posted, flushRaf } = makeBootDom({
       context: { template: "minimal", inputToken: "tok-42", placeholder: "Ask anything" },
