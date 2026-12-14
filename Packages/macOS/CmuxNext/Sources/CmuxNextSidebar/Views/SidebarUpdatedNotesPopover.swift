@@ -11,8 +11,9 @@ import CmuxNextWakeups
 /// composer's height in its slot, and the popover beside it is menu-wide, so each change's title
 /// reads whole.
 ///
-/// The page (`#/surface/updated-notes`) waits parked in the card while the popover is closed, so it
-/// has loaded and measured before it shows. The popover opens after a short rest on the card (a
+/// The page (`#/surface/updated-notes`) is created lazily when the pointer first enters the card
+/// (or when opened explicitly), warming parked in the card during ``openDelay`` so launch never
+/// blocks the first frame spawning a WebKit process for an unhovered popover. The popover opens after a short rest on the card (a
 /// pointer on its way past the bottom of the sidebar opens nothing), stays while the pointer travels
 /// to it, and closes a moment after the pointer left both, unless the pointer is still on its way.
 @MainActor
@@ -44,28 +45,41 @@ final class SidebarUpdatedNotesPopover {
     var closeTimer = DemandTimer(owner: "sidebar.updated-card.notes-close")
     private var closeWaited: Duration = .zero
     private weak var card: NSView?
+    private var enabled = false
     private var cardHovered = false
+    private var pendingShow = false
+    private var pendingForce = false
 
     init() {
         host.onPointerEnter = { [weak self] in self?.cancelClose() }
         host.onPointerExit = { [weak self] in self?.pointerLeftNotes() }
     }
 
-    /// Makes the page and parks it in `card` when `enabled` (the look opens the popover), else
-    /// closes the popover and its page.
+    /// Arms the popover for `card` when `enabled` (the look opens the popover), without eagerly
+    /// creating its web page before first hover; closes the popover and its page when disabled.
     func prepare(in card: NSView, enabled: Bool) {
         self.card = card
-        guard enabled, let surfaces else { return tearDown() }
-        guard island == nil else { return }
+        self.enabled = enabled
+        guard enabled, surfaces != nil else { return tearDown() }
+    }
+
+    /// Materializes and parks the notes page on first hover or explicit open.
+    @discardableResult
+    private func ensureIsland() -> (any SidebarSurfaceIsland)? {
+        if let island { return island }
+        guard enabled, let surfaces else { return nil }
         let page = surfaces.island(.updatedNotes)
         page.onAction = { [weak self] in self?.hide() }
         page.onHeightChange = { [weak self] in self?.pageResized() }
         island = page
         park()
+        return page
     }
 
     /// Closes the popover and its page (the card went away, or the look has no popover).
     func tearDown() {
+        pendingShow = false
+        pendingForce = false
         hide()
         island?.close()
         island?.view.removeFromSuperview()
@@ -73,17 +87,19 @@ final class SidebarUpdatedNotesPopover {
         parking.removeFromSuperview()
     }
 
-    /// The pointer came onto the card (the popover opens after ``openDelay``) or left it (the
-    /// popover closes unless the pointer went into it, or is on its way there).
+    /// The pointer came onto the card (warming the page and opening the popover after ``openDelay``)
+    /// or left it (the popover closes unless the pointer went into it, or is on its way there).
     func cardHovered(_ hovered: Bool) {
         cardHovered = hovered
-        guard island != nil else { return }
         if hovered {
+            guard ensureIsland() != nil else { return }
             cancelClose()
             guard !isShown else { return }
             openTimer.schedule(after: Self.openDelay) { @MainActor [weak self] in self?.show() }
             return
         }
+        pendingShow = false
+        pendingForce = false
         openTimer.cancel()
         guard isShown, !pointerIsOverNotes() else { return }
         scheduleClose()
@@ -99,7 +115,14 @@ final class SidebarUpdatedNotesPopover {
     /// the card and the page has drawn.
     func show(force: Bool = false) {
         guard force || cardHovered, let card, let window = card.window, !card.isHiddenOrHasHiddenAncestor,
-              let island, island.contentHeight > 0, let cards = hoverCards() else { return }
+              let island = ensureIsland(), let cards = hoverCards() else { return }
+        guard island.contentHeight > 0 else {
+            pendingShow = true
+            pendingForce = pendingForce || force
+            return
+        }
+        pendingShow = false
+        pendingForce = false
         cancelClose()
         host.adopt(island)
         host.fit(height: height(for: island.contentHeight, in: window), width: island.contentWidth)
@@ -112,6 +135,8 @@ final class SidebarUpdatedNotesPopover {
 
     /// Closes the popover (an action in it, the card hiding).
     func hide() {
+        pendingShow = false
+        pendingForce = false
         openTimer.cancel()
         cancelClose()
         guard isShown else { return }
@@ -139,6 +164,7 @@ final class SidebarUpdatedNotesPopover {
         guard let island, island.contentHeight > 0 else { return }
         if !isShown {
             parking.frame.size.height = max(1, island.contentHeight)
+            if pendingShow { show(force: pendingForce) }
             return
         }
         guard let window = card?.window else { return }
