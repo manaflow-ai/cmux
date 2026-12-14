@@ -887,4 +887,60 @@ mod tests {
             AfterFailure::Retry { n: 0, .. }
         ));
     }
+
+    /// The Nightly daemon's own words (2026-12-14 daemon.log): Kiro, Grok and OpenRouter answer a
+    /// probe at once with a refusal only the person can clear. Retrying it read as Checking… with
+    /// no action, over and over ("kiro cli is always stuck on Checking"); it stands at once, as a
+    /// sign-in the picker offers, and a picker read still probes it again after
+    /// [`FAILED_REPROBE_AGE`], so a sign-in in the terminal shows within a minute.
+    #[test]
+    fn a_probe_refused_for_a_sign_in_stands_at_once_and_never_reads_checking() {
+        for (harness, reason) in [
+            (
+                "kiro",
+                "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable \
+                 or run `kiro-cli login` first. Then reconnect to start the Kiro agent.",
+            ),
+            ("grok", "Authentication required (code -32000)"),
+            ("openrouter", "Connect OpenRouter in Models"),
+        ] {
+            let mut state = ProbeState::default();
+            let (_, generation) =
+                state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+            assert_eq!(
+                state.failed_for_generation(harness, ProbeKind::Acp, generation, reason),
+                Some(AfterFailure::Stands { changed: true }),
+                "{harness}: no retry loop"
+            );
+            assert_eq!(
+                state.view(harness),
+                (Some(reason.into()), true, false),
+                "{harness}: its reason shows while its run ends, never Checking"
+            );
+            state.ended(harness, ProbeKind::Acp);
+            assert!(state.reprobe_soon().contains_key(harness), "{harness}: a read probes it again");
+            // A picker open's re-probe runs: the sign-in still shows meanwhile.
+            state.started(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+            assert_eq!(state.view(harness), (Some(reason.into()), true, false), "{harness}");
+            // It answers once the person signed in.
+            assert!(state.answered(harness, Some(ProbeKind::Acp)));
+            assert_eq!(state.view(harness), (None, false, false));
+        }
+    }
+
+    /// A signed-out harness whose next probe fails for another reason (a timeout) is transient
+    /// again: that one is retried as before.
+    #[test]
+    fn a_later_transient_failure_after_a_sign_in_refusal_is_retried() {
+        let mut state = ProbeState::default();
+        assert_eq!(
+            state.failed("kiro", ProbeKind::Acp, "Authentication required"),
+            AfterFailure::Stands { changed: true }
+        );
+        assert!(matches!(
+            state.failed("kiro", ProbeKind::Acp, "the model probe timed out after 60 s"),
+            AfterFailure::Retry { n: 0, .. }
+        ));
+        assert_eq!(state.view("kiro"), (None, false, true));
+    }
 }
