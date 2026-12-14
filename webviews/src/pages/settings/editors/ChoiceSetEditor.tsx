@@ -1,11 +1,12 @@
+import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import { text } from "../strings";
-import { Switch } from "./ToggleEditor";
 import type { EditorProps } from "./types";
 
 /**
- * Any subset of fixed choices (`browser.toolbarButtons`): one switch per choice, in the schema's
- * order. A missing key shows the default; a switch writes the whole list back in choice order.
+ * Any subset of fixed choices (`browser.toolbarButtons`): compact interactive toggle chips in the
+ * schema's order. A missing key shows the default; toggling a chip writes the whole list back in
+ * choice order.
  */
 export function ChoiceSetEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
@@ -19,24 +20,30 @@ export function ChoiceSetEditor({ row, value, disabled, labelId }: EditorProps) 
     void store.set(row.key, next);
   };
   return (
-    <span className="folder-list" data-choice-set="" aria-labelledby={labelId}>
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+    <div className="choice-chip-set" role="group" data-choice-set="" aria-labelledby={labelId}>
       {choices.map((choice) => {
-        const id = `${labelId}-${choice.value}`;
+        const on = selected.includes(choice.value);
         return (
-          <span key={choice.value} className="folder-item" data-choice={choice.value}>
-            <span className="folder-path" id={id}>
-              {text(choice.title)}
-            </span>
-            <Switch
-              checked={selected.includes(choice.value)}
-              disabled={disabled}
-              labelId={id}
-              onToggle={(next) => toggle(choice.value, next)}
-            />
-          </span>
+          <Button
+            key={choice.value}
+            bare
+            type="button"
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- toggle chip represents a boolean option in the set
+            role="switch"
+            aria-checked={on}
+            className="choice-chip"
+            data-choice={choice.value}
+            data-on={on ? "" : undefined}
+            disabled={disabled}
+            onClick={() => toggle(choice.value, !on)}
+          >
+            <span className="choice-chip-dot" aria-hidden="true" />
+            <span>{text(choice.title)}</span>
+          </Button>
         );
       })}
-    </span>
+    </div>
   );
 }
 

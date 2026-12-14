@@ -5390,3 +5390,82 @@
 :root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
   color: var(--danger);
 }
+
+/* ── Compact multi-choice toggle chips (ChoiceSetEditor, e.g. Browser > Toolbar Buttons) ── */
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) > .row-main {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) .row-control-menu,
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) .row-control {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip-set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  height: 28px;
+  padding: 0 var(--ds-space-3);
+  border-radius: 999px;
+  border: 1px solid var(--look-control-line);
+  background: var(--look-control-fill);
+  color: var(--polish-muted);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-regular);
+  user-select: none;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out),
+    transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .choice-chip:hover:not(:disabled) {
+    background: var(--look-control-fill-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip:active:not(:disabled) {
+  /* pressed-state: tactile choice chip press feedback */
+  transform: scale(0.97);
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip[data-on] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--look-control-line));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--polish-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--polish-ink) 32%, transparent);
+  background: transparent;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .choice-chip[data-on] .choice-chip-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
