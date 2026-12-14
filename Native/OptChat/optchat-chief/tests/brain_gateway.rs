@@ -8,9 +8,14 @@ use optchat_chief::engine::EngineChoice;
 use optchat_chief::paths::Paths;
 use serde_json::json;
 
-/// The team hosts this product must never name on its own (cmux-chief TEAM_SUBROUTER_URLS).
-/// (The team tailnet's MagicDNS label is private, so it is not listed here; check_team_hosts covers it.)
-const TEAM_HOSTS: [&str; 2] = ["cmux-lawrences-mac-mini", "100.89.225.106"];
+/// The team hosts this product must never name on its own (the Native
+/// harness-gate team-subrouter route).
+fn team_hosts() -> impl Iterator<Item = String> {
+    optchat_chief::harness_gate::TEAM_SUBROUTER_URLS
+        .iter()
+        .map(|url| url::Url::parse(url).unwrap().host_str().unwrap().to_owned())
+        .chain(std::iter::once(".ts.net".to_owned()))
+}
 
 fn daemon_with_hermes() -> serde_json::Value {
     json!({
@@ -47,9 +52,9 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
     assert!(listing.contains("no model gateway is set"), "{listing}");
     for f in files_under(dir.path()) {
         let text = std::fs::read_to_string(&f).unwrap_or_default();
-        for host in TEAM_HOSTS {
+        for host in team_hosts() {
             assert!(
-                !text.contains(host),
+                !text.contains(&host),
                 "{} names the team host {host}",
                 f.display()
             );
@@ -72,9 +77,9 @@ fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
         config.contains("http://gateway.example:8080/v1"),
         "{config}"
     );
-    for host in TEAM_HOSTS {
+    for host in team_hosts() {
         assert!(
-            !config.contains(host),
+            !config.contains(&host),
             "config.yaml names the team host {host}"
         );
     }

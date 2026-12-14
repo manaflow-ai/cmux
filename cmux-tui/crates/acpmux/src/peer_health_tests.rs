@@ -37,6 +37,15 @@ fn a_pushed_reading_keeps_what_the_hub_takes_and_nothing_else() {
     assert_eq!(wire(&json!({})), json!({}));
 }
 
+/// The daemon's real build id ("<sha> <date>") reaches the hub, with its space as `+`.
+#[test]
+fn a_pushed_reading_carries_the_daemons_dated_build() {
+    let w = wire(&json!({"build": "60580c43d 2026-11-30", "cpus": 4}));
+    assert_eq!(w["build"], "60580c43d+2026-11-30");
+    assert_eq!(wire(&json!({"build": "0.1.0"}))["build"], "0.1.0");
+    assert!(wire(&json!({"build": "a/b"})).get("build").is_none());
+}
+
 /// A peer's row keeps `signIn`, which the pick reads (`placement::claude_signin_refusal`).
 #[test]
 fn a_peer_row_keeps_what_its_host_cannot_sign_in() {
@@ -59,6 +68,17 @@ fn a_pushed_reading_says_its_host_cannot_sign_in_a_remote_claude() {
             .is_none()
     );
     assert!(wire(&serde_json::json!({"cpus": 4})).get("signIn").is_none());
+    // A host whose Claude turns fail on their sign-in or model route (the census) says the
+    // same: a host listed only through the hub got 7 Claude lanes whose every turn its model
+    // route refused (2026-12-06).
+    for state in ["signedOut", "expired"] {
+        let w = wire(&serde_json::json!({"cpus": 4, "signIn": {"claude": {"state": state,
+            "ageMs": 60_000, "detail": "403 this host may not call models"}}}));
+        assert_eq!(w["signIn"], serde_json::json!({"claude": {"remote": false}}), "{state}");
+    }
+    let codex_only = wire(&serde_json::json!({"cpus": 4, "signIn": {"codex": {"state": "expired",
+        "ageMs": 1}}}));
+    assert!(codex_only.get("signIn").is_none(), "only Claude's shape travels");
     let host = crate::placement::Candidate {
         name: "lane".into(),
         local: false,

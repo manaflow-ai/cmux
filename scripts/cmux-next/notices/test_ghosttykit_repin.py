@@ -23,6 +23,16 @@ sys.modules["ghosttykit_repin"] = repin
 SPEC.loader.exec_module(repin)
 
 PIN = {"url": "u", "sha256": "1" * 64, "ghostty_revision": "a" * 40}
+# Why the repository test is still red on 2026-12-02 (the date below moved in a reviewed change).
+REPIN_PENDING = (
+    ". Still red: link-set.json has had no app_link since #37461 dropped it on a pin change, and #65567 moved the pin to"
+    " 6d518c727b2d (Ghostty dc2b9745) without ghosttykit_repin.py, so link-set.json, ghosttykit-macos-link-set.json and"
+    " the Acknowledgements pane still name ead90aeb4d72 (#55394). The repin needs cmux-next-source-archive.yml's license"
+    " tree at the pin; that workflow stops at 'Fetch list of the Ghostty CLI helper' (run 46262910934: the helper"
+    " build fetched iterm2_themes) since #56519 put zig-fetch-all.sh (--fetch=all) before the helper build. Fix: that"
+    " step, then ghosttykit_repin.py on a ghosttykit-pin/ branch at the pin (a Mac with Xcode, a cmux-ci iOS build)."
+    " Owner: #65567's author (the pin), with #56519's for the fetch-list step"
+)
 
 
 class RepinTests(unittest.TestCase):
@@ -35,7 +45,8 @@ class RepinTests(unittest.TestCase):
         self.assertIsNone(repin.tree_revision_error({"ghostty_revision": "a" * 40}, PIN, "7"))
         self.assertIn("run 7", repin.tree_revision_error({"ghostty_revision": "b" * 40}, PIN, "7"))
 
-    @known_red(41322, "2026-12-02", "red on feat-cmux-next, line 33: notices/ios/link-set.json does not match the GhosttyKit pin")
+    @known_red(41322, "2026-12-16", "red on feat-cmux-next, line 52: check_repo() names 4 errors (link sets, app_link, pane)"
+               + REPIN_PENDING)
     def test_the_repository_state_passes_check_repo(self) -> None:
         # The command ends with check-repo; the committed files are its output for today's pin.
         self.assertEqual(repin.ios.check_repo(), [])

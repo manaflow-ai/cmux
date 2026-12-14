@@ -5,6 +5,7 @@
 //! module at its old path (`cmux_tui_core::platform`, ...). [`ended_children`]
 //! says if this process keeps the process ids of its ended children.
 
+pub mod browser_host_socket;
 pub mod codex_config_lock;
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
 mod cut_name_child;

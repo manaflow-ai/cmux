@@ -6,7 +6,7 @@ freestyle if they get outages"
 
 None of the repo's long-lived CF_R2_* keys can write cmux-fleet-artifacts (environment `artifacts` reads it,
 `cmux-next-vm-image-dev` gets 403 AccessDenied on every PUT), so every roll's qcow2/rootfs export and every
-cmux-vmd host bundle publish has failed since 2026-11-25. Rather than a new long-lived write key, a job in the
+A publish job has failed since 2026-11-25. Rather than a new long-lived write key, a job in the
 billing-e2e environment (the one repo-archive-store.yml and leo-session-archive-bucket.yml mint tokens from) mints
 an account-owned token with Object Read and Write on that one bucket that expires by itself after --ttl-minutes,
 and revokes it when the job ends.

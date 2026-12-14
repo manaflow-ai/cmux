@@ -17,7 +17,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Default stays strict: no helper and no URL is an error, and the message
 # names the opt-in so a contributor is not left at a dead end.
-unset CMUX_DEV_BACKEND_URL CMUX_DEV_BACKEND_MODE
+unset CMUX_DEV_BACKEND_URL CMUX_DEV_BACKEND_MODE CMUX_DEV_BACKEND_TAILSCALE_HOST
 if out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" 2>&1)"; then
   fail "default mode resolved '$out' without the shared backend helper"
 fi
@@ -40,6 +40,24 @@ if CMUX_DEV_BACKEND_MODE=bogus cmux_resolve_tagged_backend probe "$CHECKOUT" "$L
   fail "an unknown CMUX_DEV_BACKEND_MODE was accepted"
 fi
 echo "PASS: local mode rejects a shared URL, and unknown modes are rejected"
+
+# A helper-provided URL does not establish trust for its own hostname. The shared
+# host must come from cmuxterm-hq even when the helper is available.
+cat > "$CHECKOUT/scripts/dev-backend.sh" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  start) exit 0 ;;
+  url) printf '%s\n' 'https://helper-backend.example.ts.net:3800' ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$CHECKOUT/scripts/dev-backend.sh"
+if out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" 2>&1)"; then
+  fail "helper URL established trust without CMUX_DEV_BACKEND_TAILSCALE_HOST: $out"
+fi
+[[ "$out" == *"CMUX_DEV_BACKEND_TAILSCALE_HOST"* ]] \
+  || fail "missing trusted host error was unclear: $out"
+echo "PASS: helper output is rejected without the hq-provided trusted host"
 
 # The shared path is unchanged: a valid tailnet URL still resolves.
 out="$(CMUX_DEV_BACKEND_TAILSCALE_HOST=dev-backend.example.ts.net CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800" \

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../model";
-import { shownCloudStartPick, withCloudStartPick } from "./draftFolder";
+import { shownCloudStartPick, withCloudStartPick, withDraftFolder } from "./draftFolder";
 
 const page = { sessionId: undefined, summary: undefined } as unknown as AcpmuxSnapshot;
 
@@ -32,4 +32,19 @@ test("a Cloud start's pick shows while it runs, and after it fails until the per
   ).toBeUndefined();
   expect(shownCloudStartPick(false, { state: "starting", pick }, unchanged)).toBeUndefined();
   expect(shownCloudStartPick(true, undefined, unchanged)).toBeUndefined();
+});
+
+test("a repository picked for an empty chat's Cloud start shows on its folder chip", () => {
+  const chat = {
+    sessionId: "s1",
+    summary: { sessionId: "s1", cwd: "/tmp/small", harness: "claude", model: "opus" },
+  } as unknown as AcpmuxSnapshot;
+  const shown = withDraftFolder(chat, "github:acme/widgets");
+  // Only the folder changes: the chat, its agent and its model stay.
+  expect(shown.summary).toEqual({ ...chat.summary!, cwd: "github:acme/widgets" });
+  expect(shown.sessionId).toBe("s1");
+  // A folder on this Mac never replaces the folder of a chat that has a session.
+  expect(withDraftFolder(chat, "/tmp/other")).toBe(chat);
+  // A page with no session names the picked folder, as before.
+  expect(withDraftFolder(page, "/tmp/other").summary?.cwd).toBe("/tmp/other");
 });

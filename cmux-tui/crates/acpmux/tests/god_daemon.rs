@@ -138,9 +138,15 @@ const PAGE_BYTES: u64 = 131072;
 /// How long the run waits for every chat log to be read, and how often it asks.
 const ALL_LOGS: Duration = Duration::from_secs(120);
 const ALL_LOGS_POLL: Duration = Duration::from_millis(50);
-/// When, after the restarted daemon was spawned, the sweep sends again (`restartSendAfterUs`):
-/// past startup's background passes, so a slower first send names startup work, not size.
-const RESTART_SEND_AFTER_MS: [u64; 2] = [1500, 4000];
+/// When, after the restarted daemon was spawned, its timed sends start (`restartSendFirstTokenUs`):
+/// past startup's background passes (cold segments, retention, packs), the same wait at every
+/// size. The first send right after the restart is kept beside them (`restartFirstSendUs`).
+const RESTART_SETTLE_MS: u64 = 1500;
+/// How many sends the restart's time to first token is the median of: one send's swing (10 to
+/// 18 ms on one host, the same build) decided the size ratio's max on its own.
+const RESTART_SENDS: usize = 7;
+/// When, after the restarted daemon was spawned, the sweep sends once more (`restartSendAfterUs`).
+const RESTART_SEND_AFTER_MS: [u64; 1] = [4000];
 
 /// The longest a size sweep waits for a chat's adoption checkpoint before its restart.
 const ADOPTION_CHECKPOINT_WITHIN: Duration = Duration::from_secs(300);
@@ -526,6 +532,8 @@ struct Proxy {
 type Gate = tokio::sync::watch::Receiver<bool>;
 
 impl Proxy {
+    /// Only the Linux-only tests start an open proxy.
+    #[cfg(target_os = "linux")]
     async fn start(backend: u16) -> Self {
         Self::gated(backend, tokio::sync::watch::channel(true).1).await
     }
@@ -620,6 +628,12 @@ struct Daemon {
     socket_connect_us: u64,
 }
 
+/// The daemon's log filter: warn, or `ACPMUX_GOD_DAEMON_LOG` (an `EnvFilter`, as
+/// `warn,handoff_timing=debug,acpmux::daemon=info` for the stop's and start's marks).
+fn log_filter() -> String {
+    std::env::var("ACPMUX_GOD_DAEMON_LOG").unwrap_or_else(|_| "warn".to_owned())
+}
+
 impl Daemon {
     fn start(scratch: &Path, home: &Path, dhat: Option<&Path>) -> Self {
         let socket = scratch.join("s.sock");
@@ -634,7 +648,7 @@ impl Daemon {
         let mut command =
             daemon_env::command_at(&binary, scratch, daemon_env::Agents::StandIn, &[]);
         command
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", &log_filter()])
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
             .stdin(Stdio::null())
@@ -766,9 +780,30 @@ impl Daemon {
         profile: Option<&Path>,
         session: &str,
     ) -> (u64, u64, Value) {
+        // The run before this wrote a fixture of up to 1.2 GB and the daemon its journal; a
+        // runner's disk still flushing that makes every fsync of the stop and the new start wait
+        // (run 47244232091: shutdown 1473 ms, the startup marks between "owner return" and
+        // "carrier" 750 ms, all of it fsync-bound writes). The flush is not the daemon's restart,
+        // so it is done first and reported as `flushMs`.
+        // Only the home's own files are flushed: sync(2) flushes every file system on the host, and
+        // on a loaded fleet Mac it took minutes (`flushMs` 533,721) for files this test never wrote.
+        let flush = Instant::now();
+        for path in home_files(home).keys() {
+            if let Ok(file) = std::fs::File::open(path) {
+                let _ = file.sync_all();
+            }
+        }
+        let flush_ms = ms(flush);
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
+        if std::env::var_os("ACPMUX_GOD_DAEMON_LOG").is_some() {
+            let text = std::fs::read_to_string(&self.log).unwrap_or_default();
+            let marks = ["shutdown took", "handoff timing", "persistence ran"];
+            for line in text.lines().filter(|l| marks.iter().any(|m| l.contains(m))) {
+                println!("GOD-DAEMON-LOG {line}");
+            }
+        }
         *self = Self::start(scratch, home, profile);
         let start_ms = ms(started).saturating_sub(shutdown_ms);
         let mut rpc = Rpc::connect(&self.socket);
@@ -796,8 +831,8 @@ impl Daemon {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (phases, marks) = startup_axes(&status["gauges"]);
         let split = json!({
-            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
-            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
+            "flushMs": flush_ms, "shutdownMs": shutdown_ms, "startMs": start_ms,
+            "initializeMs": initialized_ms, "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
         });
         (total_ms, shutdown_ms, split)
     }
@@ -1348,11 +1383,17 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
     result
 }
 
+/// Under a loaded lab phase, god's restart and shutdown may take this many times small's.
+const LOADED_GOD_OVER_SMALL: u64 = 2;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "manual: the god home is 2 GB on disk; run on Linux CI"]
 async fn god_and_small_homes_in_one_harness() {
     let shapes = std::env::var("ACPMUX_GOD_SHAPES").unwrap_or_else(|_| "small,god".to_owned());
     let dhat = std::env::var("ACPMUX_GOD_DHAT").is_ok_and(|v| v == "1");
+    // The degenerate lab's phase (idle, cpu, mem, recovered); unset is idle.
+    let load = std::env::var("ACPMUX_GOD_LOAD").unwrap_or_else(|_| "idle".to_owned());
+    let loaded = !matches!(load.as_str(), "idle" | "recovered" | "");
     let mut results = vec![];
     for name in shapes.split(',') {
         let shape = match name.trim() {
@@ -1369,17 +1410,45 @@ async fn god_and_small_homes_in_one_harness() {
         let result = run(shape, dhat).await;
         println!("GOD-BASELINE {result}");
         println!("GOD-FLOOD {}", flood_line(&result));
-        let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
-        assert!(
-            restart_ms <= 2_000,
-            "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; split={}; result={result}",
-            result["restartSplit"]
+        // Every run, not only a breach: where restart -> chat attach went, one line to compare.
+        println!(
+            "GOD-RESTART {}",
+            json!({"shape": result["shape"], "ms": result["restartChatAttachMs"],
+                   "split": result["restartSplit"]})
         );
-        assert!(
-            result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
-            "daemon shutdown exceeded 1 s: {result}"
-        );
+        if !loaded {
+            let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
+            assert!(
+                restart_ms <= 2_000,
+                "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; split={}; result={result}",
+                result["restartSplit"]
+            );
+            assert!(
+                result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
+                "daemon shutdown exceeded 1 s: {result}"
+            );
+        }
         results.push(result);
+    }
+    // A loaded leg (100 burners on 8 cores, load 30-165) slows every phase, the small home's
+    // too: small alone took 1.5-3.1 s (run 46351231312). There the bar is the cost history
+    // adds, god against small in this same harness under the same load, not wall time.
+    if loaded {
+        let by = |name: &str| results.iter().find(|r| r["shape"] == name);
+        if let (Some(small), Some(god)) = (by("small"), by("god")) {
+            for key in ["restartChatAttachMs", "shutdownMs"] {
+                let s = small[key].as_u64().unwrap_or(0);
+                let g = god[key].as_u64().unwrap_or(u64::MAX);
+                println!(
+                    "GOD-VS-SMALL {}",
+                    json!({"load": load, "key": key, "small": s, "god": g})
+                );
+                assert!(
+                    g <= LOADED_GOD_OVER_SMALL * s.max(1) + 500,
+                    "{key} under load {load}: god {g} ms over {LOADED_GOD_OVER_SMALL}x small {s} ms + 500 ms; god={god}"
+                );
+            }
+        }
     }
     // The comparison the bar reads: god over small, for each number both have.
     if let [small, god] = &results[..] {
@@ -2212,6 +2281,9 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
+        // The order alternates: whichever side goes first sets the pace, and `&&` skips the
+        // second after a failed first. Clippy reads the two `&&`s as the same block.
+        #[allow(clippy::if_same_then_else, reason = "the two blocks call in opposite orders")]
         let ok = if round % 2 == 0 {
             low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
                 && sized.take(rpc, method, round, prepared, params(round))
@@ -2615,7 +2687,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     };
     let (forward_us, _, forward_error) = paired_rounds(
         &mut rpc,
-        floor.as_deref_mut(),
+        floor,
         "_acpmux/events",
         rounds,
         &prepared,
@@ -2707,9 +2779,19 @@ fn size_run(label: &str, bytes: u64) -> Value {
         .and_then(|p| oldest_seq(&p))
         .zip(last_before_restart)
         .is_some_and(|(seq, before)| seq > before);
-    let restart_send = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
+    let restart_first = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
     let (restart_rss, restart_peak_rss) = daemon.rss();
     let restart_maps = daemon.rss_maps();
+    // The timed sends: the median of `RESTART_SENDS` once startup's passes settle, so the size
+    // ratio reads the chat's size, not one send's luck.
+    let since = daemon.spawned.elapsed().as_millis() as u64;
+    std::thread::sleep(Duration::from_millis(RESTART_SETTLE_MS.saturating_sub(since)));
+    let restart_sends: Vec<Result<u64, Value>> = (0..RESTART_SENDS)
+        .map(|round| send_first_token(&mut rpc, &id, &format!("size {label} restarted {round}")))
+        .collect();
+    let restart_samples: Vec<u64> =
+        restart_sends.iter().filter_map(|r| r.as_ref().ok().copied()).collect();
+    let restart_send_error = restart_sends.iter().find_map(|r| r.as_ref().err().cloned());
     // The same send again once startup's background passes (cold segments, retention, packs)
     // have had time to run: a first send slower than these waited on startup work, not on size.
     let restart_send_after: Vec<(u64, Result<u64, Value>)> = RESTART_SEND_AFTER_MS
@@ -2782,8 +2864,8 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "restartAttachMs": restart_attach_ms, "restartAttachError": restart_attach.as_ref().err(),
         "restartAllLogsMs": restart_all_logs.as_ref().ok(),
         "restartAllLogsError": restart_all_logs.as_ref().err(), "restartAdopted": adopted,
-        "restartSendFirstTokenUs": restart_send.as_ref().ok(),
-        "restartSendError": restart_send.as_ref().err(),
+        "restartSendFirstTokenUs": median(&restart_samples),
+        "restartSendError": restart_send_error,
         "restartSendAfterUs": restart_send_after.iter()
             .map(|(after, r)| json!({"afterMs": after, "us": r.as_ref().ok(), "error": r.as_ref().err()}))
             .collect::<Vec<_>>(),
@@ -2799,6 +2881,10 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "homeBytes": home_bytes, "freeBytes": free,
     });
     result["mallocPhases"] = malloc_phases;
+    // Beside the json! above, which is at serde_json's macro recursion limit.
+    result["restartSendSamplesUs"] = json!(restart_samples);
+    result["restartFirstSendUs"] = json!(restart_first.as_ref().ok());
+    result["restartFirstSendError"] = json!(restart_first.as_ref().err());
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();

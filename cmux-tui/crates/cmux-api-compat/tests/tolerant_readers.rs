@@ -86,11 +86,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "RetryKind: becomes `#[serde(other)] Unknown`",
     ),
     (
-        "cmux-tui/crates/cmux-auto-session/src/wire/owner.rs",
-        1,
-        "AssignmentKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
         "cmux-tui/crates/cmux-home-rules/src/mapping/wire.rs",
         1,
         "ReactionKind: becomes `#[serde(other)] Unknown`",
@@ -114,11 +109,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "cmux-tui/crates/cmux-tui-core/src/protocol_key.rs",
         1,
         "ProtocolModifiers: drop deny_unknown_fields",
-    ),
-    (
-        "cmux-tui/crates/cmux-vmd/src/proto.rs",
-        1,
-        "GuestResponse: becomes `#[serde(other)] Unknown`",
     ),
     (
         "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_multipath.rs",

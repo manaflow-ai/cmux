@@ -489,7 +489,7 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     if scope != Scope::Vm {
         return None;
     }
-    let (rest, _) = without_json(after);
+    let (rest, output) = without_output(after);
     let verb = rest.first()?.as_str();
     let targeted = || {
         rest.iter()
@@ -502,8 +502,47 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     }
     let before = args.get(..args.len().checked_sub(after.len())?.checked_sub(1)?)?;
     let mut rewritten = before.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
     rewritten.push("cloud".to_owned());
-    rewritten.extend(yes_as_confirm(after));
+    rewritten.extend(yes_as_confirm(&rest));
+    Some(rewritten)
+}
+
+/// `cloud open VM:port/PORT[/PATH]` is the retired spelling of the browser action. Keep the
+/// command working for scripts while the app's action catalog uses `open-browser`.
+pub(super) fn cloud_open_alias(args: &[String]) -> Option<Vec<String>> {
+    let (_, at) = scope_at(args, |word| word == "cloud")?;
+    let after = args.get(at.checked_add(1)?..)?;
+    let (words, output) = without_output(after);
+    let [verb, endpoint, rest @ ..] = words.as_slice() else { return None };
+    if verb != "open" {
+        return None;
+    }
+    let (selector, port_and_path) = endpoint.split_once(":port/")?;
+    let selector = super::vm_words::bare_id(selector);
+    if selector.is_empty() {
+        return None;
+    }
+    let (port, path) = match port_and_path.split_once('/') {
+        Some((port, path)) => (port, Some(format!("/{path}"))),
+        None => (port_and_path, None),
+    };
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+
+    let mut rewritten = args.get(..at)?.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
+    rewritten.push("cloud".to_owned());
+    rewritten.extend([
+        "open-browser".to_owned(),
+        "--target".to_owned(),
+        format!("machine:{selector}"),
+        "--port".to_owned(),
+        port.to_string(),
+    ]);
+    if let Some(path) = path {
+        rewritten.extend(["--path".to_owned(), path]);
+    }
+    rewritten.extend(rest.iter().cloned());
     Some(rewritten)
 }
 
@@ -1088,21 +1127,27 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(code)
 }
 
-/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler (crate cmux-vm-pool). It talks to
-/// Freestyle, GCE and GitHub with their own credentials (`cmux vm pool --help`), not the VM API's.
-fn run_pool(tail: &[String], output: OutputMode, env: &dyn Fn(&str) -> Option<String>) -> i32 {
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cmux: cannot start the pool client: {error}");
-            return 1;
-        }
-    };
+/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler. The pool tool is private
+/// (manaflow-ai/cmux-platform crates/cmux-vm-pool); this runs its `cmux-vm-pool` binary from PATH with the
+/// same words, and says so when it is not installed.
+fn run_pool(tail: &[String], output: OutputMode, _env: &dyn Fn(&str) -> Option<String>) -> i32 {
     let mut words = tail.to_vec();
     if output == OutputMode::Json {
         words.push("--json".to_owned());
     }
-    runtime.block_on(cmux_vm_pool::cli::run(&words, env, &mut std::io::stdout().lock()))
+    match std::process::Command::new("cmux-vm-pool").args(&words).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "cmux: `cmux vm pool` needs the cmux-vm-pool tool on PATH (built from the private platform repository)"
+            );
+            127
+        }
+        Err(error) => {
+            eprintln!("cmux: cannot start cmux-vm-pool: {error}");
+            1
+        }
+    }
 }
 
 /// Headless `vm new` with a bootstrap, a machine config or `--wait`: the create's plan with

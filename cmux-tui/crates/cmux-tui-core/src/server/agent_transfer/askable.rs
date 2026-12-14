@@ -57,9 +57,17 @@ fn load(directory: Option<&Path>) -> Vec<AskableReceive> {
     receives
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxAskableExt {
     /// Records receive `receive_id` of `moved` (acpmux answered it here).
-    pub(super) fn remember_askable_receive(&self, receive_id: &str, moved: &Moved) {
+    fn remember_askable_receive(&self, receive_id: &str, moved: &Moved);
+    /// The move and chat of receive `receive_id`, when this daemon recorded
+    /// it (within the last 24 h, the 40 most recent).
+    fn askable_receive(&self, receive_id: &str) -> Option<Moved>;
+}
+
+impl MuxAskableExt for Mux {
+    fn remember_askable_receive(&self, receive_id: &str, moved: &Moved) {
         let record = AskableReceive {
             receive: receive_id.to_owned(),
             transfer: moved.transfer_id.clone(),
@@ -85,9 +93,7 @@ impl Mux {
         }
     }
 
-    /// The move and chat of receive `receive_id`, when this daemon recorded
-    /// it (within the last 24 h, the 40 most recent).
-    pub(super) fn askable_receive(&self, receive_id: &str) -> Option<Moved> {
+    fn askable_receive(&self, receive_id: &str) -> Option<Moved> {
         let directory = self.session_state_directory();
         let mut receives = lock(&self.agent_transfers.askable.receives);
         let receives = receives.get_or_insert_with(|| load(directory.as_deref()));

@@ -54,14 +54,23 @@ import urllib.parse
 PAGE = "cmux.settings"
 DEVELOPMENT_API = "https://cmux-api-development.debussy.workers.dev"
 TAILNET_LABEL = re.compile(r"^[a-z0-9-]+$")
+TAILNET_SUFFIX = re.compile(r"^\.[a-z0-9-]+\.ts\.net$")
 PUBLIC_STACK = re.compile(r"api\.s[0-9]{1,3}\.wdev\.cmux\.dev")
-# The team tailnet's MagicDNS suffix (`.<tailnet>.ts.net`) is private: CMUX_TEAM_TAILNET_SUFFIX names it.
-TEAM_TAILNET_SUFFIX = os.environ.get("CMUX_TEAM_TAILNET_SUFFIX", "").strip().lower() or None
+_UNSET = object()
 
 
-def backend_origin(value):
+def team_tailnet_suffix(raw=_UNSET):
+    """Return the validated private tailnet suffix, or None when it is absent or malformed."""
+    if raw is _UNSET:
+        raw = os.environ.get("CMUX_TEAM_TAILNET_SUFFIX", "")
+    value = (raw or "").strip().lower()
+    return value if TAILNET_SUFFIX.fullmatch(value) else None
+
+
+def backend_origin(value, tailnet_suffix=_UNSET):
     """The canonical origin `value` names, or raise ValueError with the reason (the app's allowlist)."""
     raw = (value or "").strip()
+    configured_suffix = team_tailnet_suffix(tailnet_suffix)
     lowered = raw.lower()
     if lowered in ("dev", "development"):
         return DEVELOPMENT_API
@@ -87,14 +96,15 @@ def backend_origin(value):
         return f"https://cmux-api-preview-{int(preview.group(1))}.debussy.workers.dev"
     # One machine of the team's tailnet (Rust TEAM_TAILNET_SUFFIX, iOS CloudBackendOverride): another tailnet's
     # name is refused, since a Tailscale Funnel name is public.
-    if TEAM_TAILNET_SUFFIX and host.endswith(TEAM_TAILNET_SUFFIX):
-        machine = host[: -len(TEAM_TAILNET_SUFFIX)]
+    if configured_suffix and host.endswith(configured_suffix):
+        machine = host[: -len(configured_suffix)]
         if machine and TAILNET_LABEL.match(machine):
             return f"https://{host}{suffix}"
     # A tag stack's public origin (scripts/cmux-next/cloud-dev-stack/gateway): one slot's API host, no port.
     if PUBLIC_STACK.fullmatch(host) and not port:
         return f"https://{host}"
-    raise ValueError(f"{raw!r} is not the shared dev deployment, a machine of the team's tailnet (*{TEAM_TAILNET_SUFFIX or '.<tailnet>.ts.net; set CMUX_TEAM_TAILNET_SUFFIX'}) or a tag stack's public origin")
+    suffix_hint = configured_suffix or ".<tailnet>.ts.net; set CMUX_TEAM_TAILNET_SUFFIX"
+    raise ValueError(f"{raw!r} is not the shared dev deployment, a machine of the team's tailnet (*{suffix_hint}) or a tag stack's public origin")
 
 
 def write_backend(folder, origin):

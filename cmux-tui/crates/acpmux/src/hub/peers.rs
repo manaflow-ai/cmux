@@ -11,7 +11,7 @@ pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod rewound_tests;
 #[cfg(test)]
 mod test_hooks;
@@ -570,6 +570,7 @@ impl Hub {
         // notice finds the peer gone (`server/channels.rs`).
         crate::server::channels::link_lost(self, &peer.name, peer.generation);
         self.presence.clear_remote(&peer.name);
+        self.peer_warmed(&peer.name);
         self.peer_states().removed(&peer.name, peer.generation, peer.link().last_seen);
         self.events.origin_tee(&peer.name, OriginState::Removed, crate::store::now_ms());
     }
@@ -719,17 +720,7 @@ impl Hub {
     /// This host's sessions whose agent runs (ready, running or waiting on a
     /// permission); a peer's are not counted (`acpmux peer status`).
     pub fn live_session_count(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|s| {
-                matches!(
-                    s.status(),
-                    SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
-                )
-            })
-            .count()
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {

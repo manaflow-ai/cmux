@@ -83,7 +83,13 @@ setPaneLanguage("en");
 
 // The styles Session Info and the tray draw with, for the hover check.
 const acpmux = path.resolve(import.meta.dir, "../src/agent-session/acpmux");
-for (const file of ["summary/summary.css", "session-info/sessionInfo.css", "subagents/subagents.css"]) {
+for (const file of [
+  "summary/summary.css",
+  "session-info/sessionInfo.css",
+  "subagents/subagents.css",
+  // SubagentTray.tsx imports it: the crown header's stretched button and its pass-through chevron.
+  "subagents/crownHat.css",
+]) {
   const style = dom.window.document.createElement("style");
   style.textContent = readFileSync(path.join(acpmux, file), "utf8");
   dom.window.document.head.append(style);
@@ -191,10 +197,23 @@ async function deadClicks(container: HTMLElement, calls: string[]): Promise<{ de
   return { dead, clicked: tried.size };
 }
 
+/// A chevron a press passes through (`pointer-events: none`) onto the control beside it: the crown
+/// header's trailing chevron sits over its bar's stretched head button (crownHat.css), so a click on it
+/// toggles the tray.
+function passesToSibling(icon: Element): boolean {
+  const none = (node: Element) => dom.window.getComputedStyle(node).pointerEvents === "none";
+  if (!none(icon)) return false;
+  // `pointer-events` inherits: the element that sets it is the outermost one that has it.
+  let node = icon;
+  while (node.parentElement && none(node.parentElement)) node = node.parentElement;
+  const parent = node.parentElement;
+  return !!parent && [...parent.children].some((sibling) => sibling !== node && sibling.matches(CLICKABLE));
+}
+
 /// Chevrons drawn outside anything that clicks.
 const loneChevrons = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-icon^="disclosure."]')]
-    .filter((icon) => !icon.closest(CLICKABLE))
+    .filter((icon) => !icon.closest(CLICKABLE) && !passesToSibling(icon))
     .map((icon) => describe(icon.parentElement ?? icon));
 
 /// Disabled buttons a `:hover` rule would still light up.

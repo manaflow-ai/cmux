@@ -13,7 +13,7 @@
 //! circuits this carrier holds, both lanes each. An idle held circuit costs one keepalive PING
 //! every [`super::Timings::keepalive`] on each lane. A machine is named by its hub `daemonId` (its
 //! node key) or by its host name, as `acpmux status` lists it (`build-box`): a name is looked up in
-//! the hub's address book once it is read ([`resolve_held`]), so a drop-in can name the machines
+//! the hub's address book once it is read ([`resolve_held`]), and again until it resolves, so a drop-in can name the machines
 //! without reading their keys, and a machine whose key changes is still held after a restart.
 //!
 //! `*` ([`HOLD_ALL`]) holds every machine the hub's address book lists, and each one it lists
@@ -98,6 +98,24 @@ pub fn resolve_held(entries: &[String], book: &[(String, String)]) -> (Vec<Strin
     (keys, unlisted)
 }
 
+/// How soon a carrier reads the address book again while a held name is unresolved.
+pub const HOLD_NAME_RETRY: Duration = Duration::from_secs(15);
+
+/// How often a carrier reads the address book again once every held name resolved, so a
+/// machine whose key changed (a re-image) is held under its new key.
+pub const HOLD_NAME_RECHECK: Duration = Duration::from_secs(300);
+
+/// The keys `names` resolve to in `book` that `held` does not have yet, and the names `book`
+/// does not list ([`resolve_held`]).
+pub fn next_held(
+    names: &[String],
+    book: &[(String, String)],
+    held: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let (keys, unlisted) = resolve_held(names, book);
+    (keys.into_iter().filter(|k| !held.contains(k)).collect(), unlisted)
+}
+
 impl HubCarrier {
     /// Hold the `lane` circuit to `daemon` open: open it now on the relay if none is open, and
     /// keep it (and every circuit opened again on its slot) from idling out. The opened
@@ -106,6 +124,27 @@ impl HubCarrier {
         &self,
         daemon: &str,
         lane: CircuitLane,
+    ) -> Result<Option<DialStages>, String> {
+        self.keep_circuit(daemon, lane, true).await
+    }
+
+    /// Open the `lane` circuit to `daemon` now on the relay if none is open, not held: it idles
+    /// out as a dialed one does (`kept_idle`). For a dial this machine is about to make, so it
+    /// rides a kept circuit's stream (about 0.07 s) instead of a new circuit's set-up (0.5 to
+    /// 0.9 s). The opened circuit's set-up stages, None when one was already open.
+    pub async fn warm_circuit(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+    ) -> Result<Option<DialStages>, String> {
+        self.keep_circuit(daemon, lane, false).await
+    }
+
+    async fn keep_circuit(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+        hold: bool,
     ) -> Result<Option<DialStages>, String> {
         if !self.key_current() {
             return Err("the node key was replaced; this carrier is stopped".into());
@@ -116,9 +155,11 @@ impl HubCarrier {
         let _ = self.iroh_ready(daemon, lane).await;
         let slot = self.kept.slot(daemon, lane);
         let mut kept = slot.lock().await;
-        kept.held = true;
+        kept.held |= hold;
         if let Some(live) = kept.live.clone().filter(|mux| !mux.is_closed()) {
-            live.hold();
+            if hold {
+                live.hold();
+            }
             return Ok(None);
         }
         if kept.no_mux_until.is_some_and(|until| Instant::now() < until) {
@@ -129,15 +170,18 @@ impl HubCarrier {
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.answer = asked.elapsed();
-                stages.log(daemon, "held");
-                circuit.hold();
+                stages.log(daemon, if hold { "held" } else { "warmed" });
+                if kept.held {
+                    circuit.hold();
+                }
                 self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                 kept.live = Some(circuit);
                 kept.saved_since = None;
                 kept.path = Some(Path::Relay);
                 kept.reopen_at = None;
                 kept.reopen_wait = Duration::ZERO;
-                tracing::info!(daemon, lane = lane.name(), "hub carrier: holding a circuit");
+                let what = if kept.held { "holding" } else { "warmed" };
+                tracing::info!(daemon, lane = lane.name(), "hub carrier: {what} a circuit");
                 Ok(Some(stages))
             }
             Ok(Ok(Err(refusal))) => {
@@ -177,26 +221,51 @@ impl HubCarrier {
         let carrier = Arc::downgrade(self);
         let hub = Arc::downgrade(hub);
         mux::spawn_reopening(async move {
-            let Some(book) = (match hub.upgrade() {
-                Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
-                None => return,
-            }) else {
-                tracing::warn!(
-                    ?names,
-                    "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held"
-                );
-                return;
-            };
-            let (keys, unlisted) = resolve_held(&names, &book);
-            if !unlisted.is_empty() {
-                tracing::warn!(
-                    ?unlisted,
-                    "hub carrier: the address book lists no machine by these held names"
-                );
+            // Read the book again until every name resolves, then every [`HOLD_NAME_RECHECK`]:
+            // one read at start left a whole daemon's life unheld when the hub's first read
+            // came late or a machine was not listed yet.
+            let mut held: Vec<String> = Vec::new();
+            let mut said: Option<(bool, Vec<String>)> = None;
+            loop {
+                let book = match hub.upgrade() {
+                    Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
+                    None => return,
+                };
+                let Some(carrier) = carrier.upgrade() else { return };
+                let read = book.is_some();
+                let (fresh, unlisted) = match book {
+                    None => (Vec::new(), names.clone()),
+                    Some(book) => next_held(&names, &book, &held),
+                };
+                let done = read && unlisted.is_empty();
+                // Say each change once, not every retry.
+                let state = (read, unlisted.clone());
+                if said.as_ref() != Some(&state) {
+                    if !state.0 {
+                        tracing::warn!(
+                            ?names,
+                            "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held yet (reading again)"
+                        );
+                    } else if !unlisted.is_empty() {
+                        tracing::warn!(
+                            ?unlisted,
+                            "hub carrier: the address book lists no machine by these held names yet (reading again)"
+                        );
+                    }
+                    said = Some(state);
+                }
+                if !fresh.is_empty() {
+                    tracing::info!(
+                        ?names,
+                        held = fresh.len(),
+                        "hub carrier: holding circuits by name"
+                    );
+                    held.extend(fresh.iter().cloned());
+                    carrier.hold_machines(fresh);
+                }
+                drop(carrier);
+                tokio::time::sleep(if done { HOLD_NAME_RECHECK } else { HOLD_NAME_RETRY }).await;
             }
-            let Some(carrier) = carrier.upgrade() else { return };
-            tracing::info!(?names, held = keys.len(), "hub carrier: holding circuits by name");
-            carrier.hold_machines(keys);
         });
     }
 
@@ -254,6 +323,10 @@ impl HubCarrier {
                 mux::spawn_reopening(async move {
                     let mut wait = Duration::ZERO;
                     loop {
+                        if crate::pause_quiet::quiet() {
+                            tokio::time::sleep(mux::REOPEN_BACKOFF_MIN).await;
+                            continue;
+                        }
                         let permit = match &opening {
                             Some(opening) => opening.clone().acquire_owned().await.ok(),
                             None => None,
@@ -279,5 +352,35 @@ impl HubCarrier {
                 });
             }
         }
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod tests {
+    use super::next_held;
+
+    /// A held name the address book does not list yet is read again until it resolves, and a key
+    /// already held is not held twice; a machine re-keyed later is held under its new key.
+    #[test]
+    fn hub_carrier_held_names_resolve_on_a_later_read() {
+        let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
+        let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
+        let key_b2 = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=".to_owned();
+        let names: Vec<String> = vec!["cp-1".into(), "cp-2".into()];
+        let mut held: Vec<String> = Vec::new();
+        // First read: only cp-1 is listed.
+        let (fresh, unlisted) = next_held(&names, &[(key_a.clone(), "cp-1".into())], &held);
+        assert_eq!((fresh.clone(), unlisted), (vec![key_a.clone()], vec!["cp-2".to_owned()]));
+        held.extend(fresh);
+        // Later read: cp-2 appears; cp-1 is not held again.
+        let book = vec![(key_a.clone(), "cp-1".into()), (key_b.clone(), "cp-2".into())];
+        let (fresh, unlisted) = next_held(&names, &book, &held);
+        assert_eq!((fresh.clone(), unlisted), (vec![key_b.clone()], Vec::<String>::new()));
+        held.extend(fresh);
+        // Steady state: nothing new.
+        assert_eq!(next_held(&names, &book, &held), (Vec::new(), Vec::new()));
+        // cp-2 re-imaged under a new key.
+        let book = vec![(key_a, "cp-1".into()), (key_b2.clone(), "cp-2".into())];
+        assert_eq!(next_held(&names, &book, &held), (vec![key_b2], Vec::new()));
     }
 }

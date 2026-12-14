@@ -28,8 +28,8 @@ use cmux_remote_protocol::{
 use cmux_terminal_client::{
     CmuxTerminalClient, cmux_terminal_client_attach_with_timeout,
     cmux_terminal_client_connect_route, cmux_terminal_client_create_terminal,
-    cmux_terminal_client_create_terminal_in_workspace, cmux_terminal_client_detach,
-    cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
+    cmux_terminal_client_create_terminal_in_workspace, cmux_terminal_client_create_workspace,
+    cmux_terminal_client_detach, cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
     cmux_terminal_client_list_terminals, cmux_terminal_client_session_snapshot,
     cmux_terminal_client_set_output_callback, cmux_terminal_client_set_viewer_size_priority,
     cmux_terminal_client_string_free, cmux_wireguard_net_free, cmux_wireguard_net_start,
@@ -416,6 +416,18 @@ fn phone_path_over_wireguard_with_persistent_identity() {
     let created: serde_json::Value = serde_json::from_str(&created).unwrap();
     assert_eq!(created["value"]["kind"], "terminal");
     assert_eq!(created["value"]["terminal_id"], TERMINAL_ID);
+
+    // SAFETY: live handle, NUL-terminated name, and a writable error buffer.
+    let created_via_workspace = take_string(unsafe {
+        cmux_terminal_client_create_workspace(
+            client,
+            name.as_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+            TIMEOUT_MS,
+        )
+    });
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&created_via_workspace).unwrap(), created);
 
     // Attach in raw mode: replay, then live output, then echoed input.
     let terminal_c = c(TERMINAL_ID);

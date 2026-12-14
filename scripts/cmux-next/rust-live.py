@@ -28,7 +28,10 @@ The loop (`start`; `cmux live start --rust` runs it):
    the new build is renamed over that file (the cmux-tui link to it stays), the
    owner gets SIGTERM, and the app's reconnect runs its own `server ensure`
    from the file, with its own install key, so the app's launch identity is
-   kept. Measured on a side copy of a DEV app (cmux#36389): 1.38 s to the PR's
+   kept. A Team-signed app (a NIGHTLY or release) takes only a build signed
+   by its own team, the rule its launcher checks at every daemon start; an
+   ad-hoc build is refused and the app's file is left alone (`team_refusal`).
+   Measured on a side copy of a DEV app (cmux#36389): 1.38 s to the PR's
    daemon, 1.34 s back, 1.16 s forward again; same app pid and shells. `stop`
    puts the app's own file back and hands the daemon back to it. Any other
    daemon: `server restart` when the build has it (cmux#36313); otherwise
@@ -461,6 +464,25 @@ def run(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, **kwargs)
 
 
+def terminal_cli(binary: Path) -> Path:
+    """Keep the bundled cmux-tui name: cmux uses `server` for the machine server."""
+    if binary.name == "cmux" and APP_BIN in str(binary):
+        terminal = binary.with_name("cmux-tui")
+        if terminal.is_file():
+            return terminal
+    return binary
+
+
+def owner_state_dir(pid: int) -> str | None:
+    """Read the state directory of the terminal daemon identified by pid."""
+    try:
+        out = run(["ps", "eww", "-o", "command=", "-p", str(pid)], timeout=10).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    found = re.search(r"(?:^|\s)CMUX_TUI_STATE_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z_0-9]*=|$)", out.strip())
+    return found.group(1) if found and found.group(1) else None
+
+
 # The cargo profile to build (CMUX_RUST_LIVE_PROFILE): dev, so the checkout's warm dev build is reused.
 PROFILE = os.environ.get("CMUX_RUST_LIVE_PROFILE") or "dev"
 
@@ -480,6 +502,25 @@ EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
 EXTRA_CONFIG = [c.strip() for c in os.environ.get("CMUX_RUST_LIVE_CARGO_CONFIG", "").split(";") if c.strip()]
 
 
+# A fleet Mac's kache (cmuxterm-hq mac-kache-install.sh): the binary, and the daemon's socket, which belongs to the
+# account the daemon serves. A build uses it when that account is this one, ahead of sccache: kache keys are
+# path-normalized and it reads the fleet's shared store, so a build host's new tree reuses crates another Mac compiled
+# (sccache misses at a new path). Another account's daemon refuses the connection, so then the build skips kache.
+KACHE_BIN = "/opt/kache/kache"
+KACHE_SOCKET = "/var/run/kache/daemon.sock"
+KACHE_SH = (f"[ -z \"$RUSTC_WRAPPER\" ] && [ -x {KACHE_BIN} ] && [ -S {KACHE_SOCKET} ] && [ -O {KACHE_SOCKET} ] "
+            f"&& export RUSTC_WRAPPER={KACHE_BIN}; ")
+
+
+def host_kache() -> bool:
+    """This account's kache daemon runs here (KACHE_SH's test, for a local build)."""
+    try:
+        st = os.stat(KACHE_SOCKET)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(st.st_mode) and st.st_uid == os.geteuid() and os.access(KACHE_BIN, os.X_OK)
+
+
 def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     argv = ["cargo", "build", "--message-format=short", "--profile", PROFILE]
     if CODEGEN_UNITS:
@@ -492,6 +533,83 @@ def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     for package in daemons:
         argv += ["-p", package, "--bin", DAEMONS[package][0]]
     return argv
+
+
+# A new executable's first exec on macOS waits for its malware scan, about 5 ms per MB: 2.7-2.9 s of a
+# 4.6-4.8 s swap of the 527 MB debug cmux-tui on macOS 27 fleet Macs (dev-loop-ceiling daemon_restart,
+# DLC-FIRST-EXEC copy_first_ms; a second exec takes 11-14 ms). The scan needs only the finished file, so it
+# starts the moment cargo puts the linked binary in place (a new inode at target/<profile>/<bin>) with a
+# `--version` run, and goes on while rustc and cargo finish, the build is fetched and the owner is found;
+# the swap then waits for what is left of it. CMUX_RUST_LIVE_PREWARM=0 leaves the first exec to the swap.
+PREWARM = sys.platform == "darwin" and os.environ.get("CMUX_RUST_LIVE_PREWARM", "1") != "0"
+
+
+class Prewarm:
+    """Each just-built daemon's first exec, started as soon as cargo writes it, keyed by (device, inode):
+    rust-live hard-links the build into its generation folder, so the file the swap runs is the same one."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.runs: dict[tuple[int, int], tuple[subprocess.Popen, float]] = {}
+
+    @staticmethod
+    def key(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return st.st_dev, st.st_ino
+
+    def watch(self, paths: list[Path], done: threading.Event) -> None:
+        """Until `done`: each path that becomes a new file gets its first exec now. cargo places its output
+        with a hard link of the finished file, so a new inode there is a whole binary."""
+        before = {path: self.key(path) for path in paths}
+        pending = set(paths)
+        while pending and not done.wait(0.02):
+            for path in list(pending):
+                key = self.key(path)
+                if key and key != before[path]:
+                    pending.discard(path)
+                    self.start(path, key)
+
+    def start(self, path: Path, key: tuple[int, int]) -> None:
+        try:
+            proc = subprocess.Popen([str(path), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            return
+        with self.lock:
+            # Runs no swap took (a build the loop dropped) are reaped here.
+            for k, (old, _) in list(self.runs.items()):
+                if old.poll() is not None:
+                    del self.runs[k]
+            self.runs[key] = (proc, time.monotonic())
+
+    def take(self, path: Path) -> tuple[subprocess.Popen, float] | None:
+        key = self.key(path)
+        with self.lock:
+            return self.runs.pop(key, None) if key else None
+
+    def first_exec(self, path: Path, timeout: float = 120) -> str:
+        """Waits for `path`'s first exec: the run started at build time, or one now. Returns which."""
+        run_ = self.take(path)
+        if run_ is not None:
+            proc, _ = run_
+            try:
+                proc.wait(timeout=timeout)
+                return "prewarmed"
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        try:
+            subprocess.run([str(path), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "at swap"
+
+
+PREWARMED = Prewarm()
 
 
 class Builder:
@@ -614,7 +732,7 @@ class Builder:
                 if archive.wait() != 0 or untar.returncode != 0:
                     raise RuntimeError(f"send {', '.join(known)} from HEAD to {self.host}: {untar.stderr.strip()}")
 
-    def live_identity(self) -> str:
+    def live_identity(self, head: str) -> str:
         """A fresh dirty build identity for this build (CMUX_TUI_BUILD_IDENTITY_LIVE).
 
         cmux-build-identity's build script otherwise walks the whole cmux-tui
@@ -622,24 +740,42 @@ class Builder:
         hands Cargo ~18k paths to stat: 1.5-4 s before the first rustc of each
         daemon rebuild. Every live build is a new source state, so a new
         HEAD-dirty.<40 hex> identity is as distinct as the hashed one."""
-        head = run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
         stamp = hashlib.sha1(f"{self.tree}:{time.time_ns()}:{os.getpid()}".encode()).hexdigest()
         return f"{head}-dirty.{stamp}"
 
+    def live_head(self) -> str:
+        """HEAD (CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD): with it set, the per-build identity reaches only the
+        cmux-tui binary crate, so cmux-build-identity's build script and crate stay built until HEAD moves
+        (0.3 s before the binary's rustc on every edit, dev-loop-ceiling daemon_restart)."""
+        return run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
+
     def build(self, daemons: list[str]) -> tuple[bool, str]:
         cargo = shlex.join(cargo_args(daemons, self.target))
-        identity = self.live_identity()
+        head = self.live_head()
+        identity = self.live_identity(head)
         if self.host:
             script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
                       f"export CMUX_TUI_BUILD_IDENTITY_LIVE={shlex.quote(identity)}; "
+                      f"export CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD={shlex.quote(head)}; "
+                      f"{KACHE_SH}"
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
-            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity)
+            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity, CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD=head)
+            if not env.get("RUSTC_WRAPPER") and host_kache():
+                env["RUSTC_WRAPPER"] = KACHE_BIN
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
-            result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
+            done = threading.Event()
+            if PREWARM:
+                target = self.tree / "cmux-tui" / (os.environ.get("CARGO_TARGET_DIR") or "target") / self.out_dir()
+                threading.Thread(target=PREWARMED.watch, args=([target / DAEMONS[d][0] for d in daemons], done),
+                                 daemon=True, name="rust-live-prewarm").start()
+            try:
+                result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
+            finally:
+                done.set()
         output = (result.stderr or "") + (result.stdout or "")
         return result.returncode == 0, output
 
@@ -746,8 +882,19 @@ class Swapper:
         key = hashlib.sha256(json.dumps(self.selector).encode()).hexdigest()[:12]
         return self.state / f"app-original-{key}.json"
 
-    def cli(self, binary: Path, *words: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        return run([str(binary), *self.selector, *words], env=self.env, timeout=timeout)
+    def cli(self, binary: Path, *words: str, timeout: float = 60,
+            env: dict | None = None) -> subprocess.CompletedProcess:
+        return run([str(terminal_cli(binary)), *self.selector, *words],
+                   env=self.env if env is None else env, timeout=timeout)
+
+    def restart_app_owner(self, target: Path, pid: int | None, timeout: float) -> subprocess.CompletedProcess:
+        # The restart checks the state scope before taking over the socket.
+        state_dir = owner_state_dir(pid) if pid is not None else None
+        env = None
+        if state_dir:
+            env = dict(os.environ if self.env is None else self.env)
+            env["CMUX_TUI_STATE_DIR"] = state_dir
+        return self.cli(target, "--json", "server", "restart", timeout=timeout, env=env)
 
     def running_binary(self, cli: Path) -> Path | None:
         """The executable of the daemon running before the first swap, so a failed swap can
@@ -831,8 +978,40 @@ class Swapper:
     @staticmethod
     def app_file(exe: Path) -> Path | None:
         """The file a cmux app runs its daemon from, when `exe` is in an app's bin folder (the real
-        file: `cmux-tui` there is a link to `cmux`, and both must stay one build)."""
-        return exe.resolve() if APP_BIN in str(exe) else None
+        file: `cmux-tui` there is a link to `cmux`, and both must stay one build). A link into an app's
+        bin folder (launchd runs ~/.local/bin/acpmux) is the app's file too."""
+        real = exe.resolve()
+        return real if APP_BIN in str(real) or APP_BIN in str(exe) else None
+
+    @staticmethod
+    def installed_app(target: Path) -> bool:
+        """True when `target` is in an app a person installed (/Applications, ~/Applications). Swapping a file
+        in its bundle breaks the app's code seal, the app then refuses its own daemon (untrustedExecutable)
+        and shows \"background service stopped\". A `cmux app try` copy or a
+        side instance is the place to swap."""
+        roots = ("/Applications/", str(Path.home() / "Applications") + "/")
+        return str(target).startswith(roots)
+
+    def built_by_us(self, exe: Path) -> bool:
+        return bool(self.state) and (self.state / "builds") in exe.resolve().parents
+
+    def hand_back(self, target: Path, owner: tuple[int, Path]) -> None:
+        """The daemon runs a build this tool made (an app's refuses it, or the CLI cannot connect): restart it
+        from the app's own file (`<app>/cmux daemon restart --session S`), SIGTERM if that fails, then check
+        that the next owner runs `target` and answers a status call. RuntimeError when it does not."""
+        pid = owner[0]
+        try:
+            result = run([str(target), "daemon", "restart", *self.selector], env=self.env, timeout=60)
+            ok = result.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            ok = False
+        if not ok:
+            self.terminate_owner(target, pid)
+        if self.wait_for_new_owner(target, pid) is None:
+            raise RuntimeError(f"the daemon still runs a rust-live build; run `{target} daemon restart` yourself")
+        again = self.owner(target, timeout=APP_OWNER_SECS)
+        if not again or again[1].resolve() != target.resolve():
+            raise RuntimeError(f"{target} is the app's own build again, but its daemon is not from it; run stop again")
 
     def app_handoff(self, new: Path, pid: int, target: Path) -> None:
         """Swaps an app's daemon the way the app hands off its own: `new` renamed over `target`, then
@@ -857,6 +1036,19 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
+        if self.owner_takes_over(pid):
+            # RFD 0082 path 8: `server restart` starts the new owner beside the old one and
+            # hands over the listener and the session.
+            restart = self.restart_app_owner(target, pid, timeout=APP_OWNER_SECS)
+            self.marks["takeover"] = time.monotonic()
+            if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
+                self.marks["new_answered"] = time.monotonic()
+                before.unlink(missing_ok=True)
+                return
+            os.replace(before, target)  # the old owner kept the session: only the file goes back
+            raise RuntimeError(f"server restart did not take over from {pid}: "
+                               f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
+        # The app starts the successor with its own launch configuration.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -866,8 +1058,32 @@ class Swapper:
                 # An owner that came up after the last poll runs the new build, and while it answers the
                 # app's ensure starts nothing: hand off once more, to the file that is back.
                 self.handoff_to_file(late[0], target)
+            elif late and self.built_by_us(late[1]):
+                self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
+
+    def owner_takes_over(self, pid: int) -> bool:
+        """Whether the CLI can take over without losing the app's launch configuration."""
+        sock = self.owner_sock or self.sock
+        if not sock:
+            return False
+        try:
+            caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+        if "daemon-takeover-v1" not in caps:
+            return False
+        # The app passes its install key through a private descriptor. CLI restart carries argv and
+        # selected environment values, so it cannot pass that key to the successor. Let the app
+        # launch the successor when the old owner received a key or its launch cannot be read.
+        try:
+            command = run(["ps", "-ww", "-p", str(pid), "-o", "command="], timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        args = command.stdout.split()
+        key_flags = {"--owner-install-key-fd", "--owner-install-key-stdin"}
+        return command.returncode == 0 and bool(args) and key_flags.isdisjoint(args)
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns
@@ -916,8 +1132,11 @@ class Swapper:
         staged = target.with_name(f".{target.name}.rust-live")
         self.place(keep, staged)
         os.replace(staged, target)
+        if owner and self.built_by_us(owner[1]) and self.app_file(owner[1]) != target:
+            # A daemon left running from a rust-live build folder (the old swap): back to the app's own file.
+            self.hand_back(target, owner)
         # Only this app's owner hands off: one running from somewhere else is not the swapped build.
-        if owner and self.app_file(owner[1]) == target and self.handoff_to_file(owner[0], target) is None:
+        elif owner and self.app_file(owner[1]) == target and self.handoff_to_file(owner[0], target) is None:
             # The file is the app's own again, but its daemon still runs the swapped build (or none
             # answers): the marker stays, so the next `stop` hands off again.
             raise RuntimeError(f"{target} is the app's own build again, but no daemon from it answered "
@@ -940,7 +1159,20 @@ class Swapper:
             # `server status` from the build that already ran (warm pages; macOS assessed it once), not the new one.
             owner = self.owner(self.previous if self.previous and self.previous.is_file() else new)
             target = self.app_file(owner[1]) if owner else None
+            if target and self.installed_app(target):
+                raise RuntimeError(f"{target} is in an installed app: a swapped file breaks its code seal and the app "
+                                   "refuses its daemon. Nothing was changed. Run `cmux app try .` and `live start --rust` "
+                                   "against that copy")
+            # A Team-signed app runs only its team's builds (AcpmuxDaemonLauncher's strict check): an ad-hoc
+            # build in its bin folder is refused at every launch, and the app is left with no daemon.
+            refusal = team_refusal(new, target) if owner and target else None
+            if refusal:
+                raise RuntimeError(refusal)
             self.marks["owner_found"] = time.monotonic()
+            if PREWARM:
+                # The new build's first exec (its macOS scan), apart from the restart: started when cargo wrote it.
+                steps["first_exec"] = PREWARMED.first_exec(new)
+                self.marks["first_exec"] = time.monotonic()
             if self.previous is None:
                 self.previous = owner[1] if owner else None
             if owner and target:
@@ -987,6 +1219,64 @@ class Swapper:
             steps["acpmux"] = "daemon restart"
             steps["acpmux_secs"] = round(time.monotonic() - t0, 3)
         return steps
+
+
+def app_bundle(path: Path) -> Path | None:
+    """The .app folder `path` is inside, or None."""
+    for parent in path.parents:
+        if parent.suffix == ".app" and (parent / "Contents").is_dir():
+            return parent
+    return None
+
+
+def app_team(app: Path) -> str | None:
+    """The Apple Team ID the app's main executable is validly signed by; None for an ad-hoc (DEV) app."""
+    import plistlib
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as f:
+            name = plistlib.load(f).get("CFBundleExecutable")
+    except (OSError, ValueError):
+        return None
+    return code_team(app / "Contents" / "MacOS" / name) if name else None
+
+
+def code_team(path: Path) -> str | None:
+    """The Team ID `path` is validly signed by (`codesign -v --strict`), or None: ad-hoc, unsigned or invalid."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        verify = run(["codesign", "-v", "--strict", str(path)], timeout=120)
+        if verify.returncode != 0:
+            return None
+        shown = run(["codesign", "-dv", "--verbose=2", str(path)], timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"^TeamIdentifier=(\S+)$", shown.stderr, re.M)
+    team = match.group(1) if match else None
+    return team if team and team != "not set" else None
+
+
+def team_refusal(new: Path, target: Path, team_of=code_team, app_team_of=app_team) -> str | None:
+    """Why `new` must not take `target`'s place in its app, or None when it may.
+
+    The rule is the app's own (AcpmuxServerPeer.executableSignedByAppTeam, checked at every daemon
+    launch): a Team-signed app starts only a binary validly signed by the same team. An ad-hoc build
+    renamed into its bin folder makes every launch fail with untrustedExecutable until the file is put
+    back (2026-12-06: twelve minutes without a daemon and the "background service stopped" banner).
+    `cmux app try` refuses the same swap (cmux#72151). A DEV app (ad-hoc) takes any build."""
+    app = app_bundle(target)
+    if app is None:
+        return None
+    team = app_team_of(app)
+    if team is None:
+        return None
+    built = team_of(new)
+    if built == team:
+        return None
+    signed = f"signed by team {built}" if built else "ad-hoc signed"
+    return (f"refused: {app.name} is signed by team {team} and runs only that team's builds, but this build is "
+            f"{signed}, so the app could not start its daemon from it. {target} is unchanged. Run the loop "
+            f"against a DEV (ad-hoc) app's daemon, or build with the team's signing identity.")
 
 
 def skew_verdict(path: str | None) -> dict | None:

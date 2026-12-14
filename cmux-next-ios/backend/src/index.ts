@@ -1,7 +1,9 @@
 import { authenticate, bearerOf, primaryProject, stackProjects, type Caller } from "./auth.ts"
 import type { Env } from "./env.ts"
 import { cachedIceServers, hopServers } from "./ice.ts"
-import { createTeam, sendTeamInvite, userEmail, userTeams } from "./stack.ts"
+import { cachedUserTeams, failureLog, forgetUserTeams } from "./membership.ts"
+import { createTeam, sendTeamInvite, userEmail } from "./stack.ts"
+import { handleTelemetry, handleTimelineGrant, telemetrySwitch, TelemetryError } from "./telemetry.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
   apnsConfig,
@@ -47,6 +49,8 @@ import {
   relayRoomName,
 } from "./placement.ts";
 import { Timing, timingFor } from "./timing.ts"
+import { importStandbyKey, parseStandbyHeader, parseWake, STANDBY_HEADER, STANDBY_PUBLIC_KEY } from "./standby.ts"
+import { mailboxLimits } from "./mailbox-limits.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
 
 export { TeamHub } from "./team-hub.ts"
@@ -55,6 +59,7 @@ export { ChunkCache } from "./chunk-cache.ts"
 export { HubRelay } from "./hub-relay.ts"
 export { locationHintFor } from "./placement.ts"
 export { ConnectivityAlertDesk } from "./connectivity-alerts.ts"
+export { TelemetryDedupe } from "./telemetry-dedupe.ts"
 
 const CLOUD_MACHINE = /^vm_[a-z0-9]{20}$/
 const CLOUD_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -121,7 +126,23 @@ const MACHINE_ID = /^[0-9a-f]{32}$/
 /** `{machineId}` when the Mac has one, else nothing: a Mac that never sent one keeps its older wire shape. */
 const machineOf = (d: { machineId: string | null }) => (d.machineId ? { machineId: d.machineId } : {})
 /** A Mac's `quietMs` from its hub (PROTOCOL.md "Mac freshness"): only for an online Mac; an older hub sends none. */
-const quietOf = (p: { online: boolean; quietMs?: number } | undefined) => (p?.online && p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
+const quietOf = (p: { online: boolean; quietMs?: number; awake?: boolean | null; lastPingAgeMs?: number } | undefined) =>
+  p?.online
+    ? {
+        ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
+        // The hub's liveness verdict for an online Mac (PROTOCOL.md "Mac liveness"); an older hub sends none.
+        ...(p.awake !== undefined ? { awake: p.awake } : {}),
+        ...(p.lastPingAgeMs !== undefined ? { lastPingAgeMs: p.lastPingAgeMs } : {})
+      }
+    : {}
+/** `{standby: true}` while the Mac's standby socket is open (PROTOCOL.md "Starting cmux from a phone"), else nothing. */
+const standbyOf = (p: { standby?: boolean } | undefined) => (p?.standby ? { standby: true } : {})
+/**
+ * Why a Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"), from its hub: the hub lists it
+ * only for an offline Mac and an asleep one; an older hub sends none, and a Mac with none keeps its older wire shape.
+ */
+const offlineOf = (p: { offlineReason?: string; offlineAt?: string } | undefined) =>
+  p?.offlineReason ? { offlineReason: p.offlineReason, ...(p.offlineAt ? { offlineAt: p.offlineAt } : {}) } : {}
 /** Other builds' device ids one registration may name (`siblingDeviceIds`). */
 const MAX_SIBLINGS = 16
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/
@@ -179,6 +200,7 @@ export const spaceOf = (req: Request, env: Pick<Env, "ENVIRONMENT">): string => 
 const limit = async (binding: RateLimit | undefined, key: string, what: string) => {
   if (!binding) return
   const { success } = await binding.limit({ key })
+  // retry-prompt-ok: a one-minute rate-limit window the caller waits out, its reset named.
   if (!success) throw new HttpError(429, "rate_limited", `too many ${what}; try again in a minute`)
 }
 
@@ -336,7 +358,8 @@ const requireMember = async (env: Env, teamId: string, caller: Ctx) => {
   try {
     ok = await caller.t.span("member", userHub(env, caller).isMember(teamId, { userId: caller.userId, projectId: caller.projectId, token: caller.token }, hubOwner(env, caller)))
   } catch (e) {
-    console.log(JSON.stringify({ msg: "membership check failed", error: String(e) }))
+    // A Stack failure was logged by the hub with its kind; this line says the route answered 502 for it.
+    console.log(failureLog(e, "none"))
     throw new HttpError(502, "membership_unavailable", "could not check team membership")
   }
   if (!ok) throw new HttpError(403, "not_member", "not a member of this team")
@@ -394,20 +417,41 @@ const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ?
 /**
  * Per-isolate caches for the launch path (Server-Timing showed each costs a round trip to Stack or
  * Cloudflare's TURN API on every request):
- * - the caller's Stack teams for /me/macs, for a minute, one fetch in flight per user;
- * - TURN credentials, for a tenth of their lifetime, one fetch in flight.
+ * - the caller's Stack teams for /me/macs, for a minute (membership.ts `cachedUserTeams`: answers, never promises);
+ * - TURN credentials, for a tenth of their lifetime, one fetch in flight (ice.ts, kept alive by `waitUntil`).
  * (Signal sockets need no device cache: the caller's hub keeps the devices registered to the caller.)
  */
-const TEAMS_TTL_MS = 60_000
-const teamsCache = new Map<string, { at: number; teams: Promise<ReadonlyArray<string>> }>()
-const cachedUserTeams = (env: Env, caller: Caller): Promise<ReadonlyArray<string>> => {
-  const key = `${caller.projectId}\u0000${caller.userId}`
-  const hit = teamsCache.get(key)
-  if (hit && Date.now() - hit.at < TEAMS_TTL_MS) return hit.teams
-  const teams = userTeams(env, caller)
-  teamsCache.set(key, { at: Date.now(), teams })
-  teams.catch(() => teamsCache.delete(key))
-  return teams
+
+/**
+ * `GET /v1/standby?deviceId=`: the Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"). The Mac is
+ * looked up in the request's build space; its owner's hub (named from the stored owner, never a client value)
+ * checks the standby key's signature, its freshness and replays, and accepts the socket.
+ */
+const standbySocket = async (req: Request, env: Env, ctx: ExecutionContext, url: URL, space: string): Promise<Response> => {
+  if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return fail(426, "upgrade_required", "expected a WebSocket upgrade")
+  const deviceId = (url.searchParams.get("deviceId") ?? "").toLowerCase()
+  const header = parseStandbyHeader(req.headers.get(STANDBY_HEADER))
+  const refused = () => fail(401, "standby.refused", "standby refused")
+  if (!UUID.test(deviceId) || !header) return refused()
+  await limit(env.USER_LIMIT, `standby:${deviceId}`, "standby connections")
+  const mac = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+  if (!mac || mac.kind !== "mac") return refused()
+  const hub = env.TEAM_HUB.get(env.TEAM_HUB.idFromName(userHubName(mac.ownerUserId, space)))
+  const res = await hub.fetch("https://team-hub/standby", {
+    headers: new Headers({
+      upgrade: "websocket",
+      "x-cmux-mobile-owner-key": mac.ownerUserId,
+      "x-cmux-mobile-space": space,
+      "x-cmux-standby-device": deviceId,
+      "x-cmux-standby-issued": String(header.issuedAtMs),
+      "x-cmux-standby-signature": header.signature
+    })
+  })
+  if (res.status === 101) return res
+  // Read by the standby helper, never a person: it backs off on its own (standby_helper.rs).
+  if (res.status === 429) return fail(429, "rate_limited", "too many standby connections in a minute")
+  if (res.status === 401) return refused()
+  throw new HttpError(502, "hub_unavailable", "standby is unavailable")
 }
 
 const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Response> => {
@@ -419,9 +463,44 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+
+  // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
+  // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
+  if (path === "/v1/standby" && method === "GET") return standbySocket(req, env, ctx, url, space)
 
   const bearer = bearerOf(req)
+  if (path === "/v1/diagnostics/telemetry" && method === "POST") {
+    // PROTOCOL.md "Telemetry": a Stack bearer when the phone has one, else a small anonymous batch (a crash before
+    // sign-in). A bearer that does not verify is a 401, never silently downgraded to anonymous.
+    let who: { caller: Caller; ownerKey: string } | undefined
+    if (bearer) {
+      const a = await timingFor(ctx).span("auth", authenticate(env, bearer.token))
+      if (!("caller" in a)) return fail(401, "unauthorized", `missing or invalid Stack access token (${a.rejection})`)
+      who = { caller: a.caller, ownerKey: ownerKey(env, a.caller) }
+    }
+    try {
+      const r = await handleTelemetry(req, env, ctx, who, colo(req))
+      return json(r.body, r.status)
+    } catch (e) {
+      if (e instanceof TelemetryError) return fail(e.status, e.code, e.message)
+      throw e
+    }
+  }
+  if (path === "/v1/diagnostics/timeline" && method === "GET") {
+    // docs/OBSERVABILITY.md "Session timeline": whether this account records a verbose timeline. The answer comes
+    // from the account's verified email (manaflow.ai), never from anything the request says.
+    if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
+    const a = await timingFor(ctx).span("auth", authenticate(env, bearer.token))
+    if (!("caller" in a)) return fail(401, "unauthorized", `missing or invalid Stack access token (${a.rejection})`)
+    try {
+      const r = await handleTimelineGrant(env, a.caller)
+      return json(r.body, r.status)
+    } catch (e) {
+      if (e instanceof TelemetryError) return fail(e.status, e.code, e.message)
+      throw e
+    }
+  }
   if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
   const t = timingFor(ctx)
   const auth = await t.span("auth", authenticate(env, bearer.token))
@@ -647,6 +726,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const [rows, presence] = await Promise.all([withStore(env, ctx, (s) => s.listOwnerDevices(space, me)), t.span("hub", userHub(env, caller).macs(who))])
     // Presence for Macs from the caller's own hub.
     const live = new Map(presence.map((m) => [m.deviceId, m.online]))
+    const why = new Map(presence.map((m) => [m.deviceId, m]))
     return json({
       devices: rows.map((d) => ({
         deviceId: d.deviceId,
@@ -659,6 +739,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         lastSeenAt: d.lastSeenAt,
         online: d.kind === "mac" ? (live.get(d.deviceId) ?? false) : null,
         ...machineOf(d),
+        ...(d.kind === "mac" ? offlineOf(why.get(d.deviceId)) : {}),
         push: d.push
       }))
     })
@@ -675,7 +756,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return json({ deleted: { devices: gone.length } })
   }
 
-  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|notify|mailbox)(?:\/([^/]+))?)?$/)
+  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
   if (dev) {
     const deviceId = pathSegment(dev[1]!).toLowerCase()
     if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
@@ -693,6 +774,20 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         if (!state) throw new HttpError(404, "not_found", "no such item")
         return json(state)
       }
+      if (itemId !== undefined && method === "DELETE") {
+        // Stop on the phone ("Store and forward", withdraw): the sending phone takes a held item back before the
+        // Mac has it. `?from=` names that phone; the item must be its own.
+        const from = (url.searchParams.get("from") ?? "").toLowerCase()
+        if (!UUID.test(itemId)) throw new HttpError(400, "bad_request", "the item id must be a UUID")
+        if (!UUID.test(from)) throw new HttpError(400, "bad_request", "from must be your phone's device id")
+        const phone = await withStore(env, ctx, (s) => s.getDevice(space, from))
+        if (!phone || phone.ownerUserId !== me || phone.kind !== "phone") throw new HttpError(403, "not_owner", "replies come from your own phone")
+        const r = await userHub(env, caller).mailboxWithdraw(who, deviceId, itemId, from)
+        if (r === "not_found") throw new HttpError(404, "not_found", "no such item")
+        if (r === "not_sender") throw new HttpError(403, "not_owner", "another phone sent this item")
+        if (r === "delivered") throw new HttpError(409, "already_delivered", "your Mac already has this item")
+        return json({ state: "withdrawn" })
+      }
       if (itemId !== undefined || method !== "POST") return fail(405, "method_not_allowed", "method not allowed")
       const b = await readJson(req)
       const id = typeof b.id === "string" ? b.id.toLowerCase() : ""
@@ -706,11 +801,57 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       if (b.hold !== undefined && !(Number.isInteger(b.hold) && (b.hold as number) >= 1 && (b.hold as number) * 1000 <= MAILBOX_MAX_HOLD_MS))
         throw new HttpError(400, "bad_request", `hold must be whole seconds from 1 to ${MAILBOX_MAX_HOLD_MS / 1000}`)
       await limit(env.MAILBOX_LIMIT, me, "replies")
-      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : (b.hold as number) * 1000
-      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl)
+      // The account's plan limits (src/mailbox-limits.ts): a longer hold than the plan's is cut to it, and the answer's
+      // `expiresAt` says so.
+      const limits = mailboxLimits(env.MAILBOX_PLAN_LIMITS)
+      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : Math.min((b.hold as number) * 1000, Math.max(limits.holdMaxMs, MAILBOX_TTL_MS))
+      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl, limits)
       if ("error" in r) {
+        // retry-prompt-ok: store-and-forward limits the person waits out (the Mac drains its mailbox when it wakes, the
+        // daily count resets tomorrow); sending again re-sends their message, so it stays their choice.
         if (r.error === "full") throw new HttpError(429, "rate_limited", "this Mac has too many replies waiting; try again later")
+        if (r.error === "daily") throw new HttpError(429, "rate_limited", "too many held messages today; try again tomorrow")
         throw new HttpError(409, "conflict", "another reply already has this id")
+      }
+      return json(r)
+    }
+    if (sub === "standby" && (method === "PUT" || method === "DELETE")) {
+      // PROTOCOL.md "Starting cmux from a phone": the Mac's standby key, kept in the owner's hub only.
+      const mac = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+      if (!mac) throw new HttpError(404, "not_found", "no such device")
+      if (mac.ownerUserId !== me || mac.kind !== "mac") throw new HttpError(403, "not_owner", "only your own Mac keeps a standby key")
+      if (method === "DELETE") {
+        await userHub(env, caller).clearStandby(who, deviceId)
+        return json({ deleted: true })
+      }
+      const b = await readJson(req)
+      const publicKey = typeof b.publicKey === "string" ? b.publicKey.toLowerCase() : ""
+      if (!STANDBY_PUBLIC_KEY.test(publicKey) || !(await importStandbyKey(publicKey))) throw new HttpError(400, "bad_request", "publicKey must be an uncompressed P-256 point in hex")
+      const standby = await userHub(env, caller).setStandbyKey(who, deviceId, publicKey, {
+        deviceId,
+        name: mac.name,
+        teamId: mac.teamId,
+        lastSeenAt: mac.lastSeenAt,
+        machineId: mac.machineId,
+        modelKind: mac.modelKind,
+        userId: caller.userId,
+        projectId: caller.projectId
+      })
+      return json({ standby })
+    }
+    if (sub === "wake" && method === "POST") {
+      // A phone asks the Mac's standby helper to start cmux. The helper checks the phone's signature; the service
+      // only routes it to the caller's own Mac.
+      const parsed = parseWake(await readJson(req))
+      if (typeof parsed === "string") throw new HttpError(400, "bad_request", parsed)
+      const mac = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+      if (!mac) throw new HttpError(404, "not_found", "no such device")
+      if (mac.ownerUserId !== me || mac.kind !== "mac") throw new HttpError(403, "not_owner", "wake only your own Mac")
+      const r = await userHub(env, caller).wake(who, deviceId, parsed)
+      if ("error" in r) {
+        // retry-prompt-ok: a one-minute window the person waits out, or a Mac whose helper is not connected now.
+        if (r.error === "rate_limited") throw new HttpError(429, "rate_limited", "too many start requests; try again in a minute")
+        throw new HttpError(409, "standby.unavailable", "this Mac can't start cmux from a phone right now")
       }
       return json(r)
     }
@@ -887,8 +1028,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (teamIds.some((t) => !t.startsWith(PERSONAL))) {
       try {
         stackTeams = new Set(await t.span("stack", cachedUserTeams(env, caller)))
-      } catch (e) {
-        console.log(JSON.stringify({ msg: "membership check failed", error: String(e) }))
+      } catch {
+        // Logged in cachedUserTeams (what failed, and that no earlier answer could stand in).
         throw new HttpError(502, "membership_unavailable", "could not check team membership")
       }
     }
@@ -899,7 +1040,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (!reachable.has(d.teamId)) return []
         const p = presence.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) } ]
+        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p), ...standbyOf(p), ...offlineOf(p) } ]
       })
     })
   }
@@ -918,7 +1059,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       return fail(r.status === 401 || r.status === 403 ? 403 : 502, "team_create_failed", `Stack refused the team (${r.code})`)
     }
     // The caller's cached memberships predate the new team.
-    teamsCache.delete(`${caller.projectId}\u0000${caller.userId}`)
+    forgetUserTeams(caller)
     return json({ team: { id: r.id, name: r.name } })
   }
 
@@ -975,7 +1116,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (d.teamId !== teamId || d.ownerUserId !== me) return []
         const p = byId.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p), ...standbyOf(p), ...offlineOf(p) }]
       })
     })
   }

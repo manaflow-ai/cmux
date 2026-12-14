@@ -37,7 +37,7 @@ if CMUX_NEXT_TUI_TREE_PATH="$tree_path" python3 ../../../scripts/cmux-next/swift
     --exclude CmuxNextControlTests --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh \
     --deadline "$deadline" --spill "$RUNNER_TEMP/cmux-next-spilled-shards.json" \
     -- ${priority_skip[@]+"${priority_skip[@]}"} --skip BranchStateResourcesTests \
-    --skip CloudBringBackTests --skip CommitBoundaryAppKitTests ${heavy_skip[@]+"${heavy_skip[@]}"}; then
+    --skip CommitBoundaryAppKitTests ${heavy_skip[@]+"${heavy_skip[@]}"}; then
   :
 else
   broad_status=$?

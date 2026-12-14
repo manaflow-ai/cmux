@@ -43,6 +43,39 @@ pub const STALLED: &str = "stalled";
 /// viewer waiting for its tab's first keyframe there.
 const LANE_ASK_INTERVAL_US: u64 = 250_000;
 
+/// The `t` of the message that tells the app whether the Mac's browser host
+/// is talking (`{"t": "host.heard", "live": bool}`, to
+/// [`BrowserObserver::on_message`]). The host sends a heartbeat on the
+/// channel at least every 1.1 s whatever the page shows (cmux-rd-ffi
+/// `STALL_AFTER_US`), so the app can tell a still page (no frames, host
+/// talking: nothing to do) from a stream that stopped (host silent: the
+/// picture is not live), without asking for a keyframe to find out. Sent
+/// when the first heartbeat is heard and at each change; never for a host
+/// that sends no heartbeats.
+pub const HOST_HEARD: &str = "host.heard";
+
+/// What the app was last told about the host's heartbeats.
+#[derive(Debug, Default)]
+struct HostHeard {
+    told: Option<bool>,
+}
+
+impl HostHeard {
+    /// The message for the app when what it knows is out of date.
+    /// `heartbeats`: the host sends them; `stalled`: it has gone silent.
+    fn changed(&mut self, heartbeats: bool, stalled: bool) -> Option<String> {
+        if !heartbeats {
+            return None;
+        }
+        let live = !stalled;
+        if self.told == Some(live) {
+            return None;
+        }
+        self.told = Some(live);
+        Some(serde_json::json!({"t": HOST_HEARD, "live": live}).to_string())
+    }
+}
+
 /// One complete video frame.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct BrowserFrame {
@@ -216,6 +249,7 @@ pub(crate) fn start(
         last_lane_ask_us: None,
         foreign_lane_frames: 0,
         input_waiting_since_us: None,
+        host_heard: HostHeard::default(),
         demand: media.as_ref().map(cmux_mobile_link::hybrid::MediaManager::acquire),
         media,
     };
@@ -246,6 +280,8 @@ struct Viewer {
     /// Since when input has waited with no acknowledgement from the host
     /// (reset by every ack, so a long scroll on a live page never trips it).
     input_waiting_since_us: Option<u64>,
+    /// Whether the app knows the host is talking ([`HOST_HEARD`]).
+    host_heard: HostHeard,
     /// The WebRTC media session beside a WireGuard link, and this shown
     /// tab's hold on it.
     media: Option<cmux_mobile_link::hybrid::MediaManager>,
@@ -341,6 +377,11 @@ impl Viewer {
             }
             let now = self.now();
             self.session.tick(now);
+            if let Some(message) =
+                self.host_heard.changed(self.session.hears_heartbeats(), self.session.is_stalled())
+            {
+                self.observer.on_message(message);
+            }
             self.drain(now);
             while let Some(bytes) = self.session.feedback(now) {
                 out.extend(bytes);
@@ -526,5 +567,39 @@ impl Viewer {
                 age_us,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod host_heard_tests {
+    use super::HostHeard;
+
+    #[test]
+    fn a_host_without_heartbeats_is_never_reported() {
+        let mut heard = HostHeard::default();
+        assert_eq!(heard.changed(false, false), None);
+        assert_eq!(heard.changed(false, true), None, "silence means nothing without heartbeats");
+    }
+
+    #[test]
+    fn the_first_heartbeat_says_live_once() {
+        let mut heard = HostHeard::default();
+        assert_eq!(heard.changed(true, false).as_deref(), Some(r#"{"live":true,"t":"host.heard"}"#));
+        assert_eq!(heard.changed(true, false), None, "a talking host is said once, not every tick");
+    }
+
+    #[test]
+    fn silence_and_its_end_are_each_said_once() {
+        let mut heard = HostHeard::default();
+        heard.changed(true, false);
+        assert_eq!(heard.changed(true, true).as_deref(), Some(r#"{"live":false,"t":"host.heard"}"#));
+        assert_eq!(heard.changed(true, true), None);
+        assert_eq!(heard.changed(true, false).as_deref(), Some(r#"{"live":true,"t":"host.heard"}"#));
+    }
+
+    #[test]
+    fn a_stream_that_starts_silent_says_so() {
+        let mut heard = HostHeard::default();
+        assert_eq!(heard.changed(true, true).as_deref(), Some(r#"{"live":false,"t":"host.heard"}"#));
     }
 }

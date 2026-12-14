@@ -7,8 +7,7 @@
 // nothing moves when it appears. Edit opens the prompt in place; Send forks the chat through the
 // turn before it and sends the edited text there (the App's `edit.send`), Escape or Cancel puts the
 // bubble back. Edit shows only on a prompt the chat can fork before (`editableTurns`), so it is
-// never dead. Resend lives in the menu. A prompt with versions
-// (an edit made it, or replaced it) shows < n/m > before them, always (branches.ts, cx-ncc.61).
+// never dead. Resend lives in the menu.
 // Fork forks the chat through the prompt's own turn, as its right-click Fork does. The images a
 // prompt sent show above its bubble, each opening the image viewer (Leo, 2026-10-13: they vanished
 // once sent). A long prompt opens collapsed on its first twenty lines with Show more, and a pasted
@@ -17,10 +16,20 @@
 // A Cloud chat's prompt whose turn has a machine checkpoint taken before it ran adds Back to before
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
+  parseAnnotatedPrompt,
+  rememberSentAnnotations,
+  withoutAnnotationsBlock,
+  withoutAnnotationsRow,
+  withRequest,
+} from "../annotations/annotationModel";
+import { AnnotationChip } from "../annotations/AnnotationChip";
+import {
   Fragment,
   memo,
   useCallback,
   useContext,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -34,8 +43,10 @@ import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
-import { VersionSwitcher } from "./VersionSwitcher";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { ImageViewerContext } from "./imageViewerContext";
+import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
 import { InlinePromptContent, PromptFile } from "./InlinePromptContent";
@@ -52,7 +63,7 @@ import { FileAttachment, type FileAttachmentInfo } from "../FileAttachment";
 
 import { SourceBadge } from "../composer/SourceBadge";
 import { useSourceLabel, withSourceLabel } from "../composer/sourceBadgeModel";
-import { ForkButton, MessageCopy, MessageTime, PinButton, RewindButton } from "./MessageActions";
+import { ForkButton, MessageCopy, MessageTime, PinButton } from "./MessageActions";
 import { RowSlots } from "./RowSlots";
 import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
@@ -80,7 +91,16 @@ export function UserBubble({
   // Only a skill in the chat's list reads so (skillWords.ts).
   const skills = useContext(SkillWordsContext);
   // A linked file's note ("Attached file: …") went to the agent only too (userBubbleModel.ts).
-  const row = useMemo(() => shownSkills(withoutFileNotes(withoutVideoFrames(given)), skills), [given, skills]);
+  // Response annotations went before the words as one block (annotations/annotationModel.ts): the
+  // bubble draws the person's words and, over them, the annotations' chip.
+  const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useEffect(() => {
+    if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
+  }, [annotated]);
+  const row = useMemo(
+    () => shownSkills(withoutFileNotes(withoutVideoFrames(withoutAnnotationsRow(given))), skills),
+    [given, skills],
+  );
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
   // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
@@ -89,15 +109,18 @@ export function UserBubble({
       tourBubbleText(givenText) ??
       withoutSkillDollars(
         withoutAttachedFileNotes(
-          withoutFramesNotes(givenText, frameTextOf(rowImageNames(given)), !given.pasted?.length),
+          withoutFramesNotes(
+            withoutAnnotationsBlock(givenText),
+            frameTextOf(rowImageNames(given)),
+            !given.pasted?.length,
+          ),
         ),
         skills,
       ),
     [givenText, given, skills],
   );
   const t = useT();
-  const { edit, branches, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
-  const branch = branches?.of.get(row.id);
+  const { edit, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const [editing, setEditing] = useState(false);
   // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
   const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.delivery?.queued));
@@ -198,7 +221,11 @@ export function UserBubble({
         onSend={async (value) => {
           if (!edit || through === undefined) return;
           // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
-          const sent = withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills));
+          // A prompt that went with response annotations goes again with them (annotationModel.ts).
+          const sent = withRequest(
+            given.text ?? givenText,
+            withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills)),
+          );
           if (await edit.send(row.id, through, sent)) setEditing(false);
         }}
       />
@@ -211,12 +238,22 @@ export function UserBubble({
     ) : fork && own !== undefined ? (
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
+  // A prompt whose turn has not ended yet gets Edit and Fork when it ends (editPrompt.ts: both read
+  // the turn summary after it). Until then they draw dimmed in their places and say why, so the row
+  // never widens and Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact`
+  // turn ends within its watch), and the row's last glyph still ends on the bubble's edge. Their
+  // places were invisible boxes before, which left the shown age and Copy two buttons short of the
+  // bubble's edge under every prompt of a running turn (https://github.com/manaflow-ai/cmux/issues/74115).
+  const awaitsTurn = own === undefined && !row.failed && !row.queued;
+  const keepsEdit =
+    awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
+  const keepsFork = awaitsTurn && forkButton === null && fork !== undefined;
   // No text means no bubble: an images-only prompt is its images (an empty glass bubble read as a lost message; Leo 2026-10-21).
   const hasBubble = strip ? shownParts.some(readsAsText) : hasInterleaved || Boolean(text.trim());
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid ass layout shift").
+  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift").
   const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
@@ -254,13 +291,18 @@ export function UserBubble({
   );
   return (
     <>
+      {annotated?.annotations.length ? (
+        <div className="cv-user__annotations">
+          <AnnotationChip annotations={annotated.annotations} readOnly />
+        </div>
+      ) : null}
       {!legacyInBubble && legacyAttachments}
       {looseImages.length > 0 && <SentImages images={looseImages} />}
       {stripMedia.length > 0 && (
         <div className="cv-user__files cv-user__inline-strip" data-inline-attachment-strip="true">
           {stripMedia.map((part, index) =>
             part.kind === "image" ? (
-              <span key={`${part.id}-${index}`} className="cv-user__inline-image">
+              <span key={`${part.attachmentId ?? part.id}-${index}`} className="cv-user__inline-image">
                 {renderImage(part)}
               </span>
             ) : (
@@ -274,7 +316,6 @@ export function UserBubble({
       {/* `data-actions-pending`: the body holds the pending footer (conversation.css styles the
           bubble beside it from this, not from a `:has()` Chromium checks on every insert). */}
       <div className="cv-user__body" data-actions-pending={(footer && pendingShown) || undefined}>
-        {branch && branches && <VersionSwitcher branch={branch} branches={branches} slot="head" />}
         {hasBubble ? (
           // The bubble is the theme slot `chat.sendTransition` (slots/sendTransition); its default draws the glass div this row drew before.
           <Slot
@@ -302,10 +343,7 @@ export function UserBubble({
         ) : null}
         {footer && (
           <UserFooter
-            className={
-              (branch ? "cv-user__actions cv-user__actions--versions" : "cv-user__actions") +
-              (pendingShown ? " cv-user__actions--pending" : "")
-            }
+            className={"cv-user__actions" + (pendingShown ? " cv-user__actions--pending" : "")}
             pending={
               pending &&
               ((actions) =>
@@ -314,13 +352,12 @@ export function UserBubble({
                 }))
             }
           >
-            {/* The footer fills RowFrame's slots (RowSlots.tsx): the switcher leads, the age or the
-                delivery note is its meta, and the buttons sit in the end slot, so on a prompt still on
-                its way (its note under the bubble's text) Copy keeps the row's right edge at every
-                text length, as on a landed one (doc rule 10). */}
+            {/* The footer fills RowFrame's slots (RowSlots.tsx): the age or the delivery note is its
+                meta, and the buttons sit in the end slot, so on a prompt still on its way (its note
+                under the bubble's text) Copy keeps the row's right edge at every text length, as on
+                a landed one (doc rule 10). */}
             <RowSlots
               className="cv-message-footer-row"
-              lead={branch && branches && <VersionSwitcher branch={branch} branches={branches} slot="footer" />}
               meta={
                 pendingShown && row.delivery ? (
                   <PendingDelivery delivery={row.delivery} />
@@ -342,8 +379,9 @@ export function UserBubble({
                       <Pencil size={ROW_ICON} />
                     </button>
                   )}
+                  {keepsEdit && <UnavailableEdit reason={t("turn.afterTurnEnds")} />}
                   {forkButton}
-                  <RewindButton rowId={row.id} />
+                  {keepsFork && <ForkButton onFork={() => undefined} unavailable={t("turn.afterTurnEnds")} />}
                   <PinButton rowId={row.id} bookmark />
                 </>
               }
@@ -368,6 +406,26 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
       ),
     }),
   };
+}
+
+/// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why
+/// (`reason`, ui/Tooltip), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
+function UnavailableEdit({ reason }: { reason: string }) {
+  const t = useT();
+  return (
+    <Tooltip label={reason}>
+      <Button
+        bare
+        type="button"
+        className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
+        aria-label={`${t("message.edit")}: ${reason}`}
+        aria-disabled="true"
+        data-edit-state="unavailable"
+      >
+        <Pencil size={ROW_ICON} />
+      </Button>
+    </Tooltip>
+  );
 }
 
 function UserFooter({
@@ -397,7 +455,7 @@ export const SentImages = memo(function SentImages({
     <div className={className ? `cv-user__images ${className}` : "cv-user__images"}>
       {leading}
       {images.map((image) => (
-        <SentImage key={image.id} image={image} />
+        <SentImage key={image.attachmentId ?? image.id} image={image} />
       ))}
     </div>
   );
@@ -427,6 +485,12 @@ export const SentImage = memo(function SentImage({
   const openImage = useContext(ImageViewerContext);
   // Bytes the row holds (this pane's own send) draw at once; acpmux cannot read a composer id.
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: read ?? promptImage }, image);
+  const unsizedPending =
+    (shown.width === undefined || shown.height === undefined) &&
+    shown.src === undefined &&
+    shown.status !== "missing" &&
+    shown.status !== "failed";
+  useUnsettledHeight(unsizedPending);
   const [failed, setFailed] = useState<string>();
   // The source app, at the thumbnail's top-right corner (composer/SourceBadge.tsx).
   const from = useSourceLabel(image.source);
@@ -568,14 +632,15 @@ export function PromptEditor({
   const [value, setValue] = useState(initial);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  // Opened to type: caret at the end, field as tall as the prompt.
-  useLayoutEffect(() => {
+  // Opened to type: caret at the end, field as tall as the prompt. Focused once, when it opens:
+  // `autoFocus` is read then, never a reason to focus again.
+  const focusOnOpen = useEffectEvent(() => {
     const element = field.current;
     if (!element || !autoFocus) return;
     element.focus();
     element.setSelectionRange(element.value.length, element.value.length);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- focus once, when it opens
-  }, []);
+  });
+  useLayoutEffect(() => focusOnOpen(), []);
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;

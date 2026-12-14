@@ -9,7 +9,13 @@ import UIKit
 
 extension UIView {
     /// True while Settings > Accessibility > Motion > Reduce Motion is on.
-    static var reducesMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+    static var reducesMotion: Bool {
+        #if DEBUG
+        // `-cmux-conversation-reduce-motion YES`: a simulator run shows the reduced forms without the system setting.
+        if UserDefaults.standard.bool(forKey: "cmux-conversation-reduce-motion") { return true }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
 
     /// `UIView.animate(withDuration:delay:options:animations:completion:)`,
     /// or with Reduce Motion on the end state at once.

@@ -16,8 +16,8 @@
    "cmux-browser-host": 1,
    "cmux-remote": 39,
    "cmux-terminal-client": 1,
-   "cmux-tui": 74,
-   "cmux-tui-core": 188,
+   "cmux-tui": 72,
+   "cmux-tui-core": 181,
    "cmux-tui-hooks": 11,
    "cmux-tui-platform": 1,
    "cmux-tui-remote-access": 1,
@@ -32,15 +32,14 @@
    "cmux-tui-core": 24
   },
   "unwrap": {
-   "acpmux": 104,
-   "acpmux-tui": 5,
+   "acpmux": 98,
    "chatmux-relay": 7,
    "cmux-remote": 4,
    "cmux-terminal-client": 30,
    "cmux-tui": 429,
-   "cmux-tui-core": 1099,
+   "cmux-tui-core": 1088,
    "cmux-tui-image-paste": 21,
-   "cmux-tui-platform": 17,
+   "cmux-tui-platform": 16,
    "cmux-tui-remote-access": 5,
    "cmux-tui-util": 12
   }
@@ -48,22 +47,18 @@
  "swift": {
   "async_closure_default_arg": {
    "CmuxAuthRuntime": 6,
-   "CmuxInstallAuthCore": 1,
    "CmuxNextApp": 2,
    "CmuxNextBrowserHost": 1,
    "CmuxNextDaemon": 1,
    "CmuxNextPalette": 1
   },
   "dynamic_dispatch": {
-   "CmuxNextAgentActivity": 2,
-   "CmuxNextAgentCursor": 1,
-   "CmuxNextAgentPane": 2,
    "CmuxNextApp": 1,
-   "CmuxNextBrowser": 10,
-   "CmuxNextBrowserAutomation": 17,
-   "CmuxNextDesign": 16,
-   "CmuxNextPages": 4,
-   "CmuxNextSidebar": 3,
+   "CmuxNextBrowser": 4,
+   "CmuxNextBrowserAutomation": 7,
+   "CmuxNextDesign": 13,
+   "CmuxNextPages": 2,
+   "CmuxNextSidebar": 1,
    "MessagesLabHome": 20
   },
   "render_font": {
@@ -97,7 +92,8 @@
  "waived": {
   "rust": {
    "exit": {
-    "acpmux": 10,
+    "acpmux": 7,
+    "acpmux-sandbox": 2,
     "cmux-browser-host": 4,
     "cmux-rd-host": 1,
     "cmux-tui": 1,
@@ -127,14 +123,12 @@
   "swift": {
    "dynamic_dispatch": {
     "CmuxNextAgentPane": 2,
-    "CmuxNextBrowser": 23,
+    "CmuxNextBrowser": 10,
     "CmuxNextBrowserAutomation": 5,
     "CmuxNextCompat": 3,
-    "CmuxNextDesign": 6,
-    "CmuxNextPages": 6,
+    "CmuxNextDesign": 9,
+    "CmuxNextPages": 4,
     "CmuxNextPhone": 1,
-    "CmuxNextPopups": 2,
-    "CmuxNextResources": 2,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
    },
@@ -160,6 +154,7 @@
     "CmuxNextFilesUI": 1,
     "CmuxNextHome": 1,
     "CmuxNextHostPressure": 1,
+    "CmuxNextOnboarding": 1,
     "CmuxNextPages": 1,
     "CmuxNextPalette": 4,
     "CmuxNextPhone": 1,
@@ -167,7 +162,7 @@
     "CmuxNextRemoteFetch": 1,
     "CmuxNextRemoteView": 1,
     "CmuxNextRemoteViewSessions": 1,
-    "CmuxNextSidebar": 2,
+    "CmuxNextSidebar": 3,
     "CmuxNextSignposts": 1,
     "CmuxNextTabs": 1,
     "CmuxNextVSCodeServer": 2,

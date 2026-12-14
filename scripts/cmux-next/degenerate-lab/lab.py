@@ -110,7 +110,8 @@ class Load:
         elif self.kind == "mem":
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
-            hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
+            share = own_memory_share(avail)
+            hold = max(0, share - self.mem_headroom_mb * 1024 * 1024)
             # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
             # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
             # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
@@ -121,10 +122,13 @@ class Load:
                 "while n>0:\n b=bytearray(min(step,n))\n for i in range(0,len(b),4096): b[i]=1\n"
                 " chunks.append(b); n-=len(b)\nprint('held',flush=True)\nwhile True: time.sleep(60)\n"
             )
-            p = subprocess.Popen([sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True, stdout=subprocess.PIPE, text=True)
+            scope = hog_scope()
+            p = subprocess.Popen(scope + [sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True,
+                                 stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             self.procs.append(p)
-            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
+            self.detail.update({"heldBytes": hold, "availableBefore": avail, "ownShare": share, "swapTotal": swap,
+                                "ownScope": bool(scope)})
         if self.kind == "cpu":
             self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
@@ -146,11 +150,68 @@ class Load:
             self.detail["hogOomKilled"] = True
         for p in self.procs:
             try:
+                # In its own scope the hog's group also holds sudo (root): the kill reaches the hog, sudo then exits.
                 os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             p.wait()
         self.procs.clear()
+
+
+def own_memory_share(avail: int, cgroup_root: Path = Path("/sys/fs/cgroup"), cpus: int | None = None,
+                     pinned: int | None = None) -> int:
+    """The bytes of MemAvailable this job may press on: its own, never its neighbours'.
+
+    On a runner VM the machine is the job's, so the hog took all but --mem-headroom of MemAvailable. On a shared owned
+    host the job is one systemd unit among dozens, pinned to its AllowedCPUs, often with no MemoryMax: there the same
+    rule held the host's memory. 2026-12-10: two nightly `--load mem` cells on a 128-core, 1 TiB shared host held
+    545 GB and 339 GB for 14-27 min; the host read 33 GiB available at load 386 and every other job on it slowed.
+    So the share is the least of MemAvailable, the job's own cgroup room (memory.max - memory.current, when set), and
+    MemAvailable scaled by the CPUs the job is pinned to over the CPUs the machine has (1 on a VM). Detector:
+    test_lab.MemHogShare."""
+    share = avail
+    try:
+        rel = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                   if line.startswith("0::")).strip().lstrip("/")
+        group = cgroup_root / rel
+        while True:
+            limit = (group / "memory.max").read_text().strip() if (group / "memory.max").is_file() else "max"
+            if limit != "max":
+                used = int((group / "memory.current").read_text().strip())
+                share = min(share, max(0, int(limit) - used))
+            if group == cgroup_root or group.parent == group:
+                break
+            group = group.parent
+    except (OSError, StopIteration, ValueError):
+        pass
+    cpus = cpus if cpus is not None else (os.cpu_count() or 1)
+    if pinned is None:
+        try:
+            pinned = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            pinned = cpus
+    if 0 < pinned < cpus:
+        share = min(share, avail * pinned // cpus)
+    return share
+
+
+def hog_scope() -> list[str]:
+    """The command prefix that puts the mem hog in a systemd scope of its own, or [] where it cannot.
+
+    The kernel's OOM kill of the hog (oom_score_adj 1000, Load.start) counts against the cgroup it sits in. On a JIT
+    runner VM that is cmux-gha-runner.service, at systemd's default OOMPolicy=stop, so the hog's kill stopped the whole
+    runner: every `mem` cell that outgrew the headroom (daemon-x0.1-mem, daemon-x1-mem, webview-x0.1-mem in runs
+    46338597157 and 46536891430) ended "The runner has received a shutdown signal" with no row, and the plan job
+    carried that red to every nightly-next push of the day. In a scope of its own, at OOMPolicy=continue, the kill
+    takes the hog and nothing else. The hog keeps the runner's uid; the runner may sudo (runner-startup.sh)."""
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run") or not shutil.which("sudo"):
+        return []
+    if not Path("/run/systemd/system").is_dir():
+        return []
+    if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        return []
+    return ["sudo", "-n", "systemd-run", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue",
+            f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--"]
 
 
 def cpu_busy(window: float) -> float:
@@ -202,7 +263,15 @@ def failure_lines(code: int, text: str) -> list[str]:
     if code == 0:
         return []
     lines = text.splitlines()
-    picked = [line for line in lines if PANIC.search(line)][:40]
+    picked = []
+    for i, line in enumerate(lines):
+        if PANIC.search(line) and line not in picked:
+            picked.append(line)
+        # A panic's message is the line after "panicked at": it holds the numbers (restart_ms,
+        # split) the other patterns never match (run 47244232091, daemon-x1-idle).
+        if "panicked at" in line and i + 1 < len(lines) and lines[i + 1] not in picked:
+            picked.append(lines[i + 1])
+    picked = picked[:40]
     tail = [line for line in lines[-FAIL_TAIL:] if line not in picked]
     # cargo's "process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)" is a
     # several-KiB line whose cause sits at its end, past LOG_LINE (runs 46145570589, 46148652685).
@@ -240,10 +309,22 @@ def ancestor_refused(path: Path) -> str | None:
     return None
 
 
+def tmp_roots() -> list[str]:
+    """Where a private TMPDIR may go when the out folder's ancestors are refused, in order: /tmp
+    first; a runner whose /tmp refuses mkdir (nightly-next run 48693603497, fixtures-x0.1-idle:
+    PermissionError) takes the next one that does not."""
+    roots = ["/tmp", "/var/tmp", "/dev/shm"]
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        roots.append(os.environ["XDG_RUNTIME_DIR"])
+    roots.append(str(Path.home() / ".cache"))
+    return roots
+
+
 def private_tmp(out: Path) -> Path:
     """A private TMPDIR the store takes. Under the run's out folder when its ancestors pass; a
     shared self-hosted runner puts the workspace under another user's home (runner28 in
-    /home/runner/work), which the store refuses, so then a private folder in /tmp."""
+    /home/runner/work), which the store refuses, so then a private folder in /tmp, or in the
+    first of [`tmp_roots`] that lets this user make one."""
     tmp = out / "tmp"
     tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.chmod(0o700)
@@ -252,9 +333,19 @@ def private_tmp(out: Path) -> Path:
         return tmp
     import tempfile
 
-    tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir="/tmp"))
-    print(f"[lab] TMPDIR {tmp}: {why}", file=sys.stderr, flush=True)
-    return tmp
+    refused = []
+    for root in tmp_roots():
+        try:
+            if root != "/tmp":
+                Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir=root))
+        except OSError as error:
+            refused.append(f"{root}: {error}")
+            continue
+        note = f"; {'; '.join(refused)}" if refused else ""
+        print(f"[lab] TMPDIR {tmp}: {why}{note}", file=sys.stderr, flush=True)
+        return tmp
+    raise SystemExit(f"[lab] no private TMPDIR: {why}; {'; '.join(refused)}")
 
 
 def missing(path: Path, what: str) -> str | None:
@@ -331,7 +422,12 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
+    # The phase the run is under (idle, cpu, mem, recovered), for the test's prints.
+    env["ACPMUX_GOD_LOAD"] = load
+    # The whole ignored suite under a held stressor ran past 3600 s (exit 124, run
+    # 46249700897): a loaded phase gets 90 minutes, which the 150-minute job still holds.
+    timeout = args.timeout if load in ("idle", "recovered") else max(args.timeout, 5400)
+    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]

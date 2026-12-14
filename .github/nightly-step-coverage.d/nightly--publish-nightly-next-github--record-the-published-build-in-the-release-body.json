@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Record the published build in the release body",
+  "nightly_only": "edits published GitHub release body"
+}

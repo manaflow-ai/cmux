@@ -1,7 +1,6 @@
 import type { Env } from "./env.ts"
 import { handStub, indexStub, mintPairCode } from "./hand-api.ts"
-import { HAND_PROVIDERS } from "./providers/index.ts"
-import { sandboxProvider, withProviderKey, type SandboxProvider } from "./hand-providers.ts"
+import { handProviderIds, handProviders, sandboxProvider, withProviderKey, type SandboxProvider } from "./hand-providers.ts"
 import { resolveTeamProviderKey } from "./team-provider-keys.ts"
 import { randomB32, type HandCaller, type HandReply } from "./hand-wire.ts"
 
@@ -44,15 +43,16 @@ export interface Sandbox {
 /** The provider and the env to drive it with: the team's own key first (module docs), else the deployment's. */
 export const pickSandboxProvider = async (env: Env, caller: HandCaller, wanted: string | undefined, team: string | undefined): Promise<{ provider: SandboxProvider; env: Env; keyTeam: string | null } | null> => {
   if (team) {
-    for (const id of wanted ? [wanted] : HAND_PROVIDERS.map((p) => p.id)) {
+    const all = await handProviders(env)
+    for (const id of wanted ? [wanted] : await handProviderIds(env)) {
       const key = await resolveTeamProviderKey(env, team, id, { user: caller.user }).catch(() => null)
       if (!key) continue
-      const keyed = withProviderKey(env, id, key)
-      const provider = sandboxProvider(keyed, id)
+      const keyed = withProviderKey(env, all[id], key)
+      const provider = await sandboxProvider(keyed, id)
       if (provider) return { provider, env: keyed, keyTeam: team }
     }
   }
-  const provider = sandboxProvider(env, wanted)
+  const provider = await sandboxProvider(env, wanted)
   return provider ? { provider, env, keyTeam: null } : null
 }
 
@@ -72,7 +72,7 @@ export const createSandbox = async (env: Env, caller: HandCaller, name: string, 
   }
   const live = (await indexStub(env, caller.user).listHands()).filter((h) => h.sandbox && h.revoked_at === null).length
   if (live >= maxSandboxes(env)) return { ok: false, error: { code: "hand.sandbox_limit", message: `you have ${live} sandboxes (the most is ${maxSandboxes(env)}); remove one first` } }
-  const minted = await mintPairCode(env, caller, name, origin)
+  const minted = await mintPairCode(env, caller, name, origin, "sandbox", team)
   if (!minted.ok) return minted
   const { hand, code } = minted.value
   const stub = handStub(env, hand)
