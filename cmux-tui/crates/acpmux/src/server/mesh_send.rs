@@ -431,8 +431,8 @@ fn sender(
     claim: Option<Value>,
     relay: Option<Value>,
 ) -> Sender {
-    // A program outside any session (`ACPMUX_FROM=glaeda-land`) with no relay of its own is its
-    // own relay: the record names it, so a receiver reads "glaeda-land on HOST", not the machine.
+    // A program outside any session (`ACPMUX_FROM=cmux-land`) with no relay of its own is its
+    // own relay: the record names it, so a receiver reads "cmux-land on HOST", not the machine.
     let relay = match caller {
         Some(_) => None,
         None => relay.or_else(|| program_relay(named.as_deref())),
@@ -586,8 +586,22 @@ fn status_of(receipt: &Receipt, target: &str) -> Value {
         "refused" | "expired" => "failed",
         _ => "queued",
     };
-    let accepted = matches!(status, "delivered" | "read" | "acked")
-        .then(|| json!({"promptId": receipt.prompt_id, "detail": receipt.detail}));
+    let accepted = matches!(status, "delivered" | "read" | "acked").then(|| {
+        let mut accepted = json!({"promptId": receipt.prompt_id, "detail": receipt.detail});
+        // The receiver acked it into an idle inbox that does not wake for it (`mesh_relay.rs`
+        // `acceptance`): the same `heldInInbox` a peer or local delivery carries, so `send
+        // --status` reads "inbox (receiver idle, not woken)", never plain "delivered". A receipt
+        // the receiver has read since is no longer held.
+        let held = status == "delivered"
+            && receipt
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with(super::mesh_relay::HELD_DETAIL));
+        if held {
+            accepted[crate::rpc::HELD_IN_INBOX] = json!(true);
+        }
+        accepted
+    });
     let error = (status == "failed")
         .then(|| receipt.detail.clone().unwrap_or_else(|| receipt.state.clone()));
     let updated = receipt

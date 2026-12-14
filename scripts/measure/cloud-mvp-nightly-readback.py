@@ -6,7 +6,7 @@
 
 Prepare stages the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file before launch
 (stage-signin.py's way). The token is in no argv, environment, stdout or artifact. Legacy MVP mode also enables
-experiments.cloudToggle, labs.autoCloud and cloud.autoCloud in the copy's own cmux-next.json.
+experiments.cloudToggle, labs.autoCloud, cloud.autoCloudEnroll and cloud.autoCloud in the copy's own cmux-next.json.
 The cloud-start-timing proof uses the signed-in Cloud v2 New Tab picker and measures Cmd-N to picker, Cloud selection,
 folder-ready setup, and Return to the first visible matching reply. It verifies that reply on the Cloud machine.
 
@@ -47,9 +47,10 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
-# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
-SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
+# The current Settings > Machines enrollment key is paired with the legacy placement and Labs keys while older
+# NIGHTLIES are still in the fleet. The Cloud Toggle experiment remains explicit for the full MVP journey.
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True,
+            "cloud.autoCloudEnroll": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 

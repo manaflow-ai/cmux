@@ -8,7 +8,7 @@ import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderPage, settle, addGitHubAccount, githubRowAction } = await import("./testing");
 
 const GITHUB_CODE = "WDJB-MJHT";
 
@@ -42,11 +42,7 @@ test("GitHub CLI sign-in shows the code in place, waits, and turns into the acco
     provider.signInHold = new Promise<void>((resolve) => (release = resolve));
   });
   const section = () => page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  const add = section().querySelector<HTMLButtonElement>(
-    '[data-sign-in-add="github"] [data-sign-in-row-action="add"]',
-  )!;
-  await act(async () => add.click());
-  await settle();
+  await addGitHubAccount(page.container, "cli");
   const card = () => section().querySelector<HTMLElement>(".signin")!;
   expect(card().dataset.state).toBe("waiting");
   expect(card().textContent).toContain(GITHUB_CODE);
@@ -73,10 +69,7 @@ test("a code that runs out shows New code, which starts a fresh sign-in", async 
     provider.signInExpiresInMs = 30;
   });
   const section = () => page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  await act(async () =>
-    section().querySelector<HTMLButtonElement>('[data-sign-in-add="github"] [data-sign-in-row-action="add"]')!.click(),
-  );
-  await settle();
+  await addGitHubAccount(page.container, "cli");
   const card = () => section().querySelector<HTMLElement>(".signin")!;
   for (const deadline = Date.now() + 2000; card()?.dataset.state !== "expired" && Date.now() < deadline;) {
     await act(async () => await new Promise<void>((resolve) => setTimeout(resolve, 0)));
@@ -103,10 +96,7 @@ test("a refusal shows its reason and one recovery action", async () => {
     provider.signInRefusal = "shared_machine";
   });
   const section = () => page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  await act(async () =>
-    section().querySelector<HTMLButtonElement>('[data-sign-in-add="github"] [data-sign-in-row-action="add"]')!.click(),
-  );
-  await settle();
+  await addGitHubAccount(page.container, "cli");
   const card = section().querySelector<HTMLElement>(".signin")!;
   expect(card.textContent).toContain("shared team machine");
   expect(
@@ -128,15 +118,9 @@ test("Use, Sign out and Remove run their gestures on GitHub rows", async () => {
     provider: "github",
   });
   expect(row("github-2")!.querySelector("[data-sign-in-default]")).not.toBeNull();
-  await act(async () =>
-    row("github-2")!.querySelector<HTMLButtonElement>('[data-sign-in-row-action="signOut"]')!.click(),
-  );
-  await settle();
+  await githubRowAction(row("github-2")!, "signOut");
   expect(row("github-2")!.textContent).toContain("Signed out");
-  await act(async () =>
-    row("github-2")!.querySelector<HTMLButtonElement>('[data-sign-in-row-action="remove"]')!.click(),
-  );
-  await settle();
+  await githubRowAction(row("github-2")!, "remove");
   expect(row("github-2")).toBeNull();
   page.unmount();
 });
@@ -146,10 +130,7 @@ test("GitHub's Add account on a daemon without in-place sign-in opens gh login i
     provider.signIn.olderDaemon = true;
   });
   const section = () => page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  await act(async () =>
-    section().querySelector<HTMLButtonElement>('[data-sign-in-add="github"] [data-sign-in-row-action="add"]')!.click(),
-  );
-  await settle();
+  await addGitHubAccount(page.container, "cli");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountAdd", family: "github", way: "new" });
   expect(section().querySelector(".signin")).toBeNull();
   page.unmount();

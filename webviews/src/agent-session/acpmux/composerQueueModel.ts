@@ -2,8 +2,9 @@ import type { AcpmuxSnapshot } from "./model";
 import type { Translate } from "./i18n";
 import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
 import { answerPreview } from "./conversation/nextStepAsk";
-import { withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { parseAnnotatedPrompt, withoutAnnotationsBlock } from "./annotations/annotationModel";
 import { withoutAttachedFileNotes } from "./attachments";
+import { annotationChipLabel } from "./annotations/annotationChipLayout";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
 
@@ -13,11 +14,17 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
   const retry = entry.retry;
   if (!retry) {
     // An answer to an ask reads as the answer, then the question it answers (nextStepAsk.ts).
-    // A response annotations block (annotationModel.ts) is the agent's note, not the person's words.
+    // A response annotations block (annotationModel.ts) draws as its chip and reads as its chip's label.
+    const annotated = parseAnnotatedPrompt(entry.prompt);
     const prompt = withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt));
     const answered = answerPreview(prompt);
-    if (answered) return `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`;
-    return withoutSkillDollars(prompt, skills);
+    const words = answered
+      ? `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`
+      : withoutSkillDollars(prompt, skills);
+    if (!annotated?.annotations.length) return words;
+    // Read as its chip is (annotationChipLayout.ts): "Annotation 3", "Annotations 2–4".
+    const label = annotationChipLabel(t, annotated.annotations);
+    return words.trim() ? `${label}\n${words}` : label;
   }
   return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
     .filter(Boolean)
