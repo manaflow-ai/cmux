@@ -30,8 +30,6 @@ APP_JOBS = {
     "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
-    # Mints the read token before its download of the published variant (#54859).
-    "nightly-next-pkg": "read",
 }
 # The retry dispatch needs actions: write instead of a release upload token.
 # Its exact mint and handoff are guarded separately below.
@@ -41,6 +39,10 @@ RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "nightly-next-pkg": (
+        "signs the pre-warming .pkg; it takes the published variant by actions/download-artifact (RFD 0217), "
+        "which writes nothing to a release, and runs no gh call"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"

@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTERS = {  # name: (max lines, workflows that may name it)
-    "cmux_next_route": (1753, {"cmux-next-fast-tier-batch.yml", "cmux-next.yml", "cmux-tui-artifacts.yml",
+    "cmux_next_route": (1752, {"cmux-next-fast-tier-batch.yml", "cmux-next.yml", "cmux-tui-artifacts.yml",
                                "fleet-test-compile.yml", "pr-pipeline.yml"}),
     "detect_ci_change_areas": (2532, {"ci.yml"}),
     "cmux_next_base_tier": (633, {"cmux-next-base-tier-kick.yml", "cmux-next.yml"}),
@@ -73,6 +73,12 @@ def sparse_sets(text: str) -> list[list[str]]:
     return blocks + ([block] if block is not None else [])
 
 
+def uncommented(text: str) -> str:
+    """A workflow less its comment lines: a comment that names a router calls none (changed-tests.yml's note on
+    detect_ci_change_areas.py's sparse-tree read, cmux#82289 run 49241326449)."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
 def fetched_for_an_importer(name: str, text: str) -> bool:
     """Whether every mention of `name` in a workflow is its file in a sparse set that also lists an importer."""
     path = f"scripts/ci/{name}.py"
@@ -109,9 +115,10 @@ class RouterRatchetTest(unittest.TestCase):
     def test_no_workflow_gains_a_router(self):
         for name, (_, allowed) in ROUTERS.items():
             with self.subTest(router=name):
-                found = {p.name for p in (ROOT / ".github" / "workflows").glob("*.yml")
-                         if re.search(rf"\b{name}\b", p.read_text(encoding="utf-8"))
-                         and not fetched_for_an_importer(name, p.read_text(encoding="utf-8"))}
+                texts = {p.name: uncommented(p.read_text(encoding="utf-8"))
+                         for p in (ROOT / ".github" / "workflows").glob("*.yml")}
+                found = {workflow for workflow, text in texts.items()
+                         if re.search(rf"\b{name}\b", text) and not fetched_for_an_importer(name, text)}
                 self.assertFalse(found - allowed, f"{sorted(found - allowed)} newly call {name}; route through the "
                                                   "scheduler's inputs (CI v2 step 11), not a router")
 
@@ -140,6 +147,12 @@ class RouterRatchetTest(unittest.TestCase):
         self.assertTrue(fetched_for_an_importer("cmux_next_route", text.replace("x.py", "focused_tests.py")))
         self.assertFalse(fetched_for_an_importer(
             "cmux_next_route", text.replace("x.py", "focused_tests.py") + "      run: python3 scripts/ci/cmux_next_route.py\n"))
+
+    def test_a_comment_naming_a_router_calls_none(self):
+        text = "      # (scripts/ci/detect_ci_change_areas.py) read this tree\n      run: python3 scripts/ci/x.py\n"
+        self.assertNotRegex(uncommented(text), r"\bdetect_ci_change_areas\b")
+        self.assertRegex(uncommented(text + "      run: python3 scripts/ci/detect_ci_change_areas.py\n"),
+                         r"\bdetect_ci_change_areas\b")
 
     def test_a_case_list_naming_a_router_names_its_split_modules(self):
         for name in PARTS:

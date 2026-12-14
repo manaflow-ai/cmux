@@ -252,6 +252,38 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
           f"kept {len(matches - excluded)} staged matches in the worktree")
 
 
+# A base rerun judges a red by running the same file at the merge parent. The head ran with ci-stable laid over its
+# tests/ and scripts/ci (cmux changed-tests.yml, "Lay ci-infra/stable on every attempt"), but the rerun's fresh
+# worktree of the base held the base's own copies, so a red that ci-stable's bytes cause was failing-only-at-the-head
+# and charged to the pull request: cmux#82289 (2026-12-14, job 151488307332), tests/test_ci_routers_ratchet.py
+# test_no_router_grows read ci-stable's 1756-line cmux_next_route.py at the head and the base's own 1753-line copy at
+# HEAD^1. lay_base lays the same ci-stable root over the rerun's tree, with the same rule (overlay). Detector:
+# cmux/tests/test_changed_test_files_merge_parent.py BaseRerunLaysCiStable.
+STABLE_ROOT_ENV = "CI_STABLE_ROOT"
+RUNNER_STABLE_DIR = "ci-infra-stable"  # $RUNNER_TEMP/ci-infra-stable: where changed-tests.yml's lay step fetches it
+
+
+def stable_root(given: Path | str | None = None) -> Path | None:
+    """The ci-stable checkout this job laid over its own tree: GIVEN, $CI_STABLE_ROOT, or $RUNNER_TEMP/ci-infra-stable;
+    None when none of them holds scripts/ci and tests (a fork, a local run)."""
+    temp = os.environ.get("RUNNER_TEMP")
+    for c in (given, os.environ.get(STABLE_ROOT_ENV), Path(temp) / RUNNER_STABLE_DIR if temp else None):
+        if c:
+            p = Path(c).resolve()
+            if (p / "scripts" / "ci").is_dir() and (p / "tests").is_dir():
+                return p
+    return None
+
+
+def lay_base(tree: Path, given: Path | str | None = None) -> Path | None:
+    """Lay the ci-stable root the head ran with (stable_root) over a base rerun's TREE, as overlay lays it. Returns the
+    root laid, or None when there is none: the rerun then runs the tree's own copies, as the head did."""
+    root = stable_root(given)
+    if root is not None:
+        overlay(root, tree)
+    return root
+
+
 def owned_edits(root: Path, tree: Path, changed: list[str], base: str | None = None) -> list[tuple[str, str]]:
     """[(rel, why)] for each CHANGED path the overlay would silently replace in TREE: one ci-stable (ROOT) owns under
     tests/ or scripts/ci/, whose bytes in TREE differ from ci-stable's, unless its exact bytes are staged (the overlay

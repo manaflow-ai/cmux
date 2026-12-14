@@ -886,43 +886,22 @@ def owning_target(graph: dict, path: str) -> str | None:
 
 
 def priority_suites(root: Path, graph: dict, changed: list[str]) -> set[str]:
-    """Find test suites whose Swift source or test file changed in this diff."""
-    candidates: set[str] = set()
-    for path in changed:
-        if not path.startswith(PACKAGE) or not path.endswith(".swift"):
-            continue
-        stem = Path(path).stem
-        candidate = stem if stem.endswith("Tests") else stem + "Tests"
-        if candidate not in ISOLATED_PRIORITY_SUITES:
-            candidates.add(candidate)
-    if not candidates:
-        return set()
-
-    test_dirs = [root / target["path"] for target in graph["targets"].values()
-                 if target["kind"] == "test" and target.get("path")]
-    # Preserve the short-circuit for one suite and the original glob semantics
-    # for unusual filenames. Ordinary multi-suite diffs need one walk per target,
-    # not another recursive search for every changed source or test filename.
-    if len(candidates) == 1 or any(re.search(r"[\[\]*?]", name) for name in candidates):
-        return {candidate for candidate in candidates
-                if any((directory / f"{candidate}.swift").is_file() or
-                       any(directory.rglob(f"{candidate}.swift")) for directory in test_dirs)}
-
-    remaining = {f"{candidate}.swift": candidate for candidate in candidates}
-    names: set[str] = set()
-    for directory in test_dirs:
-        # Keep the direct check's filesystem case behavior on macOS.
-        for filename in tuple(remaining):
-            if (directory / filename).is_file():
-                names.add(remaining.pop(filename))
+    """Find test suites whose Swift source or test file changed in this diff. Each test target is walked at most once,
+    and not at all once a direct check (which keeps macOS's case behavior) has found every suite."""
+    stems = [Path(path).stem for path in changed if path.startswith(PACKAGE) and path.endswith(".swift")]
+    remaining = {stem if stem.endswith("Tests") else stem + "Tests" for stem in stems} - ISOLATED_PRIORITY_SUITES
+    found: set[str] = set()
+    for target in graph["targets"].values():
         if not remaining:
             break
-        for path in directory.rglob("*.swift"):
-            if path.name in remaining:
-                names.add(remaining.pop(path.name))
-                if not remaining:
-                    return names
-    return names
+        if target["kind"] != "test" or not target.get("path"):
+            continue
+        directory = root / target["path"]
+        found |= {name for name in remaining if (directory / f"{name}.swift").is_file()}
+        if remaining - found:
+            found |= {path.stem for path in directory.rglob("*.swift")} & remaining
+        remaining -= found
+    return found
 
 
 WORKFLOW = ".github/workflows/cmux-next.yml"
@@ -1735,16 +1714,13 @@ def main(argv: list[str]) -> int:
                              "cmux-next.yml that skips its Mac part on a hot-only pull request")
     args = parser.parse_args(argv)
 
-    changed = None
-    if args.changed_files:
-        changed = [line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
+    changed = ([line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
+               if args.changed_files else None)
     labels = {label for label in args.labels.split(",") if label}
-    base_workflow = None
-    if args.base_rev and changed and WORKFLOW in changed:
-        base_workflow = base_workflow_text(args.root, args.base_rev)
-    repin = None
-    if args.event == "pull_request" and "full-ci" not in labels:
-        repin = pure_ffi_repin(args.root, changed, args.base_rev)
+    base_workflow = (base_workflow_text(args.root, args.base_rev)
+                     if args.base_rev and changed and WORKFLOW in changed else None)
+    repin = (pure_ffi_repin(args.root, changed, args.base_rev)
+             if args.event == "pull_request" and "full-ci" not in labels else None)
     result = route(args.root, args.event, changed, labels, base_workflow, repin)
     values = outputs(result)
     if args.hot_only:
@@ -1754,23 +1730,21 @@ def main(argv: list[str]) -> int:
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n")
-    if args.summary and args.hot_only:
+    if args.summary:
         with args.summary.open("a", encoding="utf-8") as stream:
-            stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
-                         f"(layers: {values['hot_layers'] or 'none'})\n\n")
+            if args.hot_only:
+                stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
+                             f"(layers: {values['hot_layers'] or 'none'})\n\n")
+            else:
+                stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
+                for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
+                    stream.write(f"| {key} | {values[key]} |\n")
+                stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
+                stream.write(f"PR priority Swift suites: {', '.join(sorted(result.priority_suites)) or 'none'}\n\n")
+                stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
             for reason in dict.fromkeys(result.reasons):
-                if HOT_ONLY_REASON in reason:
+                if not args.hot_only or HOT_ONLY_REASON in reason:
                     stream.write(f"- {reason}\n")
-    elif args.summary:
-        with args.summary.open("a", encoding="utf-8") as stream:
-            stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
-            for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
-                stream.write(f"| {key} | {values[key]} |\n")
-            stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
-            stream.write(f"PR priority Swift suites: {', '.join(sorted(result.priority_suites)) or 'none'}\n\n")
-            stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
-            for reason in dict.fromkeys(result.reasons):
-                stream.write(f"- {reason}\n")
     return 0
 
 

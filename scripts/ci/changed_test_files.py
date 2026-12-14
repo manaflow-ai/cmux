@@ -436,9 +436,12 @@ def failing_tests(out: str) -> set[str]:
             if "_FailedTest" not in m.group(0)}  # a module that did not import: a crash, never a test to compare
 
 
-def base_worktree(root: Path, base: str) -> Path | None:
-    """A detached worktree of ROOT at BASE, or None when git cannot make one (BASE not fetched)."""
+def base_worktree(root: Path, base: str, stable: Path | str | None = None) -> Path | None:
+    """A detached worktree of ROOT at BASE with ci-stable laid over it as the head had it (staged_tests.lay_base:
+    STABLE, $CI_STABLE_ROOT or $RUNNER_TEMP/ci-infra-stable), or None when git cannot make one (BASE not fetched) or
+    the lay fails: a base run of other bytes than the head's never excuses a red (cmux#82289, 2026-12-14)."""
     import tempfile
+    import staged_tests
     where = Path(tempfile.mkdtemp(prefix="changed-tests-base-"))
     try:
         made = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(where / "tree"), base],
@@ -449,7 +452,17 @@ def base_worktree(root: Path, base: str) -> Path | None:
     if made.returncode != 0:
         shutil.rmtree(where, ignore_errors=True)
         return None
-    return where / "tree"
+    tree = where / "tree"
+    try:
+        laid = staged_tests.lay_base(tree, stable)
+    except (SystemExit, OSError) as exc:
+        print(f"::warning::could not lay ci-stable over the merge parent's worktree ({exc}); no red is excused")
+        remove_base_worktree(root, tree)
+        return None
+    if laid is None:
+        print("base rerun: no ci-stable root (CI_STABLE_ROOT, $RUNNER_TEMP/ci-infra-stable); the merge parent runs "
+              "its own tests/ and scripts/ci, as this run's head did")
+    return tree
 
 
 def remove_base_worktree(root: Path, tree: Path) -> None:
@@ -483,7 +496,8 @@ def same_at_base(path: str, head_out: str, base_root: Path | None, timeout: int)
     return True, f"its {len(head)} failing test(s) fail at the merge parent too: {sorted(head)}"
 
 
-def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, base: str | None = None) -> int:
+def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, base: str | None = None,
+        stable: Path | str | None = None) -> int:
     failed, base_reds = [], []
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
@@ -494,7 +508,7 @@ def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, 
             results.append((path, ok, out))
     # Crashes, timeouts and import failures without a named failing test can never
     # be excused as a base red. Do not materialize the entire base for those alone.
-    base_root = base_worktree(root, base) if base and any(not ok and failing_tests(out) for _, ok, out in results) else None
+    base_root = base_worktree(root, base, stable) if base and any(not ok and failing_tests(out) for _, ok, out in results) else None
     try:
         for path, ok, out in results:
             if ok:
@@ -528,10 +542,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--base", default=os.environ.get("CHANGED_TESTS_BASE") or None,
                     help="with --run: a failed file is run again at this ref (the merge parent), and a red it shares "
                          "test for test is reported, not counted (also CHANGED_TESTS_BASE)")
+    ap.add_argument("--ci-stable", default=None, metavar="DIR",
+                    help="with --base: the ci-stable checkout laid over the head, laid over the merge parent too "
+                         "(default $CI_STABLE_ROOT, else $RUNNER_TEMP/ci-infra-stable)")
     a = ap.parse_args(argv)
     root = Path(a.root)
     if a.run is not None:
-        return run(a.run, root, a.j, a.timeout, a.base)
+        return run(a.run, root, a.j, a.timeout, a.base, a.ci_stable)
     r = route(sys.stdin.read().splitlines(), root)
     if a.explain:
         print(json.dumps(r, indent=2))

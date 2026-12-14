@@ -73,6 +73,15 @@ def base_worktree(repo: Path, base: str, patterns: list[str], into: Path) -> boo
     for step in steps:
         if subprocess.run(step, capture_output=True, text=True).returncode != 0:
             return False
+    # The merge ran with ci-stable laid over scripts/ci and tests/; BASE runs with the same bytes, or a red they cause
+    # is charged to the pull request (staged_tests.lay_base, cmux#82289).
+    import staged_tests
+    try:
+        staged_tests.lay_base(into)
+    except (SystemExit, OSError) as exc:
+        print(f"::warning::static checks: could not lay ci-stable over BASE ({exc}); no red is excused")
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(into)], capture_output=True)
+        return False
     return True
 
 
