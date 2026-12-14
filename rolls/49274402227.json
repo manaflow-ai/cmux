@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49274402227",
+  "recorded_at": "2026-12-14T11:34:45Z",
+  "reason": "image inputs changed in 43e594fc8c0b1b108b349392e3d069feba0e94e4..6ac044818b0dcc9ff6754ed77b2f31f5124874e6; cmux-tui 444ba28f1a32, the commit the Cloud machine channel serves (pinned 36a60c64ce30)",
+  "dry_run": false,
+  "cmux_tui": "444ba28f1a328cdca998b548ed1885d485c85d3b",
+  "fixes": [
+    {
+      "sha": "6ac044818b0dcc9ff6754ed77b2f31f5124874e6",
+      "mergedAt": "2026-12-14T11:20:12Z",
+      "subject": "fix(vm-image): no start limit on systemd-resolved, so a resumed machine keeps DNS (#83147)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T11:34:45Z",
+    "snapshot_id": "sh-75bdc6ce1842413b8f96ce3f0d7cfe8c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49274402227): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "61adea88645cb249859bcf24f3a06bef7403fd5e",
+    "image": "cloud-native-auto-444ba28f-49274402227-1",
+    "revision": "ci-49274402227-1",
+    "at": "2026-12-14T11:34:45Z"
+  },
+  "rolled_back": false
+}
