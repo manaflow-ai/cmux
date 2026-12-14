@@ -43,22 +43,20 @@ function childRows(
 ): ChatMenuChild[] {
   // A submenu row holds one level: a nested row's children come up beside it.
   return items.flatMap((item) =>
-    item.hidden
-      ? []
-      : item.children?.length
-        ? childRows(id, item.children, run)
-        : [
-            {
-              key: `folded-${id}-${item.id}`,
-              label: item.label,
-              disabled: !item.enabled,
-              separatorBefore: item.separatorBefore,
-              ...(item.checked === undefined ? {} : { checked: item.checked }),
-              onSelect: () => {
-                if (item.url) window.open(item.url, "_blank", "noopener");
-                run(id, item.id);
-              },
+    item.children?.length
+      ? childRows(id, item.children, run)
+      : [
+          {
+            key: `folded-${id}-${item.id}`,
+            label: item.label,
+            disabled: !item.enabled,
+            separatorBefore: item.separatorBefore,
+            ...(item.checked === undefined ? {} : { checked: item.checked }),
+            onSelect: () => {
+              if (item.url) window.open(item.url, "_blank", "noopener");
+              run(id, item.id);
             },
-          ],
+          },
+        ],
   );
 }
