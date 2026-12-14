@@ -42,8 +42,8 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
   const CASES: Case[] = [
     {
       name: "queued prompt",
-      entry: "agent-pane.queue-system-notes",
-      variant: "band",
+      entry: "agent-pane.composer",
+      variant: "queued",
       row: ".acpmux-queued[data-reveal-host]",
       text: ".acpmux-queued-clamp",
       controls: ".acpmux-queued-actions",
@@ -106,6 +106,18 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
         opacity: Number(getComputedStyle(strip).opacity),
         cover: parseFloat(getComputedStyle(words).getPropertyValue("--ui-reveal-cover")) || 0,
         cut: words.scrollWidth > words.clientWidth + 1,
+        diag: {
+          rows: document.querySelectorAll(row).length,
+          host: box(host),
+          kids: [...words.querySelectorAll("*")].map((el) => ({
+            cls: el.className,
+            ...box(el),
+            sw: el.scrollWidth,
+            cw: el.clientWidth,
+            text: (el.textContent ?? "").slice(0, 40),
+          })),
+          strip: box(strip),
+        },
       };
     }, c);
 
@@ -134,6 +146,7 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
               c,
             );
             const rest = await measure(page, c);
+            console.log(`DIAG ${c.name} ${width}: ${JSON.stringify(rest)}`);
             // Long fixture words: cut at this width, so they meet the controls' place.
             if (c.flows) expect(rest.cut).toBe(true);
             // No room kept: the words' box runs past where the controls start (a kept column or
