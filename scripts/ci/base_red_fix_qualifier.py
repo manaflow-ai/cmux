@@ -438,6 +438,47 @@ def pr_files(api: Callable[[str], object], repo: str, number: int, head: str, ba
     return files
 
 
+PR_FIELDS = ("number state title body isDraft headRefOid baseRefOid baseRefName headRepository { nameWithOwner } "
+             "baseRepository { nameWithOwner } labels(first: 50) { nodes { name } }")
+
+
+def prefetch_prs(repo: str, numbers: list[int]) -> int:
+    """Read every candidate in one GraphQL query and keep each as its REST GET /pulls/{n} answer would read, so
+    judge_pr asks the REST hour for none of them. Each pass read each with its own GET (51 of run 49184016274's
+    238 charged reads on the shared GITHUB_TOKEN hour, four passes an hour); GraphQL is its own budget. An
+    unanswered query keeps nothing, and judge_pr reads each over REST as before. Returns how many it kept."""
+    owner, _, name = repo.partition("/")
+    numbers = sorted({int(n) for n in numbers})
+    if not numbers or not owner or not name:
+        return 0
+    aliases = " ".join(f"p{n}: pullRequest(number: {n}) {{ {PR_FIELDS} }}" for n in numbers)
+    query = f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {aliases} }} }}"
+    try:
+        done = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                               "-f", f"name={name}"], check=False, capture_output=True, text=True, timeout=60)
+        nodes = (json.loads(done.stdout or "{}").get("data") or {}).get("repository") or {}
+    except (subprocess.TimeoutExpired, ValueError, AttributeError):
+        return 0
+    if done.returncode != 0 or not isinstance(nodes, dict):
+        return 0
+    kept = 0
+    for n in numbers:
+        p = nodes.get(f"p{n}")
+        if not isinstance(p, dict) or not p.get("headRefOid"):
+            continue  # unanswered: read over REST
+        head_repo = (p.get("headRepository") or {}).get("nameWithOwner")
+        _CACHE[f"repos/{repo}/pulls/{n}"] = {
+            "number": int(p.get("number") or n), "state": "open" if p.get("state") == "OPEN" else "closed",
+            "title": p.get("title") or "", "body": p.get("body") or "", "draft": bool(p.get("isDraft")),
+            "labels": [{"name": lb.get("name")} for lb in ((p.get("labels") or {}).get("nodes") or []) if lb],
+            "head": {"sha": p["headRefOid"], "repo": {"full_name": head_repo} if head_repo else None},
+            "base": {"ref": p.get("baseRefName") or "", "sha": p.get("baseRefOid") or "",
+                     "repo": {"full_name": (p.get("baseRepository") or {}).get("nameWithOwner") or repo}},
+        }
+        kept += 1
+    return kept
+
+
 def judge_pr(repo: str, number: int, at: str | None, pace: float, workflows: dict[str, str] | None = None) -> Verdict:
     api = lambda p: gh_api(p, pace)  # noqa: E731
     pr = api(f"repos/{repo}/pulls/{number}")
@@ -488,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"unread: {e}", file=sys.stderr)
         return 2
     qualified = unread = False
+    prefetch_prs(a.repo, a.pr)
     for n in a.pr:
         try:
             v = judge_pr(a.repo, n, a.at, a.pace, dict(w.split("=", 1) for w in a.workflows))
