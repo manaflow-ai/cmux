@@ -29,6 +29,8 @@
 //! starts at once as before. The wake on first need is always on: it only
 //! acts on tabs that are already parked to start on show.
 
+#[cfg(unix)]
+use super::super::terminal_adoption::WantedNow;
 use super::manual::TabRestartError;
 use super::*;
 use crate::state::kept_tab_store::kept_title;
@@ -164,12 +166,25 @@ impl Mux {
         self.with_state(|state| state.surfaces.get(&surface).is_some_and(|s| !s.is_dead()))
     }
 
+    /// Whether host terminal `terminal_id` respawns and its attempt is due
+    /// (no backoff left): its new runtime is on its way now.
+    fn respawn_launching(&self, terminal_id: &str) -> bool {
+        self.terminal_is_respawning(terminal_id)
+            && self
+                .terminal_respawns
+                .guard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .attempt_due(terminal_id, Instant::now())
+    }
+
     /// First need of the tab at `surface`: when it is a parked terminal tab
     /// (`relaunch.on_show`), start its shell and wait until the new runtime
-    /// is in the tabs. True when the tab runs now because of this call or a
+    /// is in the tabs; when its lost shell's respawn is launching, wait for
+    /// that runtime. True when the tab runs now because of this call or a
     /// concurrent one; false for any other tab (a live one, a browser, a
-    /// dead tab that is not parked) or when the start failed or took longer
-    /// than [`WAKE_WAIT`].
+    /// dead tab that is not parked, a respawn in its backoff) or when the
+    /// start failed or took longer than [`WAKE_WAIT`].
     #[cfg(unix)]
     pub(crate) fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
         if self.live_runtime_at(surface) {
@@ -193,18 +208,37 @@ impl Mux {
                 .is_ok_and(|rows| rows.iter().any(|row| row.on_show));
             (parked, registry.live_terminal_host_id(&public_id).ok().flatten())
         };
-        let (true, Some(terminal_id)) = (parked, terminal_id) else { return false };
-        let Some(mux) = self.exit_settles.owner() else { return false };
+        let Some(terminal_id) = terminal_id else { return false };
+        // A tab whose lost shell already respawns (a host loss the start
+        // found, a reboot) is not parked: the respawn runs after ready on its
+        // own thread, so a need that comes first waits for its launch, as for
+        // a parked tab's start, instead of finding no tab. One that waits out
+        // a crash-loop backoff is answered at once, as before.
+        if !parked && !self.respawn_launching(&terminal_id) {
+            return false;
+        }
         // Subscribed before the start, so its install is never missed.
         let events = self.subscribe_terminal_lifecycle();
-        match mux.restart_dead_tab(surface) {
-            Ok(_) => {}
-            // A concurrent need started it already: wait for that start.
-            Err(error)
-                if error.downcast_ref::<TabRestartError>() == Some(&TabRestartError::NotDead) => {}
-            Err(error) => {
-                eprintln!("cmux-tui: parked terminal {public_id} did not start: {error:#}");
-                return false;
+        // A request waits on it: its respawn goes before the hidden ones in line, as a shown
+        // terminal's does (`spawn_respawn_worker`), instead of waiting out their turns.
+        let _wanted = (!parked).then(|| {
+            let wanted = WantedNow::mark(self, &terminal_id);
+            // A respawn waiting for its turn re-checks and goes first.
+            self.respawn_gate.wake_all();
+            wanted
+        });
+        if parked {
+            let Some(mux) = self.exit_settles.owner() else { return false };
+            match mux.restart_dead_tab(surface) {
+                Ok(_) => {}
+                // A concurrent need started it already: wait for that start.
+                Err(error)
+                    if error.downcast_ref::<TabRestartError>()
+                        == Some(&TabRestartError::NotDead) => {}
+                Err(error) => {
+                    eprintln!("cmux-tui: parked terminal {public_id} did not start: {error:#}");
+                    return false;
+                }
             }
         }
         let deadline = Instant::now() + WAKE_WAIT;
@@ -213,6 +247,10 @@ impl Mux {
                 return true;
             }
             if !self.terminal_is_respawning(&terminal_id) {
+                return self.live_runtime_at(surface);
+            }
+            // A respawn whose launch failed waits out its next backoff: answered now.
+            if !parked && !self.respawn_launching(&terminal_id) {
                 return self.live_runtime_at(surface);
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {

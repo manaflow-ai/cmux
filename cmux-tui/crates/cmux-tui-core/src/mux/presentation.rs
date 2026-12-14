@@ -45,6 +45,11 @@ pub struct TreeDecorations {
     /// Cause text of each terminal's last host loss, keyed by public
     /// terminal id (tab JSON `end.cause` for a `host_lost` end).
     pub terminal_loss_causes: HashMap<String, Value>,
+    /// The restored name of each tab whose runtime has not arrived yet (a
+    /// respawn or an adoption after the start), keyed by tab slot: the tab
+    /// JSON shows it until the runtime takes it, so a client that lists the
+    /// tabs right after a restore sees every tab named as before.
+    pub restored_tab_names: HashMap<SurfaceId, String>,
 }
 
 /// Why a terminal has no runtime surface while its host may still run its
@@ -319,6 +324,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            restored_tab_names: self.restored_tab_names_snapshot(),
         }
     }
 
@@ -411,6 +417,10 @@ impl Mux {
             let causes = self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner);
             terminals.iter().filter_map(|id| Some((id.clone(), causes.get(id)?.clone()))).collect()
         };
+        let restored_tab_names = {
+            let names = self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
+            surfaces.iter().filter_map(|slot| Some((*slot, names.get(slot)?.clone()))).collect()
+        };
         let decorations = TreeDecorations {
             notifications,
             presentation: self.presentation_snapshot(),
@@ -418,6 +428,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes,
+            restored_tab_names,
         };
         (decorations, directories)
     }
@@ -474,6 +485,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            restored_tab_names: self.restored_tab_names_snapshot(),
         }
     }
 

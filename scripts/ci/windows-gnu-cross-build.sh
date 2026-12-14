@@ -60,6 +60,10 @@ EOF
   python3 "$notices" check-windows-sysroot "$sysroot" --cc "$bindir/x86_64-w64-mingw32-cc" >&2
 }
 
+# aws-lc-sys (through aws-lc-rs) assembles its x86_64 Windows code with NASM, which
+# this Linux runner does not have ("NASM command not found" since 2026-12-07):
+# AWS_LC_SYS_PREBUILT_NASM=1 links the NASM objects the crate ships instead, the
+# crate's own option for this, so no tool is added to the runner image.
 print_env() {
   cat <<EOF
 export PATH="$bindir:\$PATH"
@@ -68,6 +72,7 @@ export CC_x86_64_pc_windows_gnu="$bindir/x86_64-w64-mingw32-cc"
 export CXX_x86_64_pc_windows_gnu="$bindir/x86_64-w64-mingw32-c++"
 export AR_x86_64_pc_windows_gnu="$(command -v llvm-ar || command -v llvm-ar-18 || echo llvm-ar)"
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnu="--target=x86_64-w64-mingw32 --sysroot=$sysroot"
+export AWS_LC_SYS_PREBUILT_NASM=1
 EOF
 }
 

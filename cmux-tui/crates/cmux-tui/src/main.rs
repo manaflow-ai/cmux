@@ -85,7 +85,7 @@ mod signal_sender;
 mod terminal_paste;
 mod websocket_credential;
 // The agent hook helper, also built as the standalone `cmux-tui-hook`.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod distribution;
 mod feature_flags;
 #[path = "bin/cmux-tui-hook.rs"]
@@ -119,7 +119,10 @@ mod provider_notice_identity;
 mod pty_input;
 #[cfg(unix)]
 mod remote_cli;
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "remote_cli_windows.rs"]
+mod remote_cli;
+#[cfg(not(any(unix, windows)))]
 mod remote_cli {
     pub fn is_remote_invocation(args: &[String]) -> bool {
         crate::cli::is_remote_invocation(args)
@@ -800,7 +803,7 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
         remote_state_dir: None,
         remote_link_socket: None,
         remote_admin_socket: None,
-        remote_resume_lease_seconds: 120,
+        remote_resume_lease_seconds: cmux_remote::daemon::DEFAULT_RESUME_LEASE.as_secs(),
         remote_local_sockets: Vec::new(),
         relay_endpoints: Vec::new(),
         relay_slots: Vec::new(),

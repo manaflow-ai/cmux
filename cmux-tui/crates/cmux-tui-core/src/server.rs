@@ -225,6 +225,7 @@ mod api_revision_wire;
 mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
+mod detached_conversations_wire;
 mod detached_terminals;
 pub mod feed_client_ops;
 mod feed_local;
@@ -1508,6 +1509,9 @@ enum Command {
     NewRemoteTerminalTab(remote_terminal_tabs_wire::NewParams),
     UpdateRemoteTerminalTab(remote_terminal_tabs_wire::UpdateParams),
     RemoteTerminalSnapshot(remote_terminal_tabs_wire::SnapshotParams),
+    NewRemoteTab(remote_terminal_tabs_wire::NewObjectParams),
+    NewDetachedConversation(detached_conversations_wire::NewParams),
+    DetachedConversation(detached_conversations_wire::GetParams),
     NewBrowserTab {
         url: String,
         #[serde(default)]
@@ -2370,6 +2374,19 @@ enum Command {
         terminal_key: String,
         #[serde(default)]
         theme: Option<String>,
+    },
+    /// One life step of the Cloud machine that owns a workspace
+    /// (`personal-workspace-machine-v1`): `claim` (needs `machine` and `environment`),
+    /// `running` (needs `session_id`), `pause`, `resume` or `delete`.
+    SetWorkspaceMachine {
+        workspace_key: String,
+        step: String,
+        #[serde(default)]
+        machine: Option<String>,
+        #[serde(default)]
+        environment: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
     },
     /// List sidebar workspace groups in order.
     ListWorkspaceGroups,

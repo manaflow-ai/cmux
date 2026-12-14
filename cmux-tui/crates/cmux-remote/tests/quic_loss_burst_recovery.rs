@@ -13,9 +13,16 @@
 //!
 //! Reports per run: total time, and recovery (from the burst's end until a 100 ms window carries
 //! 90% of the clean rate, or the transfer ends). Fails when any run stalls: recovery past
-//! 4x the clean time + 2 s, or no finish within TIMEOUT. A window pinned at 2 packets moves about
-//! 240 KB/s here, so 10 MB would take ~40 s: that bound cannot miss it. The tighter number, runs
-//! recovered within 2x the clean time, is printed for the record.
+//! 4x the clean time + STALL_MARGIN, or no finish within TIMEOUT. A window pinned at 2 packets
+//! moves about 240 KB/s here, so 10 MB would take ~40 s: that bound cannot miss it. The tighter
+//! number, runs recovered within 2x the clean time, is printed for the record.
+//!
+//! In practice the transfer ends before any 100 ms window reaches 90% of the clean rate (about 97
+//! of 100 runs), so recovery is the time to move the rest after the burst: p50 about 2.0 s, p99
+//! 2.4 to 3.2 s, max 3.4 s, over nine runs of 100 on 16- and 32-core Linux builders (this test
+//! runs only the QUIC stack, so cmux changes do not move it). A 2 s margin (bound about 2.9 s) sat
+//! inside that spread and failed 1 to 2 healthy runs of 100; 4 s (bound about 4.9 s) stays far
+//! under a pinned window's 40 s.
 //!
 //! `CMUX_LOSS_BURST_RUNS` (default 100) and `CMUX_LOSS_BURST_CONCURRENCY` (default 10) tune it.
 
@@ -36,6 +43,8 @@ const LOSS: f64 = 0.30;
 const BURST: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const WINDOW: Duration = Duration::from_millis(100);
+/// Added to 4x the clean time to make the stall bound (see the module comment for the spread).
+const STALL_MARGIN: Duration = Duration::from_secs(4);
 
 fn env_usize(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(default)
@@ -250,7 +259,7 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
     clean.sort();
     let clean_median = pct(&clean, 0.5);
     let clean_bps = BYTES as f64 / clean_median.as_secs_f64();
-    let stall_bound = clean_median * 4 + Duration::from_secs(2);
+    let stall_bound = clean_median * 4 + STALL_MARGIN;
 
     let mut totals = Vec::new();
     let mut recoveries = Vec::new();

@@ -97,12 +97,18 @@ impl Live {
     /// The close's end: from now on every task of this table, and every one whose spawn has not
     /// filled in its handle yet, is aborted. The names of the ones still running, sorted.
     fn abort_all(&self) -> Vec<String> {
+        self.abort_all_but(None)
+    }
+
+    /// [`Self::abort_all`] but task `spared` (the caller's own, which ends by itself).
+    fn abort_all_but(&self, spared: Option<u64>) -> Vec<String> {
         let mut table = self.lock();
         table.aborting = true;
         let mut names: Vec<String> = table
             .tasks
-            .values()
-            .map(|(name, abort)| {
+            .iter()
+            .filter(|(id, _)| Some(**id) != spared)
+            .map(|(_, (name, abort))| {
                 if let Some(abort) = abort {
                     abort.abort();
                 }
@@ -335,6 +341,18 @@ impl Scope {
         self.tracker.close();
         let _ = tokio::time::timeout(within, self.tracker.wait()).await;
         CloseReport { owner: self.owner, still_running: self.live.abort_all() }
+    }
+
+    /// The shutdown of an owner that cannot wait (its `Drop`): cancel every task and abort the
+    /// ones still running, at once, except the calling task when it is one of this scope's (it
+    /// drops its own owner as it ends, and sees the cancel at its next wait). The scope then
+    /// counts as closed, so its drop does not report it. Returns the aborted tasks' names.
+    pub fn abort(&self) -> CloseReport {
+        self.closed.store(true, Ordering::SeqCst);
+        self.cancel.cancel();
+        self.tracker.close();
+        let current = CURRENT_TASK.try_with(|id| *id).ok();
+        CloseReport { owner: self.owner, still_running: self.live.abort_all_but(current) }
     }
 }
 

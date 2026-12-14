@@ -124,6 +124,7 @@ public final class Commands {
     public static final CommandMetadata DELETE_WORKSPACE_GROUP = new CommandMetadata("delete-workspace-group", Authority.CONTROL, 12, "workspace-groups-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata DETACH_ATTACHED_VIEW = new CommandMetadata("detach-attached-view", Authority.FRONTEND, 10, "view-attachment-detach-v1", StreamKind.NONE, Map.ofEntries(Map.entry("view", 12L)), Map.ofEntries(Map.entry("view", "shared-sizing-v1")));
     public static final CommandMetadata DETACH_CLIENT = new CommandMetadata("detach-client", Authority.CONTROL, 6, null, StreamKind.NONE, Map.ofEntries(Map.entry("by", 12L), Map.entry("surface", 12L)), Map.ofEntries(Map.entry("by", "shared-sizing-v1"), Map.entry("surface", "shared-sizing-v1")));
+    public static final CommandMetadata DETACHED_CONVERSATION = new CommandMetadata("detached-conversation", Authority.CONTROL, 12, "detached-conversations-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata DEVICE_SETUP = new CommandMetadata("device-setup", Authority.LOCAL_ADMIN, 12, "device-setup-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata EXPORT_LAYOUT = new CommandMetadata("export-layout", Authority.CONTROL, 6, null, StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata FEED_LOCAL_HANDOFF_ABORT = new CommandMetadata("feed-local-handoff-abort", Authority.LOCAL_ADMIN, 12, "feed-local-owner-v1", StreamKind.NONE, Map.of(), Map.of());
@@ -190,10 +191,12 @@ public final class Commands {
     public static final CommandMetadata MOVE_WORKSPACE_TO_GROUP = new CommandMetadata("move-workspace-to-group", Authority.CONTROL, 12, "workspace-groups-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata NEW_BROWSER_TAB = new CommandMetadata("new-browser-tab", Authority.CONTROL, 5, null, StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata NEW_CONVERSATION_TAB = new CommandMetadata("new-conversation-tab", Authority.CONTROL, 12, "conversation-tabs-v1", StreamKind.NONE, Map.of(), Map.ofEntries(Map.entry("agent_session", "agent-session-tabs-v1"), Map.entry("page", "page-tabs-v1"), Map.entry("place", "tab-create-place-v1"), Map.entry("route", "page-tab-route-v1"), Map.entry("split", "conversation-tab-split-v1"), Map.entry("transaction", "conversation-tab-transaction-v1")));
+    public static final CommandMetadata NEW_DETACHED_CONVERSATION = new CommandMetadata("new-detached-conversation", Authority.CONTROL, 12, "detached-conversations-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata NEW_FRONTEND_BROWSER_TAB = new CommandMetadata("new-frontend-browser-tab", Authority.CONTROL, 12, "frontend-browser-tabs-v1", StreamKind.NONE, Map.of(), Map.ofEntries(Map.entry("place", "tab-create-place-v1"), Map.entry("split", "frontend-browser-tab-split-v1"), Map.entry("transaction", "tab-create-place-v1"), Map.entry("workspace", "frontend-browser-tab-workspace-v1")));
     public static final CommandMetadata NEW_PANE = new CommandMetadata("new-pane", Authority.CONTROL, 9, null, StreamKind.NONE, Map.ofEntries(Map.entry("cwd", 12L), Map.entry("env", 12L), Map.entry("keep", 12L), Map.entry("pane_id", 12L), Map.entry("shell_args", 12L), Map.entry("tab_id", 12L), Map.entry("terminal_id", 12L)), Map.ofEntries(Map.entry("cwd", "terminal-placement-env-v1"), Map.entry("env", "terminal-placement-env-v1"), Map.entry("keep", "terminal-reap-v1"), Map.entry("pane_id", "split-client-keys-v1"), Map.entry("shell_args", "terminal-shell-args-v1"), Map.entry("tab_id", "split-client-keys-v1"), Map.entry("terminal_id", "terminal-placement-env-v1")));
     public static final CommandMetadata NEW_PANE_RIGHT = new CommandMetadata("new-pane-right", Authority.CONTROL, 9, "viewport-splits-v1", StreamKind.NONE, Map.ofEntries(Map.entry("cwd", 12L), Map.entry("env", 12L), Map.entry("keep", 12L), Map.entry("kind", 12L), Map.entry("pane_id", 12L), Map.entry("shell_args", 12L), Map.entry("side", 12L), Map.entry("tab_id", 12L), Map.entry("terminal_id", 12L), Map.entry("url", 12L)), Map.ofEntries(Map.entry("cwd", "terminal-placement-env-v1"), Map.entry("env", "terminal-placement-env-v1"), Map.entry("keep", "terminal-reap-v1"), Map.entry("kind", "pane-browser-kind-v1"), Map.entry("pane_id", "split-client-keys-v1"), Map.entry("shell_args", "terminal-shell-args-v1"), Map.entry("side", "column-left-v1"), Map.entry("tab_id", "split-client-keys-v1"), Map.entry("terminal_id", "terminal-placement-env-v1"), Map.entry("url", "pane-browser-kind-v1")));
-    public static final CommandMetadata NEW_REMOTE_TERMINAL_TAB = new CommandMetadata("new-remote-terminal-tab", Authority.CONTROL, 12, "remote-terminal-tabs-v1", StreamKind.NONE, Map.of(), Map.of());
+    public static final CommandMetadata NEW_REMOTE_TAB = new CommandMetadata("new-remote-tab", Authority.CONTROL, 12, "remote-object-tabs-v1", StreamKind.NONE, Map.of(), Map.ofEntries(Map.entry("split", "remote-object-tabs-v1")));
+    public static final CommandMetadata NEW_REMOTE_TERMINAL_TAB = new CommandMetadata("new-remote-terminal-tab", Authority.CONTROL, 12, "remote-terminal-tabs-v1", StreamKind.NONE, Map.of(), Map.ofEntries(Map.entry("split", "remote-terminal-tab-split-v1")));
     public static final CommandMetadata NEW_ROW = new CommandMetadata("new-row", Authority.CONTROL, 12, "rows-v1", StreamKind.NONE, Map.of(), Map.ofEntries(Map.entry("pane_id", "row-client-keys-v1"), Map.entry("tab_id", "row-client-keys-v1")));
     public static final CommandMetadata NEW_SCREEN = new CommandMetadata("new-screen", Authority.CONTROL, 5, null, StreamKind.NONE, Map.ofEntries(Map.entry("env", 12L), Map.entry("shell_args", 12L), Map.entry("terminal_id", 12L)), Map.ofEntries(Map.entry("env", "screen-terminal-env-v1"), Map.entry("shell_args", "screen-terminal-env-v1"), Map.entry("terminal_id", "screen-terminal-env-v1")));
     public static final CommandMetadata NEW_TAB = new CommandMetadata("new-tab", Authority.CONTROL, 5, null, StreamKind.NONE, Map.ofEntries(Map.entry("env", 12L), Map.entry("keep", 12L), Map.entry("place", 12L), Map.entry("shell_args", 12L), Map.entry("terminal_id", 12L), Map.entry("transaction", 12L)), Map.ofEntries(Map.entry("env", "terminal-env-v1"), Map.entry("keep", "terminal-reap-v1"), Map.entry("place", "tab-create-place-v1"), Map.entry("shell_args", "terminal-shell-args-v1"), Map.entry("terminal_id", "terminal-placement-env-v1"), Map.entry("transaction", "tab-create-place-v1")));
@@ -282,6 +285,7 @@ public final class Commands {
     public static final CommandMetadata SET_TERMINAL_TAIL_PIN = new CommandMetadata("set-terminal-tail-pin", Authority.CONTROL, 12, "terminal-tail-pin-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata SET_VIEWPORT_PANE_WIDTH = new CommandMetadata("set-viewport-pane-width", Authority.CONTROL, 9, "viewport-column-resize-v1", StreamKind.NONE, Map.ofEntries(Map.entry("transaction", 9L)), Map.ofEntries(Map.entry("expected_layout_revision", "layout-revision-fence-v1"), Map.entry("transaction", "layout-undo-v1")));
     public static final CommandMetadata SET_WINDOW_TITLE = new CommandMetadata("set-window-title", Authority.CONTROL, 6, null, StreamKind.NONE, Map.of(), Map.of());
+    public static final CommandMetadata SET_WORKSPACE_MACHINE = new CommandMetadata("set-workspace-machine", Authority.CONTROL, 12, "personal-workspace-machine-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata SET_WORKSPACE_METADATA = new CommandMetadata("set-workspace-metadata", Authority.CONTROL, 12, "workspace-metadata-v1", StreamKind.NONE, Map.ofEntries(Map.entry("keep_awake", 12L), Map.entry("marked_unread", 12L), Map.entry("pinned", 12L)), Map.ofEntries(Map.entry("keep_awake", "workspace-keep-awake-v1"), Map.entry("marked_unread", "notification-mark-unread-v1"), Map.entry("pinned", "workspace-pin-v1")));
     public static final CommandMetadata SHELL_READ = new CommandMetadata("shell-read", Authority.CONTROL, 12, "shell-runs-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata SHELL_RUN = new CommandMetadata("shell-run", Authority.CONTROL, 12, "shell-runs-v1", StreamKind.NONE, Map.of(), Map.of());
@@ -447,6 +451,7 @@ public final class Commands {
         values.put("delete-workspace-group", DELETE_WORKSPACE_GROUP);
         values.put("detach-attached-view", DETACH_ATTACHED_VIEW);
         values.put("detach-client", DETACH_CLIENT);
+        values.put("detached-conversation", DETACHED_CONVERSATION);
         values.put("device-setup", DEVICE_SETUP);
         values.put("export-layout", EXPORT_LAYOUT);
         values.put("feed-local-handoff-abort", FEED_LOCAL_HANDOFF_ABORT);
@@ -513,9 +518,11 @@ public final class Commands {
         values.put("move-workspace-to-group", MOVE_WORKSPACE_TO_GROUP);
         values.put("new-browser-tab", NEW_BROWSER_TAB);
         values.put("new-conversation-tab", NEW_CONVERSATION_TAB);
+        values.put("new-detached-conversation", NEW_DETACHED_CONVERSATION);
         values.put("new-frontend-browser-tab", NEW_FRONTEND_BROWSER_TAB);
         values.put("new-pane", NEW_PANE);
         values.put("new-pane-right", NEW_PANE_RIGHT);
+        values.put("new-remote-tab", NEW_REMOTE_TAB);
         values.put("new-remote-terminal-tab", NEW_REMOTE_TERMINAL_TAB);
         values.put("new-row", NEW_ROW);
         values.put("new-screen", NEW_SCREEN);
@@ -605,6 +612,7 @@ public final class Commands {
         values.put("set-terminal-tail-pin", SET_TERMINAL_TAIL_PIN);
         values.put("set-viewport-pane-width", SET_VIEWPORT_PANE_WIDTH);
         values.put("set-window-title", SET_WINDOW_TITLE);
+        values.put("set-workspace-machine", SET_WORKSPACE_MACHINE);
         values.put("set-workspace-metadata", SET_WORKSPACE_METADATA);
         values.put("shell-read", SHELL_READ);
         values.put("shell-run", SHELL_RUN);

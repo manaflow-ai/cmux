@@ -183,7 +183,7 @@ pub(crate) use mutation_ledger::insert_resource_mutation;
 pub use mutation_ledger::{Actor, WorkspaceMutation};
 pub use personal_browser_profiles::{BrowserProfileInput, BrowserProfileUpdate};
 pub use personal_mutations::{PersonalWorkspaceUpdate, ProfileInput, ProfileUpdate};
-pub use personal_store::{DEFAULT_PROFILE_ID, PersonalSnapshot};
+pub use personal_store::{DEFAULT_PROFILE_ID, PersonalSnapshot, WorkspaceMachineStep};
 pub use presentation_store::{
     FrontendBrowserRecord, PresentationSnapshot, SavedTabGroupRecord, SavedTabMember,
     TAB_GROUP_NO_COLOR, TabGroupRecord, TabGroupState, WorkspaceGroupRecord,
@@ -2454,7 +2454,7 @@ fn ensure_no_registry_at(root: &Path, pepper_path: &Path, schema_floor: i64) -> 
     Ok(())
 }
 
-fn session_storage_component(session: &str) -> String {
+pub(crate) fn session_storage_component(session: &str) -> String {
     let mut readable = String::new();
     let mut hash = 0xcbf29ce484222325u64;
     for byte in session.bytes() {

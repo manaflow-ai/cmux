@@ -401,6 +401,7 @@ MODEL_BY_PATH = {
     'commands/delete-workspace-group/request': models.DeleteWorkspaceGroupRequest,
     'commands/detach-attached-view/request': models.DetachAttachedViewRequest,
     'commands/detach-client/request': models.DetachClientRequest,
+    'commands/detached-conversation/request': models.DetachedConversationRequest,
     'commands/device-setup/request': models.DeviceSetupRequest,
     'commands/export-layout/request': models.ExportLayoutRequest,
     'commands/feed-local-handoff-abort/request': models.FeedLocalHandoffAbortRequest,
@@ -476,9 +477,11 @@ MODEL_BY_PATH = {
     'commands/new-browser-tab/request': models.NewBrowserTabRequest,
     'commands/new-conversation-tab/request': models.NewConversationTabRequest,
     'commands/new-conversation-tab/result': models.NewConversationTabResult,
+    'commands/new-detached-conversation/request': models.NewDetachedConversationRequest,
     'commands/new-frontend-browser-tab/request': models.NewFrontendBrowserTabRequest,
     'commands/new-pane/request': models.NewPaneRequest,
     'commands/new-pane-right/request': models.NewPaneRightRequest,
+    'commands/new-remote-tab/request': models.NewRemoteTabRequest,
     'commands/new-remote-terminal-tab/request': models.NewRemoteTerminalTabRequest,
     'commands/new-row/request': models.NewRowRequest,
     'commands/new-screen/request': models.NewScreenRequest,
@@ -574,6 +577,7 @@ MODEL_BY_PATH = {
     'commands/set-terminal-tail-pin/request': models.SetTerminalTailPinRequest,
     'commands/set-viewport-pane-width/request': models.SetViewportPaneWidthRequest,
     'commands/set-window-title/request': models.SetWindowTitleRequest,
+    'commands/set-workspace-machine/request': models.SetWorkspaceMachineRequest,
     'commands/set-workspace-metadata/request': models.SetWorkspaceMetadataRequest,
     'commands/shell-read/request': models.ShellReadRequest,
     'commands/shell-run/request': models.ShellRunRequest,
@@ -768,7 +772,8 @@ ENUM_BY_PATH = {
     'types/TerminalKey': models.TerminalKey,
     'types/TerminalKeyAction': models.TerminalKeyAction,
     'types/TerminalLifecycle': models.TerminalLifecycle,
-    'types/ViewAttachmentOutcome': models.ViewAttachmentOutcome
+    'types/ViewAttachmentOutcome': models.ViewAttachmentOutcome,
+    'types/WorkspaceMachineStep': models.WorkspaceMachineStep
 }
 
 PYTHON_FIELD_NAMES = {

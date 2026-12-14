@@ -12,7 +12,8 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::connection::{ClientConnection, ConnectionError};
 use crate::daemon::{DaemonError, ServerConnection};
-use crate::session::ReceivedFrame;
+use crate::service_window::StreamWindow;
+use crate::session::{ReceivedFrame, TunnelReplay};
 
 const MAX_OPEN_STREAMS: usize = 256;
 const REPLAY_FRAMES_PER_LANE: usize = 4_096;
@@ -70,6 +71,11 @@ pub trait SessionEndpoint: Send + Sync {
     fn carrier_recovering(&self) -> bool {
         false
     }
+    /// Whether the session runs `tunnel-resume-v1` (`crate::tunnel_resume`): tunnel streams
+    /// then outlive a generation and each has its own receive window. Fixed for the session.
+    fn tunnel_resumes(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -102,6 +108,10 @@ impl SessionEndpoint for ClientConnection {
     fn carrier_recovering(&self) -> bool {
         ClientConnection::carrier_recovering(self)
     }
+
+    fn tunnel_resumes(&self) -> bool {
+        self.tunnel_replay() == TunnelReplay::On
+    }
 }
 
 #[async_trait]
@@ -130,6 +140,10 @@ impl SessionEndpoint for ServerConnection {
     async fn close_session(&self) -> Result<(), ServiceError> {
         self.close().await.map_err(Into::into)
     }
+
+    fn tunnel_resumes(&self) -> bool {
+        self.tunnel_replay() == TunnelReplay::On
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +165,8 @@ pub struct ServiceMultiplexer {
     session_unavailable: Arc<AtomicBool>,
     reader: ReaderTask,
     cleanup: Arc<TerminalCleanup>,
+    /// [`SessionEndpoint::tunnel_resumes`], read once.
+    tunnel_resume: bool,
 }
 
 struct ClosedStreams {
@@ -276,6 +292,8 @@ struct StreamRegistration {
     failure: watch::Sender<Option<StreamFailure>>,
     state: Arc<AtomicU8>,
     terminal: Arc<LaneTerminalState>,
+    /// A resumable tunnel stream's receive window; `None` for every other stream.
+    window: Option<Arc<StreamWindow>>,
 }
 
 struct LaneTerminalState {
@@ -313,6 +331,7 @@ struct ReaderLoop {
     shutdown: watch::Receiver<bool>,
     role: EndpointRole,
     incoming_budget: IncomingBudget,
+    tunnel_resume: bool,
 }
 
 struct IncomingBudget {
@@ -402,6 +421,51 @@ impl fmt::Debug for ServiceMultiplexer {
 }
 
 impl ServiceMultiplexer {
+    /// Tunnel streams of this session outlive a carrier change (`tunnel-resume-v1`).
+    pub fn resumes_tunnels(&self) -> bool {
+        self.tunnel_resume
+    }
+
+    /// Runs `work` for at most `bound` of time with the carrier up; `None` when that passed.
+    /// The bound is for a session that is connected and does not answer. While the endpoint
+    /// redials a lost carrier, `work` goes on until the session resumes, and each resume (a new
+    /// generation) gives it a fresh `bound`: dropping it in the outage would leave a stream to
+    /// reset across the outage, and a reset held up past its recovery deadline closes the
+    /// session that the resume is bringing back. A recovery that never ends keeps `work`
+    /// waiting, as `work` itself would.
+    pub async fn within_carrier_time<F: Future>(
+        &self,
+        bound: Duration,
+        work: F,
+    ) -> Option<F::Output> {
+        let mut generation = self.generation.clone();
+        tokio::pin!(work);
+        loop {
+            generation.borrow_and_update();
+            if let Ok(output) = tokio::time::timeout(bound, &mut work).await {
+                return Some(output);
+            }
+            // Recovery first: the endpoint publishes a resume's generation before it leaves
+            // recovery, so a resume between the two reads shows here as a changed generation.
+            let recovering = self.endpoint.carrier_recovering();
+            if generation.has_changed().unwrap_or(false) {
+                // The carrier changed inside the bound: a fresh bound from the resume.
+                continue;
+            }
+            if !recovering {
+                return None;
+            }
+            tokio::select! {
+                output = &mut work => return Some(output),
+                changed = generation.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn new(endpoint: Arc<dyn SessionEndpoint>, role: EndpointRole) -> Arc<Self> {
         Self::new_with_incoming_budget(endpoint, role, MAX_BUFFERED_STREAM_BYTES)
     }
@@ -419,6 +483,7 @@ impl ServiceMultiplexer {
         let session_unavailable = Arc::new(AtomicBool::new(false));
         let incoming_budget = IncomingBudget::new(incoming_budget_bytes);
         let generation = endpoint.subscribe_generation();
+        let tunnel_resume = endpoint.tunnel_resumes();
         let (shutdown, shutdown_rx) = watch::channel(false);
         let handle = tokio::spawn(reader_loop(ReaderLoop {
             endpoint: endpoint.clone(),
@@ -432,6 +497,7 @@ impl ServiceMultiplexer {
             shutdown: shutdown_rx,
             role,
             incoming_budget,
+            tunnel_resume,
         }));
         Arc::new(Self {
             endpoint,
@@ -447,6 +513,7 @@ impl ServiceMultiplexer {
             session_unavailable,
             reader: ReaderTask { shutdown, handle: StdMutex::new(Some(handle)) },
             cleanup,
+            tunnel_resume,
         })
     }
 
@@ -460,10 +527,12 @@ impl ServiceMultiplexer {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(2))
             .map_err(|_| ServiceError::StreamIdsExhausted)?;
         let (sender, receiver) = mpsc::channel(STREAM_CHUNK_CHANNEL_CAPACITY);
-        let generation = generation_for_service(service, *self.generation.borrow());
+        let generation =
+            generation_for_service(service, *self.generation.borrow(), self.tunnel_resume);
         let (failure, failure_changed) = watch::channel(None);
         let state = Arc::new(AtomicU8::new(0));
         let terminal = LaneTerminalState::new(service);
+        let window = stream_window(service, self.tunnel_resume);
         let mut streams = self.streams.lock().await;
         if let Some(message) = self.fatal.borrow().clone() {
             return Err(self.fatal_error(message));
@@ -480,6 +549,7 @@ impl ServiceMultiplexer {
                 failure: failure.clone(),
                 state: state.clone(),
                 terminal: terminal.clone(),
+                window: window.clone(),
             },
         );
         drop(streams);
@@ -528,6 +598,7 @@ impl ServiceMultiplexer {
             state,
             terminal,
             outbound: outbound_lane_locks(),
+            window,
         })
     }
 
@@ -690,6 +761,7 @@ pub struct ServiceStream {
     state: Arc<AtomicU8>,
     terminal: Arc<LaneTerminalState>,
     outbound: [Mutex<()>; 4],
+    window: Option<Arc<StreamWindow>>,
 }
 
 fn outbound_lane_locks() -> [Mutex<()>; 4] {
@@ -721,6 +793,11 @@ impl ServiceStream {
         self.service
     }
 
+    /// The stream outlives a carrier change and has its own window (`tunnel-resume-v1`).
+    pub fn resumes(&self) -> bool {
+        self.window.is_some()
+    }
+
     pub async fn send(&self, payload: Bytes) -> Result<(), ServiceError> {
         self.send_on(self.default_lane, payload).await
     }
@@ -748,6 +825,7 @@ impl ServiceStream {
             return Ok(());
         }
         for chunk in payload.chunks(MAX_FRAME_PAYLOAD) {
+            self.wait_for_window(chunk.len()).await?;
             self.endpoint
                 .send_frame(
                     self.generation,
@@ -810,6 +888,18 @@ impl ServiceStream {
             return Err(ServiceError::Transport(
                 "service stream delivery ended without FIN or RESET".into(),
             ));
+        }
+        if let (Some(window), Some(chunk)) = (&self.window, &chunk)
+            && !chunk.payload.is_empty()
+            && let Some(consumed) = window.consume(chunk.payload.len() as u64)
+            && self.state.load(Ordering::Acquire) & STREAM_RESET == 0
+        {
+            // A grant that cannot be sent belongs to a session that is closing.
+            let grant = Bytes::copy_from_slice(&crate::tunnel_resume::encode_window(consumed));
+            let _ = self
+                .endpoint
+                .send_frame(self.generation, Lane::Tunnel, self.id, grant, FrameFlags::WINDOW)
+                .await;
         }
         if let Some(chunk) = &chunk
             && (chunk.finished || chunk.reset)
@@ -889,6 +979,26 @@ impl ServiceStream {
             Err(self.failure_error(failure))
         } else {
             Ok(())
+        }
+    }
+
+    /// A resumable tunnel stream sends `bytes` only within the peer's window; other streams
+    /// send at once.
+    async fn wait_for_window(&self, bytes: usize) -> Result<(), ServiceError> {
+        let Some(window) = &self.window else { return Ok(()) };
+        loop {
+            let changed = window.credit_changed();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if window.try_send(bytes as u64) {
+                return Ok(());
+            }
+            self.require_active()?;
+            tokio::select! {
+                biased;
+                error = self.wait_for_failure() => return Err(error),
+                _ = &mut changed => {}
+            }
         }
     }
 
@@ -992,6 +1102,7 @@ async fn reader_loop(reader: ReaderLoop) {
         mut shutdown,
         role,
         incoming_budget,
+        tunnel_resume,
     } = reader;
     loop {
         let received = tokio::select! {
@@ -1002,7 +1113,9 @@ async fn reader_loop(reader: ReaderLoop) {
                     break;
                 }
                 let current_generation = *generation.borrow();
-                reset_tunnel_streams(&streams, current_generation).await;
+                if !tunnel_resume {
+                    reset_tunnel_streams(&streams, current_generation).await;
+                }
                 continue;
             }
             received = endpoint.receive_frame() => received,
@@ -1046,7 +1159,8 @@ async fn reader_loop(reader: ReaderLoop) {
                 let _ = fatal.send(Some("service open frame used an invalid lane".into()));
                 break;
             }
-            let stream_generation = generation_for_service(control.0, frame.generation);
+            let stream_generation =
+                generation_for_service(control.0, frame.generation, tunnel_resume);
             if stream_generation.is_some() && frame.generation != *generation.borrow() {
                 continue;
             }
@@ -1059,6 +1173,7 @@ async fn reader_loop(reader: ReaderLoop) {
             let (failure, failure_changed) = watch::channel(None);
             let state = Arc::new(AtomicU8::new(0));
             let terminal = LaneTerminalState::new(control.0);
+            let window = stream_window(control.0, tunnel_resume);
             let mut table = streams.lock().await;
             if table.len() >= MAX_OPEN_STREAMS {
                 drop(table);
@@ -1085,6 +1200,7 @@ async fn reader_loop(reader: ReaderLoop) {
                         failure: failure.clone(),
                         state: state.clone(),
                         terminal: terminal.clone(),
+                        window: window.clone(),
                     },
                 )
                 .is_some()
@@ -1111,6 +1227,7 @@ async fn reader_loop(reader: ReaderLoop) {
                 state,
                 terminal,
                 outbound: outbound_lane_locks(),
+                window,
             };
             match accepted.try_send(IncomingStream {
                 service: control.0,
@@ -1149,12 +1266,18 @@ async fn reader_loop(reader: ReaderLoop) {
                 registration.chunks.clone(),
                 registration.state.clone(),
                 registration.terminal.clone(),
+                registration.window.clone(),
             )
         });
-        let Some((service, stream_generation, sender, state, terminal)) = registration else {
+        let Some((service, stream_generation, sender, state, terminal, window)) = registration
+        else {
             // RESET is idempotent. A cancelled local OPEN can enqueue its
-            // cleanup RESET before the peer has observed the OPEN.
-            if frame.flags.contains(FrameFlags::RESET) || frame.flags.contains(FrameFlags::FIN) {
+            // cleanup RESET before the peer has observed the OPEN. A window
+            // grant can trail its stream's close by any time.
+            if frame.flags.contains(FrameFlags::RESET)
+                || frame.flags.contains(FrameFlags::FIN)
+                || frame.flags.contains(FrameFlags::WINDOW)
+            {
                 continue;
             }
             if closed.lock().await.contains_on(frame.stream, frame.lane) {
@@ -1167,10 +1290,31 @@ async fn reader_loop(reader: ReaderLoop) {
             break;
         };
         if is_tunnel(service)
-            && (frame.lane != Lane::Tunnel || stream_generation != Some(frame.generation))
+            && (frame.lane != Lane::Tunnel
+                || stream_generation.is_some_and(|bound| bound != frame.generation))
         {
             let _ = fatal.send(Some("tunnel stream frame crossed its generation boundary".into()));
             break;
+        }
+        if frame.flags.contains(FrameFlags::WINDOW) {
+            // A grant for this end's sending; it may follow the peer's own FIN.
+            let consumed = crate::tunnel_resume::decode_window(frame.flags, &frame.payload);
+            let valid = window
+                .as_ref()
+                .zip(consumed)
+                .is_some_and(|(window, consumed)| window.peer_consumed(consumed));
+            if !valid {
+                reset_registered_stream(
+                    &streams,
+                    &closed,
+                    frame.stream,
+                    frame.lane,
+                    "peer sent an invalid window grant",
+                )
+                .await;
+                cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
+            }
+            continue;
         }
         if service == Service::MuxControl && frame.lane == Lane::Tunnel {
             reset_registered_stream(
@@ -1252,6 +1396,20 @@ async fn reader_loop(reader: ReaderLoop) {
                 continue;
             }
         };
+        if let Some(window) = &window
+            && !window.admit(frame.payload.len() as u64)
+        {
+            reset_registered_stream(
+                &streams,
+                &closed,
+                frame.stream,
+                frame.lane,
+                "peer sent past the stream's window",
+            )
+            .await;
+            cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
+            continue;
+        }
         let chunk = StreamChunk {
             lane: frame.lane,
             sequence: frame.sequence,
@@ -1339,6 +1497,9 @@ async fn fail_all_streams(
 }
 
 fn fail_registration(registration: StreamRegistration, failure: StreamFailure) {
+    if let Some(window) = &registration.window {
+        window.wake();
+    }
     registration.terminal.closing.store(true, Ordering::Release);
     registration.terminal.local.store(u8::MAX, Ordering::Release);
     registration.terminal.remote.store(u8::MAX, Ordering::Release);
@@ -1562,8 +1723,14 @@ fn reset_lane(service: Service) -> Lane {
     if is_tunnel(service) { Lane::Tunnel } else { Lane::Control }
 }
 
-fn generation_for_service(service: Service, generation: u64) -> Option<u64> {
-    is_tunnel(service).then_some(generation)
+/// The generation a stream is bound to: a tunnel's own, unless the session resumes tunnels.
+fn generation_for_service(service: Service, generation: u64, tunnel_resume: bool) -> Option<u64> {
+    (is_tunnel(service) && !tunnel_resume).then_some(generation)
+}
+
+/// A resumable tunnel stream's receive window (`crate::service_window`).
+fn stream_window(service: Service, tunnel_resume: bool) -> Option<Arc<StreamWindow>> {
+    (is_tunnel(service) && tunnel_resume).then(|| Arc::new(StreamWindow::default()))
 }
 
 #[derive(Debug)]

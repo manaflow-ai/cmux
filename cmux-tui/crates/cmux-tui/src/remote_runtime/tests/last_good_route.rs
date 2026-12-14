@@ -327,11 +327,7 @@ async fn the_runtime_attempt_remembers_the_route_that_connected() {
         let first = memory.first(&options.routes, false);
         assert_eq!(first, (launch == 1).then_some(1));
         let (_shutdown_tx, shutdown_rx) = watch::channel(false);
-        let attempt = RuntimeInitialRouteAttempt {
-            options: &options,
-            shutdown: shutdown_rx,
-            last_good: Some(&memory),
-        };
+        let attempt = RuntimeInitialRouteAttempt::new(&options, shutdown_rx, Some(&memory));
         let (connection, selected) = tokio::time::timeout(
             Duration::from_secs(30),
             select_initial_route_from(
@@ -1050,11 +1046,7 @@ async fn a_cancelled_ssh_bootstrap_keeps_the_remembered_route() {
         assert_eq!(memory.first(&options.routes, false), Some(1), "{case}");
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let attempt = RuntimeInitialRouteAttempt {
-            options: &options,
-            shutdown: shutdown_rx,
-            last_good: Some(&memory),
-        };
+        let attempt = RuntimeInitialRouteAttempt::new(&options, shutdown_rx, Some(&memory));
         let bootstrap = attempt.bootstrap_ssh(&endpoint, false);
         tokio::pin!(bootstrap);
         if cancelled {

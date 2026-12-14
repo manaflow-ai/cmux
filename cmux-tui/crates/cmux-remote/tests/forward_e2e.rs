@@ -237,22 +237,13 @@ async fn verify_reconnect(
     client.reconnect(replacement).await.unwrap();
     assert_eq!(client.snapshot().await.generation, 1);
 
+    // tunnel-resume-v1 (both ends ask by default): the forwarded connection outlives the
+    // carrier change. It neither ends nor errs, and still takes bytes.
     let mut trailing = [0_u8; 1];
-    match tokio::time::timeout(Duration::from_secs(5), old_socket.read(&mut trailing))
-        .await
-        .expect("old forwarded socket stayed open across reconnect")
-    {
-        Ok(0) => {}
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::NotConnected
-            ) => {}
-        outcome => panic!("old forwarded socket did not close after reconnect: {outcome:?}"),
-    }
+    let read = tokio::time::timeout(Duration::from_secs(1), old_socket.read(&mut trailing)).await;
+    assert!(read.is_err(), "the forwarded socket ended across the reconnect: {read:?}");
+    old_socket.write_all(b"still here").await.unwrap();
+    drop(old_socket);
 
     let mut fresh_socket = TcpStream::connect(address).await.unwrap();
     fresh_socket.write_all(b"PING\n").await.unwrap();

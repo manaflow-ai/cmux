@@ -41,6 +41,16 @@ pub fn import_default_root_session(
     if same_path(default_root, target_root) {
         return Ok(SessionStateImport::Skipped);
     }
+    // Every start of the link's daemon asks, and the scan below opens every registry of the
+    // default root (a laptop's can be gigabytes): a target that already holds the session's own
+    // registry, or recorded its import, is answered without it. The mux owner reads only that
+    // directory, so a default-root registry under another name would never be read anyway.
+    let own = crate::workspace_registry::session_storage_component(session);
+    if target_root.join(&own).join(REGISTRY_FILE).exists()
+        || target_root.join(format!("{MARKER_PREFIX}{own}")).exists()
+    {
+        return Ok(SessionStateImport::Skipped);
+    }
     let Some(source) = find_session_registry(default_root, session)? else {
         return Ok(SessionStateImport::Skipped);
     };

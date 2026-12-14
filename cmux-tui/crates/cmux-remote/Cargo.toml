@@ -81,6 +81,12 @@ zeroize.workspace = true
 # A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
 zstd.workspace = true
 
+# Windows hosts: the owner-only directory and the same-user AF_UNIX transport
+# of the local socket (src/secure_directory.rs, src/local_socket_windows.rs),
+# the single copy of those Win32 checks that the cmux daemon and acpmux use.
+[target.'cfg(windows)'.dependencies]
+cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"] }
+
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true
 # The tests bootstrap with this build's real identity, as the binary does.

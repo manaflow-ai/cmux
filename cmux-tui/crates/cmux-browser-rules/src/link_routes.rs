@@ -10,6 +10,7 @@
 //! | `browser_rules_linkroute_sign_in_on_host` | `{shown, host, hosts}` | a bool |
 //! | `browser_rules_linkroute_sign_in_to_close` | `{tabs: [{shown}], host, hosts}` | the index of the tab, or null |
 //! | `browser_rules_linkroute_popup_request` | `{features}` (`{x, y, width, height}` or null) | `{width, height, x?, y?}` |
+//! | `browser_rules_linkroute_host_open` | [`host_open::Request`](crate::host_open::Request) | [`host_open::Decision`](crate::host_open::Decision) `{action, reason}` |
 //!
 //! `shown` is a tab's addresses, each `{scheme, host}` or null (the address was not a URL); the app
 //! parses addresses, Rust decides.
@@ -180,6 +181,10 @@ fn run(name: &str, request: Value) -> Result<Value, OpError> {
         "popup_request" => {
             let PopupRequestInput { features } = parse(request)?;
             Ok(serde_json::to_value(popup_request(features)).unwrap_or(Value::Null))
+        }
+        "host_open" => {
+            let request: crate::host_open::Request = parse(request)?;
+            Ok(serde_json::to_value(crate::host_open::decide(&request)).unwrap_or(Value::Null))
         }
         other => Err(OpError::UnknownOp(format!("browser_rules_linkroute_{other}"))),
     }

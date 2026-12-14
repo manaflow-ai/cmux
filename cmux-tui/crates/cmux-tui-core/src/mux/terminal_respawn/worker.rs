@@ -47,7 +47,11 @@ impl Mux {
             // hidden ones in line or for their turns to end. The slots still
             // bound such terminals among themselves.
             let asked = plan.asked;
-            let shown_now = || asked || mux.respawn_slot_shown(plan.slot);
+            let shown_now = || {
+                asked
+                    || mux.respawn_slot_shown(plan.slot)
+                    || mux.terminal_adoption_wanted_now(&plan.terminal_id)
+            };
             // A try after a backoff waits it out with no place in the line,
             // then takes its place at the end, as a try with no wait does.
             // It used to take no turn at all: it launched when its wait

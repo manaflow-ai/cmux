@@ -237,9 +237,15 @@ pub(crate) fn pane_json(
                         "source": n.source.as_str(),
                     })
                 }),
-                "name": surface
-                    .and_then(|s| s.name())
-                    .or_else(|| kept.and_then(|k| k.name.clone())),
+                "name": surface.and_then(|s| s.name()).or_else(|| {
+                    kept.and_then(|k| k.name.clone()).or_else(|| {
+                        // A restored tab whose runtime is still on its way.
+                        surface
+                            .is_none()
+                            .then(|| notifications.restored_tab_names.get(sid).cloned())
+                            .flatten()
+                    })
+                }),
                 "title": surface
                     .map(|s| s.title())
                     .filter(|title| !title.is_empty())

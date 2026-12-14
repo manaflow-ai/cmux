@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::model::State;
 use crate::panic_free::JsonFields;
 use crate::state::conversation_tabs_store::CONVERSATION_KIND;
-use crate::state::remote_terminal_tabs_store::{REMOTE_TERMINAL_KIND, RemoteTerminalRecord};
+use crate::state::remote_terminal_tabs_store::RemoteObjectRecord;
 use crate::{Node, PaneId, SplitDir, SplitId, TreeDecorations};
 
 use screen_json::screen_json;
@@ -136,10 +136,11 @@ pub(crate) fn raw_tab_kind(surface_kind: &'static str, conversation: bool) -> &'
     if conversation { CONVERSATION_KIND } else { surface_kind }
 }
 
-/// Report a remote-terminal tab's placeholder as a remote-terminal tab:
-/// `kind:"remote-terminal"` with its `remote` reference and title, and none
-/// of the placeholder browser's or a local terminal's fields.
-pub(crate) fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteTerminalRecord>) {
+/// Report a remote-object tab's placeholder as that tab:
+/// `kind:"remote-terminal"` or `kind:"conversation"` with its `remote`
+/// reference and title, and none of the placeholder browser's or a local
+/// terminal's fields.
+pub(crate) fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteObjectRecord>) {
     let (Some(remote), Some(object)) = (remote, tab.as_object_mut()) else { return };
     for field in ["terminal_id", "terminal_resource_id", "terminal_incarnation"] {
         object.remove(field);
@@ -160,7 +161,7 @@ pub(crate) fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteT
     ] {
         object.insert(field.to_string(), Value::Null);
     }
-    object.insert("kind".into(), json!(REMOTE_TERMINAL_KIND));
+    object.insert("kind".into(), json!(remote.object.tab_kind()));
     object.insert("remote".into(), remote.wire());
     object.insert("title".into(), json!(remote.display_title()));
 }

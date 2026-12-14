@@ -143,7 +143,7 @@ pub(crate) const OWNER_READY_FD_ARG: &str = "--owner-ready-fd";
 mod carried_launch;
 pub(crate) use carried_launch::CarriedLaunch;
 mod exit_with;
-mod install_key;
+pub(crate) mod install_key;
 #[cfg(windows)]
 mod job_breakaway;
 mod owner_launcher;

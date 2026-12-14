@@ -147,11 +147,31 @@ impl Spawn {
         daemon_default: Option<&str>,
         home: &str,
     ) -> Option<String> {
+        self.start_folder_on(room_folder, local, local, daemon_default, home)
+    }
+
+    /// [`Self::start_folder`] where the room's folder is a path on its own computer, which may be
+    /// another than this Mac: `room_here` says the daemon is that computer (remote-spaces-DESIGN.md
+    /// rule 3). On another computer only an absolute room folder applies, as it is: `~` there is
+    /// not this Mac's home, and a folder this Mac inherited is never sent there.
+    pub fn start_folder_on(
+        &self,
+        room_folder: Option<&str>,
+        room_here: bool,
+        local: bool,
+        daemon_default: Option<&str>,
+        home: &str,
+    ) -> Option<String> {
         if let Some(cwd) = &self.cwd {
             return Some(cwd.clone());
         }
-        if local && let Some(room) = room_folder.filter(|folder| !folder.is_empty()) {
-            return Some(expand_tilde(room, home));
+        if room_here && let Some(room) = room_folder.filter(|folder| !folder.is_empty()) {
+            if local {
+                return Some(expand_tilde(room, home));
+            }
+            if room.starts_with('/') {
+                return Some(room.to_owned());
+            }
         }
         if local && let Some(inherited) = &self.inherited_cwd {
             return Some(inherited.clone());
@@ -186,6 +206,10 @@ impl Spawn {
     /// What its first terminal starts with (`WorkspaceSpawn.terminalStart`).
     pub fn terminal_start(&self, facts: &TerminalStartFacts) -> TerminalStart {
         let room = if facts.local { facts.room.as_ref() } else { None };
+        // The room's folder also goes to the room's own computer when that is another one.
+        let room_here = facts.room_on_daemon.unwrap_or(facts.local);
+        let room_folder =
+            facts.room.as_ref().filter(|_| room_here).and_then(|room| room.cwd.as_deref());
         let env = facts.sends_env.then(|| {
             terminal_environment(
                 &facts.app,
@@ -196,8 +220,9 @@ impl Spawn {
             )
         });
         let keep = (self.keep && facts.reaps).then_some(true);
-        let cwd = self.start_folder(
-            room.and_then(|room| room.cwd.as_deref()),
+        let cwd = self.start_folder_on(
+            room_folder,
+            room_here,
             facts.local,
             facts.daemon_default.as_deref(),
             &facts.home,
@@ -259,6 +284,9 @@ pub struct TerminalStartFacts {
     pub room: Option<RoomDefaults>,
     /// The daemon is this Mac's.
     pub local: bool,
+    /// The daemon is the computer of the room (its default session); nil: `local`. Only then does
+    /// the room's folder apply (a path on that computer).
+    pub room_on_daemon: Option<bool>,
     /// The daemon's default folder.
     pub daemon_default: Option<String>,
     /// The workspace key.

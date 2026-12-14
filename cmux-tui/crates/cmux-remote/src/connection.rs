@@ -21,8 +21,9 @@ use crate::crypto::{
 use crate::link::{FrameLink, LaneMuxLink, LinkError, LinkRoute};
 use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
-use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
+use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits, TunnelReplay};
 
+mod ack_deadline;
 mod backoff;
 mod error;
 mod handshake;
@@ -34,10 +35,11 @@ use backoff::jittered_delay;
 pub use error::ConnectionError;
 use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
 
+use ack_deadline::{AckClock, run_ack_deadline};
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
-pub(crate) use token_bucket::TokenBucket;
+pub(crate) use token_bucket::{Spend, TokenBucket};
 
 /// Whether `group`'s selected path is `path` (both known).
 async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
@@ -48,6 +50,10 @@ async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
 
 const TERMINAL_CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const TERMINAL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// After the daemon's notice that it ends a session (`crate::session_close_notice`), how long the
+/// client keeps reading what the daemon sent before it: the daemon closes the carrier right after
+/// the notice, so this bounds only a carrier whose close never arrives (a half-open path).
+const NOTICED_DRAIN_WITHIN: Duration = Duration::from_secs(2);
 /// How long a probe sent because the network changed may take, write and answer, before the
 /// link is redialed. A route that survived the change answers well within it.
 const NETWORK_CHANGE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -244,6 +250,15 @@ pub trait ReconnectGroupSource: Send + Sync {
         None
     }
 
+    /// Whether a new group of the link's own route is a new transport connection that leaves
+    /// the old one alone (an SSH route whose runs dial on their own: a new `ssh` and TCP
+    /// connection each). Then a redial with no other route still races: fresh dials of its one
+    /// route leave beside the one in flight ([`ClientConnection::race_redial`]'s waves), so a
+    /// dial sent into a dead network never holds the link once the network is back.
+    fn redials_afresh(&self) -> bool {
+        false
+    }
+
     /// A live group already dialed on another route (a warm standby), taken for the redial
     /// about to start. A recovery tries it before the group that just failed, so a dead route
     /// is never redialed first. `None` (the default): no standby, redial as before.
@@ -294,6 +309,8 @@ pub trait ResumeHooks: Send + Sync {
 
 pub struct ClientConnection {
     config: ClientConnectionConfig,
+    /// The session's tunnel mode, fixed for its life (`crate::tunnel_resume`).
+    tunnel: TunnelReplay,
     group: Arc<RwLock<Arc<dyn LinkGroup>>>,
     reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
     resume_hooks: StdMutex<Option<Arc<dyn ResumeHooks>>>,
@@ -317,6 +334,10 @@ pub struct ClientConnection {
     /// Reconnect attempts do not hold this gate while dialing or replaying.
     shutdown_gate: Mutex<()>,
     deferred_receive: StdMutex<Option<Result<ReceivedFrame, ConnectionError>>>,
+    /// The daemon said it ends this session (`crate::session_close_notice`), and by when the
+    /// session ends here at the latest ([`NOTICED_DRAIN_WITHIN`] after the notice): frames it
+    /// sent before still arrive, and the end of this carrier is the session's end, not a cut.
+    session_ends_by: std::sync::OnceLock<tokio::time::Instant>,
     last_received: StdMutex<Instant>,
     /// Woken on every received frame, so a heartbeat whose answer an
     /// application reader consumed sees it at once.
@@ -351,6 +372,8 @@ pub struct ClientConnection {
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
+    /// Each send's answer deadline ([`ack_deadline`]).
+    ack_clock: AckClock,
 }
 
 #[derive(Clone, Debug)]
@@ -497,9 +520,15 @@ impl ClientConnection {
             daemon_key: daemon_public_key,
             daemon_takes_ik,
             daemon_takes_early_data,
+            tunnel,
             ..
         } = established;
-        let session = ReliableSession::new(config.session, Arc::new(link), config.limits);
+        let session = ReliableSession::with_tunnel_replay(
+            config.session,
+            Arc::new(link),
+            config.limits,
+            tunnel,
+        );
         let (generation, _) = watch::channel(session.generation());
         let lane_bindings = lane_bindings(config.lane_policy, group.capabilities());
         let transport = group.transport_snapshot().await;
@@ -515,6 +544,7 @@ impl ClientConnection {
         let redial_budget = config.reconnect.redial_budget;
         let connection = Arc::new(Self {
             config,
+            tunnel,
             group: Arc::new(RwLock::new(group)),
             reconnect_groups,
             resume_hooks: StdMutex::new(None),
@@ -530,6 +560,7 @@ impl ClientConnection {
             receiving: Mutex::new(()),
             shutdown_gate: Mutex::new(()),
             deferred_receive: StdMutex::new(None),
+            session_ends_by: std::sync::OnceLock::new(),
             last_received: StdMutex::new(Instant::now()),
             received: Notify::new(),
             closed: AtomicBool::new(false),
@@ -547,6 +578,7 @@ impl ClientConnection {
             sleep_gate: StdMutex::new(None),
             last_action: StdMutex::new(Instant::now()),
             quiet: watch::channel(false).0,
+            ack_clock: AckClock::default(),
         });
         Self::spawn_heartbeat(&connection);
         Ok(connection)
@@ -581,6 +613,11 @@ impl ClientConnection {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
+        // A person's act on a link that is down (a key, a new tab, a request) is a trigger: a
+        // recovery dials afresh now instead of at its next wave or after its backoff.
+        if *self.state.borrow() != ConnectionState::Connected {
+            self.actions.send_modify(|count| *count = count.wrapping_add(1));
+        }
     }
 
     /// The gate's look time while the link has had no application send for
@@ -622,6 +659,11 @@ impl ClientConnection {
     /// cold connect ([`Self::connect_with_ik_hint`]).
     pub fn daemon_takes_ik(&self) -> bool {
         self.daemon_takes_ik.load(Ordering::Acquire)
+    }
+
+    /// The session's tunnel mode (`crate::tunnel_resume`).
+    pub fn tunnel_replay(&self) -> TunnelReplay {
+        self.tunnel
     }
 
     pub fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -809,6 +851,9 @@ impl ClientConnection {
             && !flags.contains(FrameFlags::HEARTBEAT_RESPONSE)
         {
             self.note_action();
+            // Every send may start the deadline; which ones do depends on whether the link
+            // answers probes ([`ack_deadline`]).
+            self.ack_clock.sent(lane);
         }
         // Another send may hold this lane through an unbounded recovery, and
         // replay holds the session lock; a send with a deadline waits for
@@ -835,7 +880,7 @@ impl ClientConnection {
                     if let Some(expected) = expected_generation {
                         return Err(ConnectionError::GenerationChanged { expected, actual });
                     }
-                    if !lane.replays_across_generations() {
+                    if !session.lane_replays(lane) {
                         return Err(ConnectionError::GenerationChanged {
                             expected: generation,
                             actual,
@@ -846,7 +891,7 @@ impl ClientConnection {
                 Err(error) if reconnectable_session_error(&error) => {
                     self.recover_by(generation, deadline).await?;
                     let actual = *self.generation.borrow();
-                    if expected_generation.is_some() || !lane.replays_across_generations() {
+                    if expected_generation.is_some() || !session.lane_replays(lane) {
                         return Err(ConnectionError::GenerationChanged {
                             expected: expected_generation.unwrap_or(generation),
                             actual,
@@ -914,9 +959,26 @@ impl ClientConnection {
             }
             let session = self.session.read().await.clone();
             let generation = session.generation();
-            match session.receive().await {
+            // After the notice the carrier's end is the session's end, but a carrier whose far
+            // end's close does not reach this side (a half-open path, no heartbeat) never ends:
+            // the session ends here at the notice's deadline, whatever is still unread.
+            let received = match self.session_ends_by.get() {
+                None => session.receive().await,
+                Some(deadline) => {
+                    match tokio::time::timeout_at(*deadline, session.receive()).await {
+                        Ok(received) => received,
+                        Err(_) => return Err(self.end_closed_session().await),
+                    }
+                }
+            };
+            match received {
                 Ok(Some(frame)) => {
                     self.mark_received();
+                    if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags)
+                    {
+                        self.note_close();
+                        continue;
+                    }
                     if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                         continue;
                     }
@@ -932,6 +994,8 @@ impl ClientConnection {
                 Err(error) if reconnectable_session_error(&error) => {
                     self.recover(generation).await?;
                 }
+                // Any end of a session the daemon said it ended is that end.
+                Err(_) if self.close_noticed() => return Err(self.end_closed_session().await),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -974,6 +1038,10 @@ impl ClientConnection {
         match session.receive().await {
             Ok(Some(frame)) => {
                 self.mark_received();
+                if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags) {
+                    self.note_close();
+                    return true;
+                }
                 if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                     return true;
                 }
@@ -1019,7 +1087,15 @@ impl ClientConnection {
             daemon_resume,
             daemon_takes_ik,
             daemon_takes_early_data,
+            tunnel,
         } = established;
+        if tunnel != current.tunnel_replay() {
+            // The daemon made this session in the other mode: it is not the session this
+            // client holds (one end restarted with the same id), so nothing can resume.
+            return Err(ConnectionError::Protocol(
+                "daemon reported a different tunnel mode on reconnect".into(),
+            ));
+        }
         self.daemon_takes_ik.store(daemon_takes_ik, Ordering::Release);
         self.daemon_takes_early_data.store(daemon_takes_early_data, Ordering::Release);
         if self.closed.load(Ordering::Acquire) {
@@ -1144,7 +1220,11 @@ impl ClientConnection {
         let Some(interval) = connection.config.reconnect.heartbeat_interval else { return };
         let timeout = connection.config.reconnect.heartbeat_timeout;
         let weak = Arc::downgrade(connection);
-        tokio::spawn(run_heartbeat(weak, interval, timeout));
+        // One task: both end when the connection closes.
+        let deadlines = run_ack_deadline(weak.clone());
+        tokio::spawn(async move {
+            tokio::join!(deadlines, run_heartbeat(weak, interval, timeout));
+        });
     }
 
     async fn recover(&self, observed_generation: u64) -> Result<(), ConnectionError> {
@@ -1161,6 +1241,9 @@ impl ClientConnection {
     ) -> Result<(), ConnectionError> {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
+        }
+        if self.close_noticed() {
+            return Err(self.end_closed_session().await);
         }
         let mut close_state = self.close_state.subscribe();
         let _reconnecting = match deadline {
@@ -1211,6 +1294,29 @@ impl ClientConnection {
         result
     }
 
+    /// The daemon's notice that it ends this session arrived: the session ends at the latest
+    /// [`NOTICED_DRAIN_WITHIN`] from now. A second notice keeps the first deadline.
+    fn note_close(&self) {
+        let _ = self.session_ends_by.set(tokio::time::Instant::now() + NOTICED_DRAIN_WITHIN);
+    }
+
+    /// Whether the daemon said it ends this session (`crate::session_close_notice`).
+    fn close_noticed(&self) -> bool {
+        self.session_ends_by.get().is_some()
+    }
+
+    /// The daemon said it ended this session (`crate::session_close_notice`) and its carrier
+    /// ended after: the session is gone as surely as one whose resume the daemon refused, so
+    /// it ends the same way, with no redial spent on a resume that cannot succeed.
+    async fn end_closed_session(&self) -> ConnectionError {
+        self.session_unavailable.store(true, Ordering::Release);
+        if !self.closed.load(Ordering::Acquire) {
+            self.set_diagnostics_state(ConnectionState::Disconnected);
+        }
+        self.retire_gone_session().await;
+        ConnectionError::SessionUnavailable
+    }
+
     /// Close the carrier of a session the daemon no longer has, so a reader
     /// still blocked on it wakes and sees the typed end instead of waiting
     /// on a link nothing will answer. Bounded and detached, as retirement is.
@@ -1221,30 +1327,42 @@ impl ClientConnection {
         });
     }
 
-    /// Spend one redial token, waiting for the refill when the bucket is
-    /// empty. A token that would arrive after `deadline` ends the wait now.
+    /// Spend one redial token for `spend`, waiting for the refill when the bucket has none it
+    /// may spend ([`Spend`]). A network change or a person's act during the wait
+    /// makes it a woken spend, which may take the last token. A token that would arrive after
+    /// `deadline` ends the wait now.
     async fn spend_redial_token(
         &self,
-        deadline: Option<tokio::time::Instant>,
+        deadline: impl Fn() -> Option<tokio::time::Instant>,
         attempts: u32,
         close_state: &mut watch::Receiver<CloseState>,
+        mut spend: Spend,
+        network: &mut watch::Receiver<u64>,
+        actions: &mut watch::Receiver<u64>,
     ) -> Result<(), ConnectionError> {
         loop {
             let next = {
                 let mut bucket =
                     self.redial_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                match bucket.take(tokio::time::Instant::now()) {
+                match bucket.take(tokio::time::Instant::now(), spend) {
                     Ok(()) => return Ok(()),
                     Err(next) => next,
                 }
             };
-            if deadline.is_some_and(|deadline| next > deadline) {
+            // Read on every pass: a password typed during a wait moves the deadline (base #59474).
+            if deadline().is_some_and(|deadline| next > deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts });
             }
             self.set_diagnostics_state(ConnectionState::Disconnected);
             tokio::select! {
                 biased;
                 _ = close_state.changed() => return Err(ConnectionError::Closed),
+                _ = network.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
+                }
+                _ = actions.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
+                }
                 () = tokio::time::sleep_until(next) => {}
             }
         }
@@ -1255,7 +1373,9 @@ impl ClientConnection {
     /// `attempts_per_recovery` redials: the first at once, then after the
     /// jittered `initial_delay` and four times that. Then the recovery parks
     /// until a caller action, a network change or the jittered
-    /// `maximum_delay`, whichever is first. Every redial spends a budget
+    /// `maximum_delay`, whichever is first. An action or a network change
+    /// ends any of these waits at once: the backoff is only for a link that
+    /// nobody waits on and whose network did not change. Every redial spends a budget
     /// token. A network change abandons a dial in flight and dials again.
     async fn recover_locked(
         &self,
@@ -1304,8 +1424,14 @@ impl ClientConnection {
         network.borrow_and_update();
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
+        // Whether the next redial answers a network change, a person's act or a route that
+        // opened ([`Spend`]); timed ones keep the budget's last token for those.
+        let mut spend = Spend::Timed;
         let mut delay = policy.initial_delay;
         let mut last_cause = None;
+        // Since when nothing woke this recovery (the loss, a network change, a person's act): a
+        // round's waves slow down with it ([`wave_gap`]).
+        let quiet_since = StdMutex::new(tokio::time::Instant::now());
         let mut group = self.group.read().await.clone();
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
@@ -1321,12 +1447,25 @@ impl ClientConnection {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
             }
+            // A reader took the daemon's notice that the session ended
+            // (`crate::session_close_notice`) after this recovery began: dial no resume.
+            if self.session_unavailable() || self.close_noticed() {
+                return Err(ConnectionError::SessionUnavailable);
+            }
             if effective_recovery_deadline()
                 .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
             {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
             }
-            self.spend_redial_token(effective_recovery_deadline(), attempt, close_state).await?;
+            self.spend_redial_token(
+                effective_recovery_deadline,
+                attempt,
+                close_state,
+                std::mem::replace(&mut spend, Spend::Timed),
+                &mut network,
+                &mut actions,
+            )
+            .await?;
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
             self.set_diagnostics_state(ConnectionState::Reconnecting);
@@ -1398,7 +1537,14 @@ impl ClientConnection {
             let dial = tokio::time::timeout(attempt_timeout, async {
                 match stagger {
                     Some(_) => {
-                        self.race_redial(attempt_group, standby_bound, stagger, &resolved).await
+                        self.race_redial(
+                            attempt_group,
+                            standby_bound,
+                            stagger,
+                            &resolved,
+                            &quiet_since,
+                        )
+                        .await
                     }
                     None => self.reconnect_once(attempt_group).await,
                 }
@@ -1521,7 +1667,9 @@ impl ClientConnection {
                         };
                         if let Some(next) = next {
                             group = next;
-                            answered = silent;
+                            // A source whose groups are fresh connections hands one over
+                            // without touching the network: that says nothing about it.
+                            answered = silent && !self.redials_afresh();
                         }
                     }
                     if standby.is_some() && !network_moved {
@@ -1532,6 +1680,9 @@ impl ClientConnection {
                     if answered || network_moved || network.has_changed().unwrap_or(false) {
                         // A new network, or the old one back, starts a new burst at once.
                         network.borrow_and_update();
+                        spend = Spend::Woken;
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
                         in_burst = 0;
                         delay = policy.initial_delay;
                         continue;
@@ -1545,8 +1696,12 @@ impl ClientConnection {
                     };
                     let wait = remaining(wait);
                     // After a silent round the source keeps looking: a route it opens ends the wait.
+                    // Not a source of fresh connections: its group opens nothing until dialed.
                     let back = async {
-                        let source = self.reconnect_groups.as_ref().filter(|_| silent);
+                        let source = self
+                            .reconnect_groups
+                            .as_ref()
+                            .filter(|_| silent && !self.redials_afresh());
                         if let Some(source) = source
                             && let Some(next) =
                                 resolve_reconnect_group(source.as_ref(), policy.attempt_timeout)
@@ -1561,14 +1716,26 @@ impl ClientConnection {
                     let woken = tokio::select! {
                         biased;
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
-                        _ = network.changed() => true,
-                        _ = actions.changed(), if parking => true,
+                        _ = network.changed() => {
+                            spend = Spend::Woken;
+                            true
+                        }
+                        // A person acted: the backoff is only for a link nobody waits on.
+                        _ = actions.changed() => {
+                            spend = Spend::Woken;
+                            true
+                        }
                         next = back => {
                             group = next;
+                            spend = Spend::Woken;
                             true
                         }
                         () = tokio::time::sleep(wait) => false,
                     };
+                    if woken {
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
+                    }
                     if parking || woken {
                         in_burst = 0;
                         delay = policy.initial_delay;
@@ -1782,6 +1949,22 @@ const REDIAL_WAVE: Duration = Duration::from_millis(750);
 const REDIAL_WAVE_PASSES: usize = 4;
 /// Handshakes a round keeps in flight once waves add to them.
 const REDIAL_WAVE_RACERS: usize = 6;
+/// The shortest time between two fresh dials a person's acts start in one round.
+const ACT_WAVE_GAP: Duration = Duration::from_millis(200);
+/// The longest gap between two waves of a redial that no network change and no act woke
+/// ([`wave_gap`]).
+const REDIAL_WAVE_SLOWEST: Duration = Duration::from_secs(5);
+/// A quiet redial's wave gap is this fraction of its quiet time ([`wave_gap`]).
+const REDIAL_WAVE_QUIET_SHARE: u32 = 8;
+
+/// The gap to a round's next timed wave, `quiet` after the loss or the last network change or
+/// act: `wave` while the outage is young, then an eighth of `quiet`, up to
+/// [`REDIAL_WAVE_SLOWEST`]. With the default 750 ms a network that comes back with no event is
+/// dialed within 750 ms for the first 6 s and within 5 s after 40 s: the backoff of a link
+/// nobody waits on. A network change or an act dials at once whatever the gap.
+fn wave_gap(wave: Duration, quiet: Duration) -> Duration {
+    (quiet / REDIAL_WAVE_QUIET_SHARE).clamp(wave, REDIAL_WAVE_SLOWEST.max(wave))
+}
 
 /// The wave interval: [`REDIAL_WAVE`], or `CMUX_REMOTE_REDIAL_WAVE_MS` (0: no waves, and a
 /// network change ends the round as before).

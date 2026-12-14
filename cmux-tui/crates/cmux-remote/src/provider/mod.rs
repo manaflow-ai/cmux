@@ -133,6 +133,20 @@ impl ProviderCapabilities {
 /// is not the standby's too. Value `1`; providers without shared state ignore it.
 pub const ROUTING_STANDBY: &str = "cmux_standby";
 
+/// Routing hint (local, never sent) asking an SSH connect to fold the binary's probe into its
+/// first link: one remote exec runs `remote-probe --json`, checks the capabilities this link
+/// needs, then becomes `remote-link` (a relink after a daemon restart or update, which skips the
+/// separate bootstrap). Value `1`; other providers ignore it.
+pub const ROUTING_SSH_PROBE_LINK: &str = "cmux_ssh_probe_link";
+
+/// Routing hint (local, never sent) asking a first SSH connect to fold its bootstrap's probe
+/// into its first link, as [`ROUTING_SSH_PROBE_LINK`] does, checked with the bootstrap's own
+/// install rule: the value is that [`crate::ssh_bootstrap::InstalledRule`] as JSON. A probe line
+/// the rule takes as installed becomes the link; any other answer ends the open and the group
+/// says so ([`LinkGroup::folded_probe_wants_bootstrap`]): the caller runs its bootstrap (which
+/// may install) and connects again, as it always did. Other providers ignore it.
+pub const ROUTING_SSH_PROBE_INSTALLED: &str = "cmux_ssh_probe_installed";
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectRequest {
     pub endpoint: Url,
@@ -237,6 +251,20 @@ pub trait LinkGroup: Send + Sync {
     /// fresh instead of opening a stream on a connection that waits out its idle timeout on a
     /// dead path. A no-op for a group that opens its socket with each link.
     fn abandon(&self) {}
+    /// The far end answered this group's newest link and ended it before the link carried a
+    /// frame (an ssh run whose remote command exited: the host's daemon was not taking links
+    /// yet, a restart or an update). The path works, so a redial tries again within moments
+    /// instead of waiting for its next wave. Read once: the read clears it. `false` for a group
+    /// that cannot tell.
+    fn answered_without_link(&self) -> bool {
+        false
+    }
+    /// A first connect's folded probe ([`ROUTING_SSH_PROBE_INSTALLED`]) did not find the build
+    /// its rule takes as installed, so its open ended: the caller runs its bootstrap and
+    /// connects again. `false` for a group that folds no such probe.
+    fn folded_probe_wants_bootstrap(&self) -> bool {
+        false
+    }
 }
 
 /// Returns an endpoint label safe for diagnostics and user-facing status.

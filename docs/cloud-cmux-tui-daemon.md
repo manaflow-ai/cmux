@@ -32,7 +32,7 @@ The cmux-tui stack already solves each of these on `main`:
   not a bearer token on the socket. The direct-WebSocket listener serves one
   route, `/v1/link`, and rejects any upgrade carrying an `Origin` header.
 - Reattach is structured: a dropped carrier resumes within the daemon's
-  resume lease (default 120 s) by replaying reliable lanes from the client's
+  resume lease (default 8 h, at most 8 held sessions) by replaying reliable lanes from the client's
   cursors; beyond the lease, clients resynchronize from terminal snapshots
   (ghostty-vt state: styled rows, cursor, colors, `through_sequence`), never
   from raw byte replay. A daemon restart changes the daemon generation and is

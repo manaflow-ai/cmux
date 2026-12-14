@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 
 use tokio::sync::watch;
 
-use crate::connection::{ClientConnection, ReconnectPolicy, TokenBucket};
+use crate::connection::{ClientConnection, ReconnectPolicy, Spend, TokenBucket};
 
 /// The reason a dial abandoned because the network changed reports.
 const NETWORK_CHANGED: &str = "network changed during the dial";
@@ -117,7 +117,7 @@ impl LinkCell {
         self.phase.send_replace(LinkPhase::Closed);
     }
 
-    /// A caller waits on the link: a parked first dial dials now (still within its budget).
+    /// A caller waits on the link: a waiting first dial dials now (still within its budget).
     pub fn wake(&self) {
         self.actions.send_modify(|count| *count = count.wrapping_add(1));
     }
@@ -194,18 +194,29 @@ impl LinkCell {
         let mut in_burst = 0_u32;
         let mut delay = policy.initial_delay;
         let mut reason: Option<String> = None;
+        // Timed attempts keep the budget's last token for one a network change or a caller's
+        // wait starts ([`Spend`]).
+        let mut spend = Spend::Timed;
         // The deadline is polled first in every wait, as `ClientConnection`'s is: a wait that
         // is ready at or past it still loses, so nothing goes on after it.
         loop {
             if expired(deadline) {
                 return Err(self.fail(DialStop::DeadlineExceeded { attempts }.into()));
             }
-            while let Err(next) = bucket.take(tokio::time::Instant::now()) {
+            let mut spending = std::mem::replace(&mut spend, Spend::Timed);
+            while let Err(next) = bucket.take(tokio::time::Instant::now(), spending) {
                 self.phase.send_replace(LinkPhase::Disconnected { reason: reason.clone() });
                 tokio::select! {
                     biased;
                     () = until(deadline) => {
                         return Err(self.fail(DialStop::DeadlineExceeded { attempts }.into()));
+                    }
+                    Ok(()) = network.changed(), if spending == Spend::Timed => {
+                        spending = Spend::Woken;
+                    }
+                    Ok(()) = actions.changed(), if spending == Spend::Timed => {
+                        actions.borrow_and_update();
+                        spending = Spend::Woken;
                     }
                     () = tokio::time::sleep_until(next) => {}
                 }
@@ -248,6 +259,7 @@ impl LinkCell {
             if network_moved || network.has_changed().unwrap_or(false) {
                 // A new network starts a new burst at once.
                 network.borrow_and_update();
+                spend = Spend::Woken;
                 in_burst = 0;
                 delay = policy.initial_delay;
                 continue;
@@ -260,7 +272,8 @@ impl LinkCell {
                 policy.retry_delay(delay)
             };
             // Any change seen before this wait counts: a caller's wait while an attempt was in
-            // flight still wakes the park.
+            // flight still ends the wait. A caller's wait ends any wait, a park or a burst's
+            // short delay: a person is waiting on this link now.
             let woken = tokio::select! {
                 biased;
                 () = until(deadline) => {
@@ -268,10 +281,12 @@ impl LinkCell {
                 }
                 Ok(()) = network.changed() => {
                     network.borrow_and_update();
+                    spend = Spend::Woken;
                     true
                 }
-                Ok(()) = actions.changed(), if parking => {
+                Ok(()) = actions.changed() => {
                     actions.borrow_and_update();
+                    spend = Spend::Woken;
                     true
                 }
                 () = tokio::time::sleep(wait) => false,

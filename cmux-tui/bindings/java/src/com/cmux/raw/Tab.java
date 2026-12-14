@@ -56,7 +56,7 @@ public final class Tab implements WireValue {
     private final Field<ShownProgramStatus> programStatus;
     /** How the tab relaunches after a restart. */
     private final Field<Object> relaunch;
-    /** A remote terminal tab's record. */
+    /** A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record. */
     private final Field<Object> remote;
     private final Field<String> shortId;
     private final Size size;

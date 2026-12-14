@@ -296,6 +296,40 @@ fn a_renamed_tab_keeps_its_name_when_its_terminal_respawns_after_a_reboot() {
     assert_eq!(tab["name"], "rj-renamed", "the respawned tab lost its name: {tab}");
 }
 
+/// b3b. After a reboot the respawns run after the owner said ready, so a
+/// client that asks at once comes before the new runtime: the tab still
+/// shows its name (it showed none, and a client that finds a tab by name
+/// found none), and a read of the tab waits for the respawn's launch
+/// instead of finding no tab (the reboot row of the remote host matrix).
+#[test]
+fn a_tab_whose_respawn_is_on_its_way_shows_its_name_and_its_read_waits_for_it() {
+    const HOLD_MS: u64 = 2_000;
+    let _exclusive = exclusive_process_test();
+    let mut harness = respawn_harness("respawn-reboot-first-read");
+    let (terminal_id, incarnation, surface) = start_default_shell(&harness, "first-read");
+    rename_tab(&harness, surface, "first-read", "rj-first");
+    send_line(&harness.socket, surface, "printf 'before-%s\\n' reboot");
+    wait_for_screen(&harness.socket, surface, "before-reboot\n");
+    let (_, record) = wait_for_host_records(&harness.host_root(), 1).remove(0);
+    harness.terminate();
+    // SAFETY: the record PID is the harness-owned terminal host.
+    assert_eq!(unsafe { libc::kill(record.host_pid as libc::pid_t, libc::SIGKILL) }, 0);
+    harness.extra_env.push(("CMUX_TUI_TEST_RESPAWN_DELAY_MS".into(), HOLD_MS.to_string()));
+    harness.restart();
+
+    let tab = tab_named(&harness, "first-read");
+    assert_eq!(tab["terminal_state"], "adopting", "the respawn was not held: {tab}");
+    assert_eq!(tab["name"], "rj-first", "the tab shows no name before its respawn: {tab}");
+    let slot = tab["surface"].as_u64().expect("the tab has no slot");
+    let read =
+        request_response(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":slot}));
+    assert_eq!(read["ok"], true, "the read did not wait for the respawn: {read}");
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    let text = wait_for_screen(&harness.socket, slot, MARKER);
+    assert!(text.contains("before-reboot"), "the screen before the reboot is gone: {text}");
+    assert_eq!(tab_named(&harness, "first-read")["name"], "rj-first");
+}
+
 /// b4. A renamed tab whose shell and host die under a running daemon keeps
 /// its name through the respawn.
 #[test]

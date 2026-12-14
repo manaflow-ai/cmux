@@ -101,9 +101,9 @@ impl AcpmuxPeerBridge {
             return None;
         }
         let acpmux_socket = crate::acp::daemon_socket_path()?;
-        let multiplexer = runtime.multiplexer().clone();
+        let sessions = runtime.subscribe_sessions();
         let machine_socket = runtime.info().local_socket.clone();
-        let task = tokio::spawn(run(multiplexer, machine_socket, acpmux_socket, vm_boundary));
+        let task = tokio::spawn(run(sessions, machine_socket, acpmux_socket, vm_boundary));
         Some(Self { task })
     }
 }
@@ -130,8 +130,10 @@ impl std::fmt::Display for Failure {
     }
 }
 
+/// `sessions`: the link's sessions. A new one (the daemon lost the last) ends the lease made
+/// over the old one, and the next lease goes over the new one.
 async fn run(
-    multiplexer: Arc<ServiceMultiplexer>,
+    mut sessions: tokio::sync::watch::Receiver<crate::remote_runtime::LinkedSession>,
     machine_socket: PathBuf,
     acpmux_socket: PathBuf,
     vm_boundary: bool,
@@ -140,8 +142,16 @@ async fn run(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut live: Option<Live> = None;
     let mut last_retry = None;
+    let mut multiplexer = sessions.borrow_and_update().multiplexer.clone();
     loop {
         tick.tick().await;
+        if sessions.has_changed().unwrap_or(false) {
+            multiplexer = sessions.borrow_and_update().multiplexer.clone();
+            if let Some(old) = live.take() {
+                crate::client_log::info(AREA, "the link opened a new session: leasing again");
+                old.close().await;
+            }
+        }
         if let Some(current) = live.as_mut() {
             match current.check().await {
                 Ok(()) => continue,

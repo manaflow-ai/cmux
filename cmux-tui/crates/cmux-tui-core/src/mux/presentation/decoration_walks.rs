@@ -150,6 +150,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            restored_tab_names: self.restored_tab_names_snapshot(),
         }
     }
 
@@ -195,6 +196,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            restored_tab_names: self.restored_tab_names_snapshot(),
         };
         (state, decorations)
     }

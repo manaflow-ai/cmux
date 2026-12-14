@@ -310,6 +310,36 @@ fn ssh_refusals_are_permanent_and_unreachable_hosts_are_not() {
     ] {
         assert!(ssh_bootstrap_failure_is_retryable(&failure(unreachable)), "{unreachable}");
     }
+    // The shared connection's own ssh (the first thing a connect runs) is read the same way: a
+    // client that starts offline is redialed, a refused login is not.
+    let master = |stderr: &str| {
+        anyhow::Error::new(BootstrapError::Connection(
+            cmux_remote::ssh_control::SshConnectionError::Exited {
+                status: Some(255),
+                stderr: stderr.into(),
+            },
+        ))
+    };
+    assert!(ssh_bootstrap_failure_is_retryable(&master(
+        "ssh: connect to host build port 22: Network is unreachable"
+    )));
+    assert!(ssh_bootstrap_failure_is_retryable(&master(
+        "ssh: Could not resolve hostname build: nodename nor servname provided, or not known"
+    )));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master(
+        "leo@build: Permission denied (publickey)."
+    )));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master("Host key verification failed.")));
+    // An ssh that says nothing (`LogLevel QUIET` hides a refused login too) or a bad
+    // configuration is not redialed: a redial would prompt again or fail the same way.
+    assert!(!ssh_bootstrap_failure_is_retryable(&master("")));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master(
+        "/home/leo/.ssh/config: line 3: Bad configuration option: foo"
+    )));
+    // A master that never became ready (a person did not type the password) is not either.
+    assert!(!ssh_bootstrap_failure_is_retryable(&anyhow::Error::new(BootstrapError::Connection(
+        cmux_remote::ssh_control::SshConnectionError::Timeout,
+    ))));
     // Warnings and per-key lines that ssh writes before a connection that goes on: a transport
     // failure after one is still retryable, not a refusal.
     for warning in [
@@ -329,4 +359,273 @@ fn ssh_refusals_are_permanent_and_unreachable_hosts_are_not() {
             assert!(ssh_bootstrap_failure_is_retryable(&failure(&stderr)), "{stderr}");
         }
     }
+}
+
+/// The host daemon restarts (or is replaced by an update): the session it held is gone, and the
+/// new daemon refuses to resume it. The link does not end: it opens a new session with the same
+/// identity on the same local socket, its owner sees the new session on the sessions channel, and
+/// the admin socket answers `connected` again with no action by a person. A network cut longer
+/// than the daemon's resume lease ends the same way (the daemon drops the session).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_daemon_that_lost_the_session_is_relinked_with_a_new_one() {
+    let fixture = fixture(fast_policy());
+    let (server, clients) = fixture.serve().await;
+    let options = fixture.options.clone();
+    let runtime = tokio::time::timeout(
+        HANG_GUARD,
+        tokio::task::spawn_blocking(move || start_recovering_client_runtime(options, || true)),
+    )
+    .await
+    .expect("the link did not start")
+    .unwrap()
+    .expect("the link did not start");
+    let admin = link_admin_socket(&fixture.local_socket());
+    let mut sessions = runtime.subscribe_sessions();
+    let first = runtime.current_session();
+
+    // The daemon ends with every session it held, and a new one starts in its place.
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+
+    tokio::time::timeout(HANG_GUARD, sessions.changed())
+        .await
+        .expect("the link did not open a new session")
+        .unwrap();
+    let second = runtime.current_session();
+    assert!(!Arc::ptr_eq(&first.connection, &second.connection));
+    assert_ne!(first.connection.session_id(), second.connection.session_id());
+    assert!(!second.gone());
+    assert!(!runtime.is_finished(), "the link ended with its lost session");
+    assert!(!runtime.session_unavailable());
+    assert!(runtime.info().local_socket.exists(), "the local socket did not stay bound");
+    let status = link_call(&admin, AdminRequest::AwaitReady { within_ms: 10_000 }).await;
+    assert_eq!(status, LinkStatus { state: "connected".into(), reason: None });
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// Dials the Unix daemon at `unix_path` for scheme `ssh`, as an SSH route whose host runs the
+/// daemon: a host in `down` refuses every connect (retryable), and once `refuse_new` is set any
+/// connect for a session other than the first one seen is refused too (a host that stopped
+/// taking new sessions). `refused` counts those refusals. While `slow_close` is set, closing
+/// any of its groups takes 5 s (a carrier that waits out its peer before it ends).
+struct GatedSshProvider {
+    unix_path: PathBuf,
+    unix: UnixProvider,
+    down: std::sync::Mutex<Vec<String>>,
+    first_session: std::sync::Mutex<Option<SessionId>>,
+    refuse_new: AtomicBool,
+    refused: watch::Sender<usize>,
+    slow_close: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl TransportProvider for GatedSshProvider {
+    fn name(&self) -> &'static str {
+        "gated-ssh"
+    }
+
+    fn schemes(&self) -> &'static [&'static str] {
+        &["ssh"]
+    }
+
+    fn supported_client_auth(&self) -> SupportedClientAuthModes {
+        SupportedClientAuthModes::DeviceOrCarrier
+    }
+
+    async fn connect(
+        &self,
+        mut request: ConnectRequest,
+    ) -> Result<Arc<dyn LinkGroup>, ProviderError> {
+        let host = request.endpoint.host_str().unwrap_or_default().to_owned();
+        let first = *self.first_session.lock().unwrap().get_or_insert(request.session);
+        let refused = self.down.lock().unwrap().contains(&host)
+            || (self.refuse_new.load(Ordering::Acquire) && request.session != first);
+        if refused {
+            self.refused.send_modify(|count| *count += 1);
+            return Err(ProviderError::Link(cmux_remote::link::LinkError::Transport(format!(
+                "{host} does not answer"
+            ))));
+        }
+        let route = sanitized_route(&request.endpoint);
+        request.endpoint = unix_test_route(&self.unix_path);
+        let inner = self.unix.connect(request).await?;
+        Ok(Arc::new(SshNamedGroup { route, inner, slow_close: self.slow_close.clone() }))
+    }
+}
+
+/// The Unix daemon's group, named as the SSH route it stands for: the link's route is the
+/// group's description.
+struct SshNamedGroup {
+    route: String,
+    inner: Arc<dyn LinkGroup>,
+    slow_close: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl LinkGroup for SshNamedGroup {
+    fn description(&self) -> &str {
+        &self.route
+    }
+
+    fn capabilities(&self) -> cmux_remote::provider::ProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn evidence(&self) -> &cmux_remote::provider::CarrierEvidence {
+        self.inner.evidence()
+    }
+
+    async fn open(
+        &self,
+        request: cmux_remote::provider::LinkRequest,
+    ) -> Result<Box<dyn cmux_remote::link::FrameLink>, ProviderError> {
+        self.inner.open(request).await
+    }
+
+    async fn close(&self) -> Result<(), ProviderError> {
+        if self.slow_close.load(Ordering::Acquire) {
+            // A bounded stand-in for a slow carrier end, not synchronization.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        self.inner.close().await
+    }
+}
+
+/// A link on `routes` (SSH routes the [`GatedSshProvider`] dials), with the key's forced
+/// command, so no ssh runs.
+fn gated_ssh_fixture(routes: &[&str]) -> (Fixture, Arc<GatedSshProvider>) {
+    let mut fixture = fixture(fast_policy());
+    let provider = Arc::new(GatedSshProvider {
+        unix_path: fixture.unix_path(),
+        unix: UnixProvider::new(MAX_CARRIER_FRAME_BYTES),
+        down: std::sync::Mutex::new(Vec::new()),
+        first_session: std::sync::Mutex::new(None),
+        refuse_new: AtomicBool::new(false),
+        refused: watch::channel(0).0,
+        slow_close: Arc::new(AtomicBool::new(false)),
+    });
+    let mut providers = cmux_remote::provider::ProviderRegistry::default();
+    providers.register(provider.clone()).unwrap();
+    let providers = Arc::new(providers);
+    fixture.options.routes = routes
+        .iter()
+        .map(|route| {
+            ResolvedRouteCandidate::resolve(Url::parse(route).unwrap(), BTreeMap::new(), &providers)
+                .unwrap()
+        })
+        .collect();
+    fixture.options.providers = providers;
+    fixture.options.ssh_bootstrap.forced_command = true;
+    (fixture, provider)
+}
+
+async fn start_link(fixture: &Fixture) -> ClientRuntimeHandle {
+    let options = fixture.options.clone();
+    tokio::time::timeout(
+        HANG_GUARD,
+        tokio::task::spawn_blocking(move || start_recovering_client_runtime(options, || true)),
+    )
+    .await
+    .expect("the link did not start")
+    .unwrap()
+    .expect("the link did not start")
+}
+
+/// Review finding: the `.route` record (the SSH route a CLI names in an upgrade hint) kept the
+/// first connect's route after a relink landed on another route of the list. It names the route
+/// the link is on now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relink_on_another_route_rewrites_the_route_record() {
+    let (fixture, provider) = gated_ssh_fixture(&["ssh://host-a", "ssh://host-b"]);
+    let (server, clients) = fixture.serve().await;
+    let runtime = start_link(&fixture).await;
+    let record = tunnel_route_record(&fixture.local_socket());
+    let listing = || {
+        fs::read_dir(fixture.directory.path())
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let named = fs::read_to_string(&record).unwrap_or_else(|error| {
+        panic!(
+            "no route record ({error}) for route {:?}, finished {}: {:?}",
+            runtime.current_session().route,
+            runtime.is_finished(),
+            listing()
+        )
+    });
+    assert!(named.contains("host-a"), "{named}");
+    let mut sessions = runtime.subscribe_sessions();
+
+    // host-a goes away and the daemon restarts: the relink lands on host-b.
+    provider.down.lock().unwrap().push("host-a".into());
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+    tokio::time::timeout(HANG_GUARD, sessions.changed())
+        .await
+        .expect("the link did not open a new session")
+        .unwrap();
+
+    assert!(runtime.current_session().route.contains("host-b"));
+    let named = fs::read_to_string(&record).unwrap();
+    assert!(named.contains("host-b"), "the route record still names {named}");
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    assert!(!record.exists(), "the route record outlived the link");
+    server.shutdown().await.unwrap();
+}
+
+/// Review finding: an owner that stopped the link while a relink dialed got an error ("a new
+/// one did not open") from a clean stop. The stop ends the link with Ok.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_a_relink_dial_is_a_clean_stop() {
+    let (fixture, provider) = gated_ssh_fixture(&["ssh://host-a"]);
+    let (server, clients) = fixture.serve().await;
+    let runtime = start_link(&fixture).await;
+    let mut refused = provider.refused.subscribe();
+
+    // The daemon restarts and the host takes no new session: the relink keeps dialing.
+    provider.refuse_new.store(true, Ordering::Release);
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+    tokio::time::timeout(HANG_GUARD, refused.wait_for(|count| *count >= 2))
+        .await
+        .expect("the relink never dialed")
+        .unwrap();
+
+    let stopped = tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap();
+    assert!(stopped.is_ok(), "a stop during the relink dial failed: {stopped:?}");
+    server.shutdown().await.unwrap();
+}
+
+/// The relink dials beside the lost session's close, not after it. Closing the lost session
+/// says goodbye to a daemon that no longer has it and ends its carrier; a carrier slow to end
+/// held the new session back by the close's bound (2 s). On the 600 s cut row the close took
+/// 0.1 s of the 1.11 s to a usable terminal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relink_does_not_wait_on_the_lost_sessions_close() {
+    let (fixture, provider) = gated_ssh_fixture(&["ssh://host-a"]);
+    let (server, clients) = fixture.serve().await;
+    let runtime = start_link(&fixture).await;
+    let mut sessions = runtime.subscribe_sessions();
+
+    // The daemon restarts (the session is gone) and the lost session's carrier is slow to end.
+    provider.slow_close.store(true, Ordering::Release);
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+    let back = std::time::Instant::now();
+    tokio::time::timeout(HANG_GUARD, sessions.changed())
+        .await
+        .expect("the link did not open a new session")
+        .unwrap();
+    let took = back.elapsed();
+    assert!(took < Duration::from_secs(1), "the new session came {took:?} after the daemon");
+
+    provider.slow_close.store(false, Ordering::Release);
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
 }

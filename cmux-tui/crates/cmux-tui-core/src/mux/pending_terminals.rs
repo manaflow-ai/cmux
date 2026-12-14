@@ -162,6 +162,12 @@ impl Mux {
         self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner).snapshot()
     }
 
+    /// Restored names of tabs whose runtime has not arrived yet, by tab slot
+    /// ([`TreeDecorations::restored_tab_names`]).
+    pub(crate) fn restored_tab_names_snapshot(&self) -> HashMap<SurfaceId, String> {
+        self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// Mark a terminal pending. Takes the registry lock briefly to resolve
     /// its public id; the caller must not hold the registry or state lock.
     #[cfg(any(unix, windows))]

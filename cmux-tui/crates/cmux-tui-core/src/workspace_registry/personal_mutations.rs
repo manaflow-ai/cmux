@@ -543,7 +543,10 @@ impl WorkspaceRegistry {
     /// Forget a session: its row, follows, and personal workspace and
     /// terminal rows.
     /// Refused while a room pins one of its workspaces unless `force`, which
-    /// also removes those pins.
+    /// also removes those pins. A workspace of another session (This Mac's)
+    /// pinned to a Space whose computer is this session loses that pin too:
+    /// the Space shows no workspace once its host is gone, so the workspace
+    /// is listed unpinned (the Default Space) instead of hidden while it runs.
     pub(crate) fn forget_session_in(
         tx: &Transaction<'_>,
         session: &str,
@@ -561,6 +564,8 @@ impl WorkspaceRegistry {
         );
         let mut removed = 0;
         for sql in [
+            "DELETE FROM profile_pins WHERE profile_id IN \
+               (SELECT profile_id FROM profiles WHERE lower(default_session_id) = lower(?1))",
             "DELETE FROM profile_pins WHERE session_id = ?1",
             "DELETE FROM personal_workspaces WHERE session_id = ?1",
             "DELETE FROM personal_terminals WHERE session_id = ?1",

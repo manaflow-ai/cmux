@@ -368,7 +368,7 @@ fn exec(args: &[String]) -> anyhow::Result<i32> {
     mark("connected");
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
-        let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
+        let client = WorkspaceClient::connect(connected.runtime.multiplexer()).await?;
         mark("workspace-client");
         exec_on(client, parsed, None).await
     });
@@ -781,7 +781,7 @@ pub(super) fn run_cp(args: &[String]) -> anyhow::Result<()> {
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
-        let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
+        let client = WorkspaceClient::connect(connected.runtime.multiplexer()).await?;
         let workspace = open_root(&client).await?;
         let host = route_host(&connected.route);
         let started = Instant::now();

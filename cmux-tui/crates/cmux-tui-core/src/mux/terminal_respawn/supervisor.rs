@@ -81,6 +81,15 @@ impl RespawnGuard {
         Some(delay)
     }
 
+    /// Whether the newest attempt of `terminal_id` is due at `now`: it waits
+    /// out no backoff (its launch may still run).
+    pub(crate) fn attempt_due(&self, terminal_id: &str, now: Instant) -> bool {
+        self.attempts
+            .get(terminal_id)
+            .and_then(|attempts| attempts.back())
+            .is_some_and(|starts| *starts <= now)
+    }
+
     /// Forget a closed terminal's attempts.
     pub(crate) fn forget(&mut self, terminal_id: &str) {
         self.attempts.remove(terminal_id);
