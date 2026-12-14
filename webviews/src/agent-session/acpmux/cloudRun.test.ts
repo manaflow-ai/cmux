@@ -145,8 +145,29 @@ test("a New Tab project picked before the host's sandbox check still reaches wor
   onProjectPicked!("/Users/me");
   await Promise.resolve();
   expect(calls).toHaveLength(1);
-  // Not offered (a chat started here, the Quick Composer): nothing is wired.
+  // Not offered (a chat started here, the Quick Composer): nothing is wired when localPick is also false.
   expect(newTabProjectPick(native, false)).toEqual({});
+});
+
+test("a local New Tab project pick still reaches workspace.useFolder when Cloud is not offered (#82720)", async () => {
+  const calls: [string, Record<string, unknown> | undefined][] = [];
+  const grants: string[] = [];
+  const native = async (method: string, params?: Record<string, unknown>) => {
+    calls.push([method, params]);
+    return { status: "ok" };
+  };
+  const { onProjectPicked } = newTabProjectPick(native, false, (cwd) => grants.push(cwd), true);
+  expect(onProjectPicked).toBeDefined();
+  onProjectPicked!("/Users/me/Projects/cmuxterm-hq");
+  await Promise.resolve();
+  expect(calls).toEqual([["workspace.useFolder", { cwd: "/Users/me/Projects/cmuxterm-hq" }]]);
+  // Cloud is not offered, so no Cloud grant promise is registered.
+  expect(grants).toEqual([]);
+  // Home and GitHub repositories are still ignored here.
+  onProjectPicked!("/Users/me");
+  onProjectPicked!("github:manaflow-ai/cmuxterm-hq");
+  await Promise.resolve();
+  expect(calls).toHaveLength(1);
 });
 
 /// A `localStorage` stand-in that outlives one page's `cloudStartKeys` (a page reload makes a new one).
@@ -311,10 +332,10 @@ test("a page whose chat runs on another machine never offers or picks Cloud", ()
 
   const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
   expect(source).toMatch(
-    /const onOtherMachinePage = pageOnOtherMachine\(\{ cloudMachineID, origin: snapshot\.origin, summary: snapshot\.summary \}\);/,
+    /const onOtherMachinePage = pageOnOtherMachine\(\{\s*cloudMachineID,\s*origin: snapshot\.origin,\s*summary: snapshot\.summary,?\s*\}\);/,
   );
   expect(source).toMatch(
-    /const cloudOfferable = !onOtherMachinePage && \(sandboxOfferable \|\| emptyLocalChat \|\| pickOnlyChat\);/,
+    /const cloudOfferable = (?:cloudRelease && )?!onOtherMachinePage && \(sandboxOfferable \|\| emptyLocalChat \|\| pickOnlyChat\);/,
   );
   expect(source).toMatch(/const cloudPicked = sandbox\.mode === "cloud" && !onOtherMachinePage && /);
 });

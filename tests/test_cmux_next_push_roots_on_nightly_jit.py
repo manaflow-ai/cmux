@@ -23,6 +23,8 @@ from pathlib import Path
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
+# dev-landing-place runs in cmux-next-dev-landing.yml, split out of cmux-next.yml for its size.
+LANDING = WORKFLOW.with_name("cmux-next-dev-landing.yml")
 JIT_LABEL = "cmux-need-gate-control"
 POOL_LABEL = "cmux-linux"
 PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && "
@@ -36,7 +38,9 @@ EPHEMERAL_ROOTS = ("compile-status", "compile-status-handoff")
 
 class PushRootsOnControlJit(unittest.TestCase):
     def setUp(self) -> None:
-        self.jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        def jobs(path: Path) -> dict:
+            return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.jobs = {**jobs(LANDING), **jobs(WORKFLOW)}
 
     def test_each_root_takes_its_label_first_on_a_push_attempt_1(self) -> None:
         for names, arm in ((POOL_ROOTS, POOL_ARM), (EPHEMERAL_ROOTS, ARM)):

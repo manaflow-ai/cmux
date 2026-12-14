@@ -13,7 +13,9 @@ cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
 cmux-has-netem
-cmux-lane-host-linux
+# The same lane-host pool under its current name: lane-host-runners mints one JIT runner per queued job for it
+# (cmux-infra's fast-checks runs there).
+cmux-agent-host-linux
 cmux-lawrence-2
 cmux-linux
 cmux-linux-nightly

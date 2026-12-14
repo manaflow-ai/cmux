@@ -1,7 +1,7 @@
 // Inline renders in a reply: an agent with no render tool writes its page in a ```cmux-render fence,
 // and the closed fence draws as a render card in the transcript, the same card a render tool call
-// gets (RenderCard.tsx). A fence still arriving stays code, and a page with no render frame (the dev
-// server, a gallery) shows the source. The card's Open hands the page to the side panel.
+// gets (RenderCard.tsx). A fence still arriving stays code, and a replay without a preview (the dev
+// server) shows the source. The card's Open hands the page to the side panel.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
@@ -128,4 +128,20 @@ test("a page a reply rewrites under the same title is its next version in the si
       opened,
     ).map((version) => version.code),
   ).toEqual([page("<p>v1</p>"), page("<p>v2</p>")]);
+});
+
+test("a closed render fence keeps its card and inert source without a native endpoint", async () => {
+  const original = dom.window.location.href;
+  dom.reconfigure({ url: "https://example.test/replay" });
+  try {
+    await draw(REPLY);
+    const card = host.querySelector(".acpmux-render-card");
+    expect(card?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
+    expect(card?.textContent).toContain(PAGE);
+    expect(card?.querySelector("iframe, script")).toBeNull();
+    expect(card?.querySelector<HTMLButtonElement>(".acpmux-render-card-run")?.disabled).toBe(true);
+    expect(host.textContent).toContain("Run it to turn the model.");
+  } finally {
+    dom.reconfigure({ url: original });
+  }
 });

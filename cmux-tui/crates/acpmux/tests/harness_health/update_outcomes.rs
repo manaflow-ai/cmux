@@ -43,6 +43,7 @@ async fn check(name: &str, registry: Registry, expected_ok: bool) {
                 brew: format!("http://127.0.0.1:{port}/brew"),
                 antigravity: format!("http://127.0.0.1:{port}/antigravity"),
                 claude: format!("http://127.0.0.1:{port}/claude"),
+                codex: format!("http://127.0.0.1:{port}/codex"),
             })
         }
     };

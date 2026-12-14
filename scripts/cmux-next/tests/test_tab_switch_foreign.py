@@ -256,6 +256,27 @@ class RunSetup(unittest.TestCase):
             self.assertEqual([(r["file"], r["process"]) for r in found], [("Python-2026-11-17-040000.ips", "Python")])
             self.assertEqual(found[0]["path"], "/usr/bin/python3")
 
+    def test_ips_summary_keeps_the_sidecar_identity_and_crashed_stack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "cmux-diff-sidecar-2026-12-13-150104.ips")
+            body = {
+                "procName": "cmux-diff-sidecar", "procPath": "/fixture/bin/cmux-diff-sidecar",
+                "pid": 423, "parentPid": 422, "captureTime": "2026-12-13 15:01:04.103 -0800",
+                "exception": {"type": "EXC_CRASH", "signal": "SIGABRT", "rawCodes": [0, 0]},
+                "termination": {"namespace": "SIGNAL", "code": 6},
+                "faultingThread": 1,
+                "threads": [{"frames": []}, {"frames": [{"imageIndex": 0, "symbol": "abort"}]}],
+                "usedImages": [{"name": "libsystem_c.dylib"}],
+            }
+            file.write_text(json.dumps({"app_name": "cmux-diff-sidecar"}) + "\n" + json.dumps(body))
+            report, = foreign.crash_reports(folder, time.time() - 60)
+            self.assertEqual((report["process"], report["path"]), (body["procName"], body["procPath"]))
+            self.assertEqual((report["pid"], report["parent_pid"], report["captured_at"]),
+                             (423, 422, body["captureTime"]))
+            self.assertEqual(report["exception"], {"type": "EXC_CRASH", "signal": "SIGABRT"})
+            self.assertEqual(report["termination"], body["termination"])
+            self.assertEqual(report["frames"], ["libsystem_c.dylib abort + 0"])
+
     def test_the_runs_settings_turn_off_banners_and_the_hang_card_in_its_own_home(self):
         with tempfile.TemporaryDirectory() as home:
             path = tsf.write_run_settings(Path(home))

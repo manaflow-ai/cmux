@@ -16,6 +16,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { SINCE_DIVIDER } from "../src/agent-session/acpmux/model";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -155,7 +156,7 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
   /// the reader's place. Not the offset: rows above the view mounted after a jump are measured later,
   /// and the anchor moves the offset by their estimate error in the frame that draws them, the row
   /// staying where it was.
-  const watchRow = (page: Page) =>
+  const watchRow = (page: Page, rowSelector = TRANSCRIPT_ROW) =>
     page.evaluate((rowSelector) => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       const view = scroller.getBoundingClientRect();
@@ -166,13 +167,14 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
         const row = scroller.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${CSS.escape(id)}"]`);
         return row ? row.getBoundingClientRect().top - view.top : null;
       };
-      const tops: (number | null)[] = [at()];
+      const first = at();
+      const tops: (number | null)[] = first === null ? [] : [first];
       const own = window as unknown as { __rowTops: typeof tops; __stopRowTops: () => void };
       own.__rowTops = tops;
       own.__stopRowTops = window.cmuxAfterPaint(() => {
         tops.push(at());
       });
-    }, TRANSCRIPT_ROW);
+    }, rowSelector);
   const rowTops = (page: Page) =>
     page.evaluate(() => {
       const own = window as unknown as { __rowTops: (number | null)[]; __stopRowTops: () => void };
@@ -318,6 +320,90 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
       await show(page, [...opened, row("sent-user", "user", "And then?")]);
       await painted(page, 5);
       expect(await fromEnd(page)).toBeLessThanOrEqual(1);
+      await page.close();
+    });
+
+    test(`${name}: inserted New and date rows keep the pinned tail still when idle and streaming`, async () => {
+      const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 560 } });
+      await installPaintedFrames(page);
+      const { port } = vite!.httpServer!.address() as { port: number };
+      await page.goto(`http://127.0.0.1:${port}/test/browser/transcript-follow.html`);
+      await page.waitForFunction(() => "__showRawRows" in window);
+
+      const tail = row("pinned-tail", "assistant", paragraph(999));
+      const opened = [...history(60), tail];
+      const divider = {
+        id: SINCE_DIVIDER,
+        kind: SINCE_DIVIDER,
+        version: 1,
+        at: (at += 1_000),
+        since: { key: "session-1:120", seq: 120, turns: 1 },
+      } satisfies Row;
+      const date = row("inserted-date", "date", undefined, { at: Date.UTC(2026, 10, 20, 9, 15) });
+      const inserted = [divider, date];
+
+      const showRaw = (rows: Row[]) =>
+        page.evaluate(
+          (shown) => (window as unknown as { __showRawRows(rows: unknown): void }).__showRawRows(shown),
+          rows,
+        );
+      const tailSelector = `.acpmux-row[data-row-id="${tail.id}"]`;
+      const rendererSelector = (extra: Row) => (extra.kind === SINCE_DIVIDER ? ".cv-since" : ".cv-date-line");
+      const assertRenderer = async (extra: Row) => {
+        const renderer = page.locator(`.acpmux-row[data-row-id="${extra.id}"] ${rendererSelector(extra)}`);
+        expect(await renderer.count()).toBe(1);
+        if (extra.kind === "date") expect((await renderer.textContent())?.trim()).not.toBe("");
+      };
+
+      await showRaw(opened);
+      await painted(page, 20);
+      expect(await fromEnd(page)).toBeLessThanOrEqual(1);
+
+      for (const [index, extra] of inserted.entries()) {
+        const beforeTail = opened.slice(0, -1);
+        const withExtra = [...beforeTail, extra, tail];
+        await sample(page);
+        await watchRow(page, tailSelector);
+        await watchResizes(page);
+        await showRaw(withExtra);
+        await painted(page, 8);
+        await assertRenderer(extra);
+        const frames = await samples(page);
+        const tops = await rowTops(page);
+        const resized = await resizes(page);
+        expect(frames, `${name} idle insertion ${index} left the end`).not.toEqual([]);
+        expect(frames.filter((frame) => frame.fromEnd > 1)).toEqual([]);
+        expect(tops.filter((top) => top === null || Math.abs(top - tops[0]!) > 1)).toEqual([]);
+        expect(resized.filter((distance) => distance > 1)).toEqual([]);
+      }
+
+      await showRaw(opened);
+      await painted(page, 12);
+      for (const [index, extra] of inserted.entries()) {
+        const beforeTail = opened.slice(0, -1);
+        await sample(page);
+        await watchRow(page, tailSelector);
+        await watchResizes(page);
+        for (let step = 0; step < 8; step += 1) {
+          const streamed = row("streaming-insert", "assistant", paragraph(step), {
+            version: step + 1,
+            streaming: true,
+          });
+          await page.evaluate(
+            (shown) => (window as unknown as { __showRowsSync(rows: unknown): void }).__showRowsSync(shown),
+            [...beforeTail, streamed, extra, tail],
+          );
+          await painted(page);
+        }
+        await assertRenderer(extra);
+        const frames = await samples(page);
+        const tops = await rowTops(page);
+        const resized = await resizes(page);
+        expect(frames, `${name} streaming insertion ${index} left the end`).not.toEqual([]);
+        expect(frames.filter((frame) => frame.fromEnd > 1)).toEqual([]);
+        expect(tops.filter((top) => top === null || Math.abs(top - tops[0]!) > 1)).toEqual([]);
+        expect(resized.filter((distance) => distance > 1)).toEqual([]);
+      }
       await page.close();
     });
   }

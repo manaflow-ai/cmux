@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-due",
+  "step": "Has the macOS matrix run today",
+  "nightly_only": "decides from this workflow's run history whether the once-a-day macOS matrix is due; continue-on-error, and a pull request runs no matrix"
+}

@@ -17,6 +17,10 @@ if [[ "$1 $2" == "workflow run" ]]; then
   echo "token=${GH_TOKEN:-}" >> "$STUB/tokens"
   [[ ! -f "$STUB/refuse" ]]; exit
 fi
+if [[ "$1 $2" == "run list" ]]; then
+  # gh applies --jq itself: print what the filter yields (a live RC Intel artifacts run's id, or nothing).
+  [[ -f "$STUB/rc-live" ]] && echo 4242; exit 0
+fi
 if [[ "$1" == api && "$2" == repos/*/compare/* ]]; then
   [[ -f "$STUB/compare-fails" ]] && { echo "HTTP 403: API rate limit exceeded" >&2; exit 1; }
   if [[ -f "$STUB/off-branch" ]]; then echo diverged; else echo behind; fi; exit 0
@@ -39,7 +43,7 @@ run_case() { # <name> [flag files...]
   # The job token the nightly step passes (GH_TOKEN: github.token), set here so the runner's own environment
   # (a checks job has no GH_TOKEN; request-tree-publish.sh skips an empty token) never decides a case.
   out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" GH_TOKEN=job GH_TOKEN_SPARES= \
-    CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 \
+    CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 CMUX_TUI_TREE_REQUIRE_X86_64="${X86:-}" \
     bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" "$key" "$commit" 2>&1) || status=$?
   dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)
 }
@@ -75,6 +79,22 @@ out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRI
 dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)
 [[ "$status" == 0 ]] && grep -qx "token=second" "$stub/tokens" && grep -q "API rate limit exceeded" < <(printf '%s\n' "$out") \
   && ! grep -q "needs actions: write" < <(printf '%s\n' "$out") || fail "a spent GH_TOKEN must fall over to GH_TOKEN_SPARES and say why"
+# An RC build (CMUX_TUI_TREE_REQUIRE_X86_64=1) needs the universal client, which only an rc_dry=intel dispatch builds
+# on feat-cmux-next. RC Intel dry run 49240190172 (2026-12-14) re-ran the commit's arm64 run and dispatched a plain
+# arm64 artifacts run, waited 1500 s on them, and failed "Bundle the cmux-tui client".
+X86=1 run_case rc-universal
+[[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next -f rc_dry=intel" ]] \
+  || fail "an RC build with no universal tree dispatches one rc_dry=intel artifacts run, and no tree-request"
+# An active publisher of the key is a plain arm64 run: it never brings the x86_64 client.
+X86=1 run_case rc-arm64-active active
+[[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next -f rc_dry=intel" ]] \
+  || fail "an RC build still asks for the universal tree while an arm64 run of the key is active"
+X86=1 run_case rc-live rc-live
+[[ "$status" == 0 && -z "$dispatched" ]] || fail "a queued or running RC Intel artifacts run is the publisher: no second dispatch"
+X86=1 run_case rc-published published
+[[ "$status" == 0 && -z "$dispatched" ]] || fail "a published universal tree dispatches nothing"
+X86=1 run_case rc-refused refuse
+[[ "$status" == 1 ]] || fail "the rc_dry=intel dispatch refused: exit 1"
 run_case bad-args
 status=0; bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" nope nope >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 ]] || fail "bad arguments exit 2"
