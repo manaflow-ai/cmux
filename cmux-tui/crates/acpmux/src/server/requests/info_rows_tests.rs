@@ -473,3 +473,90 @@ async fn a_resolve_of_an_own_chat_reads_its_row_not_the_detail() {
     );
     assert!(row_bytes * 20 < detail_bytes, "row {row_bytes} B vs detail {detail_bytes} B");
 }
+
+/// Every line of `lines` on one new connection to `hub`, after its `initialize`: the
+/// `initialize` result, then each line's result or error in order.
+async fn exchange(hub: &Arc<Hub>, lines: &[(&str, Value)]) -> Vec<Result<Value, Value>> {
+    let (input, incoming) = mpsc::channel(8);
+    let (output, mut outgoing) = mpsc::channel(64);
+    tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+    let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+    let mut replies = Vec::new();
+    let all = std::iter::once((method::INITIALIZE, hello)).chain(lines.iter().cloned());
+    for (at, (m, params)) in all.enumerate() {
+        let id = at as u64 + 1;
+        input.send(Message::request(id, m, params).to_line()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(20), outgoing.recv()).await;
+            let reply: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
+            if reply.get("id") == Some(&json!(id)) {
+                replies.push(match reply.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(reply["result"].clone()),
+                });
+                break;
+            }
+        }
+    }
+    replies
+}
+
+/// The iPhone's "does the Mac still have this chat?" (`tests/fixtures/phone-chat-presence.json`,
+/// the same file the phone's tests hold their stand-in Mac to), asked of this daemon: it lists
+/// every capability the phone's check needs, says a chat it has is here, and says a chat that
+/// was deleted (at once, or kept for its grace) is missing; the phone's second question, the
+/// chat's own `_acpmux/info`, is answered for the first and refused for the others. The phone
+/// once asked by `_acpmux/sessions {ids}`, which only its test's stand-in answered: a deleted
+/// chat's tab then asked for its history for ever (cmux#82437, 2026-12-13).
+#[tokio::test]
+async fn the_phones_presence_check_hears_here_and_gone_from_this_daemon() {
+    let fixture = include_str!("../../../tests/fixtures/phone-chat-presence.json");
+    let of = |part: &str, key: &str| -> Value {
+        let all: Value = serde_json::from_str(&fixture.replace("$KEY", key)).unwrap();
+        all[part].clone()
+    };
+    let ask = |part: &str, key: &str| -> (&'static str, Value) {
+        let request = of(part, key);
+        assert_eq!(request["method"], method::MUX_INFO, "{part}");
+        (method::MUX_INFO, request["params"].clone())
+    };
+    let hub = memory_hub();
+    let here = session(&hub, 0, "idle");
+    let deleted = session(&hub, 1, "idle");
+    let kept = session(&hub, 2, "idle");
+    let never = "0190f2a4-7c1e-7d3a-9f00-0000000000ff";
+    let replies = exchange(
+        &hub,
+        &[
+            (method::MUX_KILL, json!({"sessionId": deleted, "purge": true})),
+            (method::MUX_KILL, json!({"sessionId": kept, "purge": true, "grace": true})),
+            ask("ask", &here),
+            ask("confirm", &here),
+            ask("ask", &deleted),
+            ask("confirm", &deleted),
+            ask("ask", &kept),
+            ask("confirm", &kept),
+            ask("ask", never),
+            ask("confirm", never),
+        ],
+    )
+    .await;
+    let listed = replies[0].as_ref().unwrap()["_meta"]["acpmux"]["capabilities"].clone();
+    for capability in of("capabilities", "").as_array().unwrap() {
+        assert!(listed.as_array().unwrap().contains(capability), "{capability} of {listed}");
+    }
+    assert_eq!(replies[1].as_ref().unwrap()["purged"], true, "{:?}", replies[1]);
+    assert_eq!(replies[2].as_ref().unwrap()["deleted"], true, "{:?}", replies[2]);
+    // Here: its row, the list's own, and nothing missing.
+    let row = replies[3].as_ref().unwrap();
+    let want = of("here", &here);
+    assert_eq!(row["rows"].as_array().unwrap().len(), 1, "{row}");
+    assert_eq!(row["rows"][0]["sessionId"], want["rows"][0]["sessionId"]);
+    assert_eq!((&row["missing"], &row["rest"]), (&want["missing"], &want["rest"]));
+    assert_eq!(replies[4].as_ref().unwrap()["sessionId"], json!(here));
+    // Gone, however it went: named missing, and its own info refused.
+    for (at, key) in [(5, deleted.as_str()), (7, kept.as_str()), (9, never)] {
+        assert_eq!(replies[at].as_ref().unwrap(), &of("gone", key), "{key}");
+        assert!(replies[at + 1].is_err(), "{key}: {:?}", replies[at + 1]);
+    }
+}
