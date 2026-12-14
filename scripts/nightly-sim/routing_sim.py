@@ -87,7 +87,7 @@ ELASTIC = re.compile(r"^(ubuntu-|windows-|macos-|blacksmith-|nscloud-|namespace-
 # runners carry looked like one runner: cmux-need-secret-deploy read "1 online runner, p95 wait 25594 s" in NOW's
 # routing-drift while its real jobs (image roll 49066811921, 04:29Z) started within a minute. A label set whose every
 # listed carrier is a JIT runner scales on demand like a vendor pool, after the elastic tick and registration.
-# LHR_JIT_ELASTIC (2026-12-14): lane-host-runners (leo-workspace tools/lane_host_runners.py) does the same on lane hosts'
+# LHR_JIT_ELASTIC (2026-12-14): lane-host-runners does the same on lane hosts'
 # spare cores and RAM: one JIT runner per queued cmux-lane-host-linux job, named HOST-lhr-<8 hex>, started up to each
 # host's fit. Replayed as a fixed pool of the 5 to 7 alive at census time, cmux#78472's land-judge replay (00:12Z)
 # read cmux-lane-host-linux as "p95 wait 12449 s, oldest 13450 s, 222 jobs backlog" (base already 5265 s) while the

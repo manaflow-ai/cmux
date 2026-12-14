@@ -239,9 +239,9 @@ class RoutingSimTest(unittest.TestCase):
             return {"name": name, "status": status, "busy": busy, "labels": [{"name": "cmux-lane-host-linux"}]}
         path = self.dir / "lhr.json"
         path.write_text(json.dumps({"runners": [
-            runner("datapacket-1-lhr-54967527", "online", busy=True),
-            runner("hetzner-1-lhr-0670352e", "online"),
-            runner("hetzner-1-lhr-85712932", "offline"),
+            runner("host-1-lhr-54967527", "online", busy=True),
+            runner("host-2-lhr-0670352e", "online"),
+            runner("host-2-lhr-85712932", "offline"),
             {"name": "cmux-mini-glaeda-2", "status": "online", "busy": False, "labels": [{"name": "mac-nightly"}]}]}))
         runners = routing_sim.load_census(str(path))
         jobs = [routing_sim.Job("ci-guards.yml", f"guard-status{i}", ("cmux-lane-host-linux",), 1.0) for i in range(5)]
