@@ -713,6 +713,70 @@ def breakdown_facts(job: tuple[str, str]) -> dict:
     return facts
 
 
+def deferred_downloads(app: Path) -> dict:
+    """Compressed payload bytes declared by the app's first-use pack pins.
+
+    Missing pins mean that this build has no packs of that kind. An unreadable
+    or invalid pin is unknown, never zero. No network requests are made.
+    """
+    result = {}
+    for kind, filename, key in (("tools", "tool-packs.json", "tools"),
+                                ("languages", "language-packs.json", "packs")):
+        path = app / "Contents/Resources" / filename
+        unknown = {"status": "invalid", "bytes": None, "packs": {}}
+        try:
+            if path.is_symlink():
+                result[kind] = unknown
+                continue
+            pin = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            result[kind] = {"status": "absent", "bytes": 0, "packs": {}}
+            continue
+        except (OSError, UnicodeError, ValueError):
+            result[kind] = unknown
+            continue
+        if (not isinstance(pin, dict) or type(pin.get("version")) is not int
+                or pin["version"] != 1 or not isinstance(pin.get(key), dict)):
+            result[kind] = unknown
+            continue
+        sizes = {}
+        for name, entry in sorted(pin[key].items()):
+            if not isinstance(entry, dict) or type(entry.get("size")) is not int or entry["size"] <= 0:
+                result[kind] = unknown
+                break
+            sizes[name] = entry["size"]
+        else:
+            result[kind] = {"status": "ok", "bytes": sum(sizes.values()), "packs": sizes}
+    return result
+
+
+def add_download_totals(out: dict, app: Path) -> None:
+    out["deferred_downloads"] = deferred_downloads(app)
+    tools = out["deferred_downloads"]["tools"]["bytes"]
+    languages = out["deferred_downloads"]["languages"]["bytes"]
+    if "dmg_bytes" in out and tools is not None:
+        out["dmg_plus_tools_bytes"] = out["dmg_bytes"] + tools
+        if languages is not None:
+            out["dmg_plus_all_packs_bytes"] = out["dmg_plus_tools_bytes"] + languages
+
+
+def deferred_download_lines(b: dict) -> list[str]:
+    def mb(n: int) -> str:
+        return f"{n / 1e6:.1f} MB"
+
+    lines = ["", "First-use downloads (compressed bytes declared by this build's pins):", ""]
+    for kind in ("tools", "languages"):
+        row = b["deferred_downloads"][kind]
+        amount = "unknown (invalid pin)" if row["bytes"] is None else mb(row["bytes"])
+        lines.append(f"- {kind.title()}: {amount} ({len(row['packs'])} packs)." if row["bytes"] is not None
+                     else f"- {kind.title()}: {amount}.")
+    for key, label in (("dmg_plus_tools_bytes", "DMG + all pinned tool packs"),
+                       ("dmg_plus_all_packs_bytes", "DMG + all pinned tool and language packs")):
+        if key in b:
+            lines.append(f"- {label}: {mb(b[key])}.")
+    return lines
+
+
 def breakdown(app: Path, dmg: Path | None, jobs: int | None = None) -> dict:
     """The installed app by category, plus symbols, unwind tables and identical copies (see CATEGORIES).
 
@@ -761,6 +825,7 @@ def breakdown(app: Path, dmg: Path | None, jobs: int | None = None) -> dict:
     if dmg is not None:
         out["dmg"] = dmg.name
         out["dmg_bytes"] = dmg.stat().st_size
+    add_download_totals(out, app)
     return out
 
 
@@ -781,6 +846,8 @@ def breakdown_lines(b: dict) -> list[str]:
               f"- Identical files shipped more than once: {mb(b['duplicate_extra_bytes'])} MB extra."]
     for g in b["duplicates"][:5]:
         lines.append(f"  - {g['copies']}x {mb(g['bytes_each'])} MB: " + ", ".join(f"`{p}`" for p in g["paths"][:2]))
+    if "deferred_downloads" in b:
+        lines.extend(deferred_download_lines(b))
     return lines
 
 
