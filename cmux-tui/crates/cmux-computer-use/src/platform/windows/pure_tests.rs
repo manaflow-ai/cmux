@@ -166,3 +166,25 @@ fn arrow_is_blue_inside_white_at_the_edge_and_clear_outside() {
     // Premultiplied: no channel exceeds alpha.
     assert!(a.bgra.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
 }
+
+#[test]
+fn fused_bgra_crop_matches_full_conversion_for_all_small_rectangles() {
+    let (width, height) = (5, 4);
+    let bgra: Vec<u8> = (0..(width * height) as u8)
+        .flat_map(|i| [i, i.wrapping_mul(3), 255 - i, i])
+        .collect();
+    let full = bgra_to_rgba(&bgra, width, height, width * 4);
+    for x in 0..=width + 1 {
+        for y in 0..=height + 1 {
+            for w in 0..=width + 1 {
+                for h in 0..=height + 1 {
+                    assert_eq!(
+                        bgra_crop_to_rgba(&bgra, width, height, x, y, w, h),
+                        crop_rgba(&full, width, height, x, y, w, h),
+                        "crop x={x} y={y} w={w} h={h}"
+                    );
+                }
+            }
+        }
+    }
+}
