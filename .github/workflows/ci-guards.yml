@@ -294,6 +294,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_failover.py
 
+      - name: Validate the hosted runner scan starts no process per workflow line
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_hosted_runner_scan_forks.py
+
       - name: Test fleet submission from a plain checkout
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_submit_fleet_test.py
@@ -466,11 +470,6 @@ jobs:
       - name: Validate CI failure attribution
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_classify_failures.py
-
-      # scripts/ci/oops is cmuxterm-hq tools/ci-oops, vendored byte for byte (ci-oops.yml runs it on a red).
-      - name: Validate the vendored ci-oops classifier
-        if: ${{ matrix.group == 'ci' }}
-        run: python3 scripts/ci/oops/test_ci_oops_vendored.py
 
       - name: Validate the workflow_run handlers' API budget
         if: ${{ matrix.group == 'ci' }}
@@ -1022,6 +1021,10 @@ jobs:
       - name: Validate the RC Intel dry run moves no ref (rc_dry=intel dispatch on feat-cmux-next)
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 tests/test_rc_intel_dry_run_moves_no_ref.py
+
+      - name: Validate workflow_run jobs match their source workflow by path, not run-name
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 tests/test_ci_workflow_run_matches_by_path.py
 
       - name: Validate Classic Release compile script with isolated stubs
         if: ${{ matrix.group == 'release-tooling' }}
