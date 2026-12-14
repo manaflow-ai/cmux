@@ -601,9 +601,8 @@ public final class AgentPaneModel {
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
-            let name = String(String(describing: request).prefix { $0 != "(" })
-            if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
-                touchedBy = touchedBy.map { $0 + "," + name } ?? name
+            if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
+                touchedBy = updated
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
