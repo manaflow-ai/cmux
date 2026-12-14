@@ -675,6 +675,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const chaseWantedRef = useRef(false);
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
+      (window as unknown as { __r?: string }).__r = reason;
       if (reason === "follow" && chaseActiveRef.current && chaseWantedRef.current && target > node.scrollTop)
         return node.scrollTop;
       writeScrollTop(node, target, reason);

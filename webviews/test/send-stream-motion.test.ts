@@ -94,7 +94,7 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
                   Math.round(after),
                   new Error()
                     .stack!.split("\n")
-                    .slice(2, 7)
+                    .slice(3, 4)
                     .map((l) => l.trim().replace(/\(.*\/src\//, "("))
                     .join(" | "),
                 ]);
