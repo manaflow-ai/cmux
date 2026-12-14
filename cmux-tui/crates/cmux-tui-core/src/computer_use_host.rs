@@ -384,6 +384,11 @@ impl ComputerUseHost {
         let deadline = Instant::now() + wait;
         let mut phase = lock(&self.inner.phase);
         loop {
+            // Turning Computer Use off wakes these waiters through stop().
+            // Its initial policy snapshot is no longer authoritative.
+            if !self.inner.wanted() {
+                return json!({"state": "off", "reason": "Computer Use is off (Settings > Computer Use)"});
+            }
             match &*phase {
                 Phase::Ready { socket, secret, pid } => {
                     return json!({"state": "ready", "socket": socket, "secret": secret, "pid": pid});
@@ -553,7 +558,9 @@ impl ComputerUseHost {
             lock(&self.inner.asks).remove(&id).ok_or("no such question (answered or expired)")?;
         let link = lock(&self.inner.link).clone().filter(|l| l.generation == ask.generation);
         let link = link.ok_or("the worker that asked has stopped")?;
-        link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer}));
+        if !link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer})) {
+            return Err("the Computer Use worker disconnected before accepting the answer".into());
+        }
         Ok(())
     }
 }

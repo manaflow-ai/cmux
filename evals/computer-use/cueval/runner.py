@@ -353,7 +353,8 @@ def call_row(run_id: str, arm_id: str, task_id: str, trial: int, i: int, c: dict
 def reparse(out_dir: str) -> str:
     """Rebuild calls.jsonl from the stored stream logs (and their .times), so new per-call
     fields reach old runs without running them again. Image counts and sizes come from the
-    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded."""
+    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded.
+    When results.jsonl exists, only its scored attempts contribute to the rebuilt calls."""
     import glob
     import re
     old = {}
@@ -362,14 +363,33 @@ def reparse(out_dir: str) -> str:
         with open(path) as f:
             for line in f:
                 c = json.loads(line)
-                old[(c["run_id"], c["task"], c["trial"], c["i"])] = c
+                old[(c["run_id"], c["arm"], c["task"], c["trial"], c["i"])] = c
+    # The initial attempt can be set aside after an API error. The scored row
+    # identifies the attempt whose calls actually belong in the report.
+    scored = None
+    results = os.path.join(out_dir, "results.jsonl")
+    if os.path.exists(results):
+        with open(results) as f:
+            scored = {}
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    scored[(r["run_id"], r["arm"], r["task"], r["trial"])] = r.get("api_attempt", 0)
     rows = []
     for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
         run_id = os.path.basename(os.path.dirname(log))
-        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)\.jsonl$", os.path.basename(log))
+        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)(?:-a(\d+))?\.jsonl$", os.path.basename(log))
         if not m:
             continue
         task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
+        attempt = int(m.group(4) or 0)
+        key = (run_id, arm_id, task_id, trial)
+        if scored is not None:
+            if scored.get(key) != attempt:
+                continue
+        elif attempt != 0:
+            # Legacy log-only directories have no evidence of a scored retry.
+            continue
         with open(log) as f:
             lines = [ln.rstrip("\n") for ln in f]
         times = None
@@ -393,8 +413,8 @@ def reparse(out_dir: str) -> str:
         metrics.annotate_repeats(tr.tool_calls)
         for i, c in enumerate(tr.tool_calls):
             row = call_row(run_id, arm_id, task_id, trial, i, c)
-            prev = old.get((run_id, task_id, trial, i))
-            if prev and prev.get("images"):
+            prev = old.get((*key, i))
+            if prev and prev.get("images") and prev.get("name") == row["name"] and prev.get("args") == row["args"]:
                 row["images"] = prev["images"]
             rows.append(row)
     with open(path + ".tmp", "w") as f:

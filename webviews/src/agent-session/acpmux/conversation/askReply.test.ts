@@ -163,3 +163,63 @@ test("answer updates with unchanged membership do not inspect unrelated answers"
     stop();
   }
 });
+
+test("answer subscribers wake only for their own card, while global observers see every update", () => {
+  let unrelated = 0;
+  let transcript = 0;
+  let pinned = 0;
+  let global = 0;
+  const stops = Array.from({ length: 128 }, (_, index) =>
+    subscribeAnswers(() => {
+      unrelated += 1;
+    }, `other-${index}`),
+  );
+  const stopTranscript = subscribeAnswers(() => {
+    transcript += 1;
+  }, "target");
+  const stopPinned = subscribeAnswers(() => {
+    pinned += 1;
+  }, "target");
+  const stopGlobal = subscribeAnswers(() => {
+    global += 1;
+  });
+  try {
+    for (let i = 0; i < 20; i += 1) {
+      setAnswerState("target", i % 2 === 0 ? { sending: "Yes" } : { sent: "Yes" });
+    }
+    expect(unrelated).toBe(0);
+    expect(transcript).toBe(20);
+    expect(pinned).toBe(20);
+    expect(global).toBe(20);
+    stopTranscript();
+    setAnswerState("target", { failed: true, typed: "Retry" });
+    expect(transcript).toBe(20);
+    expect(pinned).toBe(21);
+    expect(global).toBe(21);
+    stopPinned();
+
+    // A stale cleanup must not detach a later subscriber for the same key.
+    const stopReplacement = subscribeAnswers(() => {
+      transcript += 1;
+    }, "target");
+    try {
+      stopPinned();
+      setAnswerState("target", {});
+      expect(transcript).toBe(21);
+      expect(pinned).toBe(21);
+      expect(global).toBe(22);
+      expect(unrelated).toBe(0);
+      setAnswerState("other-4", { sending: "No" });
+      expect(unrelated).toBe(1);
+      expect(transcript).toBe(21);
+      expect(global).toBe(23);
+    } finally {
+      stopReplacement();
+    }
+  } finally {
+    stopTranscript();
+    stopPinned();
+    stopGlobal();
+    for (const stop of stops) stop();
+  }
+});

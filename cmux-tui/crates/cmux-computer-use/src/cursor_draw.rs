@@ -177,9 +177,11 @@ impl ShowCursor {
     }
 
     pub fn set(&self, on: bool) {
+        // Serialize setting changes with publication to the platform sink.
+        // Otherwise an admitted Move can arrive after its disabling Hide.
+        let mut up = self.up.lock().unwrap_or_else(PoisonError::into_inner);
         if self.on.swap(on, Ordering::SeqCst) && !on {
-            let up = std::mem::take(&mut *self.up.lock().unwrap_or_else(PoisonError::into_inner));
-            for session in up {
+            for session in std::mem::take(&mut *up) {
                 self.inner.show(CursorEvent::Hide { session });
             }
         }
@@ -200,8 +202,10 @@ impl CursorSink for ShowCursor {
         } else {
             return;
         }
-        drop(up);
+        // The platform sinks enqueue events; keep the guard until the
+        // enqueue finishes so a concurrent disable cannot overtake this event.
         self.inner.show(event);
+        drop(up);
     }
 
     fn set_target_window(&self, session: &str, window_id: Option<&str>) {
