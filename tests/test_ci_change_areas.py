@@ -4094,16 +4094,22 @@ def _ci_jobs() -> dict:
     return read_workflow(CI_WORKFLOW)["jobs"]
 
 
-
-
 def test_workflow_reads_reuse_parse_but_not_mutable_results() -> None:
     _parsed_workflow.cache_clear()
     try:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ci.yml"
             path.write_text("jobs:\n  a: &job\n    steps: [{run: echo first}]\n  b: *job\n")
+            macos = Path(directory) / "ci-macos.yml"
+            macos.write_text("jobs: {macos: {runs-on: macos}}")
             with patch.object(sys.modules[__name__], "CI_WORKFLOW", path), \
+                    patch.object(sys.modules[__name__], "MACOS_WORKFLOW", macos), \
                     patch.object(yaml, "safe_load", wraps=yaml.safe_load) as load:
+                _prime_workflow_cache()
+                assert load.call_count == 1
+                load.reset_mock()
+                assert "macos" in read_workflow(macos)["jobs"]
+                assert load.call_count == 0
                 first = _ci_jobs()
                 second = _ci_jobs()
                 assert load.call_count == 1
