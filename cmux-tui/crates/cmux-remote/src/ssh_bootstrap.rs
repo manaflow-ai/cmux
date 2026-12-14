@@ -859,8 +859,14 @@ fn pinned_package_digest(stdout: &[u8]) -> Option<String> {
     Some(digest.to_owned())
 }
 
-/// Compressed upload bytes, in order, or the read error that ended them.
-type UploadChunks = mpsc::Receiver<std::io::Result<Vec<u8>>>;
+/// The compressor must explicitly finish; channel closure alone can also
+/// mean that its blocking task stopped unexpectedly.
+enum UploadChunk {
+    Bytes(Vec<u8>),
+    Finished,
+}
+
+type UploadChunks = mpsc::Receiver<std::io::Result<UploadChunk>>;
 
 /// Compresses `source` on a blocking thread into bounded chunks. Dropping the
 /// receiver stops the compressor at its next chunk.
@@ -879,11 +885,17 @@ fn compress_upload(source: &Path) -> UploadChunks {
         };
         let mut encoder = GzEncoder::new(std::io::BufReader::new(file), Compression::default());
         loop {
+            if sender.is_closed() {
+                return;
+            }
             let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
             match (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk) {
-                Ok(0) => return,
+                Ok(0) => {
+                    let _ = sender.blocking_send(Ok(UploadChunk::Finished));
+                    return;
+                }
                 Ok(_) => {
-                    if sender.blocking_send(Ok(chunk)).is_err() {
+                    if sender.blocking_send(Ok(UploadChunk::Bytes(chunk))).is_err() {
                         return;
                     }
                 }
@@ -910,12 +922,16 @@ async fn write_upload(
         return Err(BootstrapError::Io(std::io::Error::other("SSH stdin pipe is unavailable")));
     };
     while let Some(chunk) = chunks.recv().await {
-        let chunk = chunk.map_err(BootstrapError::Io)?;
-        if stdin.write_all(&chunk).await.is_err() {
-            return Ok(false);
+        match chunk.map_err(BootstrapError::Io)? {
+            UploadChunk::Bytes(bytes) => {
+                if stdin.write_all(&bytes).await.is_err() {
+                    return Ok(false);
+                }
+            }
+            UploadChunk::Finished => return Ok(stdin.shutdown().await.is_ok()),
         }
     }
-    Ok(stdin.shutdown().await.is_ok())
+    Ok(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1562,6 +1578,29 @@ mod tests {
             BootstrapOutcome::Installed
         );
         assert_eq!(fs::read(installed).unwrap(), b"exact unpublished build");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn compressed_upload_requires_producer_completion() {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (sender, chunks) = mpsc::channel(1);
+        // The local compressor stopped without completing its stream.
+        drop(sender);
+
+        let sent = write_upload(Some((child.stdin.take(), chunks))).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        assert!(!sent, "an abandoned producer cannot complete an upload");
     }
 
     /// A first connect uploads tens of megabytes over the user's own link, so
