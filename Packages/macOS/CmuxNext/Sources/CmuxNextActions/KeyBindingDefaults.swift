@@ -41,7 +41,7 @@ public nonisolated struct KeyBindingDefaults {
     /// "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
     public static let tabCycleAliases: [KeyBinding] = RustActionCatalog.shared.bindings["tab_cycle_aliases"] ?? []
 
-    /// Workspaces as tabs (`sidebar.workspacesAsTabs` is on by default, while the
+    /// User-facing workspaces-as-tabs defaults (`sidebar.workspacesAsTabs` is on by default, while the
     /// Debug tunable remains off; Leo, relayed 2026-10-21): Cmd-Shift-] / [ step the sidebar's workspaces (`nextSidebarTab` with `scope`
     /// `workspaces`: sidebar order, across groups, a collapsed group one stop, wrapping, never Home
     /// or another top item). They go after the catalog defaults and ``tabCycleAliases``, so they win
