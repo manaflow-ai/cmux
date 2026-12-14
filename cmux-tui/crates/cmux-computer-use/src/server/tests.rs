@@ -518,3 +518,18 @@ fn preview_outbox_coalesces_latest_state_in_first_seen_order() {
         assert!(outbox.pending().is_empty(), "closing releases all queued payloads");
     }
 }
+
+#[test]
+fn preview_outbox_rebuilds_its_index_after_drain() {
+    let outbox = Outbox::default();
+    let a = json!({"session": "a", "card": {"frame": "first"}});
+    let b = json!({"session": "b", "card": {"frame": "first"}});
+    let updated = json!({"session": "b", "card": null});
+    assert!(outbox.push(&a));
+    assert!(outbox.push(&b));
+    assert_eq!(lock(&outbox.state).take_lines(), vec![a.clone(), b.clone()]);
+    assert!(outbox.push(&b));
+    assert!(outbox.push(&a));
+    assert!(outbox.push(&updated));
+    assert_eq!(lock(&outbox.state).take_lines(), vec![updated, a]);
+}
