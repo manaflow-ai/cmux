@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49326479931",
+  "recorded_at": "2026-12-14T15:52:35Z",
+  "reason": "cmux-tui 2125c26c8d03 changes the image's cmux-tui (pinned 0323d664f35a)",
+  "dry_run": false,
+  "cmux_tui": "2125c26c8d03f2e3a5016820d3c32819df17e6a1",
+  "fixes": [
+    {
+      "sha": "2125c26c8d03f2e3a5016820d3c32819df17e6a1",
+      "mergedAt": "2026-12-14T15:23:49Z",
+      "subject": "Report timeout-inclusive input latency with explicit sample coverage (#83413)"
+    },
+    {
+      "sha": "f2e429819fe405467180432c125bf7577b4ceba2",
+      "mergedAt": "2026-12-14T15:18:20Z",
+      "subject": "Computer Use: skip preview stream-set rebuilds on frames and cursor events (#83326)"
+    },
+    {
+      "sha": "bb5ecb1d3ecc2837c51d0d9a68c7e6fc9a71fa8c",
+      "mergedAt": "2026-12-14T15:15:09Z",
+      "subject": "perf(computer-use): iterate macOS AX children lazily (#83297)"
+    },
+    {
+      "sha": "e28645f73786ccdc36ce1172f9e72ac832c50053",
+      "mergedAt": "2026-12-14T15:14:50Z",
+      "subject": "perf(computer-use): reuse fitted recording frame buffers (#83291)"
+    },
+    {
+      "sha": "7e5fcfd24eea493a8887f248a899f3c9a5b2eecf",
+      "mergedAt": "2026-12-14T15:05:26Z",
+      "subject": "cli: share resource verb help topics between help spellings (#83388)"
+    },
+    {
+      "sha": "52b464d6e0aa2b808d490fb35e5abe8e24c66973",
+      "mergedAt": "2026-12-14T15:04:46Z",
+      "subject": "computer use: include coordinate mapping in observation dedup (#83380)"
+    },
+    {
+      "sha": "eb684eb1b65b15e3d428eb22c95e4b47c30fc6a9",
+      "mergedAt": "2026-12-14T14:59:11Z",
+      "subject": "relay: a slot lives near its daemon, whoever reached it first (#83374)"
+    },
+    {
+      "sha": "846fbeba2cf4d90490c9d2a266fabc0e60d30677",
+      "mergedAt": "2026-12-14T14:53:21Z",
+      "subject": "cmux-app-host: regenerate schema/merged/ops/cloud.json after #69014's cloud catalog change (#83378)"
+    },
+    {
+      "sha": "9fc5a6afa8bda22682e1270420f769628406129c",
+      "mergedAt": "2026-12-14T14:51:45Z",
+      "subject": "Trace paired workflow cancellation with journal and peer readback (#83373)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T15:52:35Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49326479931#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
